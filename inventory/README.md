@@ -1,0 +1,39 @@
+# Migration inventory
+
+Source baseline: Basic Next ae215b2 (2026-11-13). The member inventory records
+all PUBLIC and EXPORT declarations, including constants and source-only modules.
+The owner of every standard module is bnstandardlibs. Current native code is
+preserved for compatibility during extraction; this is not evidence that native
+code is required. Before ABI migration, prefer BN bodies; a native performance
+justification needs measurements. OS calls, cryptography providers and foreign
+interfaces retain native integration where the language cannot provide it.
+
+BNString and BNPallet are source-only. They need modules and fixtures, not
+archives, catalogs, thunks or native providers. BNString's primary STRING
+operations remain language/runtime operations.
+
+| Module | Current implementation | Contract | Native package / dependencies |
+| --- | --- | --- | --- |
+| BNString | BN | module and modules README | none |
+| BNPallet | BN constants | module | none |
+| BNLog | native ABI | bnlog.md | bn_core_log; bn_stdlib/log_abi |
+| BNWeb | native/provider | bnweb.md | bn_web; bn_lib_web; Log, Crypto, Dispatch, Compress |
+| BNCrypto | native/provider | bncrypto.md | bn_stdlib/crypto*; bn_lib_crypto |
+| BNDispatch | native/provider | bndispatch.md | bn_core_dispatch; bn_stdlib/dispatch*; bn_lib_dispatch |
+| BNMath | native/provider | math.md | bn_core_math; bn_stdlib/math*; bn_lib_math |
+| BNData | native/provider | bndata.md | bn_stdlib/dataframe*; bn_lib_data |
+| BNJson | native/provider | bnjson.md | bn_core_json; bn_stdlib/json*; bn_lib_json |
+| BNCompress | native/provider | bncompress.md | bn_core_compress; bn_stdlib/compress*; bn_lib_compress |
+| BNSqlite | native/provider | bnsqlite.md | bn_core_sqlite; bn_stdlib/sqlite*; bn_lib_sqlite |
+| BNFfi | native/provider | bnffi.md | bn_stdlib/ffi*; bn_lib_ffi |
+
+Contracts currently reside in the core's language/0.6 tree. Native package
+names above are migration ownership, not an SDK allowlist. All associated
+catalog domains, exported error constants, diagnostics, third-party dependencies,
+fixtures and integration tests move with their module. The asset inventory
+records actual paths and import references from the baseline. Shared tests stay
+with the core only after conversion to a real test library.
+
+Installation: every module goes to share/bn/modules/bn. Existing descriptors go
+beside the module; native archives go to share/bn/lib. Catalog and diagnostic
+ownership follows the module. No source-only module gets an artificial descriptor.

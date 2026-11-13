@@ -23,8 +23,8 @@ fn every_public_declaration_has_a_migration_owner() {
             }
         }
     }
-    let inventory = fs::read_to_string(root.join("inventory/members.tsv"))
-        .expect("migration member inventory");
+    let inventory =
+        fs::read_to_string(root.join("inventory/members.tsv")).expect("migration member inventory");
     let mut recorded = BTreeSet::new();
     for row in inventory.lines().skip(1) {
         let fields: Vec<&str> = row.split('\t').collect();
@@ -35,5 +35,8 @@ fn every_public_declaration_has_a_migration_owner() {
         recorded.insert(format!("{}\t{}", fields[0], fields[1]));
     }
     assert!(!actual.is_empty(), "the module inventory cannot be empty");
-    assert_eq!(actual, recorded, "exported surface and migration inventory differ");
+    assert_eq!(
+        actual, recorded,
+        "exported surface and migration inventory differ"
+    );
 }
