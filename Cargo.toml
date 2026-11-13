@@ -9,3 +9,13 @@ description = "Basic Next standard library distribution and migration inventory"
 
 [workspace]
 
+[[bin]]
+name = "bni-stdlib"
+path = "src/main.rs"
+
+[dependencies]
+bn_interpret_driver = { path = "../basicnext/crates/bn_interpret_driver", features = ["lib-math", "lib-json", "lib-data", "lib-dispatch", "lib-web", "lib-crypto", "lib-compress", "lib-sqlite", "lib-ffi"] }
+bn_distribution = { path = "../basicnext/libraries/bn_distribution" }
+bn_lsp = { path = "../basicnext/crates/bn_lsp" }
+bn_dap = { path = "../basicnext/crates/bn_dap" }
+
