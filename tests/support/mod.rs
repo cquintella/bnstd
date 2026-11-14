@@ -1,0 +1,145 @@
+//! Run an original core example against the staged full distribution over HTTP.
+
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
+use std::thread::JoinHandle;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const START_TIMEOUT: Duration = Duration::from_secs(30);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+pub(crate) struct Served {
+    pub(crate) port: u16,
+    child: Option<Child>,
+    output: Option<JoinHandle<String>>,
+    directory: PathBuf,
+}
+
+impl Served {
+    pub(crate) fn start(path: &str, arguments: &[&str]) -> Self {
+        let library = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let core = library
+            .parent()
+            .expect("workspace parent")
+            .join("basicnext");
+        let serial = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("bn-users-api-{}-{serial}", std::process::id()));
+        fs::create_dir(&directory).expect("fresh test directory");
+        let home = directory.join("home");
+        let staged = Command::new("bash")
+            .current_dir(&library)
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .arg("scripts/stage-home.sh")
+            .arg(&core)
+            .arg(&home)
+            .output()
+            .expect("stage the full distribution");
+        assert!(
+            staged.status.success(),
+            "{}",
+            String::from_utf8_lossy(&staged.stderr)
+        );
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback probe");
+        let port = probe.local_addr().expect("probe address").port();
+        drop(probe);
+        let mut child = Command::new(env!("CARGO_BIN_EXE_bni-stdlib"))
+            .current_dir(&directory)
+            .env("BN_HOME", &home)
+            .arg("run")
+            .arg(core.join(path))
+            .arg("--")
+            .arg(port.to_string())
+            .args(arguments)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("run the original example in the external interpreter");
+        let stdout = child.stdout.take().expect("captured stdout");
+        let (ready, readiness) = mpsc::sync_channel(1);
+        let output = std::thread::spawn(move || {
+            let mut captured = String::new();
+            for line in BufReader::new(stdout).lines() {
+                let line = line.expect("read example stdout");
+                if line.starts_with("listening on 127.0.0.1:") {
+                    let _ = ready.try_send(());
+                }
+                captured.push_str(&line);
+                captured.push('\n');
+            }
+            captured
+        });
+        let mut served = Self {
+            port,
+            child: Some(child),
+            output: Some(output),
+            directory,
+        };
+        if let Err(error) = readiness.recv_timeout(START_TIMEOUT) {
+            let _ = served.child.as_mut().expect("running child").kill();
+            let (_, output) = served.stop();
+            panic!("example did not announce readiness: {error}: {output}");
+        }
+        served
+    }
+
+    pub(crate) fn stop(mut self) -> (i32, String) {
+        let mut child = self.child.take().expect("running child");
+        if let Some(mut input) = child.stdin.take() {
+            let _ = input.write_all(b"\n");
+        }
+        let result = child.wait_with_output().expect("wait for example shutdown");
+        let mut output = self
+            .output
+            .take()
+            .expect("output reader")
+            .join()
+            .expect("stdout reader");
+        output.push_str(&String::from_utf8_lossy(&result.stderr));
+        (result.status.code().unwrap_or(1), output)
+    }
+}
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        if let Some(output) = self.output.take() {
+            let _ = output.join();
+        }
+        let _ = fs::remove_dir_all(&self.directory);
+    }
+}
+
+pub(crate) fn http_exchange(port: u16, request: &str) -> (String, Vec<String>, String) {
+    let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    client
+        .set_read_timeout(Some(REQUEST_TIMEOUT))
+        .expect("read deadline");
+    client
+        .set_write_timeout(Some(REQUEST_TIMEOUT))
+        .expect("write deadline");
+    client.write_all(request.as_bytes()).expect("write request");
+    let mut raw = String::new();
+    client.read_to_string(&mut raw).unwrap_or_else(|error| {
+        panic!("read response: {error}; request: {request}; received: {raw}")
+    });
+    let (head, body) = raw.split_once("\r\n\r\n").unwrap_or((raw.as_str(), ""));
+    let mut lines = head.lines();
+    let status = lines.next().unwrap_or_default().to_owned();
+    let cookies = lines
+        .filter_map(|line| line.split_once(": "))
+        .filter(|(name, _)| name.eq_ignore_ascii_case("set-cookie"))
+        .map(|(_, value)| value.to_owned())
+        .collect();
+    (status, cookies, body.to_owned())
+}
