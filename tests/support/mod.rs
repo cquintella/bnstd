@@ -143,3 +143,35 @@ pub(crate) fn http_exchange(port: u16, request: &str) -> (String, Vec<String>, S
         .collect();
     (status, cookies, body.to_owned())
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stopping_a_stuck_server_finishes_within_the_deadline() {
+        let directory = std::env::temp_dir().join(format!("bn-stop-stuck-{}", std::process::id()));
+        fs::create_dir(&directory).expect("fresh directory");
+        let child = Command::new("sh")
+            .args(["-c", "exec sleep 4"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start a real stuck process");
+        let served = Served {
+            port: 0,
+            child: Some(child),
+            output: Some(std::thread::spawn(String::new)),
+            directory,
+        };
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(served.stop());
+        });
+        let (status, _) = receiver
+            .recv_timeout(Duration::from_secs(2))
+            .expect("shutdown must be bounded");
+        assert_ne!(status, 0, "a stuck child must be terminated");
+    }
+}
