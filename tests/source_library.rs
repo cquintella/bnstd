@@ -18,7 +18,9 @@ fn a_source_only_library_runs_from_the_installed_home_on_both_backends() {
     fs::create_dir_all(&scratch).expect("scratch directory");
     let home = scratch.join("home");
     let staged = Command::new("bash")
-        .arg(root.join("scripts/stage-home.sh"))
+        .current_dir(root)
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .arg("scripts/stage-home.sh")
         .arg(&core)
         .arg(&home)
         .output()
