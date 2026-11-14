@@ -8,7 +8,9 @@ fn every_migrated_declaration_retains_its_owner_and_classification() {
     let mut actual = BTreeSet::new();
     for entry in fs::read_dir(root.join("modules/bn")).expect("migrated module root") {
         let path = entry.expect("module entry").path();
-        if path.extension().is_none_or(|extension| extension != "bn") { continue; }
+        if path.extension().is_none_or(|extension| extension != "bn") {
+            continue;
+        }
         let module = path.file_stem().expect("module name").to_string_lossy();
         for line in fs::read_to_string(&path).expect("module source").lines() {
             let declaration = line.trim();
@@ -17,6 +19,10 @@ fn every_migrated_declaration_retains_its_owner_and_classification() {
             }
         }
     }
-    let expected = fs::read_to_string(root.join("inventory/migrated-members.tsv")).expect("migrated surface");
-    assert_eq!(actual, expected.lines().skip(1).map(str::to_owned).collect());
+    let expected =
+        fs::read_to_string(root.join("inventory/migrated-members.tsv")).expect("migrated surface");
+    assert_eq!(
+        actual,
+        expected.lines().skip(1).map(str::to_owned).collect()
+    );
 }

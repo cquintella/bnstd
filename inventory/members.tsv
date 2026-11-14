@@ -777,24 +777,6 @@ BNSqlite	PUBLIC FUNCTION Close() AS VOID OR Error	bnstandardlibs	native-current	
 BNSqlite	EXPORT FUNCTION Open(path AS STRING) AS Connection OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNSqlite	EXPORT FUNCTION OpenReadOnly(path AS STRING) AS Connection OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNSqlite	EXPORT FUNCTION OpenExisting(path AS STRING) AS Connection OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
-BNString	EXPORT CLASS Tokenizer	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION CONSTRUCTOR(text AS STRING, sep AS STRING)	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC STATIC FUNCTION New(text AS STRING, sep AS STRING) AS Tokenizer OR NULL	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION Reset() AS VOID	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION Next() AS STRING OR EOF	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	EXPORT CLASS String	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION CONSTRUCTOR(s AS STRING)	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION Len() AS INTEGER	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION Length() AS INTEGER	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION LowCaps() AS String	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION HiCaps() AS String	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION CharAt(i AS INTEGER) AS STRING OR NULL	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION Concat(other AS STRING) AS String	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION Contains(needle AS STRING) AS BOOLEAN	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION IndexOf(needle AS STRING) AS INTEGER OR NA	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION Trim() AS String	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION Tokenizer(sep AS STRING) AS Tokenizer OR NULL	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION ToString() AS STRING	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
 BNWeb	EXPORT CONST INVALID_ARGUMENT AS INTEGER = 1	bnstandardlibs	declaration	Preserve the existing exported type or constant
 BNWeb	EXPORT CONST NOT_FOUND AS INTEGER = 2	bnstandardlibs	declaration	Preserve the existing exported type or constant
 BNWeb	EXPORT CONST OUT_OF_RANGE AS INTEGER = 3	bnstandardlibs	declaration	Preserve the existing exported type or constant

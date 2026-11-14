@@ -6,29 +6,75 @@ use std::process::Command;
 fn a_source_only_library_runs_from_the_installed_home_on_both_backends() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let core = root.parent().expect("workspace parent").join("basicnext");
-    assert!(!core.join("modules/bn/BNString.bn").exists(), "the core distribution still owns BNString");
-    assert!(!root.join("modules/bn/BNString.binding").exists(), "a source library needs no native descriptor");
+    assert!(
+        !core.join("modules/bn/BNString.bn").exists(),
+        "the core distribution still owns BNString"
+    );
+    assert!(
+        !root.join("modules/bn/BNString.binding").exists(),
+        "a source library needs no native descriptor"
+    );
     let scratch = std::env::temp_dir().join(format!("bn-source-library-{}", std::process::id()));
     fs::create_dir_all(&scratch).expect("scratch directory");
     let home = scratch.join("home");
-    let staged = Command::new("bash").arg(root.join("scripts/stage-home.sh"))
-        .arg(&core).arg(&home).output().expect("stage the installed layout");
-    assert!(staged.status.success(), "{}", String::from_utf8_lossy(&staged.stderr));
+    let staged = Command::new("bash")
+        .arg(root.join("scripts/stage-home.sh"))
+        .arg(&core)
+        .arg(&home)
+        .output()
+        .expect("stage the installed layout");
+    assert!(
+        staged.status.success(),
+        "{}",
+        String::from_utf8_lossy(&staged.stderr)
+    );
     let source = scratch.join("main.bn");
     fs::write(&source, "IMPORT BNString AS S\nFUNCTION Start() AS VOID\n    LET text AS S.String = NEW S.String(\"ação\")\n    PRINT text.HiCaps().ToString()\nEND FUNCTION\n").expect("real source fixture");
     let interpreted = Command::new(env!("CARGO_BIN_EXE_bni-stdlib"))
-        .current_dir(&scratch).env("BN_HOME", &home)
-        .arg("run").arg(&source).output().expect("interpret installed source library");
-    assert!(interpreted.status.success(), "{}", String::from_utf8_lossy(&interpreted.stderr));
+        .current_dir(&scratch)
+        .env("BN_HOME", &home)
+        .arg("run")
+        .arg(&source)
+        .output()
+        .expect("interpret installed source library");
+    assert!(
+        interpreted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&interpreted.stderr)
+    );
     assert_eq!(String::from_utf8_lossy(&interpreted.stdout), "AÇÃO\n");
-    let compiler = std::env::var_os("BN_COMPILER").map(std::path::PathBuf::from)
-        .unwrap_or_else(|| core.join("target/debug").join(format!("bnc{}", std::env::consts::EXE_SUFFIX)));
+    let compiler = std::env::var_os("BN_COMPILER")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            core.join("target/debug")
+                .join(format!("bnc{}", std::env::consts::EXE_SUFFIX))
+        });
     let artifact = scratch.join(format!("program{}", std::env::consts::EXE_SUFFIX));
-    let compiled = Command::new(compiler).current_dir(&scratch).env("BN_HOME", &home)
-        .env("BN_RT_LIB", core.join("target/debug").join(if cfg!(windows) { "bn_rt.lib" } else { "libbn_rt.a" }))
-        .arg(&source).arg("-o").arg(&artifact).output().expect("compile installed source library");
-    assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
-    let native = Command::new(&artifact).current_dir(&scratch).output().expect("run native artifact");
+    let compiled = Command::new(compiler)
+        .current_dir(&scratch)
+        .env("BN_HOME", &home)
+        .env(
+            "BN_RT_LIB",
+            core.join("target/debug").join(if cfg!(windows) {
+                "bn_rt.lib"
+            } else {
+                "libbn_rt.a"
+            }),
+        )
+        .arg(&source)
+        .arg("-o")
+        .arg(&artifact)
+        .output()
+        .expect("compile installed source library");
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let native = Command::new(&artifact)
+        .current_dir(&scratch)
+        .output()
+        .expect("run native artifact");
     assert!(native.status.success());
     assert_eq!(native.stdout, interpreted.stdout);
     fs::remove_dir_all(&scratch).expect("remove scratch directory");

@@ -1,0 +1,19 @@
+module	declaration	owner	implementation	rationale
+BNString	EXPORT CLASS Tokenizer	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
+BNString	PUBLIC FUNCTION CONSTRUCTOR(text AS STRING, sep AS STRING)	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
+BNString	PUBLIC STATIC FUNCTION New(text AS STRING, sep AS STRING) AS Tokenizer OR NULL	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
+BNString	PUBLIC FUNCTION Reset() AS VOID	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
+BNString	PUBLIC FUNCTION Next() AS STRING OR EOF	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
+BNString	EXPORT CLASS String	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
+BNString	PUBLIC FUNCTION CONSTRUCTOR(s AS STRING)	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
+BNString	PUBLIC FUNCTION Len() AS INTEGER	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
+BNString	PUBLIC FUNCTION Length() AS INTEGER	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
+BNString	PUBLIC FUNCTION LowCaps() AS String	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
+BNString	PUBLIC FUNCTION HiCaps() AS String	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
+BNString	PUBLIC FUNCTION CharAt(i AS INTEGER) AS STRING OR NULL	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
+BNString	PUBLIC FUNCTION Concat(other AS STRING) AS String	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
+BNString	PUBLIC FUNCTION Contains(needle AS STRING) AS BOOLEAN	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
+BNString	PUBLIC FUNCTION IndexOf(needle AS STRING) AS INTEGER OR NA	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
+BNString	PUBLIC FUNCTION Trim() AS String	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
+BNString	PUBLIC FUNCTION Tokenizer(sep AS STRING) AS Tokenizer OR NULL	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
+BNString	PUBLIC FUNCTION ToString() AS STRING	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
