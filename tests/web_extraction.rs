@@ -82,3 +82,53 @@ fn bnweb_is_owned_and_runs_from_the_external_distribution() {
     assert_eq!(native.stdout, interpreted.stdout);
     fs::remove_dir_all(scratch).expect("remove scratch directory");
 }
+
+#[test]
+fn external_web_uses_the_source_directory_for_https_trust_roots() {
+    let library = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let core = library
+        .parent()
+        .expect("workspace parent")
+        .join("basicnext");
+    let scratch = std::env::temp_dir().join(format!("bn-web-roots-{}", std::process::id()));
+    fs::create_dir(&scratch).expect("fresh scratch directory");
+    let home = scratch.join("home");
+    let staged = Command::new("bash")
+        .current_dir(library)
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .arg("scripts/stage-home.sh")
+        .arg(&core)
+        .arg(&home)
+        .output()
+        .expect("stage distribution");
+    assert!(
+        staged.status.success(),
+        "{}",
+        String::from_utf8_lossy(&staged.stderr)
+    );
+    let source = scratch.join("https_private_ca.bn");
+    fs::copy(core.join("examples/bnweb/https_private_ca.bn"), &source)
+        .expect("copy actual example");
+    fs::write(scratch.join("bn-cacert.pem"), "not a certificate\n").expect("write invalid CA");
+    let output = Command::new(env!("CARGO_BIN_EXE_bni-stdlib"))
+        .current_dir(library)
+        .env("BN_HOME", &home)
+        .env_remove("BN_CA_FILE")
+        .env_remove("SSL_CERT_FILE")
+        .env_remove("SSL_CERT_DIR")
+        .arg("run")
+        .arg(&source)
+        .arg("--")
+        .arg("https://127.0.0.1:1/")
+        .output()
+        .expect("execute actual HTTPS client");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        !output.status.success(),
+        "invalid source-local CA must fail"
+    );
+    assert!(stdout.contains("TLS trust roots unavailable:"), "{stdout}");
+    assert!(stdout.contains("bn-cacert.pem"), "{stdout}");
+    assert!(stdout.contains("holds no valid certificate"), "{stdout}");
+    fs::remove_dir_all(scratch).expect("remove scratch directory");
+}
