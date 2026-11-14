@@ -2,7 +2,7 @@ use std::path::Path;
 use std::process::Command;
 
 fn is_library_dependency(line: &str) -> bool {
-    line.contains("/libraries/")
+    line.replace('\\', "/").contains("/libraries/")
 }
 
 #[test]
@@ -40,7 +40,7 @@ fn a_core_interpreter_has_no_library_dependency() {
     let graph = String::from_utf8(output.stdout).expect("Cargo emits UTF-8");
     for line in graph.lines() {
         assert!(
-            !line.contains("/libraries/"),
+            !is_library_dependency(line),
             "core depends on a library: {line}"
         );
     }

@@ -6,10 +6,12 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::thread::JoinHandle;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(1);
+const SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 pub(crate) struct Served {
     pub(crate) port: u16,
@@ -91,18 +93,43 @@ impl Served {
     }
 
     pub(crate) fn stop(mut self) -> (i32, String) {
-        let mut child = self.child.take().expect("running child");
+        let child = self.child.as_mut().expect("running child");
         if let Some(mut input) = child.stdin.take() {
             let _ = input.write_all(b"\n");
         }
+        let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
+        let (_tick, timer) = mpsc::channel::<()>();
+        while child.try_wait().expect("check example shutdown").is_none() {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                child.kill().expect("terminate stuck example");
+                break;
+            }
+            let _ = timer.recv_timeout(remaining.min(SHUTDOWN_POLL_INTERVAL));
+        }
+        let mut child = self.child.take().expect("running child");
+        let stderr = child.stderr.take();
         let result = child.wait_with_output().expect("wait for example shutdown");
-        let mut output = self
-            .output
-            .take()
-            .expect("output reader")
-            .join()
-            .expect("stdout reader");
-        output.push_str(&String::from_utf8_lossy(&result.stderr));
+        let reader = self.output.take().expect("output reader");
+        let deadline = Instant::now() + SHUTDOWN_TIMEOUT;
+        while !reader.is_finished() && Instant::now() < deadline {
+            let _ = timer.recv_timeout(SHUTDOWN_POLL_INTERVAL);
+        }
+        assert!(reader.is_finished(), "stdout reader did not finish");
+        let mut output = reader.join().expect("stdout reader");
+        if let Some(stderr) = stderr {
+            let (sender, receiver) = mpsc::sync_channel(1);
+            std::thread::spawn(move || {
+                let mut text = String::new();
+                let _ = BufReader::new(stderr).read_to_string(&mut text);
+                let _ = sender.send(text);
+            });
+            output.push_str(
+                &receiver
+                    .recv_timeout(SHUTDOWN_TIMEOUT)
+                    .expect("stderr reader did not finish"),
+            );
+        }
         (result.status.code().unwrap_or(1), output)
     }
 }
