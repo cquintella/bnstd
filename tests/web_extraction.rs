@@ -107,8 +107,12 @@ fn external_web_uses_the_source_directory_for_https_trust_roots() {
         String::from_utf8_lossy(&staged.stderr)
     );
     let source = scratch.join("https_private_ca.bn");
-    fs::copy(core.join("examples/bnweb/https_private_ca.bn"), &source)
-        .expect("copy actual example");
+    let example_src = if library.join("examples/bnweb/https_private_ca.bn").exists() {
+        library.join("examples/bnweb/https_private_ca.bn")
+    } else {
+        core.join("examples/bnweb/https_private_ca.bn")
+    };
+    fs::copy(example_src, &source).expect("copy actual example");
     fs::write(scratch.join("bn-cacert.pem"), "not a certificate\n").expect("write invalid CA");
     let output = Command::new(env!("CARGO_BIN_EXE_bni-stdlib"))
         .current_dir(library)

@@ -15,14 +15,23 @@ fn every_migrated_declaration_retains_its_owner_and_classification() {
         for line in fs::read_to_string(&path).expect("module source").lines() {
             let declaration = line.trim();
             if declaration.starts_with("EXPORT ") || declaration.starts_with("PUBLIC ") {
-                actual.insert(format!("{module}\t{declaration}\tbnstandardlibs\tBN\tExisting Basic Next source or constants; no native archive required"));
+                actual.insert(format!("{module}\t{declaration}"));
             }
         }
     }
     let expected =
         fs::read_to_string(root.join("inventory/migrated-members.tsv")).expect("migrated surface");
+    let mut recorded = BTreeSet::new();
+    for row in expected.lines().skip(1) {
+        let fields: Vec<&str> = row.split('\t').collect();
+        assert_eq!(fields.len(), 5, "invalid inventory row: {row}");
+        assert_eq!(fields[2], "bnstandardlibs", "missing migration owner");
+        assert!(matches!(fields[3], "BN" | "native-current" | "declaration"));
+        assert!(!fields[4].is_empty(), "missing implementation rationale");
+        recorded.insert(format!("{}\t{}", fields[0], fields[1]));
+    }
     assert_eq!(
-        actual,
-        expected.lines().skip(1).map(str::to_owned).collect()
+        actual, recorded,
+        "exported surface and migrated inventory differ"
     );
 }

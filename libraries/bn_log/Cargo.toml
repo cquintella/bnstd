@@ -1,0 +1,26 @@
+[package]
+name = "bn_log"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.97"
+description = "Basic Next BNLog library: C ABI exports and thunks"
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+crate-type = ["rlib", "staticlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+bn_abi = { path = "../../../basicnext/crates/bn_abi" }
+bn_catalog = { path = "../../../basicnext/crates/bn_catalog" }
+bn_core_copy = { path = "../../../basicnext/crates/bn_core_copy" }
+bn_core_log = { path = "../bn_core_log" }
+bn_rt = { path = "../../../basicnext/crates/bn_rt" }
+bn_types = { path = "../../../basicnext/crates/bn_types" }
+
+[build-dependencies]
+bn_ir = { path = "../../../basicnext/crates/bn_ir" }

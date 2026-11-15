@@ -1,0 +1,25 @@
+[package]
+name = "bn_lib_crypto"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.97"
+description = "Basic Next BNCrypto library provider"
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+bn_catalog = { path = "../../../basicnext/crates/bn_catalog" }
+bn_crypto = { path = "../bn_crypto" }
+bn_diag = { path = "../../../basicnext/crates/bn_diag" }
+bn_interp = { path = "../../../basicnext/crates/bn_interp" }
+bn_rt = { path = "../../../basicnext/crates/bn_rt" }
+bn_source = { path = "../../../basicnext/crates/bn_source" }
+bn_types = { path = "../../../basicnext/crates/bn_types" }
+bn_value = { path = "../../../basicnext/crates/bn_value" }
+zeroize = { version = "1.9", features = ["zeroize_derive"] }

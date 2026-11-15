@@ -1,0 +1,35 @@
+[package]
+name = "bn_lib_web"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.97"
+description = "Basic Next BNWeb library provider: HTTP server/client, TLS, web state"
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+bn_catalog = { path = "../../../basicnext/crates/bn_catalog" }
+bn_core_dispatch = { path = "../../../basicnext/libraries/bn_core_dispatch" }
+bn_core_log = { path = "../bn_core_log" }
+bn_lib_dispatch = { path = "../../../basicnext/libraries/bn_lib_dispatch" }
+bn_lib_crypto = { path = "../bn_lib_crypto" }
+bn_log = { path = "../bn_log" }
+bn_web = { path = "../bn_web" }
+rustls = { version = "0.23.43", default-features = false, features = ["ring", "std"] }
+bn_diag = { path = "../../../basicnext/crates/bn_diag" }
+bn_interp = { path = "../../../basicnext/crates/bn_interp" }
+bn_rt = { path = "../../../basicnext/crates/bn_rt" }
+bn_source = { path = "../../../basicnext/crates/bn_source" }
+bn_crypto = { path = "../bn_crypto" }
+bn_types = { path = "../../../basicnext/crates/bn_types" }
+bn_value = { path = "../../../basicnext/crates/bn_value" }
+bn_host_net = { path = "../../../basicnext/crates/bn_host_net" }
+bn_ir = { path = "../../../basicnext/crates/bn_ir" }
+bn_limits = { path = "../../../basicnext/crates/bn_limits" }
+bn_runtime = { path = "../../../basicnext/crates/bn_runtime" }

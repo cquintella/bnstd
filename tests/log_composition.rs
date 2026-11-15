@@ -1,16 +1,35 @@
+use std::fs;
 use std::path::Path;
 use std::process::Command;
 
 #[test]
 fn the_external_distribution_serves_the_existing_log_fixture() {
-    let core = Path::new(env!("CARGO_MANIFEST_DIR"))
+    let library = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let core = library
         .parent()
         .expect("workspace parent")
         .join("basicnext");
+    let scratch = std::env::temp_dir().join(format!("bn-log-composition-{}", std::process::id()));
+    fs::create_dir_all(&scratch).expect("fresh scratch directory");
+    let home = scratch.join("home");
+    let staged = Command::new("bash")
+        .current_dir(library)
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .arg("scripts/stage-home.sh")
+        .arg(&core)
+        .arg(&home)
+        .output()
+        .expect("stage distribution");
+    assert!(
+        staged.status.success(),
+        "{}",
+        String::from_utf8_lossy(&staged.stderr)
+    );
     let output = Command::new(env!("CARGO_BIN_EXE_bni-stdlib"))
         .current_dir(&core)
-        .env("BN_HOME", &core)
-        .args(["run", "tests/host/log_api.bn"])
+        .env("BN_HOME", &home)
+        .arg("run")
+        .arg(library.join("tests/host/log_api.bn"))
         .output()
         .expect("run the existing log fixture");
     assert!(
@@ -31,4 +50,5 @@ fn the_external_distribution_serves_the_existing_log_fixture() {
         !text.contains("not written"),
         "filtered messages must remain filtered: {text}"
     );
+    fs::remove_dir_all(scratch).expect("remove scratch directory");
 }

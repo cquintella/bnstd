@@ -1,0 +1,45 @@
+#![allow(clippy::not_unsafe_ptr_arg_deref)] // C ABI exports validate nullable out-pointers.
+#![allow(clippy::single_match_else)]
+#![allow(clippy::cast_precision_loss)]
+#![allow(clippy::missing_panics_doc)]
+#![allow(clippy::missing_errors_doc)]
+#![allow(clippy::must_use_candidate)]
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! Basic Next `BNCrypto` standard library native implementation.
+
+#![allow(
+    unreachable_pub,
+    clippy::allow_attributes_without_reason,
+    clippy::let_underscore_must_use,
+    clippy::string_slice,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "DEC-55: native"
+)]
+
+pub use bn_rt::*;
+
+pub mod catalog;
+pub(crate) mod counted;
+
+pub mod crypto;
+pub mod crypto_abi;
+pub mod crypto_asymmetric;
+mod crypto_bytes;
+pub mod crypto_csprng;
+pub mod crypto_encoding;
+pub mod crypto_envelope;
+pub mod crypto_error;
+pub mod crypto_file;
+pub mod crypto_hash;
+pub mod crypto_mac;
+pub mod crypto_password;
+pub mod crypto_policy;
+pub mod crypto_secret_abi;
+pub mod crypto_sign;
+
+pub use crypto_abi::*;

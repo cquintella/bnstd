@@ -17,3 +17,463 @@ BNString	PUBLIC FUNCTION IndexOf(needle AS STRING) AS INTEGER OR NA	bnstandardli
 BNString	PUBLIC FUNCTION Trim() AS String	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
 BNString	PUBLIC FUNCTION Tokenizer(sep AS STRING) AS Tokenizer OR NULL	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
 BNString	PUBLIC FUNCTION ToString() AS STRING	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
+BNWeb	EXPORT CONST INVALID_ARGUMENT AS INTEGER = 1	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	EXPORT CONST NOT_FOUND AS INTEGER = 2	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	EXPORT CONST OUT_OF_RANGE AS INTEGER = 3	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	EXPORT CONST LIMIT AS INTEGER = 4	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	EXPORT CONST CLOSED AS INTEGER = 5	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	EXPORT CONST TIMEOUT AS INTEGER = 6	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	EXPORT CONST EGRESS_DENIED AS INTEGER = 7	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	EXPORT CONST HTTP_FAILED AS INTEGER = 8	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	EXPORT CONST UNAVAILABLE AS INTEGER = 9	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	EXPORT CONST HTTP_STATUS AS INTEGER = 10	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	EXPORT CONST ALREADY_EXISTS AS INTEGER = 11	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	EXPORT CONST UNSUPPORTED_ENCODING AS INTEGER = 12	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	EXPORT CONST ADDRESS_ANY AS INTEGER = 0	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	EXPORT CONST ADDRESS_IPV4 AS INTEGER = 1	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	EXPORT CONST ADDRESS_IPV6 AS INTEGER = 2	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	EXPORT CLASS HeaderValues	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Count() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Get(index AS INTEGER) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	EXPORT CLASS QueryValues	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Count() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Get(index AS INTEGER) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	EXPORT CLASS Session	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Id() AS STRING	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Get(key AS STRING) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Set(key AS STRING, value AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Remove(key AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Rotate() AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION End() AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	EXPORT CLASS Request	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Method() AS STRING	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Target() AS STRING	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Headers(name AS STRING) AS HeaderValues OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Query(name AS STRING) AS QueryValues OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Body(maximum AS INTEGER) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Param(name AS STRING) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Cookie(name AS STRING) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Session() AS Session OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION PeerAddress() AS Net.Address	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION EffectiveClientAddress() AS Net.Address OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	EXPORT CLASS Response	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Status() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION SetStatus(status AS INTEGER) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION SetHeader(name AS STRING, value AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Header(name AS STRING) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION SetCookie(name AS STRING, value AS STRING, domain AS STRING, path AS STRING, maxAgeMs AS INTEGER) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION SetCookieWithPolicy(name AS STRING, value AS STRING, domain AS STRING, path AS STRING, maxAgeMs AS INTEGER, secure AS BOOLEAN, httpOnly AS BOOLEAN, sameSite AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION ClearCookie(name AS STRING, domain AS STRING, path AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Write(body AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Commit() AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION IsCommitted() AS BOOLEAN	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Close() AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	EXPORT CLASS Server	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC STATIC FUNCTION New(logger AS Log.Logger) AS Server OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION AddFilter(filter AS FUNCTION(request AS Request, response AS Response) AS VOID) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Route(method AS STRING, pattern AS STRING, handler AS FUNCTION(request AS Request, response AS Response) AS VOID) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Static(prefix AS STRING, directory AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION UseQueue(queue AS Dispatch.Queue) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION UseSessions(capacity AS INTEGER, idleMs AS INTEGER) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Start(endpoint AS Net.Endpoint) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION StartWithOptions(endpoint AS Net.Endpoint, options AS ServerOptions) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION StartTLS(endpoint AS Net.Endpoint, config AS TLSConfig) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION StartTLSWithOptions(endpoint AS Net.Endpoint, config AS TLSConfig, options AS ServerOptions) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Dispatch(request AS Request, response AS Response) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Stop(timeoutMs AS INTEGER) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Close(timeoutMs AS INTEGER) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Status() AS STRING	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION IsReady() AS BOOLEAN	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION ActiveConnections() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION PendingRequests() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION AcceptedRequests() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION ActiveRequests() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION RejectedRequests() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION TimedOutRequests() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION CompletedRequests() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION FailedRequests() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION RateLimitedRequests() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION TotalRequestDurationMs() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION AverageRequestDurationMs() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION MaxRequestDurationMs() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	EXPORT CLASS ServerOptions	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	PUBLIC FUNCTION CONSTRUCTOR(activeConnections AS INTEGER, backlog AS INTEGER, pendingWork AS INTEGER, workerCount AS INTEGER, maxHeaderBytes AS INTEGER, maxHeaderFields AS INTEGER, maxTargetBytes AS INTEGER, maxBodyBytes AS INTEGER, tlsHandshakeMs AS INTEGER, headerReadMs AS INTEGER, bodyReadMs AS INTEGER, idleKeepAliveMs AS INTEGER, connectionTotalMs AS INTEGER, stopDrainMs AS INTEGER, rateLimitBurst AS INTEGER, rateLimitRefillPerSecond AS INTEGER, rateLimitKeyCapacity AS INTEGER, trustedProxy AS BOOLEAN)	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC STATIC FUNCTION New(activeConnections AS INTEGER, backlog AS INTEGER, pendingWork AS INTEGER, workerCount AS INTEGER, maxHeaderBytes AS INTEGER, maxHeaderFields AS INTEGER, maxTargetBytes AS INTEGER, maxBodyBytes AS INTEGER, tlsHandshakeMs AS INTEGER, headerReadMs AS INTEGER, bodyReadMs AS INTEGER, idleKeepAliveMs AS INTEGER, connectionTotalMs AS INTEGER, stopDrainMs AS INTEGER, rateLimitBurst AS INTEGER, rateLimitRefillPerSecond AS INTEGER, rateLimitKeyCapacity AS INTEGER, trustedProxy AS BOOLEAN) AS ServerOptions OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	EXPORT CLASS ClientReply	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Status() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION HttpVersion() AS STRING	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION BodySize() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION TotalMs() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION ConnectMs() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Header(name AS STRING) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION HeaderCount() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION HeaderName(index AS INTEGER) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION HeaderValue(index AS INTEGER) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION BodyText(maximum AS INTEGER) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION BodyBytes(maximum AS INTEGER) AS Crypto.Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION BodyDecodedText(maximum AS INTEGER) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION BodyDecodedBytes(maximum AS INTEGER) AS Crypto.Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION PeerAddress() AS Net.Address OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	EXPORT CLASS Headers	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC STATIC FUNCTION New() AS Headers OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Add(name AS STRING, value AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Set(name AS STRING, value AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Count() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Get(name AS STRING) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	EXPORT CLASS Query	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC STATIC FUNCTION New() AS Query OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Add(name AS STRING, value AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Encode() AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	EXPORT CLASS Fields	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC STATIC FUNCTION New() AS Fields OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Add(name AS STRING, value AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Encode() AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	EXPORT CLASS Form	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC STATIC FUNCTION New() AS Form OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION AddField(name AS STRING, value AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION AddFile(name AS STRING, path AS STRING, contentType AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	EXPORT CLASS TLSClientConfig	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC STATIC FUNCTION SystemTrust() AS TLSClientConfig OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC STATIC FUNCTION Unverified() AS TLSClientConfig OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION WithPin(digest AS Crypto.Bytes) AS TLSClientConfig OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION AddPin(digest AS Crypto.Bytes) AS TLSClientConfig OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC STATIC FUNCTION OnlyTls12() AS TLSClientConfig OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	EXPORT CLASS Proxy	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	PUBLIC FUNCTION CONSTRUCTOR(url AS STRING)	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC STATIC FUNCTION Http(url AS STRING) AS Proxy OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC STATIC FUNCTION HttpBasic(url AS STRING, user AS STRING, password AS STRING) AS Proxy OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC STATIC FUNCTION Https(url AS STRING) AS Proxy OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC STATIC FUNCTION Socks5(url AS STRING) AS Proxy OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC STATIC FUNCTION Socks5Hostname(url AS STRING) AS Proxy OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	EXPORT CLASS RetryPolicy	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC STATIC FUNCTION None() AS RetryPolicy	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC STATIC FUNCTION OnTransport(attempts AS INTEGER, delayMs AS INTEGER) AS RetryPolicy OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	EXPORT CLASS Client	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC STATIC FUNCTION New(logger AS Log.Logger) AS Client OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC STATIC FUNCTION NewUnverified(logger AS Log.Logger) AS Client OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION UsePolicy(policy AS EgressPolicy) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION UseProxy(proxy AS Proxy) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION UseCookies(jar AS CookieJar) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION UseTLS(config AS TLSClientConfig) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION UseRetry(retry AS RetryPolicy) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION UseAddresses(family AS INTEGER) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Request(method AS STRING, url AS STRING, body AS STRING) AS Response OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION RequestWithPolicy(method AS STRING, url AS STRING, body AS STRING, policy AS EgressPolicy) AS Response OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Get(url AS STRING, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION GetWithHeaders(url AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION GetDecoded(url AS STRING, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION GetDecodedWithHeaders(url AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION GetQuery(url AS STRING, query AS Query, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION GetQueryWithHeaders(url AS STRING, query AS Query, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Head(url AS STRING, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION HeadWithHeaders(url AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Delete(url AS STRING, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION DeleteWithHeaders(url AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Options(url AS STRING, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION OptionsWithHeaders(url AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Post(url AS STRING, body AS STRING, contentType AS STRING, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION PostWithHeaders(url AS STRING, body AS STRING, contentType AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION PostBytes(url AS STRING, body AS Crypto.Bytes, contentType AS STRING, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION PostBytesWithHeaders(url AS STRING, body AS Crypto.Bytes, contentType AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION PostFields(url AS STRING, fields AS Fields, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION PostFieldsWithHeaders(url AS STRING, fields AS Fields, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION PostForm(url AS STRING, form AS Form, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION PostFormWithHeaders(url AS STRING, form AS Form, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION PostJson(url AS STRING, json AS STRING, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION PostJsonWithHeaders(url AS STRING, json AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Put(url AS STRING, body AS STRING, contentType AS STRING, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION PutWithHeaders(url AS STRING, body AS STRING, contentType AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION PutBytes(url AS STRING, body AS Crypto.Bytes, contentType AS STRING, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION PutBytesWithHeaders(url AS STRING, body AS Crypto.Bytes, contentType AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION PutFile(url AS STRING, path AS STRING, contentType AS STRING, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION PutFileWithHeaders(url AS STRING, path AS STRING, contentType AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Patch(url AS STRING, body AS STRING, contentType AS STRING, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION PatchWithHeaders(url AS STRING, body AS STRING, contentType AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION PatchBytes(url AS STRING, body AS Crypto.Bytes, contentType AS STRING, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION PatchBytesWithHeaders(url AS STRING, body AS Crypto.Bytes, contentType AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION RequestMethod(method AS STRING, url AS STRING, body AS STRING, contentType AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Download(url AS STRING, path AS STRING, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION DownloadWithHeaders(url AS STRING, path AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION DownloadReplace(url AS STRING, path AS STRING, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION DownloadReplaceWithHeaders(url AS STRING, path AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION DownloadResume(url AS STRING, path AS STRING, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION DownloadResumeWithHeaders(url AS STRING, path AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION DownloadDecoded(url AS STRING, path AS STRING, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION DownloadDecodedWithHeaders(url AS STRING, path AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Close() AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	EXPORT CLASS EgressPolicy	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	PUBLIC FUNCTION CONSTRUCTOR(schemes AS STRING, cidrs AS STRING, ports AS STRING, maxRedirects AS INTEGER, totalDeadlineMs AS INTEGER)	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC STATIC FUNCTION New(schemes AS STRING, cidrs AS STRING, ports AS STRING, maxRedirects AS INTEGER, totalDeadlineMs AS INTEGER) AS EgressPolicy OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC STATIC FUNCTION WithConnect(schemes AS STRING, cidrs AS STRING, ports AS STRING, maxRedirects AS INTEGER, totalDeadlineMs AS INTEGER, connectMs AS INTEGER) AS EgressPolicy OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC STATIC FUNCTION PreserveMethod(schemes AS STRING, cidrs AS STRING, ports AS STRING, maxRedirects AS INTEGER, totalDeadlineMs AS INTEGER) AS EgressPolicy OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC STATIC FUNCTION WithCrossHostAuthorization(schemes AS STRING, cidrs AS STRING, ports AS STRING, maxRedirects AS INTEGER, totalDeadlineMs AS INTEGER) AS EgressPolicy OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC STATIC FUNCTION WithStall(schemes AS STRING, cidrs AS STRING, ports AS STRING, maxRedirects AS INTEGER, totalDeadlineMs AS INTEGER, minimumBytesPerSecond AS INTEGER, windowMs AS INTEGER) AS EgressPolicy OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	EXPORT CLASS TLSConfig	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	PUBLIC FUNCTION CONSTRUCTOR(certificatePem AS STRING, privateKeyPem AS STRING)	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC STATIC FUNCTION FromPEM(certificatePem AS STRING, privateKeyPem AS STRING) AS TLSConfig OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	EXPORT CLASS CookieJar	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Set(name AS STRING, value AS STRING, domain AS STRING, path AS STRING, maxAgeMs AS INTEGER) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION SetWithPolicy(name AS STRING, value AS STRING, domain AS STRING, path AS STRING, maxAgeMs AS INTEGER, secure AS BOOLEAN, httpOnly AS BOOLEAN, sameSite AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Get(name AS STRING, domain AS STRING, path AS STRING) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Delete(name AS STRING, domain AS STRING, path AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Count() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	EXPORT CLASS SessionStore	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	PUBLIC FUNCTION CONSTRUCTOR(capacity AS INTEGER, idleMs AS INTEGER)	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC STATIC FUNCTION New(capacity AS INTEGER, idleMs AS INTEGER) AS SessionStore OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Create(value AS STRING) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Get(identifier AS STRING) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Set(identifier AS STRING, value AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Rotate(identifier AS STRING, value AS STRING) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Delete(identifier AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	EXPORT CLASS Scraper	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	PUBLIC FUNCTION CONSTRUCTOR(html AS STRING)	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC STATIC FUNCTION Parse(html AS STRING) AS Scraper OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Text(selector AS STRING) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	EXPORT CLASS ACL	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNWeb	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Allow(cidr AS Net.CIDR) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Deny(cidr AS Net.CIDR) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Check(address AS Net.Address) AS BOOLEAN OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNLog	EXPORT CONST INVALID_ARGUMENT AS INTEGER = 1	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNLog	EXPORT CONST DUPLICATE AS INTEGER = 2	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNLog	EXPORT CONST LIMIT AS INTEGER = 3	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNLog	EXPORT CONST CLOSED AS INTEGER = 4	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNLog	EXPORT CONST IO_FAILED AS INTEGER = 5	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNLog	EXPORT CONST CAPABILITY_REQUIRED AS INTEGER = 6	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNLog	EXPORT CONST TIMEOUT AS INTEGER = 7	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNLog	EXPORT CONST UNAVAILABLE AS INTEGER = 8	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNLog	EXPORT CLASS Level	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNLog	PUBLIC STATIC ERROR AS INTEGER = 0	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNLog	PUBLIC STATIC WARN AS INTEGER = 1	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNLog	PUBLIC STATIC INFO AS INTEGER = 2	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNLog	PUBLIC STATIC HTTP AS INTEGER = 3	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNLog	PUBLIC STATIC VERBOSE AS INTEGER = 4	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNLog	PUBLIC STATIC DEBUG AS INTEGER = 5	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNLog	PUBLIC STATIC SILLY AS INTEGER = 6	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNLog	EXPORT STRUCT Event	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNLog	EXPORT STRUCT Apache	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNLog	EXPORT CLASS Logger	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNLog	PUBLIC STATIC FUNCTION New(label AS STRING, format AS STRING, destination AS STRING) AS Logger OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNLog	PUBLIC FUNCTION Error(message AS STRING, event AS Event) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNLog	PUBLIC FUNCTION Warn(message AS STRING, event AS Event) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNLog	PUBLIC FUNCTION Info(message AS STRING, event AS Event) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNLog	PUBLIC FUNCTION Http(message AS STRING, event AS Event) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNLog	PUBLIC FUNCTION Verbose(message AS STRING, event AS Event) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNLog	PUBLIC FUNCTION Debug(message AS STRING, event AS Event) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNLog	PUBLIC FUNCTION Silly(message AS STRING, event AS Event) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNLog	PUBLIC FUNCTION Access(request AS Apache) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNLog	PUBLIC FUNCTION SetLevel(minimum AS INTEGER) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNLog	PUBLIC FUNCTION SetDefaults(defaults AS Event) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNLog	PUBLIC FUNCTION SetAccessDefaults(defaults AS Apache) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNLog	PUBLIC FUNCTION Flush(timeoutMs AS INTEGER) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNLog	PUBLIC FUNCTION Close(timeoutMs AS INTEGER) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT CONST INVALID_ARGUMENT AS INTEGER = 1	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	EXPORT CONST AUTHENTICATION_FAILED AS INTEGER = 2	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	EXPORT CONST UNAVAILABLE AS INTEGER = 3	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	EXPORT CONST UNSUPPORTED_ALGORITHM AS INTEGER = 4	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	EXPORT CONST LEGACY_DISABLED AS INTEGER = 5	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	EXPORT CONST PARSE_ERROR AS INTEGER = 6	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	EXPORT CONST WRONG_KEY_TYPE AS INTEGER = 7	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	EXPORT CONST IO_ERROR AS INTEGER = 8	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	EXPORT CONST WRONG_PASSWORD AS INTEGER = 9	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	EXPORT CONST ALG_AES_GCM_256 AS INTEGER = 1	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	EXPORT CONST ALG_CHACHA20 AS INTEGER = 2	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	EXPORT CONST ALG_CHACHA20_POLY1305 AS INTEGER = 2	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	EXPORT CONST ALG_HMAC_SHA256 AS INTEGER = 3	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	EXPORT CONST ALG_ED25519 AS INTEGER = 4	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	EXPORT CONST ALG_ECDSA_P256 AS INTEGER = 5	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	EXPORT CONST ALG_ML_KEM_768 AS INTEGER = 6	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	EXPORT CONST ALG_ML_DSA_65 AS INTEGER = 7	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	EXPORT CLASS Alg	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	PUBLIC STATIC SHA256 AS INTEGER = 1	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC STATIC SHA384 AS INTEGER = 2	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC STATIC SHA512 AS INTEGER = 3	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC STATIC SHA512_256 AS INTEGER = 4	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC STATIC SHA3_256 AS INTEGER = 5	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC STATIC SHA3_512 AS INTEGER = 6	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC STATIC BLAKE2B AS INTEGER = 7	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC STATIC BLAKE3 AS INTEGER = 8	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC STATIC MD5 AS INTEGER = 9	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC STATIC SHA1 AS INTEGER = 10	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC STATIC HMAC_SHA256 AS INTEGER = 11	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC STATIC HMAC_SHA384 AS INTEGER = 12	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC STATIC HMAC_SHA512 AS INTEGER = 13	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC STATIC BLAKE3_KEYED AS INTEGER = 14	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC STATIC AES_256_GCM AS INTEGER = 20	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC STATIC CHACHA20_POLY1305 AS INTEGER = 21	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC STATIC XCHACHA20_POLY1305 AS INTEGER = 22	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC STATIC ED25519 AS INT32 = 30	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC STATIC X25519 AS INT32 = 31	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC STATIC ECDSA_P256 AS INT32 = 32	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC STATIC ML_KEM_768 AS INTEGER = 40	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC STATIC ML_DSA_65 AS INTEGER = 41	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT STRUCT Policy	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	EXPORT STRUCT HashOptions	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	EXPORT CLASS Hasher	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	PUBLIC STATIC FUNCTION New(alg AS INTEGER) AS Hasher OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC STATIC FUNCTION NewWith(opts AS HashOptions) AS Hasher OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION Update(data AS Bytes) AS VOID	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION Finish() AS Bytes	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT STRUCT MacOptions	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	EXPORT CLASS MacStream	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	PUBLIC STATIC FUNCTION New(key AS SecretKey) AS MacStream OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC STATIC FUNCTION NewWith(key AS SecretKey, opts AS MacOptions) AS MacStream OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION Update(data AS Bytes) AS VOID	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION Finish() AS Bytes	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION Verify(tag AS Bytes) AS BOOLEAN	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT CLASS Bytes	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION Length() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION ToHex() AS STRING	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION ToText() AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION ToBase64() AS STRING	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION ToBase64Url() AS STRING	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION Zeroize() AS VOID	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION ConstantTimeEquals(other AS Bytes) AS BOOLEAN	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT CLASS Secret	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION Length() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION ToBytes() AS Bytes	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION ConstantTimeEquals(other AS Secret) AS BOOLEAN	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION Zeroize() AS VOID	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT CLASS Key	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION Algorithm() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION Length() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION Zeroize() AS VOID	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT STRUCT KeyOptions	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	EXPORT CLASS SecretKey	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION Id() AS STRING	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION Bits() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION Length() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION Purpose() AS STRING	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION Algorithm() AS STRING	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION ExportSecret(format AS STRING) AS Bytes	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION Zeroize() AS VOID	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT CLASS PublicKey	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION Id() AS STRING	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION Algorithm() AS INT32	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION Fingerprint(hashAlg AS INTEGER) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION ExportPem() AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT CLASS PrivateKey	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION Id() AS STRING	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION Algorithm() AS INT32	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION PublicKey() AS PublicKey	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION ExportPem(format AS INT32, password AS STRING) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION ExportPemUnencrypted(format AS INT32) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC FUNCTION Zeroize() AS VOID	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT CLASS PemFormat	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	PUBLIC STATIC PKCS8 AS INT32 = 1	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT STRUCT KeyPairOptions	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	EXPORT STRUCT KeyPair	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	EXPORT STRUCT PasswordGenOptions	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	EXPORT CLASS Checksum	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	PUBLIC STATIC FUNCTION Crc32(data AS Bytes) AS INT64	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC STATIC FUNCTION Crc32c(data AS Bytes) AS INT64	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC STATIC FUNCTION Adler32(data AS Bytes) AS INT64	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC STATIC FUNCTION XxHash64(data AS Bytes) AS INT64	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	PUBLIC STATIC FUNCTION VerifyFileChecksum(path AS STRING, expected AS STRING) AS BOOLEAN	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION RandomBytes(length AS INTEGER) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION RandomInt(min AS INTEGER, max AS INTEGER) AS INTEGER OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION RandomToken(nBytes AS INTEGER) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION RandomUuidV4() AS STRING	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION UuidV7() AS STRING	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION RandomPassword(opts AS PasswordGenOptions) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION GenerateNonce(cipherAlgorithm AS INTEGER) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION GenerateKey(algorithm AS INTEGER) AS Key OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION ImportKey(material AS Bytes, algorithm AS INTEGER) AS Key OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION SHA256(data AS STRING) AS STRING	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION SHA512(data AS STRING) AS STRING	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION Hash(data AS Bytes) AS Bytes	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION HashText(text AS STRING) AS STRING	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION HashFile(path AS STRING) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION HashWith(data AS Bytes, opts AS HashOptions) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION FromHex(text AS STRING) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION FromText(text AS STRING) AS Bytes	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION ToText(data AS Bytes) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION ToBase64(data AS Bytes) AS STRING	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION FromBase64(text AS STRING) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION ToBase64Url(data AS Bytes) AS STRING	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION FromBase64Url(text AS STRING) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION Concat(a AS Bytes, b AS Bytes) AS Bytes	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION ToPem(label AS STRING, der AS Bytes) AS STRING	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION FromPem(pem AS STRING) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION NewSecret(text AS STRING) AS Secret	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION SecretFromText(text AS STRING) AS Secret	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION NewSecretKey() AS SecretKey	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION NewSecretKeyWith(opts AS KeyOptions) AS SecretKey	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION SecretKeyFromBytes(bytes AS Bytes, purpose AS STRING) AS SecretKey	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION WrapKey(kek AS SecretKey, key AS SecretKey) AS Bytes	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION UnwrapKey(kek AS SecretKey, wrapped AS Bytes) AS SecretKey	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION UnwrapKeyWith(kek AS SecretKey, wrapped AS Bytes, opts AS KeyOptions) AS SecretKey	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION Encrypt(key AS SecretKey, plaintext AS Bytes) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION Decrypt(key AS SecretKey, sealed AS Bytes) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT STRUCT AeadOptions	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	EXPORT FUNCTION EncryptWith(key AS SecretKey, plaintext AS Bytes, opts AS AeadOptions) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION DecryptWith(key AS SecretKey, sealed AS Bytes, opts AS AeadOptions) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION EncryptText(key AS SecretKey, text AS STRING) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION DecryptText(key AS SecretKey, sealedText AS STRING) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION EncryptFile(key AS SecretKey, inPath AS STRING, outPath AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION DecryptFile(key AS SecretKey, inPath AS STRING, outPath AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION EncryptFileWithPassword(inPath AS STRING, outPath AS STRING, password AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION DecryptFileWithPassword(inPath AS STRING, outPath AS STRING, password AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION ConstantTimeEquals(a AS Bytes, b AS Bytes) AS BOOLEAN	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION Zeroize(b AS Bytes) AS VOID	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION Slice(data AS Bytes, start AS INTEGER, length AS INTEGER) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION SealAesGcm(key AS Key, nonce AS Bytes, plaintext AS Bytes, aad AS Bytes) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION OpenAesGcm(key AS Key, nonce AS Bytes, ciphertext AS Bytes, aad AS Bytes) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION SealChaCha20(key AS Key, nonce AS Bytes, plaintext AS Bytes, aad AS Bytes) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION OpenChaCha20(key AS Key, nonce AS Bytes, ciphertext AS Bytes, aad AS Bytes) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION HmacSha256(key AS Key, data AS Bytes) AS Bytes	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION VerifyHmacSha256(key AS Key, data AS Bytes, tag AS Bytes) AS BOOLEAN	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION Mac(key AS SecretKey, data AS Bytes) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION VerifyMac(key AS SecretKey, data AS Bytes, tag AS Bytes) AS BOOLEAN	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION MacWith(key AS SecretKey, data AS Bytes, opts AS MacOptions) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION Argon2id(password AS Bytes, salt AS Bytes, memoryKiB AS INTEGER, iterations AS INTEGER, parallelism AS INTEGER) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION HashPassword(password AS STRING) AS STRING	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION VerifyPassword(password AS STRING, phc AS STRING) AS BOOLEAN	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT STRUCT PasswordOptions	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	EXPORT FUNCTION HashPasswordWith(password AS STRING, opts AS PasswordOptions) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION NeedsRehash(phc AS STRING, opts AS PasswordOptions) AS BOOLEAN	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION DeriveKey(password AS STRING, salt AS Bytes) AS SecretKey OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION Hkdf(ikm AS SecretKey, salt AS Bytes, info AS Bytes, len AS INTEGER) AS SecretKey OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION DeriveSubkey(master AS SecretKey, context AS STRING) AS SecretKey OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION NewKeyPair() AS KeyPair OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION NewKeyPairFor(alg AS INT32) AS KeyPair OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION NewKeyPairWith(opts AS KeyPairOptions) AS KeyPair OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION Sign(key AS PrivateKey, message AS Bytes) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION Verify(key AS PublicKey, message AS Bytes, signature AS Bytes) AS BOOLEAN	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION SignFile(key AS PrivateKey, path AS STRING) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION VerifyFile(key AS PublicKey, path AS STRING, signature AS Bytes) AS BOOLEAN	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION LoadPrivateKey(pem AS STRING, password AS STRING OR NULL) AS PrivateKey OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION LoadPublicKey(pem AS STRING) AS PublicKey OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION Ed25519PublicKey(key AS Key) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION Ed25519Sign(key AS Key, message AS Bytes) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION Ed25519Verify(publicKey AS Bytes, message AS Bytes, signature AS Bytes) AS BOOLEAN	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION EcdsaP256PublicKey(key AS Key) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION EcdsaP256Sign(key AS Key, message AS Bytes) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION EcdsaP256Verify(publicKey AS Bytes, message AS Bytes, signature AS Bytes) AS BOOLEAN	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION MlKemKeypair(seed AS Key) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION MlKemEncapsulate(publicKey AS Bytes) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION MlKemDecapsulate(key AS Key, ciphertext AS Bytes) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION MlDsaKeypair(seed AS Key) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION MlDsaSign(key AS Key, message AS Bytes) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION MlDsaVerify(publicKey AS Bytes, message AS Bytes, signature AS Bytes) AS BOOLEAN	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration

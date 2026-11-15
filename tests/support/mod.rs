@@ -51,11 +51,16 @@ impl Served {
         let probe = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback probe");
         let port = probe.local_addr().expect("probe address").port();
         drop(probe);
+        let source_path = if library.join(path).exists() {
+            library.join(path)
+        } else {
+            core.join(path)
+        };
         let mut child = Command::new(env!("CARGO_BIN_EXE_bni-stdlib"))
             .current_dir(&directory)
             .env("BN_HOME", &home)
             .arg("run")
-            .arg(core.join(path))
+            .arg(source_path)
             .arg("--")
             .arg(port.to_string())
             .args(arguments)
