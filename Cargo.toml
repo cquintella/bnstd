@@ -76,10 +76,6 @@ allow_attributes_without_reason = "deny"
 name = "bni-stdlib"
 path = "src/main.rs"
 
-[[bin]]
-name = "bnr-stdlib"
-path = "src/bin/bnr.rs"
-
 [dependencies]
 bn_catalog = { path = "../basicnext/crates/bn_catalog" }
 bn_compress = { path = "libraries/bn_compress" }
@@ -100,7 +96,6 @@ bn_lib_web = { path = "libraries/bn_lib_web" }
 bn_log = { path = "libraries/bn_log" }
 bn_source = { path = "../basicnext/crates/bn_source" }
 bn_value = { path = "../basicnext/crates/bn_value" }
-bnr = { path = "../basicnext/crates/bnr" }
 bn_lsp = { path = "../basicnext/crates/bn_lsp" }
 bn_dap = { path = "../basicnext/crates/bn_dap" }
 

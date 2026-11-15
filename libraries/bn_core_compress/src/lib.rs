@@ -161,19 +161,13 @@ impl CompressError {
     fn policy_denied(path: &Path, reason: String) -> Self {
         Self::new(
             CODE_POLICY_DENIED,
-            catalog::fill(
-                "error.policy_denied.message",
-                &[("path", &path.display())],
-            ),
+            catalog::fill("error.policy_denied.message", &[("path", &path.display())]),
             reason,
         )
     }
 
     fn limit_exceeded(limit: u64) -> Self {
-        let message = catalog::fill(
-            "error.limit_exceeded.message",
-            &[("limit", &limit)],
-        );
+        let message = catalog::fill("error.limit_exceeded.message", &[("limit", &limit)]);
         Self::new(CODE_LIMIT_EXCEEDED, message.clone(), message)
     }
 

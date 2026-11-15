@@ -14,11 +14,14 @@ fn bnweb_is_owned_and_runs_from_the_external_distribution() {
         "libraries/bn_lib_web",
         "modules/bn/BNWeb.bn",
         "modules/bn/BNWeb.binding",
-        "language/0.6/bnweb.md",
     ] {
         assert!(!core.join(path).exists(), "core still owns {path}");
         assert!(library.join(path).exists(), "library is missing {path}");
     }
+    assert!(
+        core.join("language/0.6/bnweb.md").exists(),
+        "core must own the language contract"
+    );
     let scratch = std::env::temp_dir().join(format!("bn-web-extraction-{}", std::process::id()));
     fs::create_dir(&scratch).expect("fresh scratch directory");
     let home = scratch.join("home");

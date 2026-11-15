@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 
-const CONTRACT: &str = "language/0.6/bnweb.md";
+const CONTRACT: &str = "../basicnext/language/0.6/bnweb.md";
 const MODULE: &str = "modules/bn/BNWeb.bn";
 
 /// The words that declare a name in a module, each followed by that name.

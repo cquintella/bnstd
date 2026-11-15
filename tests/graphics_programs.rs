@@ -1,0 +1,98 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+#![allow(dead_code, unreachable_pub)]
+
+#[path = "web_support/resident.rs"]
+mod resident;
+#[path = "web_support/mod.rs"]
+mod support;
+
+use std::fs;
+use std::process::Command;
+use support::{bnc, bni, workspace_root};
+
+#[test]
+fn executes_bngraphics_exported_color_constants_on_both_backends() {
+    let path = workspace_root().join("tests/fixtures/bngraphics.bn");
+    let output_path =
+        std::env::temp_dir().join(format!("basicnext-graphics-parity-{}", std::process::id()));
+    let _ = fs::remove_file(&output_path);
+
+    let interpreted = bni()
+        .args(["run".as_ref(), path.as_os_str()])
+        .output()
+        .expect("run interpreter");
+    assert_eq!(
+        interpreted.status.code(),
+        Some(0),
+        "interpreted failed: {}",
+        String::from_utf8_lossy(&interpreted.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&interpreted.stdout),
+        "255 16711680 6697881\n",
+        "interpreter output mismatch"
+    );
+
+    let built = bnc()
+        .args([path.as_os_str(), "-o".as_ref(), output_path.as_os_str()])
+        .output()
+        .expect("run bnc");
+    assert_eq!(
+        built.status.code(),
+        Some(0),
+        "build failed: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+
+    let compiled = Command::new(&output_path)
+        .output()
+        .expect("run compiled artifact");
+    let _ = fs::remove_file(&output_path);
+
+    assert_eq!(
+        compiled.status.code(),
+        Some(0),
+        "compiled artifact failed: {}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&compiled.stdout),
+        "255 16711680 6697881\n",
+        "compiled output mismatch"
+    );
+}
+
+#[test]
+fn every_color_constant_in_spec_matches_module() {
+    let spec = fs::read_to_string("../basicnext/language/0.6/bngraphics.md")
+        .expect("read bngraphics.md contract");
+    let module = fs::read_to_string(workspace_root().join("modules/bn/BNGraphics.bn"))
+        .expect("read BNGraphics.bn module");
+
+    let mut declared_constants = std::collections::BTreeSet::new();
+    for line in module.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("EXPORT CONST ") {
+            let Some((name, _)) = rest.split_once(" AS UINT32 = ") else {
+                continue;
+            };
+            declared_constants.insert(name.trim().to_owned());
+        }
+    }
+    assert_eq!(
+        declared_constants.len(),
+        148,
+        "BNGraphics must export 148 color constants"
+    );
+
+    for name in &declared_constants {
+        assert!(
+            spec.contains(&format!("`{name}`")),
+            "spec must contain color constant `{name}`"
+        );
+    }
+}

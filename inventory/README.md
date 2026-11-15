@@ -8,14 +8,14 @@ code is required. Before ABI migration, prefer BN bodies; a native performance
 justification needs measurements. OS calls, cryptography providers and foreign
 interfaces retain native integration where the language cannot provide it.
 
-BNString and BNPallet are source-only. They need modules and fixtures, not
+BNString and BNGraphics are source-only. They need modules and fixtures, not
 archives, catalogs, thunks or native providers. BNString's primary STRING
 operations remain language/runtime operations.
 
 | Module | Current implementation | Contract | Native package / dependencies |
 | --- | --- | --- | --- |
 | BNString | BN | module and modules README | none |
-| BNPallet | BN constants | module | none |
+| BNGraphics | BN constants | bngraphics.md | none |
 | BNLog | native ABI | bnlog.md | bn_core_log; bn_stdlib/log_abi |
 | BNWeb | native/provider | bnweb.md | bn_web; bn_lib_web; Log, Crypto, Dispatch, Compress |
 | BNCrypto | native/provider | bncrypto.md | bn_stdlib/crypto*; bn_lib_crypto |

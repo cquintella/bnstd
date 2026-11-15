@@ -19,13 +19,13 @@
 
 use std::ffi::c_char;
 
-use bn_core_compress::{CODE_INVALID_ARGUMENT, CODE_NOT_FOUND};
 use bn_compress::compress_abi::{
     bn_rt_compress_deflate_text, bn_rt_zip_add_text, bn_rt_zip_create, bn_rt_zip_extract_file,
     bn_rt_zip_open,
 };
 use bn_compress::string::{bn_rt_str_release, c_string_from_bytes};
 use bn_compress::take_error_report;
+use bn_core_compress::{CODE_INVALID_ARGUMENT, CODE_NOT_FOUND};
 
 /// A handle the table never issued.
 const UNKNOWN_HANDLE: u64 = u64::MAX;
