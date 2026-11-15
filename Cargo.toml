@@ -15,6 +15,12 @@ members = [
     "libraries/bn_log",
     "libraries/bn_crypto",
     "libraries/bn_lib_crypto",
+    "libraries/bn_core_json",
+    "libraries/bn_lib_json",
+    "libraries/bn_json",
+    "libraries/bn_core_compress",
+    "libraries/bn_lib_compress",
+    "libraries/bn_compress",
 ]
 
 [workspace.package]
@@ -76,14 +82,20 @@ path = "src/bin/bnr.rs"
 
 [dependencies]
 bn_catalog = { path = "../basicnext/crates/bn_catalog" }
+bn_compress = { path = "libraries/bn_compress" }
+bn_core_compress = { path = "libraries/bn_core_compress" }
+bn_core_json = { path = "libraries/bn_core_json" }
 bn_core_log = { path = "libraries/bn_core_log" }
 bn_crypto = { path = "libraries/bn_crypto" }
 bn_diag = { path = "../basicnext/crates/bn_diag" }
 bn_distribution = { path = "../basicnext/libraries/bn_distribution" }
 bn_interp = { path = "../basicnext/crates/bn_interp" }
-bn_interpret_driver = { path = "../basicnext/crates/bn_interpret_driver", features = ["lib-math", "lib-json", "lib-data", "lib-dispatch", "lib-compress", "lib-sqlite", "lib-ffi"] }
+bn_interpret_driver = { path = "../basicnext/crates/bn_interpret_driver", features = ["lib-math", "lib-data", "lib-dispatch", "lib-sqlite", "lib-ffi"] }
 bn_ir = { path = "../basicnext/crates/bn_ir" }
+bn_json = { path = "libraries/bn_json" }
+bn_lib_compress = { path = "libraries/bn_lib_compress" }
 bn_lib_crypto = { path = "libraries/bn_lib_crypto" }
+bn_lib_json = { path = "libraries/bn_lib_json" }
 bn_lib_web = { path = "libraries/bn_lib_web" }
 bn_log = { path = "libraries/bn_log" }
 bn_source = { path = "../basicnext/crates/bn_source" }

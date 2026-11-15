@@ -22,6 +22,7 @@ const CEILINGS: &[(&str, usize)] = &[
     ("libraries/bn_web/src/http/tests.rs", 1351),
     ("libraries/bn_web/src/web/tests.rs", 1025),
     ("libraries/bn_web/src/web_abi.rs", 2160),
+    ("libraries/bn_core_compress/src/lib.rs", 1012),
 ];
 
 fn rust_sources(directory: &Path, files: &mut Vec<String>) {

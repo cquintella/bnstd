@@ -1,0 +1,22 @@
+[package]
+name = "bn_compress"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Basic Next BNCompress library: C ABI exports and compression runtime"
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+crate-type = ["rlib", "staticlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+bn_core_compress = { path = "../bn_core_compress" }
+bn_core_copy = { path = "../../../basicnext/crates/bn_core_copy" }
+bn_rt = { path = "../../../basicnext/crates/bn_rt" }
+bn_types = { path = "../../../basicnext/crates/bn_types" }
+libc = "0.2"

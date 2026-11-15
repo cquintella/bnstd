@@ -15,6 +15,14 @@ pub fn register(providers: &mut Providers) {
         bn_lib_crypto::NAME,
         Arc::new(|| Box::new(bn_lib_crypto::CryptoProvider::default())),
     );
+    providers.register(
+        bn_lib_json::NAME,
+        Arc::new(|| Box::new(bn_lib_json::JsonProvider)),
+    );
+    providers.register(
+        bn_lib_compress::NAME,
+        Arc::new(|| Box::new(bn_lib_compress::CompressProvider::default())),
+    );
 }
 
 /// The log library, served by the thunks of its descriptor. A descriptor the

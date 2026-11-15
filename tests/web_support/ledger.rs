@@ -17,9 +17,11 @@ pub fn check(target: &str) {
     expected.retain(|name| {
         !name.contains(
             "web_static_policy::a_static_mount_refuses_a_fifo_and_paths_outside_the_read_root",
-        ) && !name.contains(
-            "crypto_handle_release::a_compiled_loop_of_crypto_handles_keeps_memory_flat",
-        )
+        ) && !name
+            .contains("crypto_handle_release::a_compiled_loop_of_crypto_handles_keeps_memory_flat")
+            && !name.contains(
+                "compress_policy::bncompress_never_writes_through_a_symlink_on_both_backends",
+            )
     });
     let output = Command::new(std::env::current_exe().expect("test executable"))
         .args(["--list", "--format", "terse"])

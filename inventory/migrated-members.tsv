@@ -477,3 +477,87 @@ BNCrypto	EXPORT FUNCTION MlKemDecapsulate(key AS Key, ciphertext AS Bytes) AS By
 BNCrypto	EXPORT FUNCTION MlDsaKeypair(seed AS Key) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNCrypto	EXPORT FUNCTION MlDsaSign(key AS Key, message AS Bytes) AS Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNCrypto	EXPORT FUNCTION MlDsaVerify(publicKey AS Bytes, message AS Bytes, signature AS Bytes) AS BOOLEAN	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNJson	EXPORT CONST INVALID_ARGUMENT AS INTEGER = 1	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNJson	EXPORT CONST NOT_FOUND AS INTEGER = 2	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNJson	EXPORT CONST TYPE_MISMATCH AS INTEGER = 3	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNJson	EXPORT CONST OUT_OF_RANGE AS INTEGER = 4	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNJson	EXPORT CONST LIMIT AS INTEGER = 5	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNJson	EXPORT CONST UNAVAILABLE AS INTEGER = 6	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNJson	EXPORT CONST PARSE_FAILED AS INTEGER = 7	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNJson	EXPORT CLASS Json	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNJson	PUBLIC STATIC FUNCTION Parse(text AS STRING) AS Json OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION Stringify(value AS Json) AS STRING OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION Object() AS Json	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION Array() AS Json	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION Kind(doc AS Json) AS STRING	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION Has(doc AS Json, key AS STRING) AS BOOLEAN	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION Length(doc AS Json) AS INTEGER OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION Clone(doc AS Json) AS Json OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION SetString(doc AS Json, key AS STRING, value AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION SetInteger(doc AS Json, key AS STRING, value AS INT64) AS VOID OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION SetFloat(doc AS Json, key AS STRING, value AS FLOAT) AS VOID OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION SetBoolean(doc AS Json, key AS STRING, value AS BOOLEAN) AS VOID OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION SetNull(doc AS Json, key AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION SetJson(doc AS Json, key AS STRING, child AS Json) AS VOID OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION GetString(doc AS Json, key AS STRING) AS STRING OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION GetInteger(doc AS Json, key AS STRING) AS INT64 OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION GetFloat(doc AS Json, key AS STRING) AS FLOAT OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION GetBoolean(doc AS Json, key AS STRING) AS BOOLEAN OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION GetJson(doc AS Json, key AS STRING) AS Json OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION AppendString(arr AS Json, value AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION AppendInteger(arr AS Json, value AS INT64) AS VOID OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION AppendFloat(arr AS Json, value AS FLOAT) AS VOID OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION AppendBoolean(arr AS Json, value AS BOOLEAN) AS VOID OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION AppendNull(arr AS Json) AS VOID OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION AppendJson(arr AS Json, child AS Json) AS VOID OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION GetStringAt(arr AS Json, index AS INTEGER) AS STRING OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION GetIntegerAt(arr AS Json, index AS INTEGER) AS INT64 OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION GetFloatAt(arr AS Json, index AS INTEGER) AS FLOAT OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION GetBooleanAt(arr AS Json, index AS INTEGER) AS BOOLEAN OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION GetJsonAt(arr AS Json, index AS INTEGER) AS Json OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION SetStringAt(arr AS Json, index AS INTEGER, value AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION SetIntegerAt(arr AS Json, index AS INTEGER, value AS INT64) AS VOID OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION SetFloatAt(arr AS Json, index AS INTEGER, value AS FLOAT) AS VOID OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION SetBooleanAt(arr AS Json, index AS INTEGER, value AS BOOLEAN) AS VOID OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION SetNullAt(arr AS Json, index AS INTEGER) AS VOID OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC STATIC FUNCTION SetJsonAt(arr AS Json, index AS INTEGER, child AS Json) AS VOID OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNJson	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	EXPORT CONST OK AS INTEGER = 0	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCompress	EXPORT CONST INVALID_ARGUMENT AS INTEGER = 1	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCompress	EXPORT CONST NOT_FOUND AS INTEGER = 2	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCompress	EXPORT CONST IO_ERROR AS INTEGER = 3	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCompress	EXPORT CONST CORRUPT_DATA AS INTEGER = 4	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCompress	EXPORT CONST ZIP_SLIP AS INTEGER = 5	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCompress	EXPORT CONST POLICY_DENIED AS INTEGER = 6	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCompress	EXPORT CONST LIMIT_EXCEEDED AS INTEGER = 7	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCompress	EXPORT CLASS Bytes	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCompress	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	PUBLIC FUNCTION Length() AS INTEGER	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	PUBLIC FUNCTION ToHex() AS STRING	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	PUBLIC FUNCTION ToText() AS STRING OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	EXPORT CLASS ZipArchive	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCompress	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	PUBLIC STATIC FUNCTION Create(path AS STRING) AS ZipArchive OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	PUBLIC STATIC FUNCTION Open(path AS STRING) AS ZipArchive OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	PUBLIC FUNCTION AddFile(entryName AS STRING, diskPath AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	PUBLIC FUNCTION AddText(entryName AS STRING, content AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	PUBLIC FUNCTION AddStoredText(entryName AS STRING, content AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	PUBLIC FUNCTION AddBytes(entryName AS STRING, data AS Bytes) AS VOID OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	PUBLIC FUNCTION AddStoredBytes(entryName AS STRING, data AS Bytes) AS VOID OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	PUBLIC FUNCTION ExtractAll(destinationDir AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	PUBLIC FUNCTION ExtractFile(entryName AS STRING, diskPath AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	PUBLIC FUNCTION ExtractText(entryName AS STRING) AS STRING OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	PUBLIC FUNCTION ExtractBytes(entryName AS STRING) AS Bytes OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	PUBLIC FUNCTION EntryCount() AS INTEGER	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	PUBLIC FUNCTION EntryName(index AS INTEGER) AS STRING OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	PUBLIC FUNCTION Close() AS VOID OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	EXPORT FUNCTION FromText(text AS STRING) AS Bytes	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	EXPORT FUNCTION FromHex(hex AS STRING) AS Bytes OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	EXPORT FUNCTION Deflate(data AS Bytes) AS Bytes OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	EXPORT FUNCTION Inflate(data AS Bytes) AS Bytes OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	EXPORT FUNCTION Gzip(data AS Bytes) AS Bytes OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	EXPORT FUNCTION Gunzip(data AS Bytes) AS Bytes OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	EXPORT FUNCTION DeflateText(text AS STRING) AS Bytes OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	EXPORT FUNCTION InflateText(data AS Bytes) AS STRING OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	EXPORT FUNCTION GzipText(text AS STRING) AS Bytes OR Error	bnstandardlibs	native-current	Preserve the native library member
+BNCompress	EXPORT FUNCTION GunzipText(data AS Bytes) AS STRING OR Error	bnstandardlibs	native-current	Preserve the native library member
