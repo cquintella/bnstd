@@ -23,6 +23,10 @@ pub fn register(providers: &mut Providers) {
         bn_lib_compress::NAME,
         Arc::new(|| Box::new(bn_lib_compress::CompressProvider::default())),
     );
+    providers.register(
+        bn_lib_sqlite::NAME,
+        Arc::new(|| Box::new(bn_lib_sqlite::SqliteProvider::default())),
+    );
 }
 
 /// The log library, served by the thunks of its descriptor. A descriptor the

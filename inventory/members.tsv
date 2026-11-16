@@ -288,32 +288,3 @@ BNMath	PUBLIC STATIC MAX_FLOAT64 AS FLOAT = 0.0	bnstandardlibs	native-current	Pr
 BNMath	PUBLIC STATIC MIN_FLOAT64 AS FLOAT = 0.0	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNMath	PUBLIC STATIC MIN_POSITIVE_FLOAT AS FLOAT = 0.0	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNMath	PUBLIC STATIC MIN_POSITIVE_FLOAT64 AS FLOAT = 0.0	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
-BNSqlite	EXPORT CONST FILE_NOT_FOUND AS INTEGER = 1	bnstandardlibs	declaration	Preserve the existing exported type or constant
-BNSqlite	EXPORT CONST ACCESS_DENIED AS INTEGER = 2	bnstandardlibs	declaration	Preserve the existing exported type or constant
-BNSqlite	EXPORT CONST POLICY_DENIED AS INTEGER = 3	bnstandardlibs	declaration	Preserve the existing exported type or constant
-BNSqlite	EXPORT CONST CORRUPT AS INTEGER = 4	bnstandardlibs	declaration	Preserve the existing exported type or constant
-BNSqlite	EXPORT CONST BUSY AS INTEGER = 5	bnstandardlibs	declaration	Preserve the existing exported type or constant
-BNSqlite	EXPORT CONST LOCKED AS INTEGER = 6	bnstandardlibs	declaration	Preserve the existing exported type or constant
-BNSqlite	EXPORT CONST READ_ONLY AS INTEGER = 7	bnstandardlibs	declaration	Preserve the existing exported type or constant
-BNSqlite	EXPORT CONST SYNTAX_ERROR AS INTEGER = 8	bnstandardlibs	declaration	Preserve the existing exported type or constant
-BNSqlite	EXPORT CONST SCHEMA_ERROR AS INTEGER = 9	bnstandardlibs	declaration	Preserve the existing exported type or constant
-BNSqlite	EXPORT CONST CONSTRAINT_VIOLATION AS INTEGER = 10	bnstandardlibs	declaration	Preserve the existing exported type or constant
-BNSqlite	EXPORT CONST TYPE_MISMATCH AS INTEGER = 11	bnstandardlibs	declaration	Preserve the existing exported type or constant
-BNSqlite	EXPORT CONST MISUSE AS INTEGER = 12	bnstandardlibs	declaration	Preserve the existing exported type or constant
-BNSqlite	EXPORT CONST CLOSED AS INTEGER = 13	bnstandardlibs	declaration	Preserve the existing exported type or constant
-BNSqlite	EXPORT CONST LIMIT_EXCEEDED AS INTEGER = 14	bnstandardlibs	declaration	Preserve the existing exported type or constant
-BNSqlite	EXPORT CONST IO_FAILED AS INTEGER = 15	bnstandardlibs	declaration	Preserve the existing exported type or constant
-BNSqlite	EXPORT CONST INTERNAL_ERROR AS INTEGER = 16	bnstandardlibs	declaration	Preserve the existing exported type or constant
-BNSqlite	EXPORT CLASS Connection	bnstandardlibs	declaration	Preserve the existing exported type or constant
-BNSqlite	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
-BNSqlite	PUBLIC FUNCTION Exec(sql AS STRING) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
-BNSqlite	PUBLIC FUNCTION Query(sql AS STRING) AS Data.DataFrame OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
-BNSqlite	PUBLIC FUNCTION Begin() AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
-BNSqlite	PUBLIC FUNCTION Commit() AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
-BNSqlite	PUBLIC FUNCTION Rollback() AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
-BNSqlite	PUBLIC FUNCTION Changes() AS INT64	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
-BNSqlite	PUBLIC FUNCTION LastInsertRowId() AS INT64	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
-BNSqlite	PUBLIC FUNCTION Close() AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
-BNSqlite	EXPORT FUNCTION Open(path AS STRING) AS Connection OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
-BNSqlite	EXPORT FUNCTION OpenReadOnly(path AS STRING) AS Connection OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
-BNSqlite	EXPORT FUNCTION OpenExisting(path AS STRING) AS Connection OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
