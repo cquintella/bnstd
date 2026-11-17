@@ -69,33 +69,32 @@ fn declared_members(module: &str) -> BTreeMap<String, Declared> {
             continue;
         }
         if class.is_none() {
-            if let Some(rest) = line.strip_prefix("EXPORT FUNCTION ") {
-                if let Some((name, after)) = rest.split_once('(') {
-                    if let Some((inside, tail)) = after.rsplit_once(')') {
-                        let parameters = split_top_level(inside)
-                            .iter()
-                            .map(|parameter| {
-                                parameter
-                                    .split_once(" AS ")
-                                    .map_or(parameter.as_str(), |(_, written)| written)
-                                    .trim()
-                                    .to_owned()
-                            })
-                            .collect();
-                        let result = tail
+            if let Some(rest) = line.strip_prefix("EXPORT FUNCTION ")
+                && let Some((name, after)) = rest.split_once('(')
+                && let Some((inside, tail)) = after.rsplit_once(')')
+            {
+                let parameters = split_top_level(inside)
+                    .iter()
+                    .map(|parameter| {
+                        parameter
+                            .split_once(" AS ")
+                            .map_or(parameter.as_str(), |(_, written)| written)
                             .trim()
-                            .strip_prefix("AS ")
-                            .map(|written| written.trim().to_owned());
-                        found.insert(
-                            name.trim().to_owned(),
-                            Declared {
-                                is_static: true,
-                                parameters,
-                                result,
-                            },
-                        );
-                    }
-                }
+                            .to_owned()
+                    })
+                    .collect();
+                let result = tail
+                    .trim()
+                    .strip_prefix("AS ")
+                    .map(|written| written.trim().to_owned());
+                found.insert(
+                    name.trim().to_owned(),
+                    Declared {
+                        is_static: true,
+                        parameters,
+                        result,
+                    },
+                );
             }
             continue;
         }
@@ -344,7 +343,10 @@ fn problems(sources: &Sources) -> Vec<String> {
     };
     let mut found = Vec::new();
     if table.archive != sources.archive {
-        found.push(format!("archive {} is not {}", table.archive, sources.archive));
+        found.push(format!(
+            "archive {} is not {}",
+            table.archive, sources.archive
+        ));
     }
     let declared = declared_members(&sources.module);
     let gaps = native_gaps(&sources.allow);
@@ -501,14 +503,26 @@ fn binding_table_bnweb_descriptor_agrees_with_module_and_library() {
         let path = entry.path();
         if path.extension().is_some_and(|ext| ext == "binding") {
             let content = fs::read_to_string(&path).expect("read content");
-            let table = BindingTable::parse(&content)
-                .unwrap_or_else(|err| panic!("{}: line {}: {:?}", path.display(), err.line, err.reason));
-            assert!(!table.archive.is_empty(), "{}: missing archive", path.display());
-            assert!(!table.members.is_empty(), "{}: missing members", path.display());
+            let table = BindingTable::parse(&content).unwrap_or_else(|err| {
+                panic!("{}: line {}: {:?}", path.display(), err.line, err.reason)
+            });
+            assert!(
+                !table.archive.is_empty(),
+                "{}: missing archive",
+                path.display()
+            );
+            assert!(
+                !table.members.is_empty(),
+                "{}: missing members",
+                path.display()
+            );
             count += 1;
         }
     }
-    assert!(count >= 7, "expected at least 7 descriptors (BNLog, BNWeb, BNCrypto, BNJson, BNCompress, BNSqlite, BNData), found {count}");
+    assert!(
+        count >= 7,
+        "expected at least 7 descriptors (BNLog, BNWeb, BNCrypto, BNJson, BNCompress, BNSqlite, BNData), found {count}"
+    );
 }
 
 #[test]

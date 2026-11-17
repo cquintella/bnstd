@@ -270,6 +270,17 @@ pub extern "C" fn bn_rt_crypto_mac_verify_handle(
 
 const MAC_OPTS_ALG_OFFSET: usize = 16;
 
+/// C ABI: `Mac(key, data) -> Bytes OR Error`.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_crypto_mac_default(
+    key_handle: u64,
+    data_handle: u64,
+    out_handle: *mut i64,
+) -> i32 {
+    bn_rt_crypto_mac_with(key_handle, data_handle, std::ptr::null(), out_handle)
+}
+
 /// C ABI: `MacWith(key, data, opts)`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
@@ -342,6 +353,16 @@ pub extern "C" fn bn_rt_crypto_mac_stream_new_with(
     bn_rt_crypto_mac_stream_new(key_handle, alg, out_handle)
 }
 
+/// C ABI: `MacStream.New(key) -> MacStream OR Error`.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_crypto_mac_stream_new_default(
+    key_handle: u64,
+    out_handle: *mut i64,
+) -> i32 {
+    bn_rt_crypto_mac_stream_new(key_handle, MAC_HMAC_SHA256, out_handle)
+}
+
 /// C ABI: `MacStream.New(key, alg)`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
@@ -389,6 +410,15 @@ pub extern "C" fn bn_rt_crypto_mac_stream_update_handle(
         Ok(()) => BN_CRYPTO_OK,
         Err(err) => failed(&err),
     }
+}
+
+/// C ABI: `MacStream.Finish() -> Bytes`.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_crypto_mac_stream_finish_handle(stream_handle: i64) -> u64 {
+    let mut out = 0i64;
+    let rc = bn_rt_crypto_mac_stream_finish(stream_handle, &raw mut out);
+    if rc == 0 { out.cast_unsigned() } else { 0 }
 }
 
 /// C ABI: `MacStream.Finish()`.

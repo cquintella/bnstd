@@ -533,27 +533,15 @@ pub extern "C" fn bn_rt_crypto_bytes_to_text(handle: u64, out_str: *mut *mut c_c
 /// C ABI: `Concat(a, b) -> Bytes`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_bytes_concat(
-    a_handle: u64,
-    b_handle: u64,
-    out_handle: *mut i64,
-) -> i32 {
-    if out_handle.is_null() {
-        return BN_CRYPTO_INVALID_ARGUMENT;
-    }
+pub extern "C" fn bn_rt_crypto_bytes_concat(a_handle: u64, b_handle: u64) -> u64 {
     let Some(a) = with_buffers(|bufs| bufs.get(&a_handle).cloned()) else {
-        return BN_CRYPTO_INVALID_ARGUMENT;
+        return 0;
     };
     let Some(b) = with_buffers(|bufs| bufs.get(&b_handle).cloned()) else {
-        return BN_CRYPTO_INVALID_ARGUMENT;
+        return 0;
     };
     let combined = bn_bytes_concat(&a, &b);
-    let h = store(combined);
-    let handle_i64 = i64::try_from(h).unwrap_or(i64::MAX);
-    // SAFETY: `out_handle` was checked non-null above and points to the
-    // caller's result slot.
-    unsafe { *out_handle = handle_i64 };
-    BN_CRYPTO_OK
+    store(combined)
 }
 
 /// C ABI: `ToPem(label, handle) -> STRING`.

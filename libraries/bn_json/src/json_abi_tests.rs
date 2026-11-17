@@ -110,13 +110,14 @@ fn abi_records_the_failure_for_the_emitted_code() {
         i64::from(bn_types::error_codes::json::INVALID_ARGUMENT)
     );
     assert_eq!(bn_rt_json_set_float(handle, key, 3.5), BN_JSON_OK);
-    let mut status = -1;
-    let value = bn_rt_json_get_float(handle, key, &raw mut status);
-    assert_eq!(status, BN_JSON_OK);
+    let mut value = 0.0;
+    let rc = bn_rt_json_get_float(handle, key, &raw mut value);
+    assert_eq!(rc, BN_JSON_OK);
     assert!((value - 3.5).abs() < f64::EPSILON);
     let absent = crate::string::c_string_from_bytes(b"absent");
-    let _ = bn_rt_json_get_integer(handle, absent, &raw mut status);
-    assert_eq!(status, BN_JSON_FAILED);
+    let mut dummy = 0;
+    let rc = bn_rt_json_get_integer(handle, absent, &raw mut dummy);
+    assert_eq!(rc, BN_JSON_FAILED);
     let record = crate::error_abi::bn_rt_error_take(1, std::ptr::null());
     assert_eq!(
         crate::error_abi::bn_rt_error_code(record),

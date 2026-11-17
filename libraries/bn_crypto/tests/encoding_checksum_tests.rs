@@ -237,11 +237,10 @@ fn test_c_abi_encoding_and_checksums() {
     bn_rt_str_release(text_out_ptr);
 
     // Concat
-    let mut concat_handle = 0i64;
-    let rc_concat = bn_rt_crypto_bytes_concat(handle, handle, &raw mut concat_handle);
-    assert_eq!(rc_concat, 0);
+    let concat_handle = bn_rt_crypto_bytes_concat(handle, handle);
+    assert_ne!(concat_handle, 0);
     assert_eq!(
-        bn_rt_crypto_bytes_length(concat_handle.cast_unsigned()),
+        bn_rt_crypto_bytes_length(concat_handle),
         i64::try_from(raw.len() * 2).unwrap()
     );
 
@@ -284,7 +283,7 @@ fn test_c_abi_encoding_and_checksums() {
     let _ = bn_rt_crypto_bytes_release(handle);
     let _ = bn_rt_crypto_bytes_release(dec_handle.cast_unsigned());
     let _ = bn_rt_crypto_bytes_release(dec_url_handle.cast_unsigned());
-    let _ = bn_rt_crypto_bytes_release(concat_handle.cast_unsigned());
+    let _ = bn_rt_crypto_bytes_release(concat_handle);
     let _ = bn_rt_crypto_bytes_release(pem_dec_handle.cast_unsigned());
 }
 

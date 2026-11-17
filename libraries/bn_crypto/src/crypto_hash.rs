@@ -286,6 +286,23 @@ pub extern "C" fn bn_rt_crypto_hash_handle(data_handle: i64, alg: i32) -> i64 {
     }
 }
 
+/// C ABI: `Hash(data)` using default SHA-256 algorithm.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_crypto_hash(data_handle: u64) -> u64 {
+    let data = crate::crypto_abi::with_buffers(|b| b.get(&data_handle).cloned());
+    let Some(bytes) = data else {
+        return 0;
+    };
+    match bn_hash(&bytes, 1) {
+        Ok(digest) => store(digest),
+        Err(err) => {
+            failed(&err);
+            0
+        }
+    }
+}
+
 /// `HashWith` after the options are read: hashes the live buffer `data_handle`
 /// and writes the digest handle. A released buffer is `USE_AFTER_RELEASE`.
 #[allow(unsafe_code)]
@@ -349,6 +366,16 @@ pub extern "C" fn bn_rt_crypto_hash_text(text: *const c_char) -> *mut c_char {
     };
     let hex = crate::crypto::sha256_hex(input_str.as_bytes());
     c_string(&hex)
+}
+
+/// C ABI: `HashFile(path) -> Bytes OR Error`.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_crypto_hash_file_default(
+    path_ptr: *const c_char,
+    out_handle: *mut i64,
+) -> i32 {
+    bn_rt_crypto_hash_file(path_ptr, HASH_SHA256, out_handle)
 }
 
 /// C ABI: `HashFile(path, alg)`. Streams file and writes `Bytes` handle to `*out_handle`.
@@ -431,6 +458,15 @@ pub extern "C" fn bn_rt_crypto_hasher_update_handle(hasher_handle: i64, data_han
         Ok(()) => BN_CRYPTO_OK,
         Err(err) => failed(&err),
     }
+}
+
+/// C ABI: `hasher.Finish() -> Bytes`.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_crypto_hasher_finish_handle(hasher_handle: i64) -> u64 {
+    let mut out = 0i64;
+    let rc = bn_rt_crypto_hasher_finish(hasher_handle, &raw mut out);
+    if rc == 0 { out.cast_unsigned() } else { 0 }
 }
 
 /// C ABI: `hasher.Finish()`.

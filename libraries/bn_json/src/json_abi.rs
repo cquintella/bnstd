@@ -53,20 +53,36 @@ fn status(operation: &str, outcome: Outcome<()>) -> i32 {
     outcome.map_or_else(|failure| failed(operation, &failure), |()| BN_JSON_OK)
 }
 
-/// A value member: its value, the status through `status`, and `fallback`
-/// (never read by emitted code) on failure.
-#[allow(unsafe_code)] // C ABI: writes the status through the caller's pointer.
-fn answer<T>(operation: &str, status: *mut i32, outcome: Outcome<T>, fallback: T) -> T {
-    if status.is_null() {
-        return fallback;
+/// A value member: writes the value through `out` and returns the status.
+#[allow(unsafe_code)]
+fn value_out<T>(operation: &str, out: *mut T, outcome: Outcome<T>) -> i32 {
+    if out.is_null() {
+        return BN_JSON_INVALID_ARGUMENT;
     }
-    let (code, value) = match outcome {
-        Ok(value) => (BN_JSON_OK, value),
-        Err(failure) => (failed(operation, &failure), fallback),
-    };
-    // SAFETY: `status` is non-null and points at the caller's i32 slot.
-    unsafe { *status = code };
-    value
+    match outcome {
+        Ok(value) => {
+            // SAFETY: `out` is non-null and points at the caller's slot.
+            unsafe { *out = value };
+            BN_JSON_OK
+        }
+        Err(failure) => failed(operation, &failure),
+    }
+}
+
+/// A string member: writes the newly allocated C string through `out` and returns the status.
+#[allow(unsafe_code)]
+fn string_out(operation: &str, out: *mut *mut c_char, outcome: Outcome<String>) -> i32 {
+    if out.is_null() {
+        return BN_JSON_INVALID_ARGUMENT;
+    }
+    match outcome {
+        Ok(text) => {
+            // SAFETY: `out` is non-null and points at the caller's slot.
+            unsafe { *out = c_string(&text) };
+            BN_JSON_OK
+        }
+        Err(failure) => failed(operation, &failure),
+    }
 }
 
 /// A handle member: the handle through `out` and the status.
@@ -109,18 +125,11 @@ pub extern "C" fn bn_rt_json_parse(text: *const c_char, out: *mut u64) -> i32 {
     handle_out("BNJson.Json.Parse", out, parse_document(text))
 }
 
-/// Serializes a document, writing the status through `status`. The returned
-/// string is owned by the caller and is `""` on anything but [`BN_JSON_OK`].
-#[allow(unsafe_code)] // C ABI: opaque handle in, owned STRING out plus status.
+/// Serializes a document, writing the string through `out`.
+#[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_json_stringify(handle: u64, status: *mut i32) -> *mut c_char {
-    let text = answer(
-        "BNJson.Json.Stringify",
-        status,
-        stringify_document(handle),
-        String::new(),
-    );
-    c_string(&text)
+pub extern "C" fn bn_rt_json_stringify(handle: u64, out: *mut *mut c_char) -> i32 {
+    string_out("BNJson.Json.Stringify", out, stringify_document(handle))
 }
 
 /// The document's kind as an owned string; `""` for an unknown handle.
@@ -137,15 +146,11 @@ pub extern "C" fn bn_rt_json_has(handle: u64, key: *const c_char) -> i32 {
     c_str(key).map_or(0, |key| i32::from(has(handle, key)))
 }
 
-/// Member or element count; `-1`, with the failure recorded, for a released
-/// handle or a scalar.
-#[allow(unsafe_code)] // C ABI: opaque handle in, count out.
+/// Member or element count; writes count through `out`.
+#[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_json_length(handle: u64) -> i64 {
-    length(handle).unwrap_or_else(|failure| {
-        failed("BNJson.Json.Length", &failure);
-        -1
-    })
+pub extern "C" fn bn_rt_json_length(handle: u64, out: *mut i64) -> i32 {
+    value_out("BNJson.Json.Length", out, length(handle))
 }
 
 /// Duplicates a document, writing the new handle through `out`.
@@ -304,45 +309,57 @@ pub extern "C" fn bn_rt_json_append_json(parent: u64, child: u64) -> i32 {
     status("BNJson.Json.AppendJson", append_moved(parent, child))
 }
 
-/// Reads a STRING member into a freshly allocated string; `""` on failure,
-/// which must not be read as a value.
-#[allow(unsafe_code)] // C ABI: opaque handle in, owned STRING out plus status.
+/// Reads a STRING member into a freshly allocated string through `out`.
+#[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_json_get_string(
     handle: u64,
     key: *const c_char,
-    status: *mut i32,
-) -> *mut c_char {
-    let outcome = get_string(handle, c_str(key).unwrap_or_default());
-    let text = answer("BNJson.Json.GetString", status, outcome, String::new());
-    c_string(&text)
+    out: *mut *mut c_char,
+) -> i32 {
+    let Some(key) = c_str(key) else {
+        return BN_JSON_INVALID_ARGUMENT;
+    };
+    string_out("BNJson.Json.GetString", out, get_string(handle, key))
 }
 
-/// Reads an INTEGER member, writing the status through `status`.
-#[allow(unsafe_code)] // C ABI: opaque handle in, value plus status out.
+/// Reads an INTEGER member, writing the value through `out`.
+#[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_json_get_integer(handle: u64, key: *const c_char, status: *mut i32) -> i64 {
-    let key = c_str(key).unwrap_or_default();
-    let outcome = get_value(handle, key, "INTEGER", serde_json::Value::as_i64);
-    answer("BNJson.Json.GetInteger", status, outcome, 0)
+pub extern "C" fn bn_rt_json_get_integer(handle: u64, key: *const c_char, out: *mut i64) -> i32 {
+    let Some(key) = c_str(key) else {
+        return BN_JSON_INVALID_ARGUMENT;
+    };
+    value_out(
+        "BNJson.Json.GetInteger",
+        out,
+        get_value(handle, key, "INTEGER", serde_json::Value::as_i64),
+    )
 }
 
-/// Reads a FLOAT member, writing the status through `status`.
-#[allow(unsafe_code)] // C ABI: opaque handle in, value plus status out.
+/// Reads a FLOAT member, writing the value through `out`.
+#[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_json_get_float(handle: u64, key: *const c_char, status: *mut i32) -> f64 {
-    let key = c_str(key).unwrap_or_default();
-    let outcome = get_value(handle, key, "FLOAT", serde_json::Value::as_f64);
-    answer("BNJson.Json.GetFloat", status, outcome, 0.0)
+pub extern "C" fn bn_rt_json_get_float(handle: u64, key: *const c_char, out: *mut f64) -> i32 {
+    let Some(key) = c_str(key) else {
+        return BN_JSON_INVALID_ARGUMENT;
+    };
+    value_out(
+        "BNJson.Json.GetFloat",
+        out,
+        get_value(handle, key, "FLOAT", serde_json::Value::as_f64),
+    )
 }
 
-/// Reads a BOOLEAN member as `0` or `1`, writing the status through `status`.
-#[allow(unsafe_code)] // C ABI: opaque handle in, value plus status out.
+/// Reads a BOOLEAN member as `0` or `1`, writing the value through `out`.
+#[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_json_get_boolean(handle: u64, key: *const c_char, status: *mut i32) -> i32 {
-    let key = c_str(key).unwrap_or_default();
-    let outcome = get_value(handle, key, "BOOLEAN", serde_json::Value::as_bool);
-    i32::from(answer("BNJson.Json.GetBoolean", status, outcome, false))
+pub extern "C" fn bn_rt_json_get_boolean(handle: u64, key: *const c_char, out: *mut i32) -> i32 {
+    let Some(key) = c_str(key) else {
+        return BN_JSON_INVALID_ARGUMENT;
+    };
+    let outcome = get_value(handle, key, "BOOLEAN", serde_json::Value::as_bool).map(i32::from);
+    value_out("BNJson.Json.GetBoolean", out, outcome)
 }
 
 /// A fresh handle to the member under `key`, writing it through `out`. The
@@ -356,43 +373,38 @@ pub extern "C" fn bn_rt_json_get_json(handle: u64, key: *const c_char, out: *mut
     handle_out("BNJson.Json.GetJson", out, get_json(handle, key))
 }
 
-/// Reads a STRING element; `""` on failure.
-#[allow(unsafe_code)] // C ABI: opaque handle in, owned STRING out plus status.
+/// Reads a STRING element through `out`.
+#[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_json_get_string_at(
-    handle: u64,
-    index: i64,
-    status: *mut i32,
-) -> *mut c_char {
+pub extern "C" fn bn_rt_json_get_string_at(handle: u64, index: i64, out: *mut *mut c_char) -> i32 {
     let outcome = element(handle, index, "STRING", |value| {
         value.as_str().map(str::to_owned)
     });
-    let text = answer("BNJson.Json.GetStringAt", status, outcome, String::new());
-    c_string(&text)
+    string_out("BNJson.Json.GetStringAt", out, outcome)
 }
 
-/// Reads an INTEGER element, writing the status through `status`.
-#[allow(unsafe_code)] // C ABI: opaque handle in, value plus status out.
+/// Reads an INTEGER element, writing the value through `out`.
+#[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_json_get_integer_at(handle: u64, index: i64, status: *mut i32) -> i64 {
+pub extern "C" fn bn_rt_json_get_integer_at(handle: u64, index: i64, out: *mut i64) -> i32 {
     let outcome = element(handle, index, "INTEGER", serde_json::Value::as_i64);
-    answer("BNJson.Json.GetIntegerAt", status, outcome, 0)
+    value_out("BNJson.Json.GetIntegerAt", out, outcome)
 }
 
-/// Reads a FLOAT element, writing the status through `status`.
-#[allow(unsafe_code)] // C ABI: opaque handle in, value plus status out.
+/// Reads a FLOAT element, writing the value through `out`.
+#[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_json_get_float_at(handle: u64, index: i64, status: *mut i32) -> f64 {
+pub extern "C" fn bn_rt_json_get_float_at(handle: u64, index: i64, out: *mut f64) -> i32 {
     let outcome = element(handle, index, "FLOAT", serde_json::Value::as_f64);
-    answer("BNJson.Json.GetFloatAt", status, outcome, 0.0)
+    value_out("BNJson.Json.GetFloatAt", out, outcome)
 }
 
-/// Reads a BOOLEAN element as `0` or `1`, writing the status through `status`.
-#[allow(unsafe_code)] // C ABI: opaque handle in, value plus status out.
+/// Reads a BOOLEAN element as `0` or `1`, writing the value through `out`.
+#[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_json_get_boolean_at(handle: u64, index: i64, status: *mut i32) -> i32 {
-    let outcome = element(handle, index, "BOOLEAN", serde_json::Value::as_bool);
-    i32::from(answer("BNJson.Json.GetBooleanAt", status, outcome, false))
+pub extern "C" fn bn_rt_json_get_boolean_at(handle: u64, index: i64, out: *mut i32) -> i32 {
+    let outcome = element(handle, index, "BOOLEAN", serde_json::Value::as_bool).map(i32::from);
+    value_out("BNJson.Json.GetBooleanAt", out, outcome)
 }
 
 /// A fresh handle to element `index`, writing it through `out`.

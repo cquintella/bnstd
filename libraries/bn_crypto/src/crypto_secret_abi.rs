@@ -305,6 +305,13 @@ fn store_secret_key(entry: SecretKeyEntry) -> u64 {
     handle
 }
 
+/// C ABI: `NewSecretKey() -> SecretKey`.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_crypto_secret_key_generate_default() -> u64 {
+    bn_rt_crypto_secret_key_generate(256, std::ptr::null(), std::ptr::null())
+}
+
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_secret_key_generate(
@@ -327,6 +334,16 @@ pub extern "C" fn bn_rt_crypto_secret_key_generate(
         alg: alg_str,
         zeroized: false,
     })
+}
+
+/// C ABI: `SecretKeyFromBytes(bytes, purpose) -> SecretKey`.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_crypto_secret_key_from_bytes_default(
+    bytes_handle: u64,
+    purpose: *const c_char,
+) -> u64 {
+    bn_rt_crypto_secret_key_from_bytes(bytes_handle, purpose, std::ptr::null())
 }
 
 #[allow(unsafe_code)]
@@ -437,6 +454,22 @@ pub extern "C" fn bn_rt_crypto_secret_key_wrap(kek_handle: u64, key_handle: u64)
         Ok(wrapped) => store(wrapped),
         Err(_) => 0,
     }
+}
+
+/// C ABI: `UnwrapKey(kek, wrapped) -> SecretKey`.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_crypto_secret_key_unwrap_default(
+    kek_handle: u64,
+    wrapped_handle: u64,
+) -> u64 {
+    bn_rt_crypto_secret_key_unwrap(
+        kek_handle,
+        wrapped_handle,
+        256,
+        std::ptr::null(),
+        std::ptr::null(),
+    )
 }
 
 #[allow(unsafe_code, clippy::similar_names)]
