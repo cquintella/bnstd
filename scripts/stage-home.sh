@@ -59,7 +59,7 @@ for descriptor in "$library_root"/modules/bn/*.binding; do
     cp "$archive_root/debug/$file_name" "$destination/share/bn/lib/"
     cp "$descriptor" "$destination/share/bn/modules/bn/"
 done
-for extra_archive in bn_crypto bn_json bn_compress bn_sqlite bn_data; do
+for extra_archive in bn_crypto bn_json bn_compress bn_sqlite bn_data bn_std; do
     file_name=$(archive_file "$extra_archive")
     if [ -f "$archive_root/debug/$file_name" ]; then
         mkdir -p "$destination/share/bn/lib"

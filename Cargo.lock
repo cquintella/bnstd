@@ -740,6 +740,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bn_std"
+version = "0.6.14"
+dependencies = [
+ "bn_compress",
+ "bn_crypto",
+ "bn_data",
+ "bn_json",
+ "bn_log",
+ "bn_sqlite",
+ "bn_web",
+]
+
+[[package]]
 name = "bn_stdlib"
 version = "0.6.14"
 dependencies = [

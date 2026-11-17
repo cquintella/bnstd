@@ -27,6 +27,7 @@ members = [
     "libraries/bn_core_data",
     "libraries/bn_lib_data",
     "libraries/bn_data",
+    "libraries/bn_std",
 ]
 
 [workspace.package]

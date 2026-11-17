@@ -1,0 +1,24 @@
+[package]
+name = "bn_std"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Consolidated deduplicated static library archive for Basic Next standard libraries"
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+crate-type = ["rlib", "staticlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+bn_compress = { path = "../bn_compress" }
+bn_crypto = { path = "../bn_crypto" }
+bn_data = { path = "../bn_data" }
+bn_json = { path = "../bn_json" }
+bn_log = { path = "../bn_log" }
+bn_sqlite = { path = "../bn_sqlite" }
+bn_web = { path = "../bn_web" }
