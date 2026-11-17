@@ -53,11 +53,22 @@ impl Provider for SqliteProvider {
         arguments: Vec<Value>,
         span: Span,
     ) -> Result<Value, Diagnostic> {
+        self.call_slice(core, None, member, &arguments, span)
+    }
+
+    fn call_slice(
+        &mut self,
+        core: &mut dyn CoreContext,
+        _member_id: Option<u16>,
+        member: &str,
+        arguments: &[Value],
+        span: Span,
+    ) -> Result<Value, Diagnostic> {
         let name = format!("{NAME}.{member}");
         if matches!(member.rsplit('.').next(), Some("CONSTRUCTOR" | "$fields")) {
             return Ok(Value::Null);
         }
-        self.dispatch_call(core, &name, &arguments, span)
+        self.dispatch_call(core, &name, arguments, span)
     }
 
     fn object_destroyed(&mut self, handle: Handle) {

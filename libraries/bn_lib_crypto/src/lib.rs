@@ -2500,24 +2500,35 @@ impl Provider for CryptoProvider {
         arguments: Vec<Value>,
         span: Span,
     ) -> Result<Value, Diagnostic> {
+        self.call_slice(core, None, member, &arguments, span)
+    }
+
+    fn call_slice(
+        &mut self,
+        core: &mut dyn CoreContext,
+        _member_id: Option<u16>,
+        member: &str,
+        arguments: &[Value],
+        span: Span,
+    ) -> Result<Value, Diagnostic> {
         let method = member.rsplit('.').next().unwrap_or_default();
         match method {
             "SHA256" | "SHA512" | "FromText" | "FromHex" | "Length" | "ToHex" | "Slice"
             | "ToBytes" | "ConstantTimeEquals" | "NewSecret" | "SecretFromText" => {
-                self.digest_or_buffer(method, member, &arguments, span)
+                self.digest_or_buffer(method, member, arguments, span)
             }
             "SealAesGcm" | "SealChaCha20" | "OpenAesGcm" | "OpenChaCha20" => {
-                self.aead(method, member, &arguments, span)
+                self.aead(method, member, arguments, span)
             }
             "HmacSha256" | "VerifyHmacSha256" | "Argon2id" => {
-                self.mac_or_kdf(method, member, &arguments, span)
+                self.mac_or_kdf(method, member, arguments, span)
             }
             "Ed25519PublicKey" | "Ed25519Sign" | "Ed25519Verify" | "EcdsaP256PublicKey"
             | "EcdsaP256Sign" | "EcdsaP256Verify" => {
-                self.signature(method, member, &arguments, span)
+                self.signature(method, member, arguments, span)
             }
             "MlKemKeypair" | "MlKemEncapsulate" | "MlKemDecapsulate" | "MlDsaKeypair"
-            | "MlDsaSign" | "MlDsaVerify" => self.post_quantum(method, member, &arguments, span),
+            | "MlDsaSign" | "MlDsaVerify" => self.post_quantum(method, member, arguments, span),
             "NewKeyPair"
             | "NewKeyPairFor"
             | "NewKeyPairWith"
@@ -2530,70 +2541,70 @@ impl Provider for CryptoProvider {
             | "Fingerprint"
             | "LoadPrivateKey"
             | "LoadPublicKey" => {
-                self.asymmetric_op(core.host().filesystem(), method, member, &arguments, span)
+                self.asymmetric_op(core.host().filesystem(), method, member, arguments, span)
             }
             "Verify" if arguments.len() == 3 => {
-                self.asymmetric_op(core.host().filesystem(), method, member, &arguments, span)
+                self.asymmetric_op(core.host().filesystem(), method, member, arguments, span)
             }
             "Id" => {
                 if matches!(arguments.first(), Some(Value::CryptoKey(h)) if self.public_keys.contains_key(h) || self.private_keys.contains_key(h))
                 {
-                    self.asymmetric_op(core.host().filesystem(), method, member, &arguments, span)
+                    self.asymmetric_op(core.host().filesystem(), method, member, arguments, span)
                 } else {
-                    self.secret_key_op(core.host().filesystem(), method, member, &arguments, span)
+                    self.secret_key_op(core.host().filesystem(), method, member, arguments, span)
                 }
             }
             "Algorithm" => {
                 if matches!(arguments.first(), Some(Value::CryptoKey(h)) if self.public_keys.contains_key(h) || self.private_keys.contains_key(h))
                 {
-                    self.asymmetric_op(core.host().filesystem(), method, member, &arguments, span)
+                    self.asymmetric_op(core.host().filesystem(), method, member, arguments, span)
                 } else {
-                    self.key_or_entropy(method, member, &arguments, span)
+                    self.key_or_entropy(method, member, arguments, span)
                 }
             }
             "Zeroize" => {
                 if matches!(arguments.first(), Some(Value::CryptoKey(h)) if self.private_keys.contains_key(h))
                 {
-                    self.asymmetric_op(core.host().filesystem(), method, member, &arguments, span)
+                    self.asymmetric_op(core.host().filesystem(), method, member, arguments, span)
                 } else {
-                    self.key_or_entropy(method, member, &arguments, span)
+                    self.key_or_entropy(method, member, arguments, span)
                 }
             }
             "RandomBytes" | "GenerateNonce" | "GenerateKey" | "ImportKey" => {
-                self.key_or_entropy(method, member, &arguments, span)
+                self.key_or_entropy(method, member, arguments, span)
             }
             "RandomInt" | "RandomToken" | "RandomUuidV4" | "UuidV7" | "RandomPassword" => {
-                csprng_dispatch(method, member, &arguments, span)
+                csprng_dispatch(method, member, arguments, span)
             }
             "NewSecretKey" | "NewSecretKeyWith" | "SecretKeyFromBytes" | "WrapKey"
             | "UnwrapKey" | "UnwrapKeyWith" | "Bits" | "Purpose" | "ExportSecret" | "Encrypt"
             | "Decrypt" | "EncryptText" | "DecryptText" | "EncryptFile" | "DecryptFile" => {
-                self.secret_key_op(core.host().filesystem(), method, member, &arguments, span)
+                self.secret_key_op(core.host().filesystem(), method, member, arguments, span)
             }
-            "EncryptWith" | "DecryptWith" => self.aead_with_op(method, member, &arguments, span),
+            "EncryptWith" | "DecryptWith" => self.aead_with_op(method, member, arguments, span),
             "EncryptFileWithPassword" | "DecryptFileWithPassword" => {
-                password_file_op(core.host().filesystem(), method, member, &arguments, span)
+                password_file_op(core.host().filesystem(), method, member, arguments, span)
             }
             "HashPasswordWith" | "NeedsRehash" | "DeriveKey" | "DeriveSubkey" => {
-                self.kdf_options_op(method, member, &arguments, span)
+                self.kdf_options_op(method, member, arguments, span)
             }
             "Hash" | "HashText" | "HashFile" | "HashWith" | "Update" | "Finish" | "Verify" => {
-                self.hash_op(core, method, member, &arguments, span)
+                self.hash_op(core, method, member, arguments, span)
             }
-            "Mac" | "VerifyMac" | "MacWith" => self.mac_op(method, member, &arguments, span),
+            "Mac" | "VerifyMac" | "MacWith" => self.mac_op(method, member, arguments, span),
             "HashPassword" | "VerifyPassword" | "Hkdf" => {
-                self.password_op(method, member, &arguments, span)
+                self.password_op(method, member, arguments, span)
             }
             "ToText" | "ToBase64" | "FromBase64" | "ToBase64Url" | "FromBase64Url" | "Concat"
-            | "ToPem" | "FromPem" => Self::encoding_op(method, member, &arguments, span),
+            | "ToPem" | "FromPem" => Self::encoding_op(method, member, arguments, span),
             "Crc32" | "Crc32c" | "Adler32" | "XxHash64" | "VerifyFileChecksum" => {
-                Self::checksum_op(core.host().filesystem(), method, member, &arguments, span)
+                Self::checksum_op(core.host().filesystem(), method, member, arguments, span)
             }
             "New" | "NewWith" if member.contains("Hasher") => {
-                self.hash_op(core, method, member, &arguments, span)
+                self.hash_op(core, method, member, arguments, span)
             }
             "New" | "NewWith" if member.contains("MacStream") => {
-                self.mac_stream_new(core, member, &arguments, span)
+                self.mac_stream_new(core, member, arguments, span)
             }
             "CONSTRUCTOR" => Ok(Value::Null),
             _ => Err(name_not_found(method, "BNCrypto function", span)),

@@ -95,15 +95,26 @@ impl Provider for DataProvider {
         arguments: Vec<Value>,
         span: Span,
     ) -> Result<Value, Diagnostic> {
+        self.call_slice(core, None, member, &arguments, span)
+    }
+
+    fn call_slice(
+        &mut self,
+        core: &mut dyn CoreContext,
+        _member_id: Option<u16>,
+        member: &str,
+        arguments: &[Value],
+        span: Span,
+    ) -> Result<Value, Diagnostic> {
         let name = format!("BNData.{member}");
         if matches!(member.rsplit('.').next(), Some("CONSTRUCTOR" | "$fields")) {
             return Ok(Value::Null);
         }
         if member.contains("DataFrame.") {
-            return self.dataframe_call(core, &name, &arguments, span);
+            return self.dataframe_call(core, &name, arguments, span);
         }
         if member.ends_with("ReadCSV") || member.ends_with("WriteCSV") {
-            return self.data_call(core, &name, &arguments, span);
+            return self.data_call(core, &name, arguments, span);
         }
         Err(name_not_found(&name, "BNData member", span))
     }

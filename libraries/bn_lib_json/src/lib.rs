@@ -173,17 +173,28 @@ impl JsonProvider {
 impl Provider for JsonProvider {
     fn call(
         &mut self,
-        _core: &mut dyn CoreContext,
+        core: &mut dyn CoreContext,
         member: &str,
         arguments: Vec<Value>,
+        span: Span,
+    ) -> Result<Value, Diagnostic> {
+        self.call_slice(core, None, member, &arguments, span)
+    }
+
+    fn call_slice(
+        &mut self,
+        _core: &mut dyn CoreContext,
+        _member_id: Option<u16>,
+        member: &str,
+        arguments: &[Value],
         span: Span,
     ) -> Result<Value, Diagnostic> {
         let method = member.rsplit('.').next().unwrap_or_default();
         let string = |text: String| Value::String(shared_string(text.as_str()));
         match method {
             "Parse" => {
-                require_arity(member, &arguments, 1, span)?;
-                let text = Self::text(&arguments, 0, member, span)?;
+                require_arity(member, arguments, 1, span)?;
+                let text = Self::text(arguments, 0, member, span)?;
                 Self::answer(
                     method,
                     bn_core_json::parse_document(text),
@@ -192,7 +203,7 @@ impl Provider for JsonProvider {
                 )
             }
             "Stringify" => {
-                require_arity(member, &arguments, 1, span)?;
+                require_arity(member, arguments, 1, span)?;
                 let handle = Self::handle(&arguments[0], member, span)?;
                 Self::answer(
                     method,
@@ -202,34 +213,34 @@ impl Provider for JsonProvider {
                 )
             }
             "Object" => {
-                require_arity(member, &arguments, 0, span)?;
+                require_arity(member, arguments, 0, span)?;
                 Ok(Value::Json(bn_core_json::object()))
             }
             "Array" => {
-                require_arity(member, &arguments, 0, span)?;
+                require_arity(member, arguments, 0, span)?;
                 Ok(Value::Json(bn_core_json::array()))
             }
             "Kind" => {
-                require_arity(member, &arguments, 1, span)?;
+                require_arity(member, arguments, 1, span)?;
                 let handle = Self::handle(&arguments[0], member, span)?;
                 let kind = bn_core_json::kind(handle).ok_or_else(|| Self::invalid_handle(span))?;
                 Ok(Value::String(shared_string(kind)))
             }
             "Has" => {
-                require_arity(member, &arguments, 2, span)?;
+                require_arity(member, arguments, 2, span)?;
                 let handle = Self::handle(&arguments[0], member, span)?;
-                let key = Self::text(&arguments, 1, member, span)?;
+                let key = Self::text(arguments, 1, member, span)?;
                 Ok(Value::Boolean(bn_core_json::has(handle, key)))
             }
             "Length" => {
-                require_arity(member, &arguments, 1, span)?;
+                require_arity(member, arguments, 1, span)?;
                 let handle = Self::handle(&arguments[0], member, span)?;
                 Self::answer(method, bn_core_json::length(handle), span, |count| {
                     Value::Integer(i128::from(count), IntegerType::Int32)
                 })
             }
             "Clone" => {
-                require_arity(member, &arguments, 1, span)?;
+                require_arity(member, arguments, 1, span)?;
                 let handle = Self::handle(&arguments[0], member, span)?;
                 match bn_core_json::clone_document(handle) {
                     Some(copy) => Ok(Value::Json(copy)),
@@ -238,42 +249,42 @@ impl Provider for JsonProvider {
             }
             "SetString" | "SetInteger" | "SetFloat" | "SetBoolean" | "SetNull" => {
                 let arity = if method == "SetNull" { 2 } else { 3 };
-                require_arity(member, &arguments, arity, span)?;
+                require_arity(member, arguments, arity, span)?;
                 let handle = Self::handle(&arguments[0], member, span)?;
-                let key = Self::text(&arguments, 1, member, span)?;
-                let value = Self::scalar(method, &arguments, 2, member, span)?;
+                let key = Self::text(arguments, 1, member, span)?;
+                let value = Self::scalar(method, arguments, 2, member, span)?;
                 let outcome = value.and_then(|value| bn_core_json::set_value(handle, key, value));
                 Self::done(method, outcome, span)
             }
             "SetStringAt" | "SetIntegerAt" | "SetFloatAt" | "SetBooleanAt" | "SetNullAt" => {
                 let arity = if method == "SetNullAt" { 2 } else { 3 };
-                require_arity(member, &arguments, arity, span)?;
+                require_arity(member, arguments, arity, span)?;
                 let handle = Self::handle(&arguments[0], member, span)?;
-                let index = Self::integer(&arguments, 1, member, span)?;
-                let value = Self::scalar(method, &arguments, 2, member, span)?;
+                let index = Self::integer(arguments, 1, member, span)?;
+                let value = Self::scalar(method, arguments, 2, member, span)?;
                 let outcome = value.and_then(|value| bn_core_json::set_at(handle, index, value));
                 Self::done(method, outcome, span)
             }
             "AppendString" | "AppendInteger" | "AppendFloat" | "AppendBoolean" | "AppendNull" => {
                 let arity = if method == "AppendNull" { 1 } else { 2 };
-                require_arity(member, &arguments, arity, span)?;
+                require_arity(member, arguments, arity, span)?;
                 let handle = Self::handle(&arguments[0], member, span)?;
-                let value = Self::scalar(method, &arguments, 1, member, span)?;
+                let value = Self::scalar(method, arguments, 1, member, span)?;
                 let outcome = value.and_then(|value| bn_core_json::append_value(handle, value));
                 Self::done(method, outcome, span)
             }
             "SetJson" => {
-                require_arity(member, &arguments, 3, span)?;
+                require_arity(member, arguments, 3, span)?;
                 let parent = Self::handle(&arguments[0], member, span)?;
-                let key = Self::text(&arguments, 1, member, span)?;
+                let key = Self::text(arguments, 1, member, span)?;
                 let child = Self::handle(&arguments[2], member, span)?;
                 // Move: child handle is consumed on success.
                 Self::done(method, bn_core_json::move_into(parent, key, child), span)
             }
             "SetJsonAt" => {
-                require_arity(member, &arguments, 3, span)?;
+                require_arity(member, arguments, 3, span)?;
                 let parent = Self::handle(&arguments[0], member, span)?;
-                let index = Self::integer(&arguments, 1, member, span)?;
+                let index = Self::integer(arguments, 1, member, span)?;
                 let child = Self::handle(&arguments[2], member, span)?;
                 Self::done(
                     method,
@@ -282,31 +293,31 @@ impl Provider for JsonProvider {
                 )
             }
             "AppendJson" => {
-                require_arity(member, &arguments, 2, span)?;
+                require_arity(member, arguments, 2, span)?;
                 let parent = Self::handle(&arguments[0], member, span)?;
                 let child = Self::handle(&arguments[1], member, span)?;
                 Self::done(method, bn_core_json::append_moved(parent, child), span)
             }
             "GetString" | "GetInteger" | "GetFloat" | "GetBoolean" => {
-                require_arity(member, &arguments, 2, span)?;
+                require_arity(member, arguments, 2, span)?;
                 let handle = Self::handle(&arguments[0], member, span)?;
-                let key = Self::text(&arguments, 1, member, span)?;
+                let key = Self::text(arguments, 1, member, span)?;
                 let (expected, project) = read_as(method);
                 let outcome = bn_core_json::get_value(handle, key, expected, project);
                 Self::answer(method, outcome, span, std::convert::identity)
             }
             "GetStringAt" | "GetIntegerAt" | "GetFloatAt" | "GetBooleanAt" => {
-                require_arity(member, &arguments, 2, span)?;
+                require_arity(member, arguments, 2, span)?;
                 let handle = Self::handle(&arguments[0], member, span)?;
-                let index = Self::integer(&arguments, 1, member, span)?;
+                let index = Self::integer(arguments, 1, member, span)?;
                 let (expected, project) = read_as(method.trim_end_matches("At"));
                 let outcome = bn_core_json::element(handle, index, expected, project);
                 Self::answer(method, outcome, span, std::convert::identity)
             }
             "GetJson" => {
-                require_arity(member, &arguments, 2, span)?;
+                require_arity(member, arguments, 2, span)?;
                 let handle = Self::handle(&arguments[0], member, span)?;
-                let key = Self::text(&arguments, 1, member, span)?;
+                let key = Self::text(arguments, 1, member, span)?;
                 Self::answer(
                     method,
                     bn_core_json::get_json(handle, key),
@@ -315,9 +326,9 @@ impl Provider for JsonProvider {
                 )
             }
             "GetJsonAt" => {
-                require_arity(member, &arguments, 2, span)?;
+                require_arity(member, arguments, 2, span)?;
                 let handle = Self::handle(&arguments[0], member, span)?;
-                let index = Self::integer(&arguments, 1, member, span)?;
+                let index = Self::integer(arguments, 1, member, span)?;
                 Self::answer(
                     method,
                     bn_core_json::get_json_at(handle, index),

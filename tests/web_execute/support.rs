@@ -229,18 +229,34 @@ impl Served {
             )
             .map(|code| (code, output))
         });
-        let ready = (0..500).any(|_| {
-            let connected = std::net::TcpStream::connect(("127.0.0.1", port)).is_ok();
-            if !connected {
-                std::thread::sleep(std::time::Duration::from_millis(2));
-            }
-            connected
-        });
+        let mut last_err = None;
+        let ready = (0..500).any(
+            |_| match std::net::TcpStream::connect(("127.0.0.1", port)) {
+                Ok(_) => true,
+                Err(error) => {
+                    let is_perm = error.kind() == std::io::ErrorKind::PermissionDenied;
+                    last_err = Some(error);
+                    if is_perm {
+                        return false;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                    false
+                }
+            },
+        );
         let served = Self {
             port,
             input,
             execution,
         };
+        if !ready
+            && last_err
+                .as_ref()
+                .is_some_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied)
+        {
+            let _ = served.stop();
+            return None;
+        }
         assert!(
             ready,
             "the program did not listen on {port}: {:?}",

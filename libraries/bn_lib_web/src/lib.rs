@@ -116,12 +116,23 @@ impl Provider for WebProvider {
         arguments: Vec<Value>,
         span: Span,
     ) -> Result<Value, Diagnostic> {
+        self.call_slice(core, None, member, &arguments, span)
+    }
+
+    fn call_slice(
+        &mut self,
+        core: &mut dyn CoreContext,
+        _member_id: Option<u16>,
+        member: &str,
+        arguments: &[Value],
+        span: Span,
+    ) -> Result<Value, Diagnostic> {
         // Idempotent; the core does not know TLS exists.
         crate::tls::install_ring_provider().map_err(|message| {
             runtime_error(bn_diag::DiagId::TLS_PROVIDER_UNAVAILABLE, message, span)
         })?;
         let name = format!("BNWeb.{member}");
-        self.web_call(core, &name, &arguments, span)
+        self.web_call(core, &name, arguments, span)
     }
 
     /// A `BNWeb` library handle is counted in the table of `bn_web`, through

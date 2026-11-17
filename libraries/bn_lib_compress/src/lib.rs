@@ -353,20 +353,31 @@ impl Provider for CompressProvider {
         arguments: Vec<Value>,
         span: Span,
     ) -> Result<Value, Diagnostic> {
+        self.call_slice(core, None, member, &arguments, span)
+    }
+
+    fn call_slice(
+        &mut self,
+        core: &mut dyn CoreContext,
+        _member_id: Option<u16>,
+        member: &str,
+        arguments: &[Value],
+        span: Span,
+    ) -> Result<Value, Diagnostic> {
         let method = member.rsplit('.').next().unwrap_or(member);
-        if let Some(result) = self.call_buffer(method, member, &arguments, span) {
+        if let Some(result) = self.call_buffer(method, member, arguments, span) {
             return result;
         }
         // Every file BNCompress touches obeys the HOST.FileSystem policy
         // (language/0.6/bncompress.md, "File access and execution policy").
         let check = HostFiles(core.host().filesystem());
-        if let Some(result) = self.call_archive(method, member, &arguments, &check, span) {
+        if let Some(result) = self.call_archive(method, member, arguments, &check, span) {
             return result;
         }
         match method {
             "Create" | "Open" => {
-                require_arity(member, &arguments, 1, span)?;
-                let path = Self::string_at(&arguments, 0, member, span)?;
+                require_arity(member, arguments, 1, span)?;
+                let path = Self::string_at(arguments, 0, member, span)?;
                 let result = if method == "Create" {
                     ZipArchiveHandle::create(path, &check)
                 } else {
