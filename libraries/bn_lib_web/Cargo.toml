@@ -30,6 +30,5 @@ bn_crypto = { path = "../bn_crypto" }
 bn_types = { path = "../../../basicnext/crates/bn_types" }
 bn_value = { path = "../../../basicnext/crates/bn_value" }
 bn_host_net = { path = "../../../basicnext/crates/bn_host_net" }
-bn_ir = { path = "../../../basicnext/crates/bn_ir" }
 bn_limits = { path = "../../../basicnext/crates/bn_limits" }
 bn_runtime = { path = "../../../basicnext/crates/bn_runtime" }

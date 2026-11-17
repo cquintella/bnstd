@@ -622,7 +622,6 @@ dependencies = [
  "bn_diag",
  "bn_host_net",
  "bn_interp",
- "bn_ir",
  "bn_lib_crypto",
  "bn_lib_dispatch",
  "bn_limits",

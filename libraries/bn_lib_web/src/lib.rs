@@ -38,7 +38,7 @@ use client_transfer::{arg_err, recv_err};
 use std::collections::HashMap;
 
 use bn_diag::Diagnostic;
-use bn_ir::Module;
+use bn_interp::Module;
 use bn_source::Span;
 use bn_value::{Value, shared_string};
 
@@ -164,25 +164,11 @@ impl Provider for WebProvider {
     }
 }
 
-/// A provider-backed class's constructor / field initialiser. Standard
-/// modules are not lowered, so such a callee has no `Function` (and no
-/// `kind`) in the module; like an intrinsic it is identified by its
-/// documented name shape through the contract's classifier.
-fn is_lifecycle_stub(module: &Module, name: &str) -> bool {
-    use bn_ir::names::{EmittedNameKind, classify};
-    // `name` carries this library's prefix (`BNWeb.Client.CONSTRUCTOR`); the
-    // classifier reads the member shape (`Client.CONSTRUCTOR`).
+/// A provider-backed class's constructor / field initialiser.
+fn is_lifecycle_stub(name: &str) -> bool {
     let name = name.strip_prefix("BNWeb.").unwrap_or(name);
-    match module.kind_of(name) {
-        Some(kind) => matches!(
-            kind,
-            bn_ir::FunctionKind::Constructor | bn_ir::FunctionKind::FieldInit
-        ),
-        None => matches!(
-            classify(name),
-            Some(EmittedNameKind::Constructor | EmittedNameKind::FieldInit)
-        ),
-    }
+    let member = name.rsplit('.').next().unwrap_or(name);
+    member == "CONSTRUCTOR" || member == "INIT" || member.ends_with("$init")
 }
 
 /// Runs one `BNWeb` handler or filter for a request.
@@ -393,7 +379,7 @@ impl WebProvider {
                     }
                     Ok(object)
                 }
-                _ if is_lifecycle_stub(core.module(), name) => Ok(Value::Null),
+                _ if is_lifecycle_stub(name) => Ok(Value::Null),
                 "Request" | "RequestWithPolicy" => {
                     let with_policy = method == "RequestWithPolicy";
                     require_arity(name, arguments, if with_policy { 5 } else { 4 }, span)?;
@@ -1742,10 +1728,10 @@ impl WebProvider {
                     let result = drain_server(&state, timeout, true);
                     Ok(result.map_or_else(|message| failed(name, &message), |()| Value::Null))
                 }
-                _ if is_lifecycle_stub(core.module(), name) => Ok(Value::Null),
+                _ if is_lifecycle_stub(name) => Ok(Value::Null),
                 _ => Ok(failed(name, &WebFailure::ProviderUnavailable("BNWeb"))),
             }
-        } else if is_lifecycle_stub(core.module(), name) {
+        } else if is_lifecycle_stub(name) {
             Ok(Value::Null)
         } else {
             Ok(failed(name, &WebFailure::ProviderUnavailable("BNWeb")))

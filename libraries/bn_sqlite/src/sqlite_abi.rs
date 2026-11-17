@@ -137,11 +137,7 @@ pub extern "C" fn bn_rt_sqlite_exec(handle: u64, sql: *const c_char) -> i32 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_sqlite_query(
-    handle: u64,
-    sql: *const c_char,
-    out_frame: *mut u64,
-) -> i32 {
+pub extern "C" fn bn_rt_sqlite_query(handle: u64, sql: *const c_char, out_frame: *mut u64) -> i32 {
     let Some(sql_str) = input_string(sql) else {
         return SqliteFailure::Misuse("invalid null or non-UTF8 SQL string".into())
             .report("BNSqlite.Connection.Query");
