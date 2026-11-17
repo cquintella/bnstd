@@ -17,7 +17,7 @@ use bn_rt::FsEntryPolicy as _;
 
 use crate::sqlite_error::SqliteReport as _;
 use bn_core_data::{DataFrameColumn, StoredValue};
-use bn_data::{BNDataFrameHandle, register_frame_columns};
+use bn_data::register_frame_columns;
 
 fn input_string(pointer: *const c_char) -> Option<String> {
     // Path and SQL arrive as STRING values. The header length keeps an
@@ -140,7 +140,7 @@ pub extern "C" fn bn_rt_sqlite_exec(handle: u64, sql: *const c_char) -> i32 {
 pub extern "C" fn bn_rt_sqlite_query(
     handle: u64,
     sql: *const c_char,
-    out_frame: *mut BNDataFrameHandle,
+    out_frame: *mut u64,
 ) -> i32 {
     let Some(sql_str) = input_string(sql) else {
         return SqliteFailure::Misuse("invalid null or non-UTF8 SQL string".into())

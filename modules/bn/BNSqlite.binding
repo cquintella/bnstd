@@ -1,0 +1,20 @@
+# BNSqlite binding descriptor: how each member of BNSqlite.bn is served by the
+# native library. One record per line, fields separated by one tab.
+binding	1
+archive	bn_sqlite
+
+handle	Connection	bn_rt_sqlite_retain	bn_rt_sqlite_close
+
+body	Connection.CONSTRUCTOR
+native	Connection.Exec	bn_rt_sqlite_exec	self	string	void|error
+native	Connection.Query	bn_rt_sqlite_query	self	string	handle|error
+native	Connection.Begin	bn_rt_sqlite_begin	self	-	void|error
+native	Connection.Commit	bn_rt_sqlite_commit	self	-	void|error
+native	Connection.Rollback	bn_rt_sqlite_rollback	self	-	void|error
+native	Connection.Changes	bn_rt_sqlite_changes	self	-	i64
+native	Connection.LastInsertRowId	bn_rt_sqlite_last_insert_rowid	self	-	i64
+native	Connection.Close	bn_rt_sqlite_close	self	-	void|error
+
+native	Open	bn_rt_sqlite_open	static	string	handle|error
+native	OpenReadOnly	bn_rt_sqlite_open_read_only	static	string	handle|error
+native	OpenExisting	bn_rt_sqlite_open_existing	static	string	handle|error

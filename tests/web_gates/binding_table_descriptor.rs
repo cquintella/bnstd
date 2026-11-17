@@ -54,7 +54,8 @@ struct Declared {
     result: Option<String>,
 }
 
-/// `Class.Member` → declaration, for every `FUNCTION` of every `EXPORT CLASS`.
+/// `Class.Member` → declaration, for every `FUNCTION` of every `EXPORT CLASS`
+/// and every top-level `EXPORT FUNCTION`.
 fn declared_members(module: &str) -> BTreeMap<String, Declared> {
     let mut found = BTreeMap::new();
     let mut class: Option<String> = None;
@@ -65,6 +66,37 @@ fn declared_members(module: &str) -> BTreeMap<String, Declared> {
         }
         if line == "END CLASS" {
             class = None;
+            continue;
+        }
+        if class.is_none() {
+            if let Some(rest) = line.strip_prefix("EXPORT FUNCTION ") {
+                if let Some((name, after)) = rest.split_once('(') {
+                    if let Some((inside, tail)) = after.rsplit_once(')') {
+                        let parameters = split_top_level(inside)
+                            .iter()
+                            .map(|parameter| {
+                                parameter
+                                    .split_once(" AS ")
+                                    .map_or(parameter.as_str(), |(_, written)| written)
+                                    .trim()
+                                    .to_owned()
+                            })
+                            .collect();
+                        let result = tail
+                            .trim()
+                            .strip_prefix("AS ")
+                            .map(|written| written.trim().to_owned());
+                        found.insert(
+                            name.trim().to_owned(),
+                            Declared {
+                                is_static: true,
+                                parameters,
+                                result,
+                            },
+                        );
+                    }
+                }
+            }
             continue;
         }
         let Some(class) = &class else { continue };
@@ -111,8 +143,9 @@ fn declared_members(module: &str) -> BTreeMap<String, Declared> {
 /// The descriptor word of a declared parameter or result type.
 fn type_word(written: &str) -> &'static str {
     match written {
-        "INTEGER" => "i64",
-        "DOUBLE" => "f64",
+        "INTEGER" | "INT64" => "i64",
+        "INT32" => "i32",
+        "FLOAT" | "FLOAT64" | "DOUBLE" => "f64",
         "BOOLEAN" => "bool",
         "STRING" => "string",
         "Net.Endpoint" => "endpoint",
@@ -230,6 +263,15 @@ fn counted_hooks(sources: &[String]) -> BTreeSet<String> {
                 hooks.extend(names.iter().skip(1).map(|name| (*name).to_owned()));
             }
         }
+        for export in exports(text) {
+            if export.name.ends_with("_retain")
+                || export.name.ends_with("_release")
+                || export.name.ends_with("_close")
+                || export.name.ends_with("_delete")
+            {
+                hooks.insert(export.name);
+            }
+        }
     }
     hooks
 }
@@ -254,22 +296,37 @@ struct Sources {
     allow: String,
     exports: Vec<Export>,
     hooks: BTreeSet<String>,
+    library_dir: String,
+    archive: String,
+    descriptor_path: String,
 }
 
-fn repository_sources() -> Sources {
+fn repository_sources(
+    module_path: &str,
+    descriptor_path: &str,
+    library_dir: &str,
+    archive: &str,
+    allow_path: Option<&str>,
+) -> Sources {
     let mut files = Vec::new();
-    production_sources(Path::new(LIBRARY), &mut files);
+    production_sources(Path::new(library_dir), &mut files);
     let texts = files
         .iter()
         .map(|file| fs::read_to_string(file).expect("read a library source"))
         .collect::<Vec<_>>();
+    let allow = allow_path
+        .and_then(|path| fs::read_to_string(path).ok())
+        .unwrap_or_default();
     Sources {
-        module: fs::read_to_string(MODULE).expect("read the module"),
-        descriptor: fs::read_to_string(DESCRIPTOR)
-            .unwrap_or_else(|error| panic!("{DESCRIPTOR}: {error}")),
-        allow: fs::read_to_string(SURFACE_ALLOW).expect("read the surface allow file"),
+        module: fs::read_to_string(module_path).expect("read the module"),
+        descriptor: fs::read_to_string(descriptor_path)
+            .unwrap_or_else(|error| panic!("{descriptor_path}: {error}")),
+        allow,
         exports: texts.iter().flat_map(|text| exports(text)).collect(),
         hooks: counted_hooks(&texts),
+        library_dir: library_dir.to_owned(),
+        archive: archive.to_owned(),
+        descriptor_path: descriptor_path.to_owned(),
     }
 }
 
@@ -280,14 +337,14 @@ fn problems(sources: &Sources) -> Vec<String> {
         Ok(table) => table,
         Err(error) => {
             return vec![format!(
-                "{DESCRIPTOR}: line {}: {:?}",
-                error.line, error.reason
+                "{}: line {}: {:?}",
+                sources.descriptor_path, error.line, error.reason
             )];
         }
     };
     let mut found = Vec::new();
-    if table.archive != ARCHIVE {
-        found.push(format!("archive {} is not {ARCHIVE}", table.archive));
+    if table.archive != sources.archive {
+        found.push(format!("archive {} is not {}", table.archive, sources.archive));
     }
     let declared = declared_members(&sources.module);
     let gaps = native_gaps(&sources.allow);
@@ -315,6 +372,7 @@ fn problems(sources: &Sources) -> Vec<String> {
             declaration,
             native,
             &sources.exports,
+            &sources.library_dir,
         ));
     }
     for class in &native_classes {
@@ -338,6 +396,7 @@ fn native_problems(
     declaration: &Declared,
     native: &NativeBinding,
     exports: &[Export],
+    library_dir: &str,
 ) -> Vec<String> {
     let mut found = Vec::new();
     let is_constructor = member.ends_with(&format!(".{CONSTRUCTOR}"));
@@ -376,7 +435,7 @@ fn native_problems(
     }
     let Some(export) = exports.iter().find(|export| export.name == native.symbol) else {
         found.push(format!(
-            "{member}: {} is not an export of {LIBRARY}",
+            "{member}: {} is not an export of {library_dir}",
             native.symbol
         ));
         return found;
@@ -396,18 +455,65 @@ fn native_problems(
 
 #[test]
 fn binding_table_bnweb_descriptor_agrees_with_module_and_library() {
-    let found = problems(&repository_sources());
+    let sources = repository_sources(MODULE, DESCRIPTOR, LIBRARY, ARCHIVE, Some(SURFACE_ALLOW));
+    let found = problems(&sources);
     assert!(
         found.is_empty(),
         "{} problems:\n{}",
         found.len(),
         found.join("\n")
     );
+
+    let sqlite_sources = repository_sources(
+        "modules/bn/BNSqlite.bn",
+        "modules/bn/BNSqlite.binding",
+        "libraries/bn_sqlite/src",
+        "bn_sqlite",
+        None,
+    );
+    let sqlite_found = problems(&sqlite_sources);
+    assert!(
+        sqlite_found.is_empty(),
+        "{} sqlite problems:\n{}",
+        sqlite_found.len(),
+        sqlite_found.join("\n")
+    );
+
+    let compress_sources = repository_sources(
+        "modules/bn/BNCompress.bn",
+        "modules/bn/BNCompress.binding",
+        "libraries/bn_compress/src",
+        "bn_compress",
+        None,
+    );
+    let compress_found = problems(&compress_sources);
+    assert!(
+        compress_found.is_empty(),
+        "{} compress problems:\n{}",
+        compress_found.len(),
+        compress_found.join("\n")
+    );
+
+    let dir = Path::new("modules/bn");
+    let mut count = 0;
+    for entry in fs::read_dir(dir).expect("read dir") {
+        let entry = entry.expect("entry");
+        let path = entry.path();
+        if path.extension().is_some_and(|ext| ext == "binding") {
+            let content = fs::read_to_string(&path).expect("read content");
+            let table = BindingTable::parse(&content)
+                .unwrap_or_else(|err| panic!("{}: line {}: {:?}", path.display(), err.line, err.reason));
+            assert!(!table.archive.is_empty(), "{}: missing archive", path.display());
+            assert!(!table.members.is_empty(), "{}: missing members", path.display());
+            count += 1;
+        }
+    }
+    assert!(count >= 7, "expected at least 7 descriptors (BNLog, BNWeb, BNCrypto, BNJson, BNCompress, BNSqlite, BNData), found {count}");
 }
 
 #[test]
 fn binding_table_bnweb_descriptor_records_every_served_member() {
-    let sources = repository_sources();
+    let sources = repository_sources(MODULE, DESCRIPTOR, LIBRARY, ARCHIVE, Some(SURFACE_ALLOW));
     let table = BindingTable::parse(&sources.descriptor).expect("the descriptor reads");
     let served = table
         .members
@@ -419,7 +525,7 @@ fn binding_table_bnweb_descriptor_records_every_served_member() {
 
 #[test]
 fn binding_table_a_planted_record_fails() {
-    let mut sources = repository_sources();
+    let mut sources = repository_sources(MODULE, DESCRIPTOR, LIBRARY, ARCHIVE, Some(SURFACE_ALLOW));
     sources
         .descriptor
         .push_str("native\tResponse.Planted\tbn_web_response_status\tself\t-\ti64\n");
@@ -434,7 +540,7 @@ fn binding_table_a_planted_record_fails() {
 
 #[test]
 fn binding_table_a_planted_declaration_fails() {
-    let mut sources = repository_sources();
+    let mut sources = repository_sources(MODULE, DESCRIPTOR, LIBRARY, ARCHIVE, Some(SURFACE_ALLOW));
     sources.module = sources.module.replacen(
         "EXPORT CLASS Response\n",
         "EXPORT CLASS Response\n    PUBLIC FUNCTION Planted() AS INTEGER\n        RETURN 0\n    END FUNCTION\n",
@@ -451,7 +557,7 @@ fn binding_table_a_planted_declaration_fails() {
 
 #[test]
 fn binding_table_a_planted_signature_change_fails() {
-    let mut sources = repository_sources();
+    let mut sources = repository_sources(MODULE, DESCRIPTOR, LIBRARY, ARCHIVE, Some(SURFACE_ALLOW));
     let export = sources
         .exports
         .iter_mut()

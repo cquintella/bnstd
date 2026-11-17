@@ -1,0 +1,39 @@
+# BNCompress binding descriptor: how each member of BNCompress.bn is served by the
+# native library. One record per line, fields separated by one tab.
+binding	1
+archive	bn_compress
+
+handle	Bytes	bn_rt_compress_bytes_retain	bn_rt_compress_bytes_release
+handle	ZipArchive	bn_rt_zip_retain	bn_rt_zip_release
+
+body	Bytes.CONSTRUCTOR
+native	Bytes.Length	bn_rt_compress_bytes_length	self	-	i64
+native	Bytes.ToHex	bn_rt_compress_bytes_to_hex	self	-	string
+native	Bytes.ToText	bn_rt_compress_bytes_to_text	self	-	string|error
+
+body	ZipArchive.CONSTRUCTOR
+native	ZipArchive.Create	bn_rt_zip_create	static	string	handle|error
+native	ZipArchive.Open	bn_rt_zip_open	static	string	handle|error
+native	ZipArchive.AddFile	bn_rt_zip_add_file	self	string,string	void|error
+native	ZipArchive.AddText	bn_rt_zip_add_text	self	string,string	void|error
+native	ZipArchive.AddStoredText	bn_rt_zip_add_stored_text	self	string,string	void|error
+native	ZipArchive.AddBytes	bn_rt_zip_add_bytes	self	string,handle	void|error
+native	ZipArchive.AddStoredBytes	bn_rt_zip_add_stored_bytes	self	string,handle	void|error
+native	ZipArchive.ExtractAll	bn_rt_zip_extract_all	self	string	void|error
+native	ZipArchive.ExtractFile	bn_rt_zip_extract_file	self	string,string	void|error
+native	ZipArchive.ExtractText	bn_rt_zip_extract_text	self	string	string|error
+native	ZipArchive.ExtractBytes	bn_rt_zip_extract_bytes	self	string	handle|error
+native	ZipArchive.EntryCount	bn_rt_zip_entry_count	self	-	i64
+native	ZipArchive.EntryName	bn_rt_zip_entry_name	self	i64	string|error
+native	ZipArchive.Close	bn_rt_zip_close	self	-	void|error
+
+native	FromText	bn_rt_compress_bytes_from_text	static	string	handle
+native	FromHex	bn_rt_compress_bytes_from_hex	static	string	handle|error
+native	Deflate	bn_rt_compress_deflate	static	handle	handle|error
+native	Inflate	bn_rt_compress_inflate	static	handle	handle|error
+native	Gzip	bn_rt_compress_gzip	static	handle	handle|error
+native	Gunzip	bn_rt_compress_gunzip	static	handle	handle|error
+native	DeflateText	bn_rt_compress_deflate_text	static	string	handle|error
+native	InflateText	bn_rt_compress_inflate_text	static	handle	string|error
+native	GzipText	bn_rt_compress_gzip_text	static	string	handle|error
+native	GunzipText	bn_rt_compress_gunzip_text	static	handle	string|error

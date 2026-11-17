@@ -1,0 +1,49 @@
+# BNJson binding descriptor: how each member of BNJson.bn is served by the
+# native library. One record per line, fields separated by one tab.
+binding	1
+archive	bn_json
+
+handle	Json	bn_rt_json_retain	bn_rt_json_release
+
+body	Json.CONSTRUCTOR
+native	Json.Parse	bn_rt_json_parse	static	string	handle|error
+native	Json.Stringify	bn_rt_json_stringify	static	handle	string|error
+native	Json.Object	bn_rt_json_object	static	-	handle
+native	Json.Array	bn_rt_json_array	static	-	handle
+native	Json.Kind	bn_rt_json_kind	static	handle	string
+native	Json.Has	bn_rt_json_has	static	handle,string	bool
+native	Json.Length	bn_rt_json_length	static	handle	i64|error
+native	Json.Clone	bn_rt_json_clone	static	handle	handle|error
+
+native	Json.SetString	bn_rt_json_set_string	static	handle,string,string	void|error
+native	Json.SetInteger	bn_rt_json_set_integer	static	handle,string,i64	void|error
+native	Json.SetFloat	bn_rt_json_set_float	static	handle,string,f64	void|error
+native	Json.SetBoolean	bn_rt_json_set_boolean	static	handle,string,bool	void|error
+native	Json.SetNull	bn_rt_json_set_null	static	handle,string	void|error
+native	Json.SetJson	bn_rt_json_set_json	static	handle,string,handle	void|error
+
+native	Json.GetString	bn_rt_json_get_string	static	handle,string	string|error
+native	Json.GetInteger	bn_rt_json_get_integer	static	handle,string	i64|error
+native	Json.GetFloat	bn_rt_json_get_float	static	handle,string	f64|error
+native	Json.GetBoolean	bn_rt_json_get_boolean	static	handle,string	bool|error
+native	Json.GetJson	bn_rt_json_get_json	static	handle,string	handle|error
+
+native	Json.AppendString	bn_rt_json_append_string	static	handle,string	void|error
+native	Json.AppendInteger	bn_rt_json_append_integer	static	handle,i64	void|error
+native	Json.AppendFloat	bn_rt_json_append_float	static	handle,f64	void|error
+native	Json.AppendBoolean	bn_rt_json_append_boolean	static	handle,bool	void|error
+native	Json.AppendNull	bn_rt_json_append_null	static	handle	void|error
+native	Json.AppendJson	bn_rt_json_append_json	static	handle,handle	void|error
+
+native	Json.GetStringAt	bn_rt_json_get_string_at	static	handle,i64	string|error
+native	Json.GetIntegerAt	bn_rt_json_get_integer_at	static	handle,i64	i64|error
+native	Json.GetFloatAt	bn_rt_json_get_float_at	static	handle,i64	f64|error
+native	Json.GetBooleanAt	bn_rt_json_get_boolean_at	static	handle,i64	bool|error
+native	Json.GetJsonAt	bn_rt_json_get_json_at	static	handle,i64	handle|error
+
+native	Json.SetStringAt	bn_rt_json_set_string_at	static	handle,i64,string	void|error
+native	Json.SetIntegerAt	bn_rt_json_set_integer_at	static	handle,i64,i64	void|error
+native	Json.SetFloatAt	bn_rt_json_set_float_at	static	handle,i64,f64	void|error
+native	Json.SetBooleanAt	bn_rt_json_set_boolean_at	static	handle,i64,bool	void|error
+native	Json.SetNullAt	bn_rt_json_set_null_at	static	handle,i64	void|error
+native	Json.SetJsonAt	bn_rt_json_set_json_at	static	handle,i64,handle	void|error
