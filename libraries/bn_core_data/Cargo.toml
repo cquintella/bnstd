@@ -1,0 +1,24 @@
+[package]
+name = "bn_core_data"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Basic Next DataFrame domain core: DataFrame, CSV parsing and emission, statistics, and missing values"
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+bn_catalog = { path = "../../../basicnext/crates/bn_catalog" }
+bn_core_math = { path = "../../../basicnext/libraries/bn_core_math" }
+bn_core_text = { path = "../../../basicnext/crates/bn_core_text" }
+bn_limits = { path = "../../../basicnext/crates/bn_limits" }
+bn_types = { path = "../../../basicnext/crates/bn_types" }
+
+[build-dependencies]
+bn_catalog_build = { path = "../../../basicnext/crates/bn_catalog_build" }

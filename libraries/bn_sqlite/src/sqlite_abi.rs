@@ -15,8 +15,9 @@ use std::ffi::c_char;
 use bn_core_sqlite::{OpenMode, SqliteFailure, SqliteValue};
 use bn_rt::FsEntryPolicy as _;
 
-use bn_stdlib::{BNDataFrameHandle, DataFrameColumn, StoredValue, register_frame_columns};
 use crate::sqlite_error::SqliteReport as _;
+use bn_core_data::{DataFrameColumn, StoredValue};
+use bn_data::{BNDataFrameHandle, register_frame_columns};
 
 fn input_string(pointer: *const c_char) -> Option<String> {
     // Path and SQL arrive as STRING values. The header length keeps an
@@ -105,7 +106,9 @@ pub extern "C" fn bn_rt_sqlite_retain(handle: u64) -> i32 {
     if bn_core_sqlite::retain(handle) {
         0
     } else {
-        SqliteFailure::Closed.report(bn_core_sqlite::catalog::text("msg.bnsqlite_connection_retain"))
+        SqliteFailure::Closed.report(bn_core_sqlite::catalog::text(
+            "msg.bnsqlite_connection_retain",
+        ))
     }
 }
 

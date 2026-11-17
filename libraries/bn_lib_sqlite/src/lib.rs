@@ -22,6 +22,7 @@
 use std::collections::HashMap;
 use std::ffi::CString;
 
+use bn_core_data::{DataFrameColumn, DataFrameResource};
 use bn_core_sqlite::{
     OpenMode, SqliteFailure, SqliteValue, begin, changes, close, commit, exec, last_insert_rowid,
     open_connection, query, rollback,
@@ -30,9 +31,9 @@ use bn_diag::Diagnostic;
 use bn_interp::provider::{CoreContext, Provider};
 use bn_interp::{name_not_found, require_arity_pub as require_arity, type_mismatch};
 use bn_lib_data::DataProvider;
+use bn_rt::FsEntryPolicy as _;
 use bn_runtime::Handle;
 use bn_source::Span;
-use bn_stdlib::{DataFrameColumn, DataFrameResource, FsEntryPolicy as _};
 use bn_types::error_codes::sqlite as sqlite_err;
 use bn_types::{FloatType, IntegerType};
 use bn_value::{Value, shared_string};

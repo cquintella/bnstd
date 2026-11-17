@@ -1,0 +1,23 @@
+[package]
+name = "bn_data"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Basic Next BNData library: C ABI exports and DataFrame runtime"
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+crate-type = ["rlib", "staticlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+bn_core_copy = { path = "../../../basicnext/crates/bn_core_copy" }
+bn_core_data = { path = "../bn_core_data" }
+bn_core_math = { path = "../../../basicnext/libraries/bn_core_math" }
+bn_rt = { path = "../../../basicnext/crates/bn_rt" }
+bn_types = { path = "../../../basicnext/crates/bn_types" }
+libc = "0.2"

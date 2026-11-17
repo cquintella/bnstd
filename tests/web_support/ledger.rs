@@ -22,6 +22,9 @@ pub fn check(target: &str) {
             && !name.contains(
                 "compress_policy::bncompress_never_writes_through_a_symlink_on_both_backends",
             )
+            && !name.contains(
+                "library_handle_release::a_compiled_loop_of_library_handles_keeps_memory_flat",
+            )
     });
     let output = Command::new(std::env::current_exe().expect("test executable"))
         .args(["--list", "--format", "terse"])

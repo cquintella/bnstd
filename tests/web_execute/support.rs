@@ -171,19 +171,6 @@ pub(crate) fn run_loaded_debug(
     Ok(())
 }
 
-pub(crate) struct InjectedDataProvider;
-pub(crate) static NEXT_PROVIDER: AtomicU64 = AtomicU64::new(0);
-
-impl bn_interpret_driver::environment::CsvProvider for InjectedDataProvider {
-    fn read_csv(
-        &self,
-        _text: &str,
-        _separator: char,
-    ) -> Result<Vec<Vec<String>>, bn_interpret_driver::environment::DataFailure> {
-        Ok(vec![vec![String::from("provided")]])
-    }
-}
-
 /// One HTTP/1.1 exchange with `Connection: close`: the status line, the
 /// `set-cookie` values and the body.
 pub(crate) fn http_exchange(port: u16, request: &str) -> (String, Vec<String>, String) {

@@ -63,39 +63,25 @@ impl SqliteFailure {
             Self::PolicyDenied(msg) => {
                 crate::catalog::fill("error.policy_denied.message", &[("msg", msg)])
             }
-            Self::Corrupt(msg) => {
-                crate::catalog::fill("error.corrupt.message", &[("msg", msg)])
-            }
+            Self::Corrupt(msg) => crate::catalog::fill("error.corrupt.message", &[("msg", msg)]),
             Self::Busy(msg) => crate::catalog::fill("error.busy.message", &[("msg", msg)]),
-            Self::Locked(msg) => {
-                crate::catalog::fill("error.locked.message", &[("msg", msg)])
-            }
-            Self::ReadOnly(msg) => {
-                crate::catalog::fill("error.read_only.message", &[("msg", msg)])
-            }
-            Self::SyntaxError(msg) => {
-                crate::catalog::fill("error.syntax.message", &[("msg", msg)])
-            }
-            Self::SchemaError(msg) => {
-                crate::catalog::fill("error.schema.message", &[("msg", msg)])
-            }
+            Self::Locked(msg) => crate::catalog::fill("error.locked.message", &[("msg", msg)]),
+            Self::ReadOnly(msg) => crate::catalog::fill("error.read_only.message", &[("msg", msg)]),
+            Self::SyntaxError(msg) => crate::catalog::fill("error.syntax.message", &[("msg", msg)]),
+            Self::SchemaError(msg) => crate::catalog::fill("error.schema.message", &[("msg", msg)]),
             Self::ConstraintViolation(msg) => {
                 crate::catalog::fill("error.constraint.message", &[("msg", msg)])
             }
             Self::TypeMismatch(msg) => {
                 crate::catalog::fill("error.type_mismatch.message", &[("msg", msg)])
             }
-            Self::Misuse(msg) => {
-                crate::catalog::fill("error.misuse.message", &[("msg", msg)])
-            }
+            Self::Misuse(msg) => crate::catalog::fill("error.misuse.message", &[("msg", msg)]),
             Self::Closed => crate::catalog::text("error.closed.message").to_owned(),
             Self::LimitExceeded(msg) => {
                 crate::catalog::fill("error.limit.message", &[("msg", msg)])
             }
             Self::IoFailed(msg) => crate::catalog::fill("error.io.message", &[("msg", msg)]),
-            Self::Internal(msg) => {
-                crate::catalog::fill("error.internal.message", &[("msg", msg)])
-            }
+            Self::Internal(msg) => crate::catalog::fill("error.internal.message", &[("msg", msg)]),
         }
     }
 
@@ -143,8 +129,7 @@ impl From<rusqlite::Error> for SqliteFailure {
                     _ => {
                         let lower = text.to_ascii_lowercase();
                         if lower.contains(crate::catalog::text("needle.syntax_error"))
-                            || lower
-                                .contains(crate::catalog::text("needle.unrecognized_token"))
+                            || lower.contains(crate::catalog::text("needle.unrecognized_token"))
                         {
                             Self::SyntaxError(text)
                         } else if lower.contains(crate::catalog::text("needle.no_such_table"))
@@ -164,10 +149,9 @@ impl From<rusqlite::Error> for SqliteFailure {
             rusqlite::Error::IntegralValueOutOfRange(_, _) => {
                 Self::TypeMismatch(crate::catalog::text("error.integer_range").to_owned())
             }
-            rusqlite::Error::Utf8Error(detail) => Self::TypeMismatch(crate::catalog::fill(
-                "error.utf8",
-                &[("detail", &detail)],
-            )),
+            rusqlite::Error::Utf8Error(detail) => {
+                Self::TypeMismatch(crate::catalog::fill("error.utf8", &[("detail", &detail)]))
+            }
             other => {
                 let msg = other.to_string();
                 let lower = msg.to_ascii_lowercase();

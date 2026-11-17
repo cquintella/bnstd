@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-use super::support::{bnc, bni, workspace_root};
+use super::support::{TestDir, bnc, bni, workspace_root};
 use std::fs;
 use std::process::Command;
 
@@ -159,13 +159,10 @@ fn sqlite_types_and_empty_blob_match_on_both_backends() {
 
 #[test]
 fn the_end_of_an_async_task_closes_its_connections() {
-    let probe = workspace_root().join("probe.db");
-    let _ = fs::remove_file(&probe);
     let path = "tests/fixtures/dispatch-task-end-closes-sqlite.bn";
     let full_path = workspace_root().join(path);
-    let temp_dir = std::env::temp_dir().join("task-end-sqlite-bnc");
-    let _ = fs::create_dir_all(&temp_dir);
-    let output_path = temp_dir.join(format!("prog{}", std::env::consts::EXE_SUFFIX));
+    let directory = TestDir::new("task-end-sqlite").expect("create directory");
+    let output_path = directory.join(format!("prog{}", std::env::consts::EXE_SUFFIX));
     let built = bnc()
         .args([
             "-o".as_ref(),
@@ -176,9 +173,10 @@ fn the_end_of_an_async_task_closes_its_connections() {
         .expect("run bnc");
     assert_eq!(built.status.code(), Some(0));
 
-    let _ = fs::remove_file(&probe);
+    let interpreted_dir = TestDir::new("task-end-sqlite-bni").expect("create directory");
     let interpreted = bni()
         .args(["run".as_ref(), full_path.as_os_str()])
+        .current_dir(interpreted_dir.path())
         .output()
         .expect("run interpreter");
     assert_eq!(interpreted.status.code(), Some(0));
@@ -187,9 +185,9 @@ fn the_end_of_an_async_task_closes_its_connections() {
         "database free\nrows: 1\n"
     );
 
-    let _ = fs::remove_file(&probe);
+    let native_dir = TestDir::new("task-end-sqlite-native").expect("create directory");
     let compiled = Command::new(&output_path)
-        .current_dir(workspace_root())
+        .current_dir(native_dir.path())
         .output()
         .expect("run compiled artifact");
     assert_eq!(compiled.status.code(), Some(0));
@@ -197,7 +195,4 @@ fn the_end_of_an_async_task_closes_its_connections() {
         String::from_utf8_lossy(&compiled.stdout),
         "database free\nrows: 1\n"
     );
-
-    let _ = fs::remove_file(&output_path);
-    let _ = fs::remove_file(&probe);
 }
