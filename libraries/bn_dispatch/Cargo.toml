@@ -1,0 +1,25 @@
+[package]
+name = "bn_dispatch"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Basic Next BNDispatch library: C ABI exports, queues, and sync primitives runtime"
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+crate-type = ["rlib", "staticlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+bn_catalog = { path = "../../../basicnext/crates/bn_catalog" }
+bn_core_copy = { path = "../../../basicnext/crates/bn_core_copy" }
+bn_core_dispatch = { path = "../bn_core_dispatch" }
+bn_limits = { path = "../../../basicnext/crates/bn_limits" }
+bn_rt = { path = "../../../basicnext/crates/bn_rt" }
+bn_types = { path = "../../../basicnext/crates/bn_types" }
+libc = "0.2"
+ring = "0.17.14"

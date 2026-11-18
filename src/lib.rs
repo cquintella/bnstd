@@ -35,6 +35,10 @@ pub fn register(providers: &mut Providers) {
         bn_lib_math::NAME,
         Arc::new(|| Box::new(bn_lib_math::MathProvider)),
     );
+    providers.register(
+        bn_lib_dispatch::NAME,
+        Arc::new(|| Box::new(bn_lib_dispatch::DispatchProvider)),
+    );
 }
 
 /// The log library, served by the thunks of its descriptor. A descriptor the

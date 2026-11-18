@@ -875,3 +875,44 @@ BNMath	PUBLIC STATIC MAX_FLOAT64 AS FLOAT = 0.0	bnstandardlibs	native-current	Pr
 BNMath	PUBLIC STATIC MIN_FLOAT64 AS FLOAT = 0.0	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNMath	PUBLIC STATIC MIN_POSITIVE_FLOAT AS FLOAT = 0.0	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNMath	PUBLIC STATIC MIN_POSITIVE_FLOAT64 AS FLOAT = 0.0	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNDispatch	EXPORT CONST INVALID_ARGUMENT AS INTEGER = 1	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNDispatch	EXPORT CONST TIMEOUT AS INTEGER = 2	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNDispatch	EXPORT CONST CLOSED AS INTEGER = 3	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNDispatch	EXPORT CONST SATURATED AS INTEGER = 4	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNDispatch	EXPORT CONST CANCELLED AS INTEGER = 5	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNDispatch	EXPORT CONST TASK_FAILED AS INTEGER = 6	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNDispatch	EXPORT CONST INVALID_STATE AS INTEGER = 7	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNDispatch	EXPORT CONST UNAVAILABLE AS INTEGER = 8	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNDispatch	EXPORT CLASS Ticket	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNDispatch	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNDispatch	PUBLIC FUNCTION Id() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNDispatch	PUBLIC FUNCTION Status() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNDispatch	PUBLIC FUNCTION Wait(timeoutMs AS INTEGER) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNDispatch	PUBLIC FUNCTION Cancel() AS BOOLEAN OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNDispatch	PUBLIC FUNCTION Error() AS Error OR NA	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNDispatch	PUBLIC FUNCTION IsDone() AS BOOLEAN	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNDispatch	PUBLIC FUNCTION Close() AS VOID	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNDispatch	EXPORT CLASS Group	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNDispatch	PUBLIC STATIC FUNCTION New() AS Group OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNDispatch	PUBLIC FUNCTION Enter() AS VOID	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNDispatch	PUBLIC FUNCTION Leave() AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNDispatch	PUBLIC FUNCTION Wait(timeoutMs AS INTEGER) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNDispatch	EXPORT CLASS Barrier	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNDispatch	PUBLIC STATIC FUNCTION New(parties AS INTEGER) AS Barrier OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNDispatch	PUBLIC FUNCTION Wait(timeoutMs AS INTEGER) AS BOOLEAN OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNDispatch	EXPORT CLASS Semaphore	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNDispatch	PUBLIC STATIC FUNCTION New(permits AS INTEGER) AS Semaphore OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNDispatch	PUBLIC FUNCTION Acquire(timeoutMs AS INTEGER) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNDispatch	PUBLIC FUNCTION Release() AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNDispatch	EXPORT CLASS Mutex	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNDispatch	PUBLIC STATIC FUNCTION New() AS Mutex OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNDispatch	PUBLIC FUNCTION Lock(timeoutMs AS INTEGER) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNDispatch	PUBLIC FUNCTION Unlock() AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNDispatch	EXPORT CLASS Queue	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNDispatch	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNDispatch	PUBLIC STATIC FUNCTION Serial() AS Queue OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNDispatch	PUBLIC STATIC FUNCTION Concurrent(workers AS INTEGER) AS Queue OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNDispatch	PUBLIC STATIC FUNCTION Auto() AS Queue OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNDispatch	PUBLIC FUNCTION Async(work AS FUNCTION() AS VOID OR Error) AS Ticket OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNDispatch	PUBLIC FUNCTION Join(timeoutMs AS INTEGER) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNDispatch	PUBLIC FUNCTION Close(timeoutMs AS INTEGER) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
