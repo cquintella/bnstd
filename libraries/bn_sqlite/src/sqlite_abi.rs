@@ -20,6 +20,9 @@ use bn_core_data::abi::{
     BNDataFrameColumnView, BNDataFrameHandle, BNValue, BNValueBytes, BNValueKind, BNValuePayload,
 };
 
+/// The operation a failed query names in its error report.
+const QUERY_OPERATION: &str = "BNSqlite.Connection.Query";
+
 fn input_string(pointer: *const c_char) -> Option<String> {
     // Path and SQL arrive as STRING values. The header length keeps an
     // interior NUL, which `bn_core_sqlite` rejects.
@@ -141,11 +144,10 @@ pub extern "C" fn bn_rt_sqlite_exec(handle: u64, sql: *const c_char) -> i32 {
 pub extern "C" fn bn_rt_sqlite_query(handle: u64, sql: *const c_char, out_frame: *mut u64) -> i32 {
     let Some(sql_str) = input_string(sql) else {
         return SqliteFailure::Misuse("invalid null or non-UTF8 SQL string".into())
-            .report("BNSqlite.Connection.Query");
+            .report(QUERY_OPERATION);
     };
     if out_frame.is_null() {
-        return SqliteFailure::Misuse("null out_frame pointer".into())
-            .report("BNSqlite.Connection.Query");
+        return SqliteFailure::Misuse("null out_frame pointer".into()).report(QUERY_OPERATION);
     }
 
     match bn_core_sqlite::query(handle, &sql_str) {
@@ -157,7 +159,7 @@ pub extern "C" fn bn_rt_sqlite_query(handle: u64, sql: *const c_char, out_frame:
             }
             Err(status) => status,
         },
-        Err(failure) => failure.report("BNSqlite.Connection.Query"),
+        Err(failure) => failure.report(QUERY_OPERATION),
     }
 }
 
@@ -179,7 +181,7 @@ fn abi_length(length: usize) -> Result<u32, i32> {
             "msg.query_length_too_large",
             &[("length", &length)],
         ))
-        .report("BNSqlite.Connection.Query")
+        .report(QUERY_OPERATION)
     })
 }
 
@@ -223,9 +225,7 @@ fn hand_to_bndata(result: &SqliteQueryResult) -> Result<BNDataFrameHandle, i32> 
         .iter()
         .map(|column| CString::new(column.name.as_str()))
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|failure| {
-            SqliteFailure::Misuse(failure.to_string()).report("BNSqlite.Connection.Query")
-        })?;
+        .map_err(|failure| SqliteFailure::Misuse(failure.to_string()).report(QUERY_OPERATION))?;
     let cells = result
         .columns
         .iter()
