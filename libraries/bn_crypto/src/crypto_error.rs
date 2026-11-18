@@ -7,7 +7,7 @@
 //! both backends: the interpreter turns a [`CryptoFailure`] into an `Error`
 //! value, the C ABI records it for the emitted code.
 
-use bn_types::error_codes::crypto;
+use crate::codes as crypto;
 
 use super::crypto::Aead;
 
@@ -321,7 +321,7 @@ impl CryptoFailure {
 #[cfg(test)]
 mod tests {
     use super::{Aead, CryptoFailure};
-    use bn_types::error_codes::crypto;
+    use crate::codes as crypto;
 
     #[test]
     fn failures_carry_code_operation_message_and_cause() {

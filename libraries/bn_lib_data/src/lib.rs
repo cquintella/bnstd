@@ -951,7 +951,7 @@ mod tests {
     #[test]
     fn module_constants_match_the_runtime_codes() {
         let module = include_str!("../../../modules/bn/BNData.bn");
-        for (name, value) in bn_types::error_codes::data::ALL {
+        for (name, value) in bn_core_data::codes::ALL {
             let line = format!("EXPORT CONST {name} AS INTEGER = {value}");
             assert!(module.contains(&line), "BNData.bn lacks `{line}`");
         }
@@ -980,6 +980,6 @@ mod tests {
             err,
             DataFailure::InvalidFormat("integer out of range".into())
         );
-        assert_eq!(err.code(), bn_types::error_codes::data::INVALID_FORMAT);
+        assert_eq!(err.code(), bn_core_data::codes::INVALID_FORMAT);
     }
 }

@@ -7,7 +7,7 @@
 //! backends: the interpreter turns a [`DataFailure`] into an `Error` value, the
 //! C ABI records it for the emitted code.
 
-use bn_types::error_codes::data;
+use crate::codes as data;
 
 /// Why a `BNData` operation failed.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -251,7 +251,7 @@ impl DataFailure {
 #[cfg(test)]
 mod tests {
     use super::DataFailure;
-    use bn_types::error_codes::data;
+    use crate::codes as data;
 
     #[test]
     fn failures_carry_code_message_and_cause() {

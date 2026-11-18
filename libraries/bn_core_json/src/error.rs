@@ -7,7 +7,7 @@
 //! both adapters: the document table returns a [`JsonFailure`], the interpreter
 //! turns it into an `Error` value and the C ABI records it for the emitted code.
 
-use bn_types::error_codes::json;
+use crate::codes as json;
 
 /// Where a read or write looked in a document.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -165,7 +165,7 @@ fn shown(key: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{JsonFailure, Place};
-    use bn_types::error_codes::json;
+    use crate::codes as json;
 
     #[test]
     fn failures_carry_code_message_and_cause() {

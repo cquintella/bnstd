@@ -5,7 +5,7 @@
 
 //! Structured error producer and mapping for `BNSqlite` operations.
 
-use bn_types::error_codes::sqlite;
+use crate::codes as sqlite;
 use rusqlite::ffi;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

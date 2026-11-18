@@ -625,7 +625,7 @@ mod tests {
     #[test]
     fn module_constants_match_the_runtime_codes() {
         let module = include_str!("../../../modules/bn/BNDispatch.bn");
-        for (name, value) in bn_types::error_codes::dispatch::ALL {
+        for (name, value) in bn_core_dispatch::codes::ALL {
             let line = format!("EXPORT CONST {name} AS INTEGER = {value}");
             assert!(module.contains(&line), "BNDispatch.bn lacks `{line}`");
         }

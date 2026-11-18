@@ -44,7 +44,7 @@ pub enum DispatchFailure {
 impl DispatchFailure {
     #[must_use]
     pub const fn code(&self) -> i32 {
-        use bn_types::error_codes::dispatch;
+        use crate::codes as dispatch;
         match self {
             Self::OutOfRange { .. } => dispatch::INVALID_ARGUMENT,
             Self::Timeout { .. } => dispatch::TIMEOUT,

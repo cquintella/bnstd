@@ -66,7 +66,7 @@ fn test_hkdf_key_derivation() {
 
     // Invalid length rejected with catalog operation and message
     let err = bn_hkdf_sha256(&ikm, salt, info, 13).unwrap_err();
-    assert_eq!(err.code(), bn_types::error_codes::crypto::INVALID_ARGUMENT);
+    assert_eq!(err.code(), bn_crypto::codes::INVALID_ARGUMENT);
     assert_eq!(err.operation(), "BNCrypto.Hkdf");
     assert_eq!(
         err.message(),

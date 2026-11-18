@@ -26,13 +26,13 @@ fn client_connect_failure_due_to_socket_quota_returns_web_limit() {
     let quota = std::io::Error::other(bn_core_net::QuotaExceeded);
     assert_eq!(
         super::connect_failure(&quota).code(),
-        bn_types::error_codes::web::LIMIT,
+        crate::codes::LIMIT,
         "socket quota failure must map to Web.LIMIT"
     );
     let refused = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
     assert_eq!(
         super::connect_failure(&refused).code(),
-        bn_types::error_codes::web::HTTP_FAILED,
+        crate::codes::HTTP_FAILED,
         "a refused connection must map to Web.HTTP_FAILED"
     );
 }
@@ -63,7 +63,7 @@ fn client_dns_deadline_expiry_returns_web_timeout() {
     .unwrap_err();
     assert_eq!(
         error.code(),
-        bn_types::error_codes::web::TIMEOUT,
+        crate::codes::TIMEOUT,
         "DNS timeout must map to Web.TIMEOUT; got {error:?}"
     );
 }
@@ -96,7 +96,7 @@ fn client_dns_pool_saturation_returns_web_limit() {
     .unwrap_err();
     assert_eq!(
         error.code(),
-        bn_types::error_codes::web::LIMIT,
+        crate::codes::LIMIT,
         "DNS pool saturation must map to Web.LIMIT; got {error:?}"
     );
 }
@@ -185,7 +185,7 @@ fn timed_get(scheme: &'static str, port: u16) -> Result<std::time::Duration, Str
     });
     let limit = std::time::Duration::from_millis(CLIENT_DEADLINE_MS) + DEADLINE_SLACK;
     match finished.recv_timeout(limit) {
-        Ok(Err(failure)) if failure.code() == bn_types::error_codes::web::TIMEOUT => {
+        Ok(Err(failure)) if failure.code() == crate::codes::TIMEOUT => {
             Ok(started.elapsed())
         }
         Ok(other) => Err(format!("expected TIMEOUT, got {other:?}")),

@@ -3,6 +3,13 @@
 # A toolchain artifact read by bni and bnc; not part of the language.
 binding	1
 archive	bn_web
+link	macos	framework	Security
+link	macos	framework	CoreFoundation
+link	macos	framework	SystemConfiguration
+link	linux	library	pthread
+link	linux	library	dl
+link	windows	library	secur32
+link	windows	library	crypt32
 
 handle	ACL	bn_rt_web_acl_retain	bn_rt_web_acl_release
 handle	Client	bn_rt_web_client_retain	bn_rt_web_client_release

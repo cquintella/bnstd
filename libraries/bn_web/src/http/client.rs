@@ -284,7 +284,7 @@ fn connect_first(
             Ok(connected) => return Ok((connected, *address)),
             Err(err) => {
                 let failure = connect_failure(&err);
-                if failure.code() == bn_types::error_codes::web::LIMIT {
+                if failure.code() == crate::codes::LIMIT {
                     return Err(failure);
                 }
                 connect_error = Some(failure);

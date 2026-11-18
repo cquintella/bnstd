@@ -24,6 +24,9 @@
 pub use bn_rt::*;
 
 pub mod catalog;
+pub mod codes {
+    include!(concat!(env!("OUT_DIR"), "/module_constants.rs"));
+}
 pub(crate) mod counted;
 
 pub mod crypto;

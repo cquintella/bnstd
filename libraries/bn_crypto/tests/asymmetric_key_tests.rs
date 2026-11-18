@@ -171,7 +171,7 @@ fn test_unsupported_algorithm_keypair_generation() {
         let err = bn_keypair_generate_internal(algorithm).expect_err("not a key-pair selector");
         assert_eq!(
             err.code(),
-            bn_types::error_codes::crypto::UNSUPPORTED_ALGORITHM
+            bn_crypto::codes::UNSUPPORTED_ALGORITHM
         );
     }
 }
@@ -347,7 +347,7 @@ fn load_public_key_refuses_a_small_order_ed25519_key() {
     let refused = bn_crypto::crypto_asymmetric::public_entry_from_spki(&spki);
     assert_eq!(
         refused.map(|_| ()).map_err(|failure| failure.code()),
-        Err(bn_types::error_codes::crypto::PARSE_ERROR)
+        Err(bn_crypto::codes::PARSE_ERROR)
     );
 }
 

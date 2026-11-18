@@ -107,7 +107,7 @@ fn abi_records_the_failure_for_the_emitted_code() {
     let record = crate::error_abi::bn_rt_error_take(1, std::ptr::null());
     assert_eq!(
         crate::error_abi::bn_rt_error_code(record),
-        i64::from(bn_types::error_codes::json::INVALID_ARGUMENT)
+        i64::from(bn_core_json::codes::INVALID_ARGUMENT)
     );
     assert_eq!(bn_rt_json_set_float(handle, key, 3.5), BN_JSON_OK);
     let mut value = 0.0;
@@ -121,7 +121,7 @@ fn abi_records_the_failure_for_the_emitted_code() {
     let record = crate::error_abi::bn_rt_error_take(1, std::ptr::null());
     assert_eq!(
         crate::error_abi::bn_rt_error_code(record),
-        i64::from(bn_types::error_codes::json::NOT_FOUND)
+        i64::from(bn_core_json::codes::NOT_FOUND)
     );
     crate::string::bn_rt_str_release(key);
     crate::string::bn_rt_str_release(absent);

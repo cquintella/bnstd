@@ -98,12 +98,12 @@ fn test_hash_algorithms_vectors() {
     for legacy in [HASH_MD5, HASH_SHA1] {
         assert_eq!(
             bn_hash(input, legacy).expect_err("legacy hash").code(),
-            bn_types::error_codes::crypto::LEGACY_DISABLED
+            bn_crypto::codes::LEGACY_DISABLED
         );
     }
     assert_eq!(
         bn_hash(input, 999).expect_err("unknown hash").code(),
-        bn_types::error_codes::crypto::UNSUPPORTED_ALGORITHM
+        bn_crypto::codes::UNSUPPORTED_ALGORITHM
     );
 
     // Unknown algorithm code fails

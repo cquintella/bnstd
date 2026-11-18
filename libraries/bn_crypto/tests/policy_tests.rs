@@ -23,7 +23,7 @@ use bn_crypto::crypto_hash::{
 };
 use bn_crypto::crypto_mac::{MAC_BLAKE3_KEYED, MAC_HMAC_SHA256, MAC_HMAC_SHA384, MAC_HMAC_SHA512};
 use bn_crypto::crypto_policy::CryptoPolicy;
-use bn_types::error_codes::crypto::UNSUPPORTED_ALGORITHM;
+use bn_crypto::codes::UNSUPPORTED_ALGORITHM;
 
 const FIPS: CryptoPolicy = CryptoPolicy {
     allow_legacy: false,

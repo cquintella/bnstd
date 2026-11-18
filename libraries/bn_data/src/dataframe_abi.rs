@@ -21,15 +21,15 @@ pub(crate) type BNDataFrameStatus = u32;
 
 pub(crate) const BN_DATAFRAME_OK: BNDataFrameStatus = 0;
 pub(crate) const BN_DATAFRAME_INVALID_ARGUMENT: BNDataFrameStatus =
-    bn_types::error_codes::data::INVALID_ARGUMENT as u32;
-pub const BN_DATAFRAME_NOT_FOUND: BNDataFrameStatus = bn_types::error_codes::data::NOT_FOUND as u32;
+    bn_core_data::codes::INVALID_ARGUMENT as u32;
+pub const BN_DATAFRAME_NOT_FOUND: BNDataFrameStatus = bn_core_data::codes::NOT_FOUND as u32;
 pub const BN_DATAFRAME_TYPE_MISMATCH: BNDataFrameStatus =
-    bn_types::error_codes::data::TYPE_MISMATCH as u32;
+    bn_core_data::codes::TYPE_MISMATCH as u32;
 pub const BN_DATAFRAME_OUT_OF_RANGE: BNDataFrameStatus =
-    bn_types::error_codes::data::OUT_OF_RANGE as u32;
-pub const BN_DATAFRAME_IO_FAILED: BNDataFrameStatus = bn_types::error_codes::data::IO_FAILED as u32;
+    bn_core_data::codes::OUT_OF_RANGE as u32;
+pub const BN_DATAFRAME_IO_FAILED: BNDataFrameStatus = bn_core_data::codes::IO_FAILED as u32;
 pub const BN_DATAFRAME_INVALID_FORMAT: BNDataFrameStatus =
-    bn_types::error_codes::data::INVALID_FORMAT as u32;
+    bn_core_data::codes::INVALID_FORMAT as u32;
 
 pub const BN_DATAFRAME_INVALID_HANDLE: BNDataFrameStatus = BN_DATAFRAME_INVALID_ARGUMENT;
 pub(crate) const BN_DATAFRAME_CONTRACT_ERROR: BNDataFrameStatus = BN_DATAFRAME_INVALID_ARGUMENT;

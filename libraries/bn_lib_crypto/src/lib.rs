@@ -3039,7 +3039,7 @@ mod tests {
         use super::{CryptoProvider, insert_crypto_bytes};
         use bn_interp::provider::Provider;
         use bn_source::{Position, Revision, SourceId, Span};
-        use bn_types::error_codes::crypto;
+        use bn_crypto::codes as crypto;
         use bn_value::Value;
 
         const POS: Position = Position {

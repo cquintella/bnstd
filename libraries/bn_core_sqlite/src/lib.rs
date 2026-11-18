@@ -27,6 +27,9 @@
 )]
 
 pub mod catalog;
+pub mod codes {
+    include!(concat!(env!("OUT_DIR"), "/module_constants.rs"));
+}
 pub mod connection;
 pub mod error;
 pub(crate) mod file_id;

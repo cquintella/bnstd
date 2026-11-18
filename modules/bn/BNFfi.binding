@@ -2,6 +2,7 @@
 # native library. One record per line, fields separated by one tab.
 binding	1
 archive	bn_ffi
+link	linux	library	dl
 
 body	Int8.CONSTRUCTOR
 body	Int8.Value

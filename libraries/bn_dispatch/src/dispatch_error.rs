@@ -12,7 +12,7 @@ pub use bn_core_dispatch::DispatchFailure;
 #[cfg(test)]
 mod tests {
     use super::DispatchFailure;
-    use bn_types::error_codes::dispatch;
+    use bn_core_dispatch::codes as dispatch;
 
     #[test]
     fn failures_carry_code_message_and_cause() {

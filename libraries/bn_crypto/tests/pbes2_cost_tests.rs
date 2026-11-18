@@ -19,7 +19,7 @@
 )]
 
 use bn_crypto::crypto::bn_load_private_pem;
-use bn_types::error_codes::crypto::PARSE_ERROR;
+use bn_crypto::codes::PARSE_ERROR;
 use pkcs8::der::Encode as _;
 use pkcs8::pkcs5::pbes2::{
     EncryptionScheme, Kdf, Parameters, Pbkdf2Params, Pbkdf2Prf, ScryptParams,

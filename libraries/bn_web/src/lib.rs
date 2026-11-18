@@ -28,6 +28,9 @@ use bn_crypto as _;
 use bn_rt as _;
 
 pub mod catalog;
+pub mod codes {
+    include!(concat!(env!("OUT_DIR"), "/module_constants.rs"));
+}
 pub(crate) mod counted;
 pub mod http;
 #[cfg(test)]

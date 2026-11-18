@@ -310,7 +310,7 @@ fn malformed_pem_is_a_parse_error() {
     for pem in ["garbage", "-----BEGIN X-----\n!!!!\n-----END X-----\n"] {
         assert_eq!(
             bn_pem_decode(pem).expect_err("malformed PEM").code(),
-            bn_types::error_codes::crypto::PARSE_ERROR
+            bn_crypto::codes::PARSE_ERROR
         );
     }
 }

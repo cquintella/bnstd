@@ -2513,7 +2513,7 @@ fn apply_static_outcome_to_response(
 mod tests {
     #[test]
     fn module_constants_match_the_runtime_codes() {
-        use bn_types::error_codes::web;
+        use bn_web::codes as web;
         let module = include_str!("../../../modules/bn/BNWeb.bn");
         let codes = [
             ("INVALID_ARGUMENT", web::INVALID_ARGUMENT),

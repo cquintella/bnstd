@@ -26,6 +26,9 @@
 )]
 
 pub mod catalog;
+pub mod codes {
+    include!(concat!(env!("OUT_DIR"), "/module_constants.rs"));
+}
 pub mod data_error;
 mod dataframe;
 

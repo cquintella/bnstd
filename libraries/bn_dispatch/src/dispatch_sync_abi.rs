@@ -343,7 +343,7 @@ mod tests {
         let record = crate::error_abi::bn_rt_error_take(1, std::ptr::null());
         assert_eq!(
             crate::error_abi::bn_rt_error_code(record),
-            i64::from(bn_types::error_codes::dispatch::INVALID_STATE)
+            i64::from(bn_core_dispatch::codes::INVALID_STATE)
         );
         assert_eq!(
             bn_rt_dispatch_semaphore_acquire(semaphore, 1),

@@ -401,7 +401,7 @@ mod tests {
     #[test]
     fn module_constants_match_the_runtime_codes() {
         let module = include_str!("../../../modules/bn/BNJson.bn");
-        for (name, value) in bn_types::error_codes::json::ALL {
+        for (name, value) in bn_core_json::codes::ALL {
             let line = format!("EXPORT CONST {name} AS INTEGER = {value}");
             assert!(module.contains(&line), "BNJson.bn lacks `{line}`");
         }

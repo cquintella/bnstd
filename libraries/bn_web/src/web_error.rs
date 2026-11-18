@@ -7,7 +7,7 @@
 //! backends: the interpreter turns a [`WebFailure`] into an `Error` value,
 //! and native tooling uses the same code and message definitions.
 
-use bn_types::error_codes::web;
+use crate::codes as web;
 
 /// Why a `BNWeb` operation failed.
 /// What a size limit bounds, named in the message of [`WebFailure::TooLarge`].
@@ -520,7 +520,7 @@ pub fn listen_failure(error: &std::io::Error) -> WebFailure {
 #[cfg(test)]
 mod tests {
     use super::WebFailure;
-    use bn_types::error_codes::web;
+    use crate::codes as web;
 
     #[test]
     fn failures_carry_code_message_and_cause() {

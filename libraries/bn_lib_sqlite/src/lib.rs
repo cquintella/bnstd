@@ -34,7 +34,7 @@ use bn_lib_data::DataProvider;
 use bn_rt::FsEntryPolicy as _;
 use bn_runtime::Handle;
 use bn_source::Span;
-use bn_types::error_codes::sqlite as sqlite_err;
+use bn_core_sqlite::codes as sqlite_err;
 use bn_types::{FloatType, IntegerType};
 use bn_value::{Value, shared_string};
 
