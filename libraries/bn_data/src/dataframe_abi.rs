@@ -1,7 +1,7 @@
 //! Stable C ABI for the structural `BNData.DataFrame` operations.
 
 use std::collections::HashMap;
-use std::ffi::{CStr, c_char};
+use std::ffi::c_char;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -16,17 +16,17 @@ pub use bn_core_data::{
     set_column_label, slice_dataframe, transpose_dataframe, zscore_column,
 };
 
-pub type BNDataFrameHandle = u64;
+pub use bn_core_data::abi::{
+    BNDataFrameColumnView, BNDataFrameHandle, BNValue, BNValueBytes, BNValueKind, BNValuePayload,
+};
 pub(crate) type BNDataFrameStatus = u32;
 
 pub(crate) const BN_DATAFRAME_OK: BNDataFrameStatus = 0;
 pub(crate) const BN_DATAFRAME_INVALID_ARGUMENT: BNDataFrameStatus =
     bn_core_data::codes::INVALID_ARGUMENT as u32;
 pub const BN_DATAFRAME_NOT_FOUND: BNDataFrameStatus = bn_core_data::codes::NOT_FOUND as u32;
-pub const BN_DATAFRAME_TYPE_MISMATCH: BNDataFrameStatus =
-    bn_core_data::codes::TYPE_MISMATCH as u32;
-pub const BN_DATAFRAME_OUT_OF_RANGE: BNDataFrameStatus =
-    bn_core_data::codes::OUT_OF_RANGE as u32;
+pub const BN_DATAFRAME_TYPE_MISMATCH: BNDataFrameStatus = bn_core_data::codes::TYPE_MISMATCH as u32;
+pub const BN_DATAFRAME_OUT_OF_RANGE: BNDataFrameStatus = bn_core_data::codes::OUT_OF_RANGE as u32;
 pub const BN_DATAFRAME_IO_FAILED: BNDataFrameStatus = bn_core_data::codes::IO_FAILED as u32;
 pub const BN_DATAFRAME_INVALID_FORMAT: BNDataFrameStatus =
     bn_core_data::codes::INVALID_FORMAT as u32;
@@ -49,60 +49,6 @@ pub(crate) fn failed(operation: &str, failure: &DataFailure) -> BNDataFrameStatu
 
 /// Maximum allowed byte length for column names passed across the C ABI.
 pub(crate) const MAX_COLUMN_NAME_LENGTH: usize = 256;
-
-#[repr(u32)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BNValueKind {
-    Null = 0,
-    Boolean = 1,
-    Integer = 2,
-    Float = 3,
-    String = 4,
-    Bytes = 5,
-    Handle = 6,
-    NotAvailable = 7,
-    EndOfFile = 8,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct BNValueBytes {
-    pub data: *const u8,
-    pub length: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union BNValuePayload {
-    pub integer: i64,
-    pub floating: f64,
-    pub boolean: u8,
-    pub bytes: BNValueBytes,
-    pub handle: u64,
-}
-
-impl std::fmt::Debug for BNValuePayload {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("BNValuePayload").finish_non_exhaustive()
-    }
-}
-
-#[repr(C)]
-#[derive(Debug)]
-pub struct BNValue {
-    pub kind: BNValueKind,
-    pub flags: u32,
-    pub payload: BNValuePayload,
-}
-
-/// Borrowed input view. Names and values are copied during `create`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct BNDataFrameColumnView {
-    pub name: *const c_char,
-    pub values: *const BNValue,
-    pub length: u32,
-}
 
 type Frame = DataFrameResource<StoredValue>;
 
@@ -191,15 +137,33 @@ pub(crate) unsafe fn read_integer_vector(ptr: *const u8, len: i32, elem_code: i3
     }
     let count = len as usize;
     match elem_code {
-        0 => (0..count).map(|i| unsafe { ptr.add(i).cast::<u8>().read_unaligned() as i64 }).collect(),
-        1 => (0..count).map(|i| unsafe { ptr.add(i).cast::<i8>().read_unaligned() as i64 }).collect(),
-        2 => (0..count).map(|i| unsafe { ptr.add(i * 2).cast::<i16>().read_unaligned() as i64 }).collect(),
-        3 => (0..count).map(|i| unsafe { ptr.add(i * 4).cast::<i32>().read_unaligned() as i64 }).collect(),
-        4 => (0..count).map(|i| unsafe { ptr.add(i * 8).cast::<i64>().read_unaligned() }).collect(),
-        5 => (0..count).map(|i| unsafe { ptr.add(i * 2).cast::<u16>().read_unaligned() as i64 }).collect(),
-        6 => (0..count).map(|i| unsafe { ptr.add(i * 4).cast::<u32>().read_unaligned() as i64 }).collect(),
-        7 => (0..count).map(|i| unsafe { ptr.add(i * 8).cast::<u64>().read_unaligned() as i64 }).collect(),
-        _ => (0..count).map(|i| unsafe { ptr.add(i * 8).cast::<i64>().read_unaligned() }).collect(),
+        0 => (0..count)
+            .map(|i| unsafe { ptr.add(i).cast::<u8>().read_unaligned() as i64 })
+            .collect(),
+        1 => (0..count)
+            .map(|i| unsafe { ptr.add(i).cast::<i8>().read_unaligned() as i64 })
+            .collect(),
+        2 => (0..count)
+            .map(|i| unsafe { ptr.add(i * 2).cast::<i16>().read_unaligned() as i64 })
+            .collect(),
+        3 => (0..count)
+            .map(|i| unsafe { ptr.add(i * 4).cast::<i32>().read_unaligned() as i64 })
+            .collect(),
+        4 => (0..count)
+            .map(|i| unsafe { ptr.add(i * 8).cast::<i64>().read_unaligned() })
+            .collect(),
+        5 => (0..count)
+            .map(|i| unsafe { ptr.add(i * 2).cast::<u16>().read_unaligned() as i64 })
+            .collect(),
+        6 => (0..count)
+            .map(|i| unsafe { ptr.add(i * 4).cast::<u32>().read_unaligned() as i64 })
+            .collect(),
+        7 => (0..count)
+            .map(|i| unsafe { ptr.add(i * 8).cast::<u64>().read_unaligned() as i64 })
+            .collect(),
+        _ => (0..count)
+            .map(|i| unsafe { ptr.add(i * 8).cast::<i64>().read_unaligned() })
+            .collect(),
     }
 }
 
@@ -209,9 +173,13 @@ unsafe fn read_float_vector(ptr: *const u8, len: i32, elem_code: i32) -> Vec<f64
     }
     let count = len as usize;
     if elem_code == 8 {
-        (0..count).map(|i| unsafe { ptr.add(i * 4).cast::<f32>().read_unaligned() as f64 }).collect()
+        (0..count)
+            .map(|i| unsafe { ptr.add(i * 4).cast::<f32>().read_unaligned() as f64 })
+            .collect()
     } else {
-        (0..count).map(|i| unsafe { ptr.add(i * 8).cast::<f64>().read_unaligned() }).collect()
+        (0..count)
+            .map(|i| unsafe { ptr.add(i * 8).cast::<f64>().read_unaligned() })
+            .collect()
     }
 }
 
@@ -237,7 +205,9 @@ unsafe fn read_string_vector(ptr: *const u8, len: i32) -> Vec<String> {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_new() -> u64 {
-    store_frame(DataFrameResource { columns: Vec::new() })
+    store_frame(DataFrameResource {
+        columns: Vec::new(),
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -249,7 +219,10 @@ pub extern "C" fn bn_rt_dataframe_add_integer(
     elem_code: i32,
 ) -> BNDataFrameStatus {
     if len < 0 || (len > 0 && ptr.is_null()) {
-        return failed("BNData.DataFrame.AddIntegerColumn", &DataFailure::InvalidHandle);
+        return failed(
+            "BNData.DataFrame.AddIntegerColumn",
+            &DataFailure::InvalidHandle,
+        );
     }
     let values = unsafe { read_integer_vector(ptr, len, elem_code) }
         .into_iter()
@@ -267,7 +240,10 @@ pub extern "C" fn bn_rt_dataframe_add_float(
     elem_code: i32,
 ) -> BNDataFrameStatus {
     if len < 0 || (len > 0 && ptr.is_null()) {
-        return failed("BNData.DataFrame.AddFloatColumn", &DataFailure::InvalidHandle);
+        return failed(
+            "BNData.DataFrame.AddFloatColumn",
+            &DataFailure::InvalidHandle,
+        );
     }
     let values = unsafe { read_float_vector(ptr, len, elem_code) }
         .into_iter()
@@ -418,10 +394,7 @@ pub extern "C" fn bn_rt_dataframe_get_boolean(
     out_na: *mut u8,
 ) -> BNDataFrameStatus {
     if out.is_null() || out_na.is_null() {
-        return failed(
-            "BNData.DataFrame.GetBoolean",
-            &DataFailure::InvalidHandle,
-        );
+        return failed("BNData.DataFrame.GetBoolean", &DataFailure::InvalidHandle);
     }
     match cell(frame, row, name) {
         Ok(StoredValue::Boolean(val)) => unsafe {
@@ -792,20 +765,23 @@ unsafe fn copy_column(view: &BNDataFrameColumnView) -> Option<DataFrameColumn<St
     if view.name.is_null() || (view.length > 0 && view.values.is_null()) {
         return None;
     }
-    // SAFETY: the pointer and the length describe a buffer the caller allocated and keeps alive for this call.
-    let name_slice = unsafe {
-        let ptr = view.name.cast::<u8>();
-        std::slice::from_raw_parts(ptr, MAX_COLUMN_NAME_LENGTH + 1)
-    };
-    let nul_pos = name_slice.iter().position(|&b| b == 0)?;
-    if nul_pos > MAX_COLUMN_NAME_LENGTH {
+    // The name is a NUL-terminated C string of unknown allocation size: read
+    // it one byte at a time and stop at its terminator, never past it. A
+    // slice of the whole bound would read beyond a short name's allocation.
+    let start = view.name.cast::<u8>();
+    let name_bytes = (0..=MAX_COLUMN_NAME_LENGTH)
+        .map(|offset| {
+            let byte = start.wrapping_add(offset);
+            // SAFETY: every byte up to and including the terminator belongs to
+            // the caller's string; the scan stops at the first NUL.
+            unsafe { byte.read() }
+        })
+        .take_while(|&byte| byte != 0)
+        .collect::<Vec<u8>>();
+    if name_bytes.len() > MAX_COLUMN_NAME_LENGTH {
         return None;
     }
-    // SAFETY: the pointer and the length describe a buffer the caller allocated and keeps alive for this call.
-    let name = unsafe { CStr::from_ptr(view.name) }
-        .to_str()
-        .ok()?
-        .to_owned();
+    let name = String::from_utf8(name_bytes).ok()?;
     let values = if view.length == 0 {
         Vec::new()
     } else {

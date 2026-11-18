@@ -10,14 +10,15 @@
 #![allow(clippy::must_use_candidate)]
 #![allow(clippy::borrow_as_ptr)]
 
-use std::ffi::c_char;
+use std::ffi::{CString, c_char};
 
-use bn_core_sqlite::{OpenMode, SqliteFailure, SqliteValue};
+use bn_core_sqlite::{OpenMode, SqliteFailure, SqliteQueryResult, SqliteValue};
 use bn_rt::FsEntryPolicy as _;
 
 use crate::sqlite_error::SqliteReport as _;
-use bn_core_data::{DataFrameColumn, StoredValue};
-use bn_data::register_frame_columns;
+use bn_core_data::abi::{
+    BNDataFrameColumnView, BNDataFrameHandle, BNValue, BNValueBytes, BNValueKind, BNValuePayload,
+};
 
 fn input_string(pointer: *const c_char) -> Option<String> {
     // Path and SQL arrive as STRING values. The header length keeps an
@@ -148,34 +149,109 @@ pub extern "C" fn bn_rt_sqlite_query(handle: u64, sql: *const c_char, out_frame:
     }
 
     match bn_core_sqlite::query(handle, &sql_str) {
-        Ok(query_result) => {
-            let mut columns: Vec<DataFrameColumn<StoredValue>> =
-                Vec::with_capacity(query_result.columns.len());
-            for col in query_result.columns {
-                let mut values = Vec::with_capacity(col.values.len());
-                for val in col.values {
-                    let stored = match val {
-                        SqliteValue::Integer(i) => StoredValue::Integer(i),
-                        SqliteValue::Float(f) => StoredValue::Float(f),
-                        SqliteValue::Text(s) => StoredValue::String(s),
-                        SqliteValue::Blob(b) => StoredValue::Bytes(b),
-                        SqliteValue::Null => StoredValue::Null,
-                        SqliteValue::NotAvailable => StoredValue::NotAvailable,
-                    };
-                    values.push(stored);
-                }
-                columns.push(DataFrameColumn {
-                    name: col.name,
-                    values,
-                });
+        Ok(query_result) => match hand_to_bndata(&query_result) {
+            Ok(frame_handle) => {
+                // SAFETY: out_frame checked non-null above.
+                unsafe { *out_frame = frame_handle };
+                0
             }
-
-            let frame_handle = register_frame_columns(columns);
-            // SAFETY: out_frame checked non-null above.
-            unsafe { *out_frame = frame_handle };
-            0
-        }
+            Err(status) => status,
+        },
         Err(failure) => failure.report("BNSqlite.Connection.Query"),
+    }
+}
+
+unsafe extern "C" {
+    /// `BNData`'s exported constructor. A frame lives in `BNData`'s one
+    /// registry; this archive carries no copy of it, so the frame a query
+    /// returns is the frame every `BNData` member sees.
+    fn bn_rt_dataframe_create(
+        columns: *const BNDataFrameColumnView,
+        column_count: u32,
+        out_frame: *mut BNDataFrameHandle,
+    ) -> u32;
+}
+
+/// A length as the C ABI carries it.
+fn abi_length(length: usize) -> Result<u32, i32> {
+    u32::try_from(length).map_err(|_| {
+        SqliteFailure::LimitExceeded(bn_core_sqlite::catalog::fill(
+            "msg.query_length_too_large",
+            &[("length", &length)],
+        ))
+        .report("BNSqlite.Connection.Query")
+    })
+}
+
+/// One cell as `BNData` reads it; text and blob bytes stay borrowed from the
+/// query result.
+fn abi_value(value: &SqliteValue) -> Result<BNValue, i32> {
+    let bytes = |data: &[u8]| -> Result<BNValuePayload, i32> {
+        Ok(BNValuePayload {
+            bytes: BNValueBytes {
+                data: data.as_ptr(),
+                length: abi_length(data.len())?,
+            },
+        })
+    };
+    let (kind, payload) = match value {
+        SqliteValue::Integer(integer) => {
+            (BNValueKind::Integer, BNValuePayload { integer: *integer })
+        }
+        SqliteValue::Float(floating) => (
+            BNValueKind::Float,
+            BNValuePayload {
+                floating: *floating,
+            },
+        ),
+        SqliteValue::Text(text) => (BNValueKind::String, bytes(text)?),
+        SqliteValue::Blob(blob) => (BNValueKind::Bytes, bytes(blob)?),
+        SqliteValue::Null => (BNValueKind::Null, BNValuePayload { integer: 0 }),
+        SqliteValue::NotAvailable => (BNValueKind::NotAvailable, BNValuePayload { integer: 0 }),
+    };
+    Ok(BNValue {
+        kind,
+        flags: 0,
+        payload,
+    })
+}
+
+/// Hands the result to `BNData`, which copies it into a new frame.
+fn hand_to_bndata(result: &SqliteQueryResult) -> Result<BNDataFrameHandle, i32> {
+    let names = result
+        .columns
+        .iter()
+        .map(|column| CString::new(column.name.as_str()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|failure| {
+            SqliteFailure::Misuse(failure.to_string()).report("BNSqlite.Connection.Query")
+        })?;
+    let cells = result
+        .columns
+        .iter()
+        .map(|column| column.values.iter().map(abi_value).collect())
+        .collect::<Result<Vec<Vec<BNValue>>, i32>>()?;
+    let views = names
+        .iter()
+        .zip(&cells)
+        .map(|(name, values)| {
+            Ok(BNDataFrameColumnView {
+                name: name.as_ptr(),
+                values: values.as_ptr(),
+                length: abi_length(values.len())?,
+            })
+        })
+        .collect::<Result<Vec<_>, i32>>()?;
+    let mut frame: BNDataFrameHandle = 0;
+    // SAFETY: `views`, `names`, `cells` and the bytes of `result` they borrow
+    // outlive the call, which copies them; `frame` is a writable slot.
+    let status =
+        unsafe { bn_rt_dataframe_create(views.as_ptr(), abi_length(views.len())?, &raw mut frame) };
+    if status == 0 {
+        Ok(frame)
+    } else {
+        // `BNData` has already recorded the error report for this thread.
+        Err(i32::try_from(status).unwrap_or(i32::MAX))
     }
 }
 

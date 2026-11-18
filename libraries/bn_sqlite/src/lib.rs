@@ -21,6 +21,10 @@
     reason = "DEC-55: native"
 )]
 
+// Tests link `BNData`, which defines the frame constructor this library calls.
+#[cfg(test)]
+extern crate bn_data;
+
 pub use bn_rt::*;
 
 pub mod sqlite_abi;

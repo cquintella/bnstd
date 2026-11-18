@@ -25,6 +25,7 @@
     reason = "DEC-55 tier 3"
 )]
 
+pub mod abi;
 pub mod catalog;
 pub mod codes {
     include!(concat!(env!("OUT_DIR"), "/module_constants.rs"));

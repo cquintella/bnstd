@@ -19,6 +19,10 @@ bn_core_copy = { path = "../../../basicnext/crates/bn_core_copy" }
 bn_core_sqlite = { path = "../bn_core_sqlite" }
 bn_rt = { path = "../../../basicnext/crates/bn_rt" }
 bn_core_data = { path = "../bn_core_data" }
-bn_data = { path = "../bn_data" }
 bn_types = { path = "../../../basicnext/crates/bn_types" }
 libc = "0.2"
+
+[dev-dependencies]
+# `bn_rt_dataframe_create` is resolved from `BNData` at link time; a test
+# binary links the library that defines it.
+bn_data = { path = "../bn_data" }

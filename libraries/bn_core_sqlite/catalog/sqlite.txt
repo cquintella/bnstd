@@ -49,3 +49,4 @@ sql.begin_immediate = BEGIN IMMEDIATE;
 
 # Messages moved out of Rust source (text-literal gate).
 msg.bnsqlite_connection_retain = BNSqlite.Connection.Retain
+msg.query_length_too_large = a query result length of {length} is more than a DataFrame can hold
