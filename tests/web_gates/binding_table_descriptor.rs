@@ -176,6 +176,8 @@ fn result_word(result: ResultConvention) -> String {
         ResultConvention::Value(value) => value.word().to_owned(),
         ResultConvention::VoidOrError => "void|error".to_owned(),
         ResultConvention::ValueOrError(value) => format!("{}|error", value.word()),
+        ResultConvention::ValueOrNa(value) => format!("{}|na", value.word()),
+        ResultConvention::ValueOrNaOrError(value) => format!("{}|na|error", value.word()),
     }
 }
 
