@@ -49,7 +49,6 @@ fn shared_library_compiler_flags_for_os(target_os: &str) -> &'static [&'static s
     }
 }
 
-
 fn build_c_library(source: &Path, out_dir: &Path, base_name: &str) -> PathBuf {
     let lib_name = shared_library_filename_for_os(base_name, env::consts::OS);
     let out_path = out_dir.join(&lib_name);
@@ -112,7 +111,8 @@ fn ffi_full_suite_parity_on_both_backends() {
     let bnc_out = run(&mut native_cmd, None, PROCESS_TIMEOUT).expect("run compiled native binary");
     assert!(
         bnc_out.status.success(),
-        "bnc binary failed: {}",
+        "bnc binary failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&bnc_out.stdout),
         String::from_utf8_lossy(&bnc_out.stderr)
     );
     let bnc_stdout = String::from_utf8_lossy(&bnc_out.stdout);
@@ -154,7 +154,8 @@ fn ffi_strlen_system_library_parity() {
     let bnc_out = run(&mut native_cmd, None, PROCESS_TIMEOUT).expect("run compiled binary");
     assert!(
         bnc_out.status.success(),
-        "bnc binary failed: {}",
+        "bnc binary failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&bnc_out.stdout),
         String::from_utf8_lossy(&bnc_out.stderr)
     );
     let bnc_stdout = String::from_utf8_lossy(&bnc_out.stdout);

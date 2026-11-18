@@ -185,62 +185,115 @@ fn add_column(
     })
 }
 
-macro_rules! add_numeric_column {
-    ($name:ident, $input:ty, $variant:ident, $op:literal) => {
-        #[unsafe(no_mangle)]
-        pub extern "C" fn $name(
-            frame: BNDataFrameHandle,
-            name: *const c_char,
-            values: *const $input,
-            length: u32,
-        ) -> BNDataFrameStatus {
-            if length > 0 && values.is_null() {
-                return failed($op, &DataFailure::InvalidHandle);
-            }
-            let values = if length == 0 {
-                Vec::new()
-            } else {
-                // SAFETY: the pointer and the length describe a buffer the caller allocated and keeps alive for this call.
-                unsafe { std::slice::from_raw_parts(values, length as usize) }
-                    .iter()
-                    .copied()
-                    .map(|value| StoredValue::$variant(value.into()))
-                    .collect()
-            };
-            add_column(frame, name, values, $op)
-        }
-    };
+pub(crate) unsafe fn read_integer_vector(ptr: *const u8, len: i32, elem_code: i32) -> Vec<i64> {
+    if ptr.is_null() || len <= 0 {
+        return Vec::new();
+    }
+    let count = len as usize;
+    match elem_code {
+        0 => (0..count).map(|i| unsafe { ptr.add(i).cast::<u8>().read_unaligned() as i64 }).collect(),
+        1 => (0..count).map(|i| unsafe { ptr.add(i).cast::<i8>().read_unaligned() as i64 }).collect(),
+        2 => (0..count).map(|i| unsafe { ptr.add(i * 2).cast::<i16>().read_unaligned() as i64 }).collect(),
+        3 => (0..count).map(|i| unsafe { ptr.add(i * 4).cast::<i32>().read_unaligned() as i64 }).collect(),
+        4 => (0..count).map(|i| unsafe { ptr.add(i * 8).cast::<i64>().read_unaligned() }).collect(),
+        5 => (0..count).map(|i| unsafe { ptr.add(i * 2).cast::<u16>().read_unaligned() as i64 }).collect(),
+        6 => (0..count).map(|i| unsafe { ptr.add(i * 4).cast::<u32>().read_unaligned() as i64 }).collect(),
+        7 => (0..count).map(|i| unsafe { ptr.add(i * 8).cast::<u64>().read_unaligned() as i64 }).collect(),
+        _ => (0..count).map(|i| unsafe { ptr.add(i * 8).cast::<i64>().read_unaligned() }).collect(),
+    }
 }
 
-add_numeric_column!(
-    bn_rt_dataframe_add_float,
-    f64,
-    Float,
-    "BNData.DataFrame.AddFloatColumn"
-);
+unsafe fn read_float_vector(ptr: *const u8, len: i32, elem_code: i32) -> Vec<f64> {
+    if ptr.is_null() || len <= 0 {
+        return Vec::new();
+    }
+    let count = len as usize;
+    if elem_code == 8 {
+        (0..count).map(|i| unsafe { ptr.add(i * 4).cast::<f32>().read_unaligned() as f64 }).collect()
+    } else {
+        (0..count).map(|i| unsafe { ptr.add(i * 8).cast::<f64>().read_unaligned() }).collect()
+    }
+}
+
+unsafe fn read_boolean_vector(ptr: *const u8, len: i32) -> Vec<bool> {
+    if ptr.is_null() || len <= 0 {
+        return Vec::new();
+    }
+    let count = len as usize;
+    (0..count).map(|i| unsafe { *ptr.add(i) != 0 }).collect()
+}
+
+unsafe fn read_string_vector(ptr: *const u8, len: i32) -> Vec<String> {
+    if ptr.is_null() || len <= 0 {
+        return Vec::new();
+    }
+    let count = len as usize;
+    let ptr_slice = unsafe { std::slice::from_raw_parts(ptr.cast::<*const c_char>(), count) };
+    ptr_slice
+        .iter()
+        .map(|&p| input_string(p).unwrap_or_default())
+        .collect()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_dataframe_new() -> u64 {
+    store_frame(DataFrameResource { columns: Vec::new() })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_dataframe_add_integer(
+    frame: BNDataFrameHandle,
+    name: *const c_char,
+    ptr: *const u8,
+    len: i32,
+    elem_code: i32,
+) -> BNDataFrameStatus {
+    if len < 0 || (len > 0 && ptr.is_null()) {
+        return failed("BNData.DataFrame.AddIntegerColumn", &DataFailure::InvalidHandle);
+    }
+    let values = unsafe { read_integer_vector(ptr, len, elem_code) }
+        .into_iter()
+        .map(StoredValue::Integer)
+        .collect();
+    add_column(frame, name, values, "BNData.DataFrame.AddIntegerColumn")
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_dataframe_add_float(
+    frame: BNDataFrameHandle,
+    name: *const c_char,
+    ptr: *const u8,
+    len: i32,
+    elem_code: i32,
+) -> BNDataFrameStatus {
+    if len < 0 || (len > 0 && ptr.is_null()) {
+        return failed("BNData.DataFrame.AddFloatColumn", &DataFailure::InvalidHandle);
+    }
+    let values = unsafe { read_float_vector(ptr, len, elem_code) }
+        .into_iter()
+        .map(StoredValue::Float)
+        .collect();
+    add_column(frame, name, values, "BNData.DataFrame.AddFloatColumn")
+}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_add_boolean(
     frame: BNDataFrameHandle,
     name: *const c_char,
-    values: *const u8,
-    length: u32,
+    ptr: *const u8,
+    len: i32,
+    _elem_code: i32,
 ) -> BNDataFrameStatus {
-    if length > 0 && values.is_null() {
+    if len < 0 || (len > 0 && ptr.is_null()) {
         return failed(
             "BNData.DataFrame.AddBooleanColumn",
             &DataFailure::InvalidHandle,
         );
     }
-    let values = if length == 0 {
-        Vec::new()
-    } else {
-        // SAFETY: the pointer and the length describe a buffer the caller allocated and keeps alive for this call.
-        unsafe { std::slice::from_raw_parts(values, length as usize) }
-            .iter()
-            .map(|value| StoredValue::Boolean(*value != 0))
-            .collect()
-    };
+    let values = unsafe { read_boolean_vector(ptr, len) }
+        .into_iter()
+        .map(StoredValue::Boolean)
+        .collect();
     add_column(frame, name, values, "BNData.DataFrame.AddBooleanColumn")
 }
 
@@ -248,31 +301,20 @@ pub extern "C" fn bn_rt_dataframe_add_boolean(
 pub extern "C" fn bn_rt_dataframe_add_string(
     frame: BNDataFrameHandle,
     name: *const c_char,
-    values: *const *const c_char,
-    length: u32,
+    ptr: *const u8,
+    len: i32,
+    _elem_code: i32,
 ) -> BNDataFrameStatus {
-    if length > 0 && values.is_null() {
+    if len < 0 || (len > 0 && ptr.is_null()) {
         return failed(
             "BNData.DataFrame.AddStringColumn",
             &DataFailure::InvalidHandle,
         );
     }
-    let pointers = if length == 0 {
-        &[][..]
-    } else {
-        // SAFETY: the pointer and the length describe a buffer the caller allocated and keeps alive for this call.
-        unsafe { std::slice::from_raw_parts(values, length as usize) }
-    };
-    let Some(values) = pointers
-        .iter()
-        .map(|pointer| input_string(*pointer).map(|value| StoredValue::String(value.into_bytes())))
-        .collect::<Option<Vec<_>>>()
-    else {
-        return failed(
-            "BNData.DataFrame.AddStringColumn",
-            &DataFailure::InvalidHandle,
-        );
-    };
+    let values = unsafe { read_string_vector(ptr, len) }
+        .into_iter()
+        .map(|s| StoredValue::String(s.into_bytes()))
+        .collect();
     add_column(frame, name, values, "BNData.DataFrame.AddStringColumn")
 }
 
@@ -299,15 +341,18 @@ pub extern "C" fn bn_rt_dataframe_set_label(
 
 fn cell(
     frame: BNDataFrameHandle,
-    row: u32,
+    row: i64,
     name: *const c_char,
 ) -> Result<StoredValue, DataFailure> {
     let Some(name) = input_string(name) else {
         return Err(DataFailure::InvalidHandle);
     };
+    let Ok(row_idx) = usize::try_from(row) else {
+        return Err(DataFailure::RowIndexOutOfRange { row, count: 0 });
+    };
     with_frames(|frames| {
         let frame = frames.get(&frame).ok_or(DataFailure::InvalidHandle)?;
-        get_dataframe_cell(frame, &name, row as usize).cloned()
+        get_dataframe_cell(frame, &name, row_idx).cloned()
     })
 }
 
@@ -316,7 +361,7 @@ macro_rules! get_scalar {
         #[unsafe(no_mangle)]
         pub extern "C" fn $name(
             frame: BNDataFrameHandle,
-            row: u32,
+            row: i64,
             name: *const c_char,
             out: *mut $output,
             out_na: *mut u8,
@@ -363,18 +408,49 @@ get_scalar!(
     "INTEGER"
 );
 get_scalar!(bn_rt_dataframe_get_float, f64, Float, "GetFloat", "FLOAT");
-get_scalar!(
-    bn_rt_dataframe_get_boolean,
-    u8,
-    Boolean,
-    "GetBoolean",
-    "BOOLEAN"
-);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_dataframe_get_boolean(
+    frame: BNDataFrameHandle,
+    row: i64,
+    name: *const c_char,
+    out: *mut i32,
+    out_na: *mut u8,
+) -> BNDataFrameStatus {
+    if out.is_null() || out_na.is_null() {
+        return failed(
+            "BNData.DataFrame.GetBoolean",
+            &DataFailure::InvalidHandle,
+        );
+    }
+    match cell(frame, row, name) {
+        Ok(StoredValue::Boolean(val)) => unsafe {
+            out.write(if val { 1 } else { 0 });
+            out_na.write(0);
+            BN_DATAFRAME_OK
+        },
+        Ok(StoredValue::NotAvailable | StoredValue::Null) => unsafe {
+            out_na.write(1);
+            BN_DATAFRAME_OK
+        },
+        Ok(_) => {
+            let col_name = input_string(name).unwrap_or_default();
+            failed(
+                "BNData.DataFrame.GetBoolean",
+                &DataFailure::TypeMismatch {
+                    expected: "BOOLEAN",
+                    column: col_name,
+                },
+            )
+        }
+        Err(failure) => failed("BNData.DataFrame.GetBoolean", &failure),
+    }
+}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_get_string(
     frame: BNDataFrameHandle,
-    row: u32,
+    row: i64,
     name: *const c_char,
     out: *mut *mut c_char,
     out_na: *mut u8,
@@ -472,6 +548,87 @@ pub extern "C" fn bn_rt_dataframe_reduce(
             BN_DATAFRAME_OK
         },
         Err(failure) => failed(&op_name, &failure),
+    }
+}
+
+macro_rules! dataframe_stat {
+    ($fn_name:ident, $op_idx:expr) => {
+        #[unsafe(no_mangle)]
+        pub extern "C" fn $fn_name(
+            frame: BNDataFrameHandle,
+            name: *const c_char,
+            out: *mut f64,
+        ) -> BNDataFrameStatus {
+            let mut na: u8 = 0;
+            bn_rt_dataframe_reduce(frame, name, $op_idx, out, &mut na)
+        }
+    };
+}
+
+dataframe_stat!(bn_rt_dataframe_mean, 0);
+dataframe_stat!(bn_rt_dataframe_median, 1);
+dataframe_stat!(bn_rt_dataframe_quartile1, 2);
+dataframe_stat!(bn_rt_dataframe_quartile3, 3);
+dataframe_stat!(bn_rt_dataframe_stdev, 5);
+dataframe_stat!(bn_rt_dataframe_variance, 6);
+dataframe_stat!(bn_rt_dataframe_range, 7);
+dataframe_stat!(bn_rt_dataframe_min, 8);
+dataframe_stat!(bn_rt_dataframe_max, 9);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_dataframe_mode(
+    frame: BNDataFrameHandle,
+    name: *const c_char,
+    out: *mut f64,
+    out_na: *mut u8,
+) -> BNDataFrameStatus {
+    bn_rt_dataframe_reduce(frame, name, 4, out, out_na)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_dataframe_column_name(
+    frame: BNDataFrameHandle,
+    index: i64,
+    out: *mut *mut c_char,
+) -> BNDataFrameStatus {
+    if out.is_null() {
+        return failed("BNData.DataFrame.ColumnName", &DataFailure::InvalidHandle);
+    }
+    let Ok(idx) = usize::try_from(index) else {
+        return failed(
+            "BNData.DataFrame.ColumnName",
+            &DataFailure::ColumnIndexOutOfRange {
+                column: index,
+                count: 0,
+            },
+        );
+    };
+    let result = with_frames(|frames| {
+        let Some(source) = frames.get(&frame) else {
+            return Err(DataFailure::InvalidHandle);
+        };
+        bn_core_data::column_name(source, idx)
+            .map(str::to_owned)
+            .map_err(|_| DataFailure::ColumnIndexOutOfRange {
+                column: index,
+                count: source.columns.len(),
+            })
+    });
+    match result {
+        Ok(name) => {
+            let c_str = bn_rt::text_abi::owned_c_string(name.as_bytes());
+            if c_str.is_null() {
+                return failed(
+                    "BNData.DataFrame.ColumnName",
+                    &DataFailure::InvalidFormat("out of memory".into()),
+                );
+            }
+            unsafe {
+                out.write(c_str);
+            }
+            BN_DATAFRAME_OK
+        }
+        Err(failure) => failed("BNData.DataFrame.ColumnName", &failure),
     }
 }
 
@@ -707,7 +864,8 @@ pub use crate::dataframe_csv::{bn_rt_dataframe_read_csv, bn_rt_dataframe_write_c
 pub use crate::dataframe_ops::{
     bn_rt_dataframe_append_columns, bn_rt_dataframe_append_rows, bn_rt_dataframe_column_count,
     bn_rt_dataframe_convert_float, bn_rt_dataframe_convert_integer, bn_rt_dataframe_copy_float,
-    bn_rt_dataframe_copy_integer, bn_rt_dataframe_join, bn_rt_dataframe_row_count,
+    bn_rt_dataframe_copy_integer, bn_rt_dataframe_full_join, bn_rt_dataframe_join,
+    bn_rt_dataframe_left_join, bn_rt_dataframe_right_join, bn_rt_dataframe_row_count,
     bn_rt_dataframe_select, bn_rt_dataframe_slice, bn_rt_dataframe_transpose,
     bn_rt_dataframe_zscore,
 };

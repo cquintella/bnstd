@@ -104,7 +104,10 @@ END STRUCT
 EXPORT CLASS Hasher
     PUBLIC STATIC FUNCTION New(alg AS INTEGER) AS Hasher OR Error
     END FUNCTION
+    PUBLIC STATIC FUNCTION NewFields(alg AS INTEGER, allowLegacy AS BOOLEAN, fipsOnly AS BOOLEAN) AS Hasher OR Error
+    END FUNCTION
     PUBLIC STATIC FUNCTION NewWith(opts AS HashOptions) AS Hasher OR Error
+        RETURN Hasher.NewFields(opts.alg, opts.policy.allowLegacy, opts.policy.fipsOnly)
     END FUNCTION
     PUBLIC FUNCTION Update(data AS Bytes) AS VOID
     END FUNCTION
@@ -120,7 +123,10 @@ END STRUCT
 EXPORT CLASS MacStream
     PUBLIC STATIC FUNCTION New(key AS SecretKey) AS MacStream OR Error
     END FUNCTION
+    PUBLIC STATIC FUNCTION NewFields(key AS SecretKey, alg AS INTEGER, allowLegacy AS BOOLEAN, fipsOnly AS BOOLEAN) AS MacStream OR Error
+    END FUNCTION
     PUBLIC STATIC FUNCTION NewWith(key AS SecretKey, opts AS MacOptions) AS MacStream OR Error
+        RETURN MacStream.NewFields(key, opts.alg, opts.policy.allowLegacy, opts.policy.fipsOnly)
     END FUNCTION
     PUBLIC FUNCTION Update(data AS Bytes) AS VOID
     END FUNCTION
@@ -249,6 +255,8 @@ EXPORT CLASS PrivateKey
     END FUNCTION
     PUBLIC FUNCTION Zeroize() AS VOID
     END FUNCTION
+    PUBLIC STATIC FUNCTION GenerateFields(alg AS INT32, allowLegacy AS BOOLEAN, fipsOnly AS BOOLEAN) AS PrivateKey OR Error
+    END FUNCTION
 END CLASS
 
 EXPORT CLASS PemFormat
@@ -307,6 +315,10 @@ EXPORT FUNCTION UuidV7() AS STRING
 END FUNCTION
 
 EXPORT FUNCTION RandomPassword(opts AS PasswordGenOptions) AS STRING OR Error
+    RETURN RandomPasswordFields(opts.length, opts.includeUppercase, opts.includeLowercase, opts.includeDigits, opts.includeSymbols)
+END FUNCTION
+
+EXPORT FUNCTION RandomPasswordFields(length AS INTEGER, upper AS BOOLEAN, lower AS BOOLEAN, digits AS BOOLEAN, symbols AS BOOLEAN) AS STRING OR Error
 END FUNCTION
 
 EXPORT FUNCTION GenerateNonce(cipherAlgorithm AS INTEGER) AS Bytes OR Error
@@ -333,7 +345,11 @@ END FUNCTION
 EXPORT FUNCTION HashFile(path AS STRING) AS Bytes OR Error
 END FUNCTION
 
+EXPORT FUNCTION HashWithFields(data AS Bytes, alg AS INTEGER, allowLegacy AS BOOLEAN, fipsOnly AS BOOLEAN) AS Bytes OR Error
+END FUNCTION
+
 EXPORT FUNCTION HashWith(data AS Bytes, opts AS HashOptions) AS Bytes OR Error
+    RETURN HashWithFields(data, opts.alg, opts.policy.allowLegacy, opts.policy.fipsOnly)
 END FUNCTION
 
 EXPORT FUNCTION FromHex(text AS STRING) AS Bytes OR Error
@@ -404,10 +420,18 @@ EXPORT STRUCT AeadOptions
     includeKeyId AS BOOLEAN = FALSE
 END STRUCT
 
+EXPORT FUNCTION EncryptWithFields(key AS SecretKey, plaintext AS Bytes, alg AS INTEGER, aad AS Bytes, includeKeyId AS BOOLEAN) AS Bytes OR Error
+END FUNCTION
+
+EXPORT FUNCTION DecryptWithFields(key AS SecretKey, sealed AS Bytes, alg AS INTEGER, aad AS Bytes) AS Bytes OR Error
+END FUNCTION
+
 EXPORT FUNCTION EncryptWith(key AS SecretKey, plaintext AS Bytes, opts AS AeadOptions) AS Bytes OR Error
+    RETURN EncryptWithFields(key, plaintext, opts.alg, opts.aad, opts.includeKeyId)
 END FUNCTION
 
 EXPORT FUNCTION DecryptWith(key AS SecretKey, sealed AS Bytes, opts AS AeadOptions) AS Bytes OR Error
+    RETURN DecryptWithFields(key, sealed, opts.alg, opts.aad)
 END FUNCTION
 
 EXPORT FUNCTION EncryptText(key AS SecretKey, text AS STRING) AS STRING OR Error
@@ -476,7 +500,11 @@ END FUNCTION
 EXPORT FUNCTION VerifyMac(key AS SecretKey, data AS Bytes, tag AS Bytes) AS BOOLEAN
 END FUNCTION
 
+EXPORT FUNCTION MacWithFields(key AS SecretKey, data AS Bytes, alg AS INTEGER, allowLegacy AS BOOLEAN, fipsOnly AS BOOLEAN) AS Bytes OR Error
+END FUNCTION
+
 EXPORT FUNCTION MacWith(key AS SecretKey, data AS Bytes, opts AS MacOptions) AS Bytes OR Error
+    RETURN MacWithFields(key, data, opts.alg, opts.policy.allowLegacy, opts.policy.fipsOnly)
 END FUNCTION
 
 EXPORT FUNCTION Argon2id(password AS Bytes, salt AS Bytes, memoryKiB AS INTEGER, iterations AS INTEGER, parallelism AS INTEGER) AS Bytes OR Error
@@ -514,12 +542,25 @@ EXPORT FUNCTION DeriveSubkey(master AS SecretKey, context AS STRING) AS SecretKe
 END FUNCTION
 
 EXPORT FUNCTION NewKeyPair() AS KeyPair OR Error
+    LET opts AS KeyPairOptions
+    RETURN NewKeyPairWith(opts)
 END FUNCTION
 
 EXPORT FUNCTION NewKeyPairFor(alg AS INT32) AS KeyPair OR Error
+    LET opts AS KeyPairOptions
+    opts.alg = alg
+    RETURN NewKeyPairWith(opts)
 END FUNCTION
 
 EXPORT FUNCTION NewKeyPairWith(opts AS KeyPairOptions) AS KeyPair OR Error
+    LET priv AS PrivateKey OR Error = PrivateKey.GenerateFields(opts.alg, opts.policy.allowLegacy, opts.policy.fipsOnly)
+    IF priv IS Error THEN
+        RETURN priv
+    END IF
+    LET kp AS KeyPair
+    kp.PrivateKey = priv
+    kp.PublicKey = priv.PublicKey()
+    RETURN kp
 END FUNCTION
 
 EXPORT FUNCTION Sign(key AS PrivateKey, message AS Bytes) AS Bytes OR Error

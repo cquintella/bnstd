@@ -16,14 +16,7 @@ const SCAN_GROUPS: [&str; 2] = ["crates", "libraries"];
 
 /// Files over `MAX_LINES` when the gate was added, with their size then.
 /// Lower a ceiling when its file shrinks; drop the entry once it fits.
-const CEILINGS: &[(&str, usize)] = &[
-    ("libraries/bn_lib_crypto/src/lib.rs", 3086),
-    ("libraries/bn_lib_web/src/lib.rs", 2562),
-    ("libraries/bn_web/src/http/tests.rs", 1351),
-    ("libraries/bn_web/src/web/tests.rs", 1025),
-    ("libraries/bn_web/src/web_abi.rs", 2160),
-    ("libraries/bn_core_compress/src/lib.rs", 1012),
-];
+const CEILINGS: &[(&str, usize)] = &[];
 
 fn rust_sources(directory: &Path, files: &mut Vec<String>) {
     let mut entries = fs::read_dir(directory)

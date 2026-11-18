@@ -434,6 +434,51 @@ pub extern "C" fn bn_rt_crypto_needs_rehash(
     i32::from(bn_needs_rehash(phc, target))
 }
 
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_crypto_hash_password_with_i64(
+    raw_pw: *const c_char,
+    memory_kib: i64,
+    iterations: i64,
+    parallelism: i64,
+    out: *mut *mut c_char,
+) -> i32 {
+    if out.is_null() {
+        return BN_CRYPTO_INVALID_ARGUMENT;
+    }
+    let operation = crate::catalog::text("op.hash_password_with");
+    let result = str_from_ptr(raw_pw)
+        .ok_or(CryptoFailure::Utf8)
+        .and_then(|password| {
+            let cost = PasswordCost::from_options(memory_kib, iterations, parallelism)
+                .ok_or(CryptoFailure::PasswordCost { operation })?;
+            bn_hash_password_with(password, cost)
+        });
+    match result {
+        Ok(phc) => {
+            // SAFETY: `out` was checked non-null; it is the caller's slot.
+            unsafe { *out = c_string(&phc) };
+            BN_CRYPTO_OK
+        }
+        Err(failure) => failed(&failure),
+    }
+}
+
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_crypto_needs_rehash_i64(
+    raw_phc: *const c_char,
+    memory_kib: i64,
+    iterations: i64,
+    parallelism: i64,
+) -> i32 {
+    let Some(phc) = str_from_ptr(raw_phc) else {
+        return 1;
+    };
+    let target = PasswordCost::target(memory_kib, iterations, parallelism);
+    i32::from(bn_needs_rehash(phc, target))
+}
+
 /// C ABI: `DeriveKey(password, salt) AS SecretKey OR Error`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]

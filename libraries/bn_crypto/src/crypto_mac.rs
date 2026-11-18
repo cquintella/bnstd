@@ -353,6 +353,76 @@ pub extern "C" fn bn_rt_crypto_mac_stream_new_with(
     bn_rt_crypto_mac_stream_new(key_handle, alg, out_handle)
 }
 
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_crypto_mac_with_fields(
+    key_handle: u64,
+    data_handle: u64,
+    alg: i64,
+    allow_legacy: i32,
+    fips_only: i32,
+    out_handle: *mut i64,
+) -> i32 {
+    if out_handle.is_null() {
+        return BN_CRYPTO_INVALID_ARGUMENT;
+    }
+    let Ok(alg) = i32::try_from(alg) else {
+        return failed(&CryptoFailure::UnsupportedAlgorithm {
+            operation: "BNCrypto.MacWith",
+        });
+    };
+    let policy = crate::crypto_policy::CryptoPolicy {
+        allow_legacy: allow_legacy != 0,
+        fips_only: fips_only != 0,
+    };
+    if let Err(failure) = policy.admits_mac(alg) {
+        return failed(&failure);
+    }
+    let operation = crate::catalog::text("op.mac");
+    let key_bytes = match crate::crypto_abi::any_key_material(key_handle, operation) {
+        Ok(material) => material,
+        Err(failure) => return failed(&failure),
+    };
+    let Some(data_bytes) = crate::crypto_abi::with_buffers(|bufs| bufs.get(&data_handle).cloned())
+    else {
+        return BN_CRYPTO_INVALID_ARGUMENT;
+    };
+    match bn_mac(&key_bytes, &data_bytes, alg) {
+        Ok(tag) => {
+            let handle = store(tag);
+            let handle_i64 = i64::try_from(handle).unwrap_or(i64::MAX);
+            // SAFETY: `out_handle` was checked non-null at entry; it is the caller's slot.
+            unsafe { *out_handle = handle_i64 };
+            BN_CRYPTO_OK
+        }
+        Err(err) => failed(&err),
+    }
+}
+
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_crypto_mac_stream_new_fields(
+    key_handle: u64,
+    alg: i64,
+    allow_legacy: i32,
+    fips_only: i32,
+    out_handle: *mut i64,
+) -> i32 {
+    let Ok(alg) = i32::try_from(alg) else {
+        return failed(&CryptoFailure::UnsupportedAlgorithm {
+            operation: "BNCrypto.MacStream.NewWith",
+        });
+    };
+    let policy = crate::crypto_policy::CryptoPolicy {
+        allow_legacy: allow_legacy != 0,
+        fips_only: fips_only != 0,
+    };
+    if let Err(failure) = policy.admits_mac(alg) {
+        return failed(&failure);
+    }
+    bn_rt_crypto_mac_stream_new(key_handle, alg, out_handle)
+}
+
 /// C ABI: `MacStream.New(key) -> MacStream OR Error`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]

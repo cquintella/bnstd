@@ -72,7 +72,7 @@ fn copy_integer_rejects_64bit_overflow_with_invalid_format() {
     );
     let mut target = [0_i32; 1];
     assert_eq!(
-        super::bn_rt_dataframe_copy_integer(frame, col_name, target.as_mut_ptr(), 1),
+        super::bn_rt_dataframe_copy_integer(frame, col_name, target.as_mut_ptr().cast(), 1, 4),
         super::BN_DATAFRAME_INVALID_FORMAT
     );
     assert_eq!(target[0], 0);

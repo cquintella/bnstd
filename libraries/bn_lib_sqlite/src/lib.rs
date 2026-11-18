@@ -64,11 +64,10 @@ impl Provider for SqliteProvider {
         arguments: &[Value],
         span: Span,
     ) -> Result<Value, Diagnostic> {
-        let name = format!("{NAME}.{member}");
         if matches!(member.rsplit('.').next(), Some("CONSTRUCTOR" | "$fields")) {
             return Ok(Value::Null);
         }
-        self.dispatch_call(core, &name, arguments, span)
+        self.dispatch_call(core, member, arguments, span)
     }
 
     fn object_destroyed(&mut self, handle: Handle) {
@@ -171,11 +170,11 @@ impl SqliteProvider {
         if let Some(&db_handle) = self.connections.get(handle) {
             Ok(Ok(db_handle))
         } else {
-            Ok(Err(Value::error_report(
+            Ok(Err(sqlite_error_report(
                 sqlite_err::CLOSED,
                 name,
-                "Connection is closed or invalid".to_string(),
-                "handle not found in connection table".to_string(),
+                "Connection is closed or invalid",
+                "handle not found in connection table",
             )))
         }
     }
@@ -269,7 +268,11 @@ impl SqliteProvider {
 
         let frame_id = prov.insert_frame(resource);
         core.library_insert("BNData", data_provider);
-        Ok(Value::DataFrame(frame_id))
+        Ok(Value::LibraryHandle {
+            provider: shared_string("BNData"),
+            kind: shared_string("DataFrame"),
+            id: frame_id,
+        })
     }
 
     fn begin_call(
@@ -373,11 +376,11 @@ impl SqliteProvider {
                 Err(failure) => Ok(failure_value(name, &failure)),
             }
         } else {
-            Ok(Value::error_report(
+            Ok(sqlite_error_report(
                 sqlite_err::CLOSED,
                 name,
-                "Connection is already closed".to_string(),
-                "closed handle".to_string(),
+                "Connection is already closed",
+                "closed handle",
             ))
         }
     }
@@ -399,20 +402,29 @@ fn open_with_policy(
     })
 }
 
+fn sqlite_error_report(
+    code: i32,
+    member: &str,
+    message: impl Into<String>,
+    cause: impl Into<String>,
+) -> Value {
+    let operation = if member.starts_with(NAME) {
+        member.to_string()
+    } else {
+        format!("{NAME}.{member}")
+    };
+    Value::error_report(code, &operation, message.into(), cause.into())
+}
+
 fn failure_value(name: &str, failure: &SqliteFailure) -> Value {
-    Value::error_report(failure.code(), name, failure.message(), failure.cause())
+    sqlite_error_report(failure.code(), name, failure.message(), failure.cause())
 }
 
 /// Keeps the adapter's `MISUSE` text. The core reports the same byte as `PolicyDenied` or `SyntaxError`.
 fn interior_nul(name: &str, text: &str, message: &str) -> Option<Value> {
-    CString::new(text).err().map(|error| {
-        Value::error_report(
-            sqlite_err::MISUSE,
-            name,
-            message.to_string(),
-            error.to_string(),
-        )
-    })
+    CString::new(text)
+        .err()
+        .map(|error| sqlite_error_report(sqlite_err::MISUSE, name, message, error.to_string()))
 }
 
 fn sqlite_cell(value: SqliteValue) -> Value {

@@ -58,13 +58,20 @@ impl std::fmt::Debug for CompressProvider {
     }
 }
 
+const KIND_BYTES: &str = "Bytes";
+const KIND_ZIP: &str = "ZipArchive";
+
 impl CompressProvider {
     fn insert_buffer(&mut self, bytes: Vec<u8>) -> Value {
         self.next += 1;
         let handle = self.next;
         self.buffers.insert(handle, bytes);
         self.holders.insert(handle, 1);
-        Value::CompressBytes(handle)
+        Value::LibraryHandle {
+            provider: shared_string(NAME),
+            kind: shared_string(KIND_BYTES),
+            id: handle,
+        }
     }
 
     fn insert_archive(&mut self, archive: ZipArchiveHandle) -> Value {
@@ -72,7 +79,11 @@ impl CompressProvider {
         let handle = self.next;
         self.archives.insert(handle, archive);
         self.archive_holders.insert(handle, 1);
-        Value::CompressZip(handle)
+        Value::LibraryHandle {
+            provider: shared_string(NAME),
+            kind: shared_string(KIND_ZIP),
+            id: handle,
+        }
     }
 
     fn buffer(&self, handle: u64, span: Span) -> Result<&Vec<u8>, Diagnostic> {
@@ -93,8 +104,14 @@ impl CompressProvider {
         span: Span,
     ) -> Result<Vec<u8>, Diagnostic> {
         match arguments.get(index) {
-            Some(Value::CompressBytes(handle)) => Ok(self.buffer(*handle, span)?.clone()),
-            Some(Value::CryptoBytes(_)) => {
+            Some(Value::LibraryHandle { provider, kind, id })
+                if provider.as_ref() == NAME && kind.as_ref() == KIND_BYTES =>
+            {
+                Ok(self.buffer(*id, span)?.clone())
+            }
+            Some(Value::LibraryHandle { provider, kind, .. })
+                if provider.as_ref() == "BNCrypto" && kind.as_ref() == "Bytes" =>
+            {
                 // If passed CryptoBytes, we reject unless it's in a shared store or we support it.
                 Err(type_mismatch(
                     "BNCompress.Bytes",
@@ -233,7 +250,11 @@ impl CompressProvider {
     /// The handle of the `ZipArchive` a method was called on.
     fn archive_handle(arguments: &[Value], member: &str, span: Span) -> Result<u64, Diagnostic> {
         match arguments.first() {
-            Some(Value::CompressZip(handle)) => Ok(*handle),
+            Some(Value::LibraryHandle { provider, kind, id })
+                if provider.as_ref() == NAME && kind.as_ref() == KIND_ZIP =>
+            {
+                Ok(*id)
+            }
             _ => Err(type_mismatch(
                 "ZipArchive",
                 "non-ZipArchive value",
@@ -405,8 +426,14 @@ impl Provider for CompressProvider {
     }
 
     fn retain(&mut self, value: &Value, span: Span) -> Option<Result<(), Diagnostic>> {
-        match value {
-            Value::CompressBytes(handle) => Some(match self.holders.get_mut(handle) {
+        let Value::LibraryHandle { provider, kind, id } = value else {
+            return None;
+        };
+        if provider.as_ref() != NAME {
+            return None;
+        }
+        match kind.as_ref() {
+            KIND_BYTES => Some(match self.holders.get_mut(id) {
                 Some(h) => {
                     *h += 1;
                     Ok(())
@@ -417,7 +444,7 @@ impl Provider for CompressProvider {
                     span,
                 )),
             }),
-            Value::CompressZip(handle) => Some(match self.archive_holders.get_mut(handle) {
+            KIND_ZIP => Some(match self.archive_holders.get_mut(id) {
                 Some(h) => {
                     *h += 1;
                     Ok(())
@@ -433,12 +460,18 @@ impl Provider for CompressProvider {
     }
 
     fn release(&mut self, value: &Value, span: Span) -> Option<Result<(), Diagnostic>> {
-        match value {
-            Value::CompressBytes(handle) => Some(if let Some(h) = self.holders.get_mut(handle) {
+        let Value::LibraryHandle { provider, kind, id } = value else {
+            return None;
+        };
+        if provider.as_ref() != NAME {
+            return None;
+        }
+        match kind.as_ref() {
+            KIND_BYTES => Some(if let Some(h) = self.holders.get_mut(id) {
                 *h -= 1;
                 if *h == 0 {
-                    self.holders.remove(handle);
-                    self.buffers.remove(handle);
+                    self.holders.remove(id);
+                    self.buffers.remove(id);
                 }
                 Ok(())
             } else {
@@ -448,12 +481,12 @@ impl Provider for CompressProvider {
                     span,
                 ))
             }),
-            Value::CompressZip(handle) => {
-                Some(if let Some(h) = self.archive_holders.get_mut(handle) {
+            KIND_ZIP => {
+                Some(if let Some(h) = self.archive_holders.get_mut(id) {
                     *h -= 1;
                     if *h == 0 {
-                        self.archive_holders.remove(handle);
-                        if let Some(mut archive) = self.archives.remove(handle) {
+                        self.archive_holders.remove(id);
+                        if let Some(mut archive) = self.archives.remove(id) {
                             let _ = archive.close();
                         }
                     }

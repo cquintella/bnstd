@@ -43,10 +43,12 @@ fn structural_abi_copies_views_and_invalidates_closed_handles() {
     assert_eq!(
         bn_rt_dataframe_select(
             second,
-            rows.as_ptr(),
+            rows.as_ptr().cast(),
             1,
-            columns.as_ptr(),
+            7,
+            columns.as_ptr().cast(),
             1,
+            7,
             &raw mut selected,
         ),
         BN_DATAFRAME_OK
@@ -106,27 +108,11 @@ fn empty_frame_counts_are_exported_and_closed_handles_are_rejected() {
         bn_rt_dataframe_create(std::ptr::null(), 0, &raw mut frame),
         BN_DATAFRAME_OK
     );
-    let mut rows = u32::MAX;
-    let mut columns = u32::MAX;
-    assert_eq!(
-        bn_rt_dataframe_row_count(frame, &raw mut rows),
-        BN_DATAFRAME_OK
-    );
-    assert_eq!(
-        bn_rt_dataframe_column_count(frame, &raw mut columns),
-        BN_DATAFRAME_OK
-    );
-    assert_eq!(rows, 0);
-    assert_eq!(columns, 0);
+    assert_eq!(bn_rt_dataframe_row_count(frame), 0);
+    assert_eq!(bn_rt_dataframe_column_count(frame), 0);
     assert_eq!(bn_rt_dataframe_close(frame), BN_DATAFRAME_OK);
-    assert_eq!(
-        bn_rt_dataframe_row_count(frame, &raw mut rows),
-        BN_DATAFRAME_INVALID_HANDLE
-    );
-    assert_eq!(
-        bn_rt_dataframe_column_count(frame, &raw mut columns),
-        BN_DATAFRAME_INVALID_HANDLE
-    );
+    assert_eq!(bn_rt_dataframe_row_count(frame), 0);
+    assert_eq!(bn_rt_dataframe_column_count(frame), 0);
 }
 
 #[test]
@@ -219,9 +205,5 @@ fn invalid_value_kind_is_rejected_safely() {
 fn catch_unwind_prevents_process_abort_on_panic() {
     // An unmapped / invalid handle returns BN_DATAFRAME_INVALID_HANDLE without unwinding
     assert_eq!(bn_rt_dataframe_close(999_999), BN_DATAFRAME_INVALID_HANDLE);
-    let mut count = 0;
-    assert_eq!(
-        bn_rt_dataframe_row_count(999_999, &raw mut count),
-        BN_DATAFRAME_INVALID_HANDLE
-    );
+    assert_eq!(bn_rt_dataframe_row_count(999_999), 0);
 }

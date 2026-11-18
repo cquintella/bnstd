@@ -320,6 +320,41 @@ pub extern "C" fn bn_rt_crypto_decrypt_with(
     handle_status(out, result)
 }
 
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_crypto_encrypt_with_fields(
+    key: u64,
+    plaintext: u64,
+    alg: i64,
+    aad: u64,
+    include_key_id: i32,
+    out: *mut i64,
+) -> i32 {
+    let Ok(alg) = i32::try_from(alg) else {
+        return failed(&CryptoFailure::UnsupportedAlgorithm {
+            operation: "BNCrypto.EncryptWith",
+        });
+    };
+    bn_rt_crypto_encrypt_with(key, plaintext, alg, aad, include_key_id, out)
+}
+
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_crypto_decrypt_with_fields(
+    key: u64,
+    sealed: u64,
+    alg: i64,
+    aad: u64,
+    out: *mut i64,
+) -> i32 {
+    let Ok(alg) = i32::try_from(alg) else {
+        return failed(&CryptoFailure::UnsupportedAlgorithm {
+            operation: "BNCrypto.DecryptWith",
+        });
+    };
+    bn_rt_crypto_decrypt_with(key, sealed, alg, aad, out)
+}
+
 /// C ABI: `EncryptText(key, text) AS STRING OR Error`: the envelope as unpadded base64url.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]

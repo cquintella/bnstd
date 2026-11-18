@@ -47,13 +47,165 @@ pub extern "C" fn bn_rt_ffi_new_record(type_code: u32) -> u64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_retain(_handle: u64) {
-    // Record handles currently use atomic IDs and explicit release.
+pub extern "C" fn bn_rt_ffi_retain(handle: u64) {
+    bn_core_ffi::ffi::retain_record(handle);
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_ffi_release(handle: u64) {
     release_record(handle);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_int8_new(val: i32) -> u64 {
+    allocate_record(bn_core_ffi::ffi::TYPE_INT8, CValuePayload::Int8(val as i8))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_uint8_new(val: i32) -> u64 {
+    allocate_record(bn_core_ffi::ffi::TYPE_UINT8, CValuePayload::UInt8(val as u8))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_int16_new(val: i32) -> u64 {
+    allocate_record(bn_core_ffi::ffi::TYPE_INT16, CValuePayload::Int16(val as i16))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_uint16_new(val: i32) -> u64 {
+    allocate_record(bn_core_ffi::ffi::TYPE_UINT16, CValuePayload::UInt16(val as u16))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_int32_new(val: i32) -> u64 {
+    allocate_record(bn_core_ffi::ffi::TYPE_INT32, CValuePayload::Int32(val))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_uint32_new(val: i32) -> u64 {
+    allocate_record(bn_core_ffi::ffi::TYPE_UINT32, CValuePayload::UInt32(val as u32))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_int64_new(val: i64) -> u64 {
+    allocate_record(bn_core_ffi::ffi::TYPE_INT64, CValuePayload::Int64(val))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_uint64_new(val: i64) -> u64 {
+    allocate_record(bn_core_ffi::ffi::TYPE_UINT64, CValuePayload::UInt64(val as u64))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_int_new(val: i32) -> u64 {
+    allocate_record(bn_core_ffi::ffi::TYPE_INT, CValuePayload::Int(val))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_uint_new(val: i32) -> u64 {
+    allocate_record(bn_core_ffi::ffi::TYPE_UINT, CValuePayload::UInt(val as u32))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_long_new(val: i64) -> u64 {
+    allocate_record(bn_core_ffi::ffi::TYPE_LONG, CValuePayload::Long(val))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_ulong_new(val: i64) -> u64 {
+    allocate_record(bn_core_ffi::ffi::TYPE_ULONG, CValuePayload::ULong(val as u64))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_sizet_new(val: i64) -> u64 {
+    allocate_record(bn_core_ffi::ffi::TYPE_SIZE_T, CValuePayload::SizeT(val as u64))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_float_new(val: f64) -> u64 {
+    allocate_record(bn_core_ffi::ffi::TYPE_FLOAT, CValuePayload::Float(val as f32))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_double_new(val: f64) -> u64 {
+    allocate_record(bn_core_ffi::ffi::TYPE_DOUBLE, CValuePayload::Double(val))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_bool_new(val: i32) -> u64 {
+    allocate_record(bn_core_ffi::ffi::TYPE_BOOL, CValuePayload::Bool(val != 0))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_string_new(text: *const c_char) -> u64 {
+    let s = bn_rt::string::string_text(text).unwrap_or_default();
+    allocate_record(bn_core_ffi::ffi::TYPE_STRING, CValuePayload::String(s))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_void_new() -> u64 {
+    allocate_record(bn_core_ffi::ffi::TYPE_VOID, CValuePayload::Void)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_handle_result_new() -> u64 {
+    allocate_record(bn_core_ffi::ffi::TYPE_HANDLE_RESULT, CValuePayload::HandleResult(None))
+}
+
+fn new_array_record(type_code: u32, data_ptr: *mut u8, element_size: usize, count: i32) -> u64 {
+    let handle = allocate_record(type_code, CValuePayload::Void);
+    bn_rt_ffi_set_array(handle, data_ptr, element_size, count.max(0) as usize);
+    handle
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_byte_array_new(data_ptr: *mut u8, count: i32, _elem: i32) -> u64 {
+    new_array_record(bn_core_ffi::ffi::TYPE_BYTE_ARRAY, data_ptr, 1, count)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_int8_array_new(data_ptr: *mut u8, count: i32, _elem: i32) -> u64 {
+    new_array_record(bn_core_ffi::ffi::TYPE_INT8_ARRAY, data_ptr, 1, count)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_int16_array_new(data_ptr: *mut u8, count: i32, _elem: i32) -> u64 {
+    new_array_record(bn_core_ffi::ffi::TYPE_INT16_ARRAY, data_ptr, 2, count)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_int32_array_new(data_ptr: *mut u8, count: i32, _elem: i32) -> u64 {
+    new_array_record(bn_core_ffi::ffi::TYPE_INT32_ARRAY, data_ptr, 4, count)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_int64_array_new(data_ptr: *mut u8, count: i32, _elem: i32) -> u64 {
+    new_array_record(bn_core_ffi::ffi::TYPE_INT64_ARRAY, data_ptr, 8, count)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_uint16_array_new(data_ptr: *mut u8, count: i32, _elem: i32) -> u64 {
+    new_array_record(bn_core_ffi::ffi::TYPE_UINT16_ARRAY, data_ptr, 2, count)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_uint32_array_new(data_ptr: *mut u8, count: i32, _elem: i32) -> u64 {
+    new_array_record(bn_core_ffi::ffi::TYPE_UINT32_ARRAY, data_ptr, 4, count)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_uint64_array_new(data_ptr: *mut u8, count: i32, _elem: i32) -> u64 {
+    new_array_record(bn_core_ffi::ffi::TYPE_UINT64_ARRAY, data_ptr, 8, count)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_float_array_new(data_ptr: *mut u8, count: i32, _elem: i32) -> u64 {
+    new_array_record(bn_core_ffi::ffi::TYPE_FLOAT_ARRAY, data_ptr, 4, count)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_double_array_new(data_ptr: *mut u8, count: i32, _elem: i32) -> u64 {
+    new_array_record(bn_core_ffi::ffi::TYPE_DOUBLE_ARRAY, data_ptr, 8, count)
 }
 
 #[unsafe(no_mangle)]
@@ -158,33 +310,33 @@ pub extern "C" fn bn_rt_ffi_set_array(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_get_int8(handle: u64) -> i8 {
+pub extern "C" fn bn_rt_ffi_get_int8(handle: u64) -> i32 {
     match get_record(handle).map(|r| r.payload) {
-        Some(CValuePayload::Int8(v)) => v,
+        Some(CValuePayload::Int8(v)) => i32::from(v),
         _ => 0,
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_get_uint8(handle: u64) -> u8 {
+pub extern "C" fn bn_rt_ffi_get_uint8(handle: u64) -> i32 {
     match get_record(handle).map(|r| r.payload) {
-        Some(CValuePayload::UInt8(v)) => v,
+        Some(CValuePayload::UInt8(v)) => i32::from(v),
         _ => 0,
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_get_int16(handle: u64) -> i16 {
+pub extern "C" fn bn_rt_ffi_get_int16(handle: u64) -> i32 {
     match get_record(handle).map(|r| r.payload) {
-        Some(CValuePayload::Int16(v)) => v,
+        Some(CValuePayload::Int16(v)) => i32::from(v),
         _ => 0,
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_get_uint16(handle: u64) -> u16 {
+pub extern "C" fn bn_rt_ffi_get_uint16(handle: u64) -> i32 {
     match get_record(handle).map(|r| r.payload) {
-        Some(CValuePayload::UInt16(v)) => v,
+        Some(CValuePayload::UInt16(v)) => i32::from(v),
         _ => 0,
     }
 }
@@ -198,9 +350,9 @@ pub extern "C" fn bn_rt_ffi_get_int32(handle: u64) -> i32 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_get_uint32(handle: u64) -> u32 {
+pub extern "C" fn bn_rt_ffi_get_uint32(handle: u64) -> i32 {
     match get_record(handle).map(|r| r.payload) {
-        Some(CValuePayload::UInt32(v) | CValuePayload::UInt(v)) => v,
+        Some(CValuePayload::UInt32(v) | CValuePayload::UInt(v)) => v as i32,
         _ => 0,
     }
 }
@@ -214,17 +366,17 @@ pub extern "C" fn bn_rt_ffi_get_int64(handle: u64) -> i64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_get_uint64(handle: u64) -> u64 {
+pub extern "C" fn bn_rt_ffi_get_uint64(handle: u64) -> i64 {
     match get_record(handle).map(|r| r.payload) {
-        Some(CValuePayload::UInt64(v) | CValuePayload::ULong(v) | CValuePayload::SizeT(v)) => v,
+        Some(CValuePayload::UInt64(v) | CValuePayload::ULong(v) | CValuePayload::SizeT(v)) => v as i64,
         _ => 0,
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_get_float(handle: u64) -> f32 {
+pub extern "C" fn bn_rt_ffi_get_float(handle: u64) -> f64 {
     match get_record(handle).map(|r| r.payload) {
-        Some(CValuePayload::Float(v)) => v,
+        Some(CValuePayload::Float(v)) => f64::from(v),
         _ => 0.0,
     }
 }
@@ -307,11 +459,8 @@ pub extern "C" fn bn_rt_ffi_call(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_handle_result_value(handle: u64) -> *mut c_void {
-    match handle_result_child_handle(handle) {
-        Some(child_id) => child_id as usize as *mut c_void,
-        None => std::ptr::null_mut(),
-    }
+pub extern "C" fn bn_rt_ffi_handle_result_value(handle: u64) -> u64 {
+    handle_result_child_handle(handle).unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]

@@ -71,6 +71,7 @@ struct SharedDispatchState {
     barriers: HashMap<u64, Arc<crate::dispatch::Barrier>>,
     semaphores: HashMap<u64, Arc<crate::dispatch::DispatchSemaphore>>,
     mutexes: HashMap<u64, Arc<crate::dispatch::DispatchMutex>>,
+    holders: HashMap<(&'static str, u64), usize>,
     next_sync: u64,
 }
 
@@ -85,6 +86,7 @@ impl SharedDispatchState {
             barriers: HashMap::new(),
             semaphores: HashMap::new(),
             mutexes: HashMap::new(),
+            holders: HashMap::new(),
             next_sync: 1,
         }
     }
@@ -112,6 +114,32 @@ fn unlock_held_mutexes_in_shared_dispatch() {
 #[derive(Default, Debug)]
 pub struct DispatchProvider;
 
+const KIND_GROUP: &str = "Group";
+const KIND_BARRIER: &str = "Barrier";
+const KIND_SEMAPHORE: &str = "Semaphore";
+const KIND_MUTEX: &str = "Mutex";
+const KIND_QUEUE: &str = "Queue";
+const KIND_TICKET: &str = "Ticket";
+
+fn dispatch_handle(kind: &str, id: u64) -> Value {
+    Value::LibraryHandle {
+        provider: shared_string(NAME),
+        kind: shared_string(kind),
+        id,
+    }
+}
+
+fn dispatch_id(value: Option<&Value>, expected_kind: &str) -> Option<u64> {
+    let Some(Value::LibraryHandle { provider, kind, id }) = value else {
+        return None;
+    };
+    (provider.as_ref() == NAME && kind.as_ref() == expected_kind).then_some(*id)
+}
+
+fn has_class(name: &str, class: &str) -> bool {
+    name.split('.').any(|part| part == class)
+}
+
 impl Provider for DispatchProvider {
     fn call(
         &mut self,
@@ -131,8 +159,94 @@ impl Provider for DispatchProvider {
         arguments: &[Value],
         span: Span,
     ) -> Result<Value, Diagnostic> {
-        let name = format!("BNDispatch.{member}");
-        self.dispatch_call(core, &name, arguments, span)
+        self.dispatch_call(core, member, arguments, span)
+    }
+
+    fn retain(&mut self, value: &Value, span: Span) -> Option<Result<(), Diagnostic>> {
+        let Value::LibraryHandle { provider, kind, id } = value else {
+            return None;
+        };
+        if provider.as_ref() != NAME {
+            return None;
+        }
+        let kind_key = match kind.as_ref() {
+            KIND_GROUP => KIND_GROUP,
+            KIND_BARRIER => KIND_BARRIER,
+            KIND_SEMAPHORE => KIND_SEMAPHORE,
+            KIND_MUTEX => KIND_MUTEX,
+            KIND_QUEUE => KIND_QUEUE,
+            KIND_TICKET => KIND_TICKET,
+            _ => return None,
+        };
+        let mut state = shared_dispatch()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        Some(match state.holders.get_mut(&(kind_key, *id)) {
+            Some(count) => {
+                *count += 1;
+                Ok(())
+            }
+            None => Err(runtime_error(
+                bn_diag::DiagId::USE_AFTER_RELEASE,
+                "dispatch handle was already released",
+                span,
+            )),
+        })
+    }
+
+    fn release(&mut self, value: &Value, span: Span) -> Option<Result<(), Diagnostic>> {
+        let Value::LibraryHandle { provider, kind, id } = value else {
+            return None;
+        };
+        if provider.as_ref() != NAME {
+            return None;
+        }
+        let kind_key = match kind.as_ref() {
+            KIND_GROUP => KIND_GROUP,
+            KIND_BARRIER => KIND_BARRIER,
+            KIND_SEMAPHORE => KIND_SEMAPHORE,
+            KIND_MUTEX => KIND_MUTEX,
+            KIND_QUEUE => KIND_QUEUE,
+            KIND_TICKET => KIND_TICKET,
+            _ => return None,
+        };
+        let mut state = shared_dispatch()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        Some(if let Some(count) = state.holders.get_mut(&(kind_key, *id)) {
+            *count -= 1;
+            if *count == 0 {
+                state.holders.remove(&(kind_key, *id));
+                match kind_key {
+                    KIND_GROUP => {
+                        state.groups.remove(id);
+                    }
+                    KIND_BARRIER => {
+                        state.barriers.remove(id);
+                    }
+                    KIND_SEMAPHORE => {
+                        state.semaphores.remove(id);
+                    }
+                    KIND_MUTEX => {
+                        state.mutexes.remove(id);
+                    }
+                    KIND_QUEUE => {
+                        state.queues.remove(id);
+                    }
+                    KIND_TICKET => {
+                        state.tickets.remove(id);
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
+        } else {
+            Err(runtime_error(
+                bn_diag::DiagId::DOUBLE_RELEASE,
+                "dispatch handle was already released",
+                span,
+            ))
+        })
     }
 
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
@@ -160,7 +274,7 @@ impl DispatchProvider {
     ) -> Result<Value, Diagnostic> {
         let method = name.rsplit('.').next().unwrap_or_default();
         match method {
-            "New" | "Create" if name.contains(".Group.") => {
+            "New" | "Create" if has_class(name, "Group") => {
                 require_arity(name, arguments, 0, span)?;
                 let mut state = shared_dispatch()
                     .lock()
@@ -170,11 +284,11 @@ impl DispatchProvider {
                 state
                     .groups
                     .insert(id, Arc::new(crate::dispatch::DispatchGroup::new()));
-                Ok(Value::DispatchGroup(id))
+                state.holders.insert((KIND_GROUP, id), 1);
+                Ok(dispatch_handle(KIND_GROUP, id))
             }
-            "Enter" | "Leave" | "Wait" if name.contains(".Group.") => {
-                let Value::DispatchGroup(id) = arguments.first().cloned().unwrap_or(Value::Null)
-                else {
+            "Enter" | "Leave" | "Wait" if has_class(name, "Group") => {
+                let Some(id) = dispatch_id(arguments.first(), KIND_GROUP) else {
                     return Err(type_mismatch(
                         "Group",
                         "non-Group value",
@@ -210,7 +324,7 @@ impl DispatchProvider {
                     }
                 }
             }
-            "New" | "Create" if name.contains(".Barrier.") => {
+            "New" | "Create" if has_class(name, "Barrier") => {
                 require_arity(name, arguments, 1, span)?;
                 let parties = integer(&arguments[0], span)?.0;
                 let barrier = match crate::dispatch::Barrier::new(parties) {
@@ -223,11 +337,12 @@ impl DispatchProvider {
                 let id = state.next_sync;
                 state.next_sync = state.next_sync.saturating_add(1);
                 state.barriers.insert(id, Arc::new(barrier));
-                Ok(Value::DispatchBarrier(id))
+                state.holders.insert((KIND_BARRIER, id), 1);
+                Ok(dispatch_handle(KIND_BARRIER, id))
             }
-            "Wait" if name.contains(".Barrier.") => {
+            "Wait" if has_class(name, "Barrier") => {
                 require_arity(name, arguments, 2, span)?;
-                let Value::DispatchBarrier(id) = arguments[0] else {
+                let Some(id) = dispatch_id(arguments.first(), KIND_BARRIER) else {
                     return Err(type_mismatch(
                         "Barrier",
                         "non-Barrier value",
@@ -247,7 +362,7 @@ impl DispatchProvider {
                     .wait(integer(&arguments[1], span)?.0)
                     .map_or_else(|failure| failed(name, &failure), Value::Boolean))
             }
-            "New" | "Create" if name.contains(".Semaphore.") => {
+            "New" | "Create" if has_class(name, "Semaphore") => {
                 require_arity(name, arguments, 1, span)?;
                 let permits = integer(&arguments[0], span)?.0;
                 let semaphore = match crate::dispatch::DispatchSemaphore::new(permits) {
@@ -260,10 +375,11 @@ impl DispatchProvider {
                 let id = state.next_sync;
                 state.next_sync = state.next_sync.saturating_add(1);
                 state.semaphores.insert(id, Arc::new(semaphore));
-                Ok(Value::DispatchSemaphore(id))
+                state.holders.insert((KIND_SEMAPHORE, id), 1);
+                Ok(dispatch_handle(KIND_SEMAPHORE, id))
             }
-            "Acquire" | "Release" if name.contains(".Semaphore.") => {
-                let Value::DispatchSemaphore(id) = arguments[0] else {
+            "Acquire" | "Release" if has_class(name, "Semaphore") => {
+                let Some(id) = dispatch_id(arguments.first(), KIND_SEMAPHORE) else {
                     return Err(type_mismatch(
                         "Semaphore",
                         "non-Semaphore value",
@@ -291,7 +407,7 @@ impl DispatchProvider {
                         .map_or_else(|failure| failed(name, &failure), |_| Value::Null))
                 }
             }
-            "New" | "Create" if name.contains(".Mutex.") => {
+            "New" | "Create" if has_class(name, "Mutex") => {
                 require_arity(name, arguments, 0, span)?;
                 let mut state = shared_dispatch()
                     .lock()
@@ -301,10 +417,11 @@ impl DispatchProvider {
                 state
                     .mutexes
                     .insert(id, Arc::new(crate::dispatch::DispatchMutex::new()));
-                Ok(Value::DispatchMutex(id))
+                state.holders.insert((KIND_MUTEX, id), 1);
+                Ok(dispatch_handle(KIND_MUTEX, id))
             }
-            "Lock" | "Unlock" if name.contains(".Mutex.") => {
-                let Value::DispatchMutex(id) = arguments[0] else {
+            "Lock" | "Unlock" if has_class(name, "Mutex") => {
+                let Some(id) = dispatch_id(arguments.first(), KIND_MUTEX) else {
                     return Err(type_mismatch(
                         "Mutex",
                         "non-Mutex value",
@@ -359,7 +476,7 @@ impl DispatchProvider {
                         span,
                     ));
                 }
-                let Value::DispatchQueue(id) = arguments[0] else {
+                let Some(id) = dispatch_id(arguments.first(), KIND_QUEUE) else {
                     return Err(type_mismatch("Queue", "non-Queue value", "Async", span));
                 };
                 let Value::Function(task) = &arguments[1] else {
@@ -425,13 +542,14 @@ impl DispatchProvider {
                     let id = state.next_ticket;
                     state.next_ticket = state.next_ticket.saturating_add(1);
                     state.tickets.insert(id, ticket);
+                    state.holders.insert((KIND_TICKET, id), 1);
                     id
                 };
-                Ok(Value::DispatchTicket(ticket_id))
+                Ok(dispatch_handle(KIND_TICKET, ticket_id))
             }
-            "Join" if name.contains(".Queue.") => {
+            "Join" if has_class(name, "Queue") => {
                 require_arity(name, arguments, 2, span)?;
-                let Value::DispatchQueue(id) = arguments[0] else {
+                let Some(id) = dispatch_id(arguments.first(), KIND_QUEUE) else {
                     return Err(type_mismatch(
                         "Queue",
                         "non-Queue value",
@@ -460,9 +578,9 @@ impl DispatchProvider {
                 }
                 Ok(result.map_or_else(|failure| failed(name, &failure), |_| Value::Null))
             }
-            "Close" if name.contains(".Queue.") => {
+            "Close" if has_class(name, "Queue") => {
                 require_arity(name, arguments, 2, span)?;
-                let Value::DispatchQueue(id) = arguments[0] else {
+                let Some(id) = dispatch_id(arguments.first(), KIND_QUEUE) else {
                     return Err(type_mismatch(
                         "Queue",
                         "non-Queue value",
@@ -484,10 +602,9 @@ impl DispatchProvider {
                     .map_or_else(|failure| failed(name, &failure), |_| Value::Null))
             }
             "Id" | "Status" | "Wait" | "Cancel" | "Error" | "IsDone" | "Close"
-                if name.contains(".Ticket.") =>
+                if has_class(name, "Ticket") =>
             {
-                let Value::DispatchTicket(id) = arguments.first().cloned().unwrap_or(Value::Null)
-                else {
+                let Some(id) = dispatch_id(arguments.first(), KIND_TICKET) else {
                     return Err(type_mismatch(
                         "Ticket",
                         "non-Ticket value",
@@ -597,7 +714,8 @@ impl DispatchProvider {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         state.queues.insert(id, queue);
-        Value::DispatchQueue(id)
+        state.holders.insert((KIND_QUEUE, id), 1);
+        dispatch_handle(KIND_QUEUE, id)
     }
 }
 

@@ -23,7 +23,12 @@ impl WebProvider {
         span: Span,
     ) -> Result<Value, Diagnostic> {
         require_arity(name, arguments, 2, span)?;
-        let Value::DispatchQueue(queue_id) = arguments[1] else {
+        let Value::LibraryHandle {
+            provider: q_prov,
+            kind: q_kind,
+            id: queue_id,
+        } = &arguments[1]
+        else {
             return Err(type_mismatch(
                 "Dispatch.Queue",
                 bn_web::catalog::text("context.queue.non_queue"),
@@ -31,6 +36,15 @@ impl WebProvider {
                 span,
             ));
         };
+        if q_prov.as_ref() != bn_lib_dispatch::NAME || q_kind.as_ref() != "Queue" {
+            return Err(type_mismatch(
+                "Dispatch.Queue",
+                bn_web::catalog::text("context.queue.non_queue"),
+                bn_web::catalog::text("op.server.use_queue"),
+                span,
+            ));
+        }
+        let queue_id = *queue_id;
         let Some(mut provider) = core.library_take(bn_lib_dispatch::NAME) else {
             return Ok(failed(
                 name,

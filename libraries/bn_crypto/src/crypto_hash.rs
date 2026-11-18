@@ -357,6 +357,30 @@ pub extern "C" fn bn_rt_crypto_hash_with(
     hash_handle_status(data_handle, alg, out_handle)
 }
 
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_crypto_hash_with_fields(
+    data_handle: i64,
+    alg: i64,
+    allow_legacy: i32,
+    fips_only: i32,
+    out_handle: *mut i64,
+) -> i32 {
+    let Ok(alg) = i32::try_from(alg) else {
+        return failed(&CryptoFailure::UnsupportedAlgorithm {
+            operation: "BNCrypto.HashWith",
+        });
+    };
+    let policy = crate::crypto_policy::CryptoPolicy {
+        allow_legacy: allow_legacy != 0,
+        fips_only: fips_only != 0,
+    };
+    if let Err(failure) = policy.admits_hash(alg) {
+        return failed(&failure);
+    }
+    hash_handle_status(data_handle, alg, out_handle)
+}
+
 /// C ABI: `HashText(text)`. Computes default SHA-256 hex string and returns STRING.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
@@ -418,6 +442,29 @@ pub extern "C" fn bn_rt_crypto_hasher_new_with(opts_ptr: *const u8, out_handle: 
     // SAFETY: as above; `policy` is at `HASH_OPTS_POLICY_OFFSET`.
     let policy = unsafe {
         crate::crypto_policy::read_policy(opts_ptr, crate::crypto_policy::HASH_OPTS_POLICY_OFFSET)
+    };
+    if let Err(failure) = policy.admits_hash(alg) {
+        return failed(&failure);
+    }
+    bn_rt_crypto_hasher_new(alg, out_handle)
+}
+
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_crypto_hasher_new_fields(
+    alg: i64,
+    allow_legacy: i32,
+    fips_only: i32,
+    out_handle: *mut i64,
+) -> i32 {
+    let Ok(alg) = i32::try_from(alg) else {
+        return failed(&CryptoFailure::UnsupportedAlgorithm {
+            operation: "BNCrypto.Hasher.NewWith",
+        });
+    };
+    let policy = crate::crypto_policy::CryptoPolicy {
+        allow_legacy: allow_legacy != 0,
+        fips_only: fips_only != 0,
     };
     if let Err(failure) = policy.admits_hash(alg) {
         return failed(&failure);

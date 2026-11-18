@@ -154,6 +154,7 @@ pub struct Record {
     pub type_code: u32,
     pub payload: CValuePayload,
     pub child_handle: Option<u64>,
+    pub ref_count: usize,
 }
 
 static NEXT_HANDLE: AtomicU64 = AtomicU64::new(1);
@@ -172,19 +173,47 @@ pub fn allocate_record(type_code: u32, payload: CValuePayload) -> u64 {
             type_code,
             payload,
             child_handle: None,
+            ref_count: 1,
         },
     );
     handle
+}
+
+pub fn retain_record(handle: u64) {
+    if handle == 0 {
+        return;
+    }
+    let mut map = records_map().lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(rec) = map.get_mut(&handle) {
+        rec.ref_count = rec.ref_count.saturating_add(1);
+    }
 }
 
 pub fn release_record(handle: u64) {
     if handle == 0 {
         return;
     }
-    let mut map = records_map().lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(removed) = map.remove(&handle) {
-        if let Some(child_id) = removed.child_handle {
-            map.remove(&child_id);
+    let mut to_release = vec![handle];
+    while let Some(h) = to_release.pop() {
+        if h == 0 {
+            continue;
+        }
+        let mut map = records_map().lock().unwrap_or_else(PoisonError::into_inner);
+        let should_remove = if let Some(rec) = map.get_mut(&h) {
+            rec.ref_count = rec.ref_count.saturating_sub(1);
+            rec.ref_count == 0
+        } else {
+            false
+        };
+        if should_remove {
+            if let Some(removed) = map.remove(&h) {
+                if let Some(child_id) = removed.child_handle {
+                    to_release.push(child_id);
+                }
+                if let CValuePayload::Args(list) = removed.payload {
+                    to_release.extend(list);
+                }
+            }
         }
     }
 }
@@ -250,6 +279,7 @@ pub fn handle_result_child_handle(handle: u64) -> Option<u64> {
             type_code: TYPE_HANDLE,
             payload: CValuePayload::Handle(ptr),
             child_handle: None,
+            ref_count: 1,
         },
     );
     Some(child_id)
@@ -866,6 +896,9 @@ pub fn args_add(args_handle: u64, item_handle: u64) -> bool {
     if let Some(rec) = map.get_mut(&args_handle) {
         if let CValuePayload::Args(ref mut list) = rec.payload {
             list.push(item_handle);
+            if let Some(item_rec) = map.get_mut(&item_handle) {
+                item_rec.ref_count = item_rec.ref_count.saturating_add(1);
+            }
             return true;
         }
     }

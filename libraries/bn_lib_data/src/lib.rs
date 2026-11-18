@@ -51,6 +51,22 @@ use bn_types::{FloatType, IntegerType};
 type DataFrameResource = crate::dataframe::DataFrameResource<Value>;
 
 pub const NAME: &str = "BNData";
+const KIND_DATAFRAME: &str = "DataFrame";
+
+fn dataframe_value(id: u64) -> Value {
+    Value::LibraryHandle {
+        provider: shared_string(NAME),
+        kind: shared_string(KIND_DATAFRAME),
+        id,
+    }
+}
+
+fn dataframe_id(value: &Value) -> Option<u64> {
+    let Value::LibraryHandle { provider, kind, id } = value else {
+        return None;
+    };
+    (provider.as_ref() == NAME && kind.as_ref() == KIND_DATAFRAME).then_some(*id)
+}
 
 pub struct DataProvider {
     frames: HashMap<u64, DataFrameResource>,
@@ -106,17 +122,16 @@ impl Provider for DataProvider {
         arguments: &[Value],
         span: Span,
     ) -> Result<Value, Diagnostic> {
-        let name = format!("BNData.{member}");
         if matches!(member.rsplit('.').next(), Some("CONSTRUCTOR" | "$fields")) {
             return Ok(Value::Null);
         }
         if member.contains("DataFrame.") {
-            return self.dataframe_call(core, &name, arguments, span);
+            return self.dataframe_call(core, member, arguments, span);
         }
         if member.ends_with("ReadCSV") || member.ends_with("WriteCSV") {
-            return self.data_call(core, &name, arguments, span);
+            return self.data_call(core, member, arguments, span);
         }
-        Err(name_not_found(&name, "BNData member", span))
+        Err(name_not_found(member, "BNData member", span))
     }
 
     fn allocate(&mut self, class: &str, _span: Span) -> Option<Result<Value, Diagnostic>> {
@@ -130,15 +145,13 @@ impl Provider for DataProvider {
                 },
             );
             self.holders.insert(id, 1);
-            Ok(Value::DataFrame(id))
+            Ok(dataframe_value(id))
         })
     }
 
     fn retain(&mut self, value: &Value, span: Span) -> Option<Result<(), Diagnostic>> {
-        let Value::DataFrame(id) = value else {
-            return None;
-        };
-        Some(match self.holders.get_mut(id) {
+        let id = dataframe_id(value)?;
+        Some(match self.holders.get_mut(&id) {
             Some(holders) => {
                 *holders += 1;
                 Ok(())
@@ -152,14 +165,12 @@ impl Provider for DataProvider {
     }
 
     fn release(&mut self, value: &Value, span: Span) -> Option<Result<(), Diagnostic>> {
-        let Value::DataFrame(id) = value else {
-            return None;
-        };
-        Some(if let Some(holders) = self.holders.get_mut(id) {
+        let id = dataframe_id(value)?;
+        Some(if let Some(holders) = self.holders.get_mut(&id) {
             *holders -= 1;
             if *holders == 0 {
-                self.holders.remove(id);
-                self.frames.remove(id);
+                self.holders.remove(&id);
+                self.frames.remove(&id);
             }
             Ok(())
         } else {
@@ -250,7 +261,7 @@ impl DataProvider {
                     }
                 };
                 let id = self.insert_frame(frame);
-                Ok(Value::DataFrame(id))
+                Ok(dataframe_value(id))
             }
             "WriteCSV" => {
                 require_arity(name, arguments, 4, span)?;
@@ -262,7 +273,7 @@ impl DataProvider {
                         span,
                     ));
                 };
-                let Value::DataFrame(id) = arguments[1] else {
+                let Some(id) = dataframe_id(&arguments[1]) else {
                     return Err(type_mismatch(
                         "DataFrame",
                         "non-DataFrame value",
@@ -369,10 +380,15 @@ impl DataProvider {
         arguments: &[Value],
         span: Span,
     ) -> Result<Value, Diagnostic> {
-        let Value::DataFrame(id) = arguments.first().cloned().ok_or_else(|| {
-            type_mismatch("DataFrame", "missing receiver", "DataFrame method", span)
-        })?
-        else {
+        let Some(first) = arguments.first() else {
+            return Err(type_mismatch(
+                "DataFrame",
+                "missing receiver",
+                "DataFrame method",
+                span,
+            ));
+        };
+        let Some(id) = dataframe_id(first) else {
             return Err(type_mismatch(
                 "DataFrame",
                 "non-DataFrame value",
@@ -462,7 +478,7 @@ impl DataProvider {
                 let transposed =
                     transpose_dataframe(frame, render, |value| Value::String(shared_string(value)));
                 let new_id = self.insert_frame(transposed);
-                Ok(Value::DataFrame(new_id))
+                Ok(dataframe_value(new_id))
             }
             "GetString" | "GetInteger" | "GetFloat" | "GetBoolean" => {
                 require_arity(name, arguments, 3, span)?;
@@ -551,7 +567,7 @@ impl DataProvider {
             "FillNA" => missing::fill(name, frame, arguments, span),
             "DropNA" => {
                 let kept = missing::drop(name, frame, arguments, span)?;
-                Ok(Value::DataFrame(self.insert_frame(kept)))
+                Ok(dataframe_value(self.insert_frame(kept)))
             }
             "ZScore" => {
                 require_arity(name, arguments, 2, span)?;
@@ -583,7 +599,7 @@ impl DataProvider {
                         Err(failure) => return Ok(failed(name, &failure)),
                     };
                 let new_id = self.insert_frame(zscored);
-                Ok(Value::DataFrame(new_id))
+                Ok(dataframe_value(new_id))
             }
             "Mean" | "Median" | "Quartile1" | "Quartile3" | "Mode" | "Stdev" | "Variance"
             | "Range" | "Min" | "Max" => {
@@ -694,7 +710,7 @@ impl DataProvider {
             Err(failure) => return Ok(failed(&format!("BNData.DataFrame.{method}"), &failure)),
         };
         let new_id = self.insert_frame(selected);
-        Ok(Value::DataFrame(new_id))
+        Ok(dataframe_value(new_id))
     }
 
     fn dataframe_join(
@@ -707,7 +723,7 @@ impl DataProvider {
         kind: DataFrameJoin,
     ) -> Result<Value, Diagnostic> {
         require_arity(name, arguments, 4, span)?;
-        let Value::DataFrame(other_id) = arguments[1] else {
+        let Some(other_id) = dataframe_id(&arguments[1]) else {
             return Err(type_mismatch(
                 "DataFrame",
                 "non-DataFrame value",
@@ -764,7 +780,7 @@ impl DataProvider {
             }
         };
         let new_id = self.insert_frame(frame);
-        Ok(Value::DataFrame(new_id))
+        Ok(dataframe_value(new_id))
     }
 
     fn dataframe_append(
@@ -777,7 +793,7 @@ impl DataProvider {
         span: Span,
     ) -> Result<Value, Diagnostic> {
         require_arity(name, arguments, 2, span)?;
-        let Value::DataFrame(other_id) = arguments[1] else {
+        let Some(other_id) = dataframe_id(&arguments[1]) else {
             return Err(type_mismatch(
                 "DataFrame",
                 "non-DataFrame value",
@@ -809,7 +825,7 @@ impl DataProvider {
                 }
             };
             let new_id = self.insert_frame(columns);
-            return Ok(Value::DataFrame(new_id));
+            return Ok(dataframe_value(new_id));
         }
         let columns = match append_columns(left, right) {
             Ok(frame) => frame,
@@ -818,7 +834,7 @@ impl DataProvider {
             }
         };
         let new_id = self.insert_frame(columns);
-        Ok(Value::DataFrame(new_id))
+        Ok(dataframe_value(new_id))
     }
 
     fn dataframe_add_column(
@@ -943,43 +959,4 @@ fn signed_indices(values: Vec<i128>) -> Vec<i64> {
     values.into_iter().map(saturating_i64).collect()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use bn_types::IntegerType;
-
-    #[test]
-    fn module_constants_match_the_runtime_codes() {
-        let module = include_str!("../../../modules/bn/BNData.bn");
-        for (name, value) in bn_core_data::codes::ALL {
-            let line = format!("EXPORT CONST {name} AS INTEGER = {value}");
-            assert!(module.contains(&line), "BNData.bn lacks `{line}`");
-        }
-    }
-
-    #[test]
-    fn copy_integer_adapter_rejects_out_of_range_value() {
-        let mut provider = DataProvider::default();
-        let frame = bn_core_data::DataFrameResource {
-            columns: vec![bn_core_data::DataFrameColumn {
-                name: "col".to_string(),
-                values: vec![Value::Integer(3_000_000_000, IntegerType::Int64)],
-            }],
-        };
-        provider.frames.insert(1, frame);
-        let res = provider.frames.get(&1).unwrap();
-        let adapter = |value: &Value| match value {
-            Value::Integer(number, _) => {
-                let ok_i32 = bn_core_data::copy_integer_element(*number)?;
-                Ok(Value::Integer(i128::from(ok_i32), IntegerType::Int32))
-            }
-            _ => unreachable!(),
-        };
-        let err = bn_core_data::copy_dataframe_column(res, "col", 1, adapter).unwrap_err();
-        assert_eq!(
-            err,
-            DataFailure::InvalidFormat("integer out of range".into())
-        );
-        assert_eq!(err.code(), bn_core_data::codes::INVALID_FORMAT);
-    }
-}
+include!("tests.rs");

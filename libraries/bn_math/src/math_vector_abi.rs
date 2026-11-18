@@ -309,3 +309,85 @@ pub extern "C" fn bn_rt_math_vector_dot(
         trap,
     )
 }
+
+macro_rules! vector_stat_export {
+    ($export:ident, $stat:expr) => {
+        #[allow(unsafe_code)]
+        #[unsafe(no_mangle)]
+        pub extern "C" fn $export(ptr: *const u8, len: i32, element: i32) -> f64 {
+            let values = read_elements(ptr, len, element).into_floats();
+            match bn_core_math::reduce_f64($stat, &values) {
+                Reduction::Float(value) => value,
+                Reduction::Na => f64::NAN,
+            }
+        }
+    };
+}
+
+vector_stat_export!(bn_rt_math_vector_mean, Statistic::Mean);
+vector_stat_export!(bn_rt_math_vector_median, Statistic::Median);
+vector_stat_export!(bn_rt_math_vector_quartile1, Statistic::Quartile1);
+vector_stat_export!(bn_rt_math_vector_quartile3, Statistic::Quartile3);
+vector_stat_export!(bn_rt_math_vector_range, Statistic::Range);
+vector_stat_export!(bn_rt_math_vector_stdev, Statistic::Stdev);
+vector_stat_export!(bn_rt_math_vector_variance, Statistic::Variance);
+vector_stat_export!(bn_rt_math_vector_pvariance, Statistic::PopulationVariance);
+vector_stat_export!(bn_rt_math_vector_pstdev, Statistic::PopulationStdev);
+vector_stat_export!(bn_rt_math_vector_skewness, Statistic::Skewness);
+vector_stat_export!(bn_rt_math_vector_kurtosis, Statistic::Kurtosis);
+vector_stat_export!(bn_rt_math_vector_pskewness, Statistic::PopulationSkewness);
+vector_stat_export!(bn_rt_math_vector_pkurtosis, Statistic::PopulationKurtosis);
+
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_math_vector_covariance_direct(
+    x_ptr: *const u8,
+    x_len: i32,
+    x_element: i32,
+    y_ptr: *const u8,
+    y_len: i32,
+    y_element: i32,
+) -> f64 {
+    association(
+        bn_core_math::covariance,
+        (x_ptr, x_len, x_element),
+        (y_ptr, y_len, y_element),
+        std::ptr::null(),
+    )
+}
+
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_math_vector_correlation_direct(
+    x_ptr: *const u8,
+    x_len: i32,
+    x_element: i32,
+    y_ptr: *const u8,
+    y_len: i32,
+    y_element: i32,
+) -> f64 {
+    association(
+        bn_core_math::correlation,
+        (x_ptr, x_len, x_element),
+        (y_ptr, y_len, y_element),
+        std::ptr::null(),
+    )
+}
+
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_math_vector_dot_direct(
+    x_ptr: *const u8,
+    x_len: i32,
+    x_element: i32,
+    y_ptr: *const u8,
+    y_len: i32,
+    y_element: i32,
+) -> f64 {
+    association(
+        bn_core_math::dot,
+        (x_ptr, x_len, x_element),
+        (y_ptr, y_len, y_element),
+        std::ptr::null(),
+    )
+}

@@ -54,13 +54,16 @@ native	PrivateKey.PublicKey	bn_rt_crypto_private_key_public_key	self	-	handle
 native	PrivateKey.ExportPem	bn_rt_crypto_private_export_pem	self	i32,string	string|error
 native	PrivateKey.ExportPemUnencrypted	bn_rt_crypto_private_export_pem_plain	self	i32	string|error
 native	PrivateKey.Zeroize	bn_rt_crypto_private_key_zeroize	self	-	void
+native	PrivateKey.GenerateFields	bn_rt_crypto_private_key_generate_fields	static	i32,bool,bool	handle|error
 
 native	Hasher.New	bn_rt_crypto_hasher_new	static	i64	handle|error
+native	Hasher.NewFields	bn_rt_crypto_hasher_new_fields	static	i64,bool,bool	handle|error
 body	Hasher.NewWith
 native	Hasher.Update	bn_rt_crypto_hasher_update_handle	self	handle	void
 native	Hasher.Finish	bn_rt_crypto_hasher_finish_handle	self	-	handle
 
 native	MacStream.New	bn_rt_crypto_mac_stream_new_default	static	handle	handle|error
+native	MacStream.NewFields	bn_rt_crypto_mac_stream_new_fields	static	handle,i64,bool,bool	handle|error
 body	MacStream.NewWith
 native	MacStream.Update	bn_rt_crypto_mac_stream_update_handle	self	handle	void
 native	MacStream.Finish	bn_rt_crypto_mac_stream_finish_handle	self	-	handle
@@ -77,7 +80,8 @@ native	RandomInt	bn_rt_crypto_random_int	static	i64,i64	i64|error
 native	RandomToken	bn_rt_crypto_random_token	static	i64	string|error
 native	RandomUuidV4	bn_rt_crypto_random_uuid_v4	static	-	string
 native	UuidV7	bn_rt_crypto_uuid_v7	static	-	string
-native	RandomPassword	bn_rt_crypto_random_password	static	struct	string|error
+body	RandomPassword
+native	RandomPasswordFields	bn_rt_crypto_random_password_fields	static	i64,bool,bool,bool,bool	string|error
 native	GenerateNonce	bn_rt_crypto_generate_nonce	static	i64	handle|error
 native	GenerateKey	bn_rt_crypto_generate_key	static	i64	handle|error
 native	ImportKey	bn_rt_crypto_import_key	static	handle,i64	handle|error
@@ -86,6 +90,7 @@ native	SHA512	bn_rt_crypto_sha512	static	string	string
 native	Hash	bn_rt_crypto_hash	static	handle	handle
 native	HashText	bn_rt_crypto_hash_text	static	string	string
 native	HashFile	bn_rt_crypto_hash_file_default	static	string	handle|error
+native	HashWithFields	bn_rt_crypto_hash_with_fields	static	handle,i64,bool,bool	handle|error
 body	HashWith
 native	FromHex	bn_rt_crypto_bytes_from_hex	static	string	handle|error
 native	FromText	bn_rt_crypto_bytes_from_text	static	string	handle
@@ -107,6 +112,8 @@ native	UnwrapKey	bn_rt_crypto_secret_key_unwrap_default	static	handle,handle	han
 native	UnwrapKeyWith	bn_rt_crypto_secret_key_unwrap_default	static	handle,handle,struct	handle
 native	Encrypt	bn_rt_crypto_encrypt_status	static	handle,handle	handle|error
 native	Decrypt	bn_rt_crypto_decrypt_status	static	handle,handle	handle|error
+native	EncryptWithFields	bn_rt_crypto_encrypt_with_fields	static	handle,handle,i64,handle,bool	handle|error
+native	DecryptWithFields	bn_rt_crypto_decrypt_with_fields	static	handle,handle,i64,handle	handle|error
 body	EncryptWith
 body	DecryptWith
 native	EncryptText	bn_rt_crypto_encrypt_text_status	static	handle,string	string|error
@@ -126,12 +133,13 @@ native	HmacSha256	bn_rt_crypto_hmac_sha256	static	handle,handle	handle
 native	VerifyHmacSha256	bn_rt_crypto_hmac_verify	static	handle,handle,handle	bool
 native	Mac	bn_rt_crypto_mac_default	static	handle,handle	handle|error
 native	VerifyMac	bn_rt_crypto_mac_verify_handle	static	handle,handle,handle	bool
+native	MacWithFields	bn_rt_crypto_mac_with_fields	static	handle,handle,i64,bool,bool	handle|error
 body	MacWith
 native	Argon2id	bn_rt_crypto_argon2id	static	handle,handle,i64,i64,i64	handle|error
 native	HashPassword	bn_rt_crypto_hash_password	static	string	string
 native	VerifyPassword	bn_rt_crypto_verify_password	static	string,string	bool
-body	HashPasswordWith
-body	NeedsRehash
+native	HashPasswordWith	bn_rt_crypto_hash_password_with_i64	static	string,struct	string|error
+native	NeedsRehash	bn_rt_crypto_needs_rehash_i64	static	string,struct	bool
 native	DeriveKey	bn_rt_crypto_derive_key	static	string,handle	handle|error
 native	Hkdf	bn_rt_crypto_hkdf	static	handle,handle,handle,i64	handle|error
 native	DeriveSubkey	bn_rt_crypto_derive_subkey	static	handle,string	handle|error

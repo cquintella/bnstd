@@ -559,3 +559,32 @@ pub extern "C" fn bn_rt_crypto_keypair_generate_with(
     }
     bn_rt_crypto_keypair_generate(alg, out_pub, out_priv)
 }
+
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_crypto_private_key_generate_fields(
+    alg: i32,
+    allow_legacy: i32,
+    fips_only: i32,
+    out_priv: *mut u64,
+) -> i32 {
+    if out_priv.is_null() {
+        return -1;
+    }
+    let policy = crate::crypto_policy::CryptoPolicy {
+        allow_legacy: allow_legacy != 0,
+        fips_only: fips_only != 0,
+    };
+    if let Err(failure) = policy.admits_key_pair(alg) {
+        return crate::crypto_abi::failed(&failure);
+    }
+    let mut pub_h = 0u64;
+    let mut priv_h = 0u64;
+    let rc = bn_rt_crypto_keypair_generate(alg, &raw mut pub_h, &raw mut priv_h);
+    if rc == 0 {
+        let _ = bn_rt_crypto_public_key_release(pub_h);
+        // SAFETY: `out_priv` was checked non-null at entry.
+        unsafe { *out_priv = priv_h };
+    }
+    rc
+}

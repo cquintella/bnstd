@@ -64,11 +64,21 @@ impl Drop for TempArrayGuard {
     }
 }
 
+#[derive(Clone, Debug)]
+enum FfiArg {
+    Record(u64),
+    Array {
+        region: Handle,
+        type_code: u32,
+        elem_size: usize,
+    },
+}
+
 #[derive(Debug)]
 pub struct FfiProvider {
     ffi_paths: Vec<PathBuf>,
     records: HashMap<Handle, u64>,
-    args: HashMap<Handle, Vec<Handle>>,
+    args: HashMap<Handle, Vec<FfiArg>>,
     arrays: HashMap<Handle, (Handle, u32, usize)>,
 }
 
@@ -160,13 +170,26 @@ impl Provider for FfiProvider {
         if let Some(rec_id) = self.records.remove(&handle) {
             release_record(rec_id);
         }
-        self.args.remove(&handle);
+        if let Some(arg_list) = self.args.remove(&handle) {
+            for arg in arg_list {
+                if let FfiArg::Record(rec_id) = arg {
+                    release_record(rec_id);
+                }
+            }
+        }
         self.arrays.remove(&handle);
     }
 
     fn close_all(&mut self) {
         for &rec_id in self.records.values() {
             release_record(rec_id);
+        }
+        for arg_list in self.args.values() {
+            for arg in arg_list {
+                if let FfiArg::Record(rec_id) = arg {
+                    release_record(*rec_id);
+                }
+            }
         }
         self.records.clear();
         self.args.clear();
@@ -594,7 +617,16 @@ impl FfiProvider {
         let Value::Object { handle: val_h, .. } = arguments[1] else {
             return Err(type_mismatch("Value", "non-object argument", "Add", span));
         };
-        self.args.entry(args_h).or_default().push(val_h);
+        if let Some(&rec_id) = self.records.get(&val_h) {
+            bn_core_ffi::ffi::retain_record(rec_id);
+            self.args.entry(args_h).or_default().push(FfiArg::Record(rec_id));
+        } else if let Some(&(region_h, type_code, elem_size)) = self.arrays.get(&val_h) {
+            self.args.entry(args_h).or_default().push(FfiArg::Array {
+                region: region_h,
+                type_code,
+                elem_size,
+            });
+        }
         Ok(Value::Null)
     }
 
@@ -639,55 +671,51 @@ impl FfiProvider {
             ));
         };
 
-        let arg_handles = self.args.get(&args_h).cloned().unwrap_or_default();
-        let mut arg_rec_ids = Vec::with_capacity(arg_handles.len());
+        let arg_entries = self.args.get(&args_h).cloned().unwrap_or_default();
+        let mut arg_rec_ids = Vec::with_capacity(arg_entries.len());
         let mut temp_guard = TempArrayGuard {
             records: Vec::new(),
         };
 
-        for arg_h in arg_handles {
-            if let Some(&rec_id) = self.records.get(&arg_h) {
-                arg_rec_ids.push(rec_id);
-            } else if let Some(&(region_h, type_code, elem_size)) = self.arrays.get(&arg_h) {
-                // Prepare array buffer for passing to C
-                let len = core.memory().len(region_h, span)?;
-                let Some(total_bytes) = len.checked_mul(elem_size) else {
-                    return Ok(Value::error_report(
-                        ERROR_VALUE_OUT_OF_RANGE,
-                        "Call",
-                        MSG_ARRAY_BYTE_SIZE_OVERFLOW.into(),
-                        String::new(),
-                    ));
-                };
-                let mut buf = vec![0u8; total_bytes];
-                for i in 0..len {
-                    let val = core.memory().get(region_h, i, span)?;
-                    let offset = i * elem_size;
-                    encode_element(val, type_code, &mut buf[offset..offset + elem_size]);
+        for arg in arg_entries {
+            match arg {
+                FfiArg::Record(rec_id) => {
+                    arg_rec_ids.push(rec_id);
                 }
-                temp_guard
-                    .records
-                    .push((0, region_h, type_code, elem_size, buf));
-                let entry = temp_guard.records.last_mut().expect("just pushed");
-                let data_ptr = entry.4.as_mut_ptr();
-                let temp_id = allocate_record(
-                    TYPE_ARRAY,
-                    CValuePayload::Array {
-                        data: data_ptr,
-                        element_size: elem_size,
-                        count: len,
-                        region_arc_id: None,
-                    },
-                );
-                entry.0 = temp_id;
-                arg_rec_ids.push(temp_id);
-            } else {
-                return Ok(Value::error_report(
-                    ERROR_INVALID_SIGNATURE,
-                    "Call",
-                    "unrecognized argument record".into(),
-                    String::new(),
-                ));
+                FfiArg::Array { region: region_h, type_code, elem_size } => {
+                    // Prepare array buffer for passing to C
+                    let len = core.memory().len(region_h, span)?;
+                    let Some(total_bytes) = len.checked_mul(elem_size) else {
+                        return Ok(Value::error_report(
+                            ERROR_VALUE_OUT_OF_RANGE,
+                            "Call",
+                            MSG_ARRAY_BYTE_SIZE_OVERFLOW.into(),
+                            String::new(),
+                        ));
+                    };
+                    let mut buf = vec![0u8; total_bytes];
+                    for i in 0..len {
+                        let val = core.memory().get(region_h, i, span)?;
+                        let offset = i * elem_size;
+                        encode_element(val, type_code, &mut buf[offset..offset + elem_size]);
+                    }
+                    temp_guard
+                        .records
+                        .push((0, region_h, type_code, elem_size, buf));
+                    let entry = temp_guard.records.last_mut().expect("just pushed");
+                    let data_ptr = entry.4.as_mut_ptr();
+                    let temp_id = allocate_record(
+                        TYPE_ARRAY,
+                        CValuePayload::Array {
+                            data: data_ptr,
+                            element_size: elem_size,
+                            count: len,
+                            region_arc_id: None,
+                        },
+                    );
+                    entry.0 = temp_id;
+                    arg_rec_ids.push(temp_id);
+                }
             }
         }
 

@@ -432,3 +432,33 @@ pub extern "C" fn bn_rt_crypto_random_password(opts_ptr: *const u8, out: *mut *m
         Err(err) => failed(&err),
     }
 }
+
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_crypto_random_password_fields(
+    length: i64,
+    upper: i32,
+    lower: i32,
+    digits: i32,
+    symbols: i32,
+    out: *mut *mut c_char,
+) -> i32 {
+    if out.is_null() {
+        return BN_CRYPTO_INVALID_ARGUMENT;
+    }
+    unsafe { *out = std::ptr::null_mut() };
+    let opts = PasswordGenOptions {
+        length: usize::try_from(length).unwrap_or(0),
+        include_uppercase: upper != 0,
+        include_lowercase: lower != 0,
+        include_digits: digits != 0,
+        include_symbols: symbols != 0,
+    };
+    match random_password(opts) {
+        Ok(pwd) => {
+            unsafe { *out = c_string(&pwd) };
+            BN_CRYPTO_OK
+        }
+        Err(err) => failed(&err),
+    }
+}

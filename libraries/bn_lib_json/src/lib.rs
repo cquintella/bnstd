@@ -34,6 +34,15 @@ use bn_interp::{
 use bn_core_json::JsonFailure;
 
 pub const NAME: &str = "BNJson";
+const KIND_JSON: &str = "Json";
+
+fn json_value(id: u64) -> Value {
+    Value::LibraryHandle {
+        provider: shared_string(NAME),
+        kind: shared_string(KIND_JSON),
+        id,
+    }
+}
 
 #[derive(Debug, Default)]
 pub struct JsonProvider;
@@ -41,7 +50,7 @@ pub struct JsonProvider;
 impl JsonProvider {
     /// The document id behind a `BNJson.Json` argument.
     fn handle(value: &Value, member: &str, span: Span) -> Result<u64, Diagnostic> {
-        let Value::Json(id) = value else {
+        let Value::LibraryHandle { provider, kind, id } = value else {
             return Err(type_mismatch(
                 "BNJson.Json",
                 "non-BNJson.Json value",
@@ -49,6 +58,14 @@ impl JsonProvider {
                 span,
             ));
         };
+        if provider.as_ref() != NAME || kind.as_ref() != KIND_JSON {
+            return Err(type_mismatch(
+                "BNJson.Json",
+                "non-BNJson.Json value",
+                member,
+                span,
+            ));
+        }
         Ok(*id)
     }
 
@@ -199,7 +216,7 @@ impl Provider for JsonProvider {
                     method,
                     bn_core_json::parse_document(text),
                     span,
-                    Value::Json,
+                    json_value,
                 )
             }
             "Stringify" => {
@@ -214,11 +231,11 @@ impl Provider for JsonProvider {
             }
             "Object" => {
                 require_arity(member, arguments, 0, span)?;
-                Ok(Value::Json(bn_core_json::object()))
+                Ok(json_value(bn_core_json::object()))
             }
             "Array" => {
                 require_arity(member, arguments, 0, span)?;
-                Ok(Value::Json(bn_core_json::array()))
+                Ok(json_value(bn_core_json::array()))
             }
             "Kind" => {
                 require_arity(member, arguments, 1, span)?;
@@ -243,7 +260,7 @@ impl Provider for JsonProvider {
                 require_arity(member, arguments, 1, span)?;
                 let handle = Self::handle(&arguments[0], member, span)?;
                 match bn_core_json::clone_document(handle) {
-                    Some(copy) => Ok(Value::Json(copy)),
+                    Some(copy) => Ok(json_value(copy)),
                     None => Err(Self::invalid_handle(span)),
                 }
             }
@@ -322,7 +339,7 @@ impl Provider for JsonProvider {
                     method,
                     bn_core_json::get_json(handle, key),
                     span,
-                    Value::Json,
+                    json_value,
                 )
             }
             "GetJsonAt" => {
@@ -333,7 +350,7 @@ impl Provider for JsonProvider {
                     method,
                     bn_core_json::get_json_at(handle, index),
                     span,
-                    Value::Json,
+                    json_value,
                 )
             }
             "CONSTRUCTOR" => Ok(Value::Null),
@@ -343,13 +360,16 @@ impl Provider for JsonProvider {
 
     fn allocate(&mut self, class: &str, _span: Span) -> Option<Result<Value, Diagnostic>> {
         (class.rsplit('.').next() == Some("Json"))
-            .then(|| Ok(Value::Json(bn_core_json::store(serde_json::Value::Null))))
+            .then(|| Ok(json_value(bn_core_json::store(serde_json::Value::Null))))
     }
 
     fn retain(&mut self, value: &Value, span: Span) -> Option<Result<(), Diagnostic>> {
-        let Value::Json(id) = value else {
+        let Value::LibraryHandle { provider, kind, id } = value else {
             return None;
         };
+        if provider.as_ref() != NAME || kind.as_ref() != KIND_JSON {
+            return None;
+        }
         Some(if bn_core_json::retain(*id) {
             Ok(())
         } else {
@@ -362,9 +382,12 @@ impl Provider for JsonProvider {
     }
 
     fn release(&mut self, value: &Value, _span: Span) -> Option<Result<(), Diagnostic>> {
-        let Value::Json(id) = value else {
+        let Value::LibraryHandle { provider, kind, id } = value else {
             return None;
         };
+        if provider.as_ref() != NAME || kind.as_ref() != KIND_JSON {
+            return None;
+        }
         let _ = bn_core_json::release(*id);
         Some(Ok(()))
     }

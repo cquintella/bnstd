@@ -9,10 +9,13 @@ body	DegreeToRad
 body	RadToDegree
 
 native	ABS	bn_rt_math_fabs	static	f64	f64
+native	MIN	bn_rt_math_fmin	static	f64,f64	f64
+native	MAX	bn_rt_math_fmax	static	f64,f64	f64
 native	SIGN	bn_rt_math_fsign	static	f64	f64
 native	FLOOR	bn_rt_math_floor	static	f64	f64
 native	CEIL	bn_rt_math_ceil	static	f64	f64
 native	TRUNC	bn_rt_math_trunc	static	f64	f64
+native	ROUND	bn_rt_math_round_i64	static	f64,i64	f64
 native	EXP	bn_rt_math_exp	static	f64	f64
 native	LOG	bn_rt_math_log	static	f64	f64
 native	LOG10	bn_rt_math_log10	static	f64	f64
@@ -37,3 +40,23 @@ native	TOWEEKDAY	bn_rt_math_toweekday	static	i64	i32
 native	TODATE	bn_rt_math_todate	static	i64	i32
 native	TOTIME	bn_rt_math_totime	static	i64	i32
 native	TOTIMESTAMP	bn_rt_math_totimestamp	static	i32,i32	i64
+native	MEAN	bn_rt_math_vector_mean	static	vector	f64
+native	MEDIAN	bn_rt_math_vector_median	static	vector	f64
+native	QUARTILE1	bn_rt_math_vector_quartile1	static	vector	f64
+native	QUARTILE3	bn_rt_math_vector_quartile3	static	vector	f64
+native	MODE	bn_rt_math_vector_mode	static	vector	f64|na
+native	STDEV	bn_rt_math_vector_stdev	static	vector	f64
+native	VARIANCE	bn_rt_math_vector_variance	static	vector	f64
+native	PVariance	bn_rt_math_vector_pvariance	static	vector	f64
+native	PStdev	bn_rt_math_vector_pstdev	static	vector	f64
+native	Skewness	bn_rt_math_vector_skewness	static	vector	f64
+native	Kurtosis	bn_rt_math_vector_kurtosis	static	vector	f64
+native	PSkewness	bn_rt_math_vector_pskewness	static	vector	f64
+native	PKurtosis	bn_rt_math_vector_pkurtosis	static	vector	f64
+native	Quantile	bn_rt_math_vector_quantile	static	vector,f64	f64
+native	Covariance	bn_rt_math_vector_covariance_direct	static	vector,vector	f64
+native	Correlation	bn_rt_math_vector_correlation_direct	static	vector,vector	f64
+native	Sum	bn_rt_math_vector_sum	static	vector	f64
+native	Product	bn_rt_math_vector_product	static	vector	f64
+native	Dot	bn_rt_math_vector_dot_direct	static	vector,vector	f64
+native	RANGE	bn_rt_math_vector_range	static	vector	f64

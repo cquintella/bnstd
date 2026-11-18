@@ -117,6 +117,12 @@ binary_f64!(bn_rt_math_round, math::round_ties_even);
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_math_round_i64(value: f64, digits: i64) -> f64 {
+    math::round_ties_even(value, digits as f64)
+}
+
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_math_fma(x: f64, y: f64, z: f64) -> f64 {
     x.mul_add(y, z)
 }
@@ -284,14 +290,14 @@ pub extern "C" fn bn_rt_math_mode_f64(ptr: *const f64, len: i32, out: *mut f64) 
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_math_todate(timestamp: i64, trap: *const c_char) -> i32 {
-    civil::split_at(timestamp, trap).0
+pub extern "C" fn bn_rt_math_todate(timestamp: i64) -> i32 {
+    civil::split_at(timestamp, std::ptr::null()).0
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_math_totime(timestamp: i64, trap: *const c_char) -> i32 {
-    i32::try_from(civil::split_at(timestamp, trap).1).unwrap_or(0)
+pub extern "C" fn bn_rt_math_totime(timestamp: i64) -> i32 {
+    i32::try_from(civil::split_at(timestamp, std::ptr::null()).1).unwrap_or(0)
 }
 
 #[allow(unsafe_code)]

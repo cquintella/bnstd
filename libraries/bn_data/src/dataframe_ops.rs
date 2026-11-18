@@ -89,8 +89,7 @@ pub extern "C" fn bn_rt_dataframe_append_columns(
     })
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dataframe_join(
+pub fn bn_rt_dataframe_join_internal(
     left: BNDataFrameHandle,
     right: BNDataFrameHandle,
     left_key: *const c_char,
@@ -146,6 +145,50 @@ pub extern "C" fn bn_rt_dataframe_join(
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_dataframe_join(
+    left: BNDataFrameHandle,
+    right: BNDataFrameHandle,
+    left_key: *const c_char,
+    right_key: *const c_char,
+    out_frame: *mut BNDataFrameHandle,
+) -> BNDataFrameStatus {
+    bn_rt_dataframe_join_internal(left, right, left_key, right_key, 0, out_frame)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_dataframe_left_join(
+    left: BNDataFrameHandle,
+    right: BNDataFrameHandle,
+    left_key: *const c_char,
+    right_key: *const c_char,
+    out_frame: *mut BNDataFrameHandle,
+) -> BNDataFrameStatus {
+    bn_rt_dataframe_join_internal(left, right, left_key, right_key, 1, out_frame)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_dataframe_right_join(
+    left: BNDataFrameHandle,
+    right: BNDataFrameHandle,
+    left_key: *const c_char,
+    right_key: *const c_char,
+    out_frame: *mut BNDataFrameHandle,
+) -> BNDataFrameStatus {
+    bn_rt_dataframe_join_internal(left, right, left_key, right_key, 2, out_frame)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_dataframe_full_join(
+    left: BNDataFrameHandle,
+    right: BNDataFrameHandle,
+    left_key: *const c_char,
+    right_key: *const c_char,
+    out_frame: *mut BNDataFrameHandle,
+) -> BNDataFrameStatus {
+    bn_rt_dataframe_join_internal(left, right, left_key, right_key, 3, out_frame)
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_convert_integer(
     frame: BNDataFrameHandle,
     name: *const c_char,
@@ -196,106 +239,55 @@ fn convert_text_column(
 
 /// Returns the number of rows in a frame.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dataframe_row_count(
-    frame: BNDataFrameHandle,
-    out_count: *mut u32,
-) -> BNDataFrameStatus {
+pub extern "C" fn bn_rt_dataframe_row_count(frame: BNDataFrameHandle) -> i64 {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if out_count.is_null() {
-            return failed("BNData.DataFrame.RowCount", &DataFailure::InvalidHandle);
-        }
-        let Some(count) = with_frames(|frames| {
-            frames.get(&frame).map(|resource| {
+        with_frames(|frames| {
+            frames.get(&frame).map_or(0, |resource| {
                 resource
                     .columns
                     .first()
-                    .map_or(0, |column| column.values.len())
+                    .map_or(0, |column| column.values.len() as i64)
             })
-        }) else {
-            return failed("BNData.DataFrame.RowCount", &DataFailure::InvalidHandle);
-        };
-        let Ok(count) = u32::try_from(count) else {
-            return failed(
-                "BNData.DataFrame.RowCount",
-                &DataFailure::InvalidFormat("row count overflow".into()),
-            );
-        };
-        // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-        unsafe {
-            *out_count = count;
-        }
-        BN_DATAFRAME_OK
+        })
     }))
-    .unwrap_or_else(|_| failed("BNData.DataFrame.RowCount", &DataFailure::InvalidHandle))
+    .unwrap_or(0)
 }
 
 /// Returns the number of columns in a frame.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dataframe_column_count(
-    frame: BNDataFrameHandle,
-    out_count: *mut u32,
-) -> BNDataFrameStatus {
+pub extern "C" fn bn_rt_dataframe_column_count(frame: BNDataFrameHandle) -> i64 {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if out_count.is_null() {
-            return failed("BNData.DataFrame.ColumnCount", &DataFailure::InvalidHandle);
-        }
-        let Some(count) =
-            with_frames(|frames| frames.get(&frame).map(|resource| resource.columns.len()))
-        else {
-            return failed("BNData.DataFrame.ColumnCount", &DataFailure::InvalidHandle);
-        };
-        let Ok(count) = u32::try_from(count) else {
-            return failed(
-                "BNData.DataFrame.ColumnCount",
-                &DataFailure::InvalidFormat("column count overflow".into()),
-            );
-        };
-        // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-        unsafe {
-            *out_count = count;
-        }
-        BN_DATAFRAME_OK
+        with_frames(|frames| {
+            frames
+                .get(&frame)
+                .map_or(0, |resource| resource.columns.len() as i64)
+        })
     }))
-    .unwrap_or_else(|_| failed("BNData.DataFrame.ColumnCount", &DataFailure::InvalidHandle))
+    .unwrap_or(0)
 }
 
-fn signed(bits: u32) -> i64 {
-    i64::from(bits.cast_signed())
-}
 
 /// Selects rows and columns and returns a new owning frame handle.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_select(
     frame: BNDataFrameHandle,
-    rows: *const u32,
-    row_count: u32,
-    columns: *const u32,
-    column_count: u32,
+    rows_ptr: *const u8,
+    rows_len: i32,
+    rows_elem: i32,
+    cols_ptr: *const u8,
+    cols_len: i32,
+    cols_elem: i32,
     out_frame: *mut BNDataFrameHandle,
 ) -> BNDataFrameStatus {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if out_frame.is_null()
-            || (row_count > 0 && rows.is_null())
-            || (column_count > 0 && columns.is_null())
+            || (rows_len > 0 && rows_ptr.is_null())
+            || (cols_len > 0 && cols_ptr.is_null())
         {
             return failed("BNData.DataFrame.Select", &DataFailure::InvalidHandle);
         }
-        let row_slice = if row_count == 0 {
-            &[]
-        } else {
-            // SAFETY: the pointer and the length describe a buffer the caller allocated and keeps alive for this call.
-            unsafe { std::slice::from_raw_parts(rows, usize::try_from(row_count).unwrap_or(0)) }
-        };
-        let column_slice = if column_count == 0 {
-            &[]
-        } else {
-            // SAFETY: the pointer and the length describe a buffer the caller allocated and keeps alive for this call.
-            unsafe {
-                std::slice::from_raw_parts(columns, usize::try_from(column_count).unwrap_or(0))
-            }
-        };
-        let row_indices = row_slice.iter().copied().map(signed).collect::<Vec<_>>();
-        let column_indices = column_slice.iter().copied().map(signed).collect::<Vec<_>>();
+        let row_indices = unsafe { crate::dataframe_abi::read_integer_vector(rows_ptr, rows_len, rows_elem) };
+        let column_indices = unsafe { crate::dataframe_abi::read_integer_vector(cols_ptr, cols_len, cols_elem) };
         let result = with_frames(|frames| {
             let Some(source) = frames.get(&frame) else {
                 return Err(DataFailure::InvalidHandle);
@@ -319,10 +311,10 @@ pub extern "C" fn bn_rt_dataframe_select(
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_slice(
     frame: BNDataFrameHandle,
-    start_row: u32,
-    row_count: u32,
-    start_column: u32,
-    column_count: u32,
+    start_row: i64,
+    row_count: i64,
+    start_column: i64,
+    column_count: i64,
     out_frame: *mut BNDataFrameHandle,
 ) -> BNDataFrameStatus {
     if out_frame.is_null() {
@@ -334,10 +326,10 @@ pub extern "C" fn bn_rt_dataframe_slice(
         };
         bn_core_data::slice_dataframe(
             source,
-            signed(start_row),
-            signed(row_count),
-            signed(start_column),
-            signed(column_count),
+            start_row,
+            row_count,
+            start_column,
+            column_count,
         )
     });
     let result = match result {
@@ -432,21 +424,23 @@ pub extern "C" fn bn_rt_dataframe_zscore(
 pub extern "C" fn bn_rt_dataframe_copy_integer(
     frame: BNDataFrameHandle,
     name: *const c_char,
-    target: *mut i32,
-    length: u32,
+    ptr: *mut u8,
+    len: i32,
+    elem_code: i32,
 ) -> BNDataFrameStatus {
-    if target.is_null() && length > 0 {
+    if ptr.is_null() && len > 0 {
         return failed("BNData.DataFrame.CopyInteger", &DataFailure::InvalidHandle);
     }
     let Some(name) = input_string(name) else {
         return failed("BNData.DataFrame.CopyInteger", &DataFailure::InvalidHandle);
     };
+    let target_len = usize::try_from(len).unwrap_or(0);
     let result = with_frames(|frames| {
         let Some(source) = frames.get(&frame) else {
             return Err(DataFailure::InvalidHandle);
         };
-        copy_dataframe_column(source, &name, length as usize, |value| match value {
-            StoredValue::Integer(value) => bn_core_data::copy_integer_element(i128::from(*value)),
+        copy_dataframe_column(source, &name, target_len, |value| match value {
+            StoredValue::Integer(val) => bn_core_data::copy_integer_element(i128::from(*val)),
             _ => Err(DataFailure::TypeMismatch {
                 expected: "INTEGER",
                 column: name.clone(),
@@ -455,9 +449,29 @@ pub extern "C" fn bn_rt_dataframe_copy_integer(
     });
     match result {
         Ok(values) => {
-            // SAFETY: target points to length i32 elements allocated by caller.
-            unsafe {
-                std::ptr::copy_nonoverlapping(values.as_ptr(), target, values.len());
+            if values.len() > target_len {
+                return failed(
+                    "BNData.DataFrame.CopyInteger",
+                    &DataFailure::DestinationLengthMismatch {
+                        expected: values.len(),
+                        got: target_len,
+                    },
+                );
+            }
+            for (i, val) in values.into_iter().enumerate() {
+                unsafe {
+                    match elem_code {
+                        0 => ptr.add(i).cast::<u8>().write_unaligned(val as u8),
+                        1 => ptr.add(i).cast::<i8>().write_unaligned(val as i8),
+                        2 => ptr.add(i * 2).cast::<i16>().write_unaligned(val as i16),
+                        3 => ptr.add(i * 4).cast::<i32>().write_unaligned(val as i32),
+                        4 => ptr.add(i * 8).cast::<i64>().write_unaligned(val as i64),
+                        5 => ptr.add(i * 2).cast::<u16>().write_unaligned(val as u16),
+                        6 => ptr.add(i * 4).cast::<u32>().write_unaligned(val as u32),
+                        7 => ptr.add(i * 8).cast::<u64>().write_unaligned(val as u64),
+                        _ => ptr.add(i * 8).cast::<i64>().write_unaligned(val as i64),
+                    }
+                }
             }
             BN_DATAFRAME_OK
         }
@@ -469,21 +483,23 @@ pub extern "C" fn bn_rt_dataframe_copy_integer(
 pub extern "C" fn bn_rt_dataframe_copy_float(
     frame: BNDataFrameHandle,
     name: *const c_char,
-    target: *mut f64,
-    length: u32,
+    ptr: *mut u8,
+    len: i32,
+    elem_code: i32,
 ) -> BNDataFrameStatus {
-    if target.is_null() && length > 0 {
+    if ptr.is_null() && len > 0 {
         return failed("BNData.DataFrame.CopyFloat", &DataFailure::InvalidHandle);
     }
     let Some(name) = input_string(name) else {
         return failed("BNData.DataFrame.CopyFloat", &DataFailure::InvalidHandle);
     };
+    let target_len = usize::try_from(len).unwrap_or(0);
     let result = with_frames(|frames| {
         let Some(source) = frames.get(&frame) else {
             return Err(DataFailure::InvalidHandle);
         };
-        copy_dataframe_column(source, &name, length as usize, |value| match value {
-            StoredValue::Float(value) => Ok(*value),
+        copy_dataframe_column(source, &name, target_len, |value| match value {
+            StoredValue::Float(val) => Ok(*val),
             _ => Err(DataFailure::TypeMismatch {
                 expected: "FLOAT",
                 column: name.clone(),
@@ -492,9 +508,23 @@ pub extern "C" fn bn_rt_dataframe_copy_float(
     });
     match result {
         Ok(values) => {
-            // SAFETY: target points to length f64 elements allocated by caller.
-            unsafe {
-                std::ptr::copy_nonoverlapping(values.as_ptr(), target, values.len());
+            if values.len() > target_len {
+                return failed(
+                    "BNData.DataFrame.CopyFloat",
+                    &DataFailure::DestinationLengthMismatch {
+                        expected: values.len(),
+                        got: target_len,
+                    },
+                );
+            }
+            for (i, val) in values.into_iter().enumerate() {
+                unsafe {
+                    if elem_code == 8 {
+                        ptr.add(i * 4).cast::<f32>().write_unaligned(val as f32);
+                    } else {
+                        ptr.add(i * 8).cast::<f64>().write_unaligned(val);
+                    }
+                }
             }
             BN_DATAFRAME_OK
         }
