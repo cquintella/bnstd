@@ -1,0 +1,20 @@
+[package]
+name = "bn_core_ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Basic Next BNFfi core: dynamic library loading, libffi invocation, and record lifecycle"
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+bn_rt = { path = "../../../basicnext/crates/bn_rt" }
+libc = "0.2"
+libffi = "5.2.0"
+libloading = "0.9.0"
+
+[lints]
+workspace = true

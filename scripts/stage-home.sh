@@ -40,7 +40,7 @@ for descriptor in "$library_root"/modules/bn/*.binding; do
         exit 2
     fi
 done
-for extra_archive in bn_crypto bn_json bn_compress bn_sqlite bn_data bn_math bn_dispatch; do
+for extra_archive in bn_crypto bn_json bn_compress bn_sqlite bn_data bn_math bn_dispatch bn_ffi; do
     file_name=$(archive_file "$extra_archive")
     if [ ! -f "$archive_root/debug/$file_name" ]; then
         setting=$(printf '%s' "$extra_archive" | LC_ALL=C tr '[:lower:]' '[:upper:]')_LIB
@@ -49,7 +49,10 @@ for extra_archive in bn_crypto bn_json bn_compress bn_sqlite bn_data bn_math bn_
     fi
 done
 mkdir -p "$destination/share/bn/modules/bn"
-cp "$core_root"/modules/bn/* "$destination/share/bn/modules/bn/"
+for file in "$core_root"/modules/bn/*; do
+    [ -f "$file" ] || continue
+    cp "$file" "$destination/share/bn/modules/bn/"
+done
 cp "$library_root"/modules/bn/*.bn "$destination/share/bn/modules/bn/"
 for descriptor in "$library_root"/modules/bn/*.binding; do
     [ -f "$descriptor" ] || continue
@@ -59,7 +62,7 @@ for descriptor in "$library_root"/modules/bn/*.binding; do
     cp "$archive_root/debug/$file_name" "$destination/share/bn/lib/"
     cp "$descriptor" "$destination/share/bn/modules/bn/"
 done
-for extra_archive in bn_crypto bn_json bn_compress bn_sqlite bn_data bn_std; do
+for extra_archive in bn_crypto bn_json bn_compress bn_sqlite bn_data bn_math bn_dispatch bn_ffi bn_std; do
     file_name=$(archive_file "$extra_archive")
     if [ -f "$archive_root/debug/$file_name" ]; then
         mkdir -p "$destination/share/bn/lib"

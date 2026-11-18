@@ -13,6 +13,7 @@ pub use bn_compress as compress;
 pub use bn_crypto as crypto;
 pub use bn_data as data;
 pub use bn_dispatch as dispatch;
+pub use bn_ffi as ffi;
 pub use bn_json as json;
 pub use bn_log as log;
 pub use bn_math as math;

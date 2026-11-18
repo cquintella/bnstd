@@ -916,3 +916,114 @@ BNDispatch	PUBLIC STATIC FUNCTION Auto() AS Queue OR Error	bnstandardlibs	native
 BNDispatch	PUBLIC FUNCTION Async(work AS FUNCTION() AS VOID OR Error) AS Ticket OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNDispatch	PUBLIC FUNCTION Join(timeoutMs AS INTEGER) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNDispatch	PUBLIC FUNCTION Close(timeoutMs AS INTEGER) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CONST INVALID_ARGUMENT AS INTEGER = 1	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	EXPORT CONST LIBRARY_NOT_FOUND AS INTEGER = 2	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	EXPORT CONST LIBRARY_LOAD_FAILED AS INTEGER = 3	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	EXPORT CONST SYMBOL_NOT_FOUND AS INTEGER = 4	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	EXPORT CONST INVALID_SIGNATURE AS INTEGER = 5	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	EXPORT CONST VALUE_OUT_OF_RANGE AS INTEGER = 6	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	EXPORT CONST INVALID_STRING AS INTEGER = 7	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	EXPORT CONST INVALID_UTF8 AS INTEGER = 8	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	EXPORT INTERFACE Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	EXPORT CLASS Int8 IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR(v AS INT8)	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION Value() AS INT8	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS UInt8 IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR(v AS BYTE)	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION Value() AS BYTE	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS Int16 IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR(v AS INT16)	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION Value() AS INT16	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS UInt16 IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR(v AS UINT16)	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION Value() AS UINT16	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS Int32 IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR(v AS INTEGER)	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION Value() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS UInt32 IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR(v AS UINT32)	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION Value() AS UINT32	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS Int64 IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR(v AS INT64)	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION Value() AS INT64	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS UInt64 IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR(v AS UINT64)	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION Value() AS UINT64	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS Int IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR(v AS INTEGER)	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION Value() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS UInt IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR(v AS UINT32)	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION Value() AS UINT32	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS Long IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR(v AS INT64)	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION Value() AS INT64	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS ULong IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR(v AS UINT64)	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION Value() AS UINT64	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS SizeT IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR(v AS UINT64)	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION Value() AS UINT64	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS Float IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR(v AS FLOAT32)	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION Value() AS FLOAT32	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS Double IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR(v AS FLOAT)	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION Value() AS FLOAT	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS Bool IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR(v AS BOOLEAN)	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION Value() AS BOOLEAN	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS String IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR(v AS STRING)	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS Void IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS Handle IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION ReadString() AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS HandleResult IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION Value() AS Handle OR NULL	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS ByteArray IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR(r AS POINTER TO BYTE[])	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION ReadFrom(h AS Handle) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION WriteTo(h AS Handle) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS Int8Array IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR(r AS POINTER TO INT8[])	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION ReadFrom(h AS Handle) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION WriteTo(h AS Handle) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS Int16Array IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR(r AS POINTER TO INT16[])	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION ReadFrom(h AS Handle) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION WriteTo(h AS Handle) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS Int32Array IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR(r AS POINTER TO INTEGER[])	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION ReadFrom(h AS Handle) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION WriteTo(h AS Handle) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS Int64Array IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR(r AS POINTER TO INT64[])	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION ReadFrom(h AS Handle) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION WriteTo(h AS Handle) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS UInt16Array IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR(r AS POINTER TO UINT16[])	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION ReadFrom(h AS Handle) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION WriteTo(h AS Handle) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS UInt32Array IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR(r AS POINTER TO UINT32[])	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION ReadFrom(h AS Handle) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION WriteTo(h AS Handle) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS UInt64Array IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR(r AS POINTER TO UINT64[])	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION ReadFrom(h AS Handle) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION WriteTo(h AS Handle) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS FloatArray IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR(r AS POINTER TO FLOAT32[])	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION ReadFrom(h AS Handle) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION WriteTo(h AS Handle) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS DoubleArray IMPLEMENTS Value	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR(r AS POINTER TO FLOAT[])	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION ReadFrom(h AS Handle) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION WriteTo(h AS Handle) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT CLASS Args	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNFfi	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION Add(v AS Value) AS VOID	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	PUBLIC FUNCTION Count() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNFfi	EXPORT FUNCTION Call(library AS STRING, symbol AS STRING, args AS Args, result AS Value) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration

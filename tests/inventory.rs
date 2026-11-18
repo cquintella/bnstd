@@ -34,7 +34,14 @@ fn every_public_declaration_has_a_migration_owner() {
         assert!(!fields[4].is_empty(), "missing implementation rationale");
         recorded.insert(format!("{}\t{}", fields[0], fields[1]));
     }
-    assert!(!actual.is_empty(), "the module inventory cannot be empty");
+    if actual.is_empty() {
+        assert!(
+            recorded.is_empty(),
+            "all core modules migrated, but members.tsv still contains entries: {:?}",
+            recorded
+        );
+        return;
+    }
     assert_eq!(
         actual, recorded,
         "exported surface and migration inventory differ"

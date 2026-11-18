@@ -232,6 +232,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bn_core_ffi"
+version = "0.6.14"
+dependencies = [
+ "bn_rt",
+ "libc",
+ "libffi",
+ "libloading",
+]
+
+[[package]]
 name = "bn_core_fs"
 version = "0.6.14"
 dependencies = [
@@ -378,13 +388,23 @@ dependencies = [
 name = "bn_distribution"
 version = "0.6.14"
 dependencies = [
+ "bn_abi",
  "bn_catalog",
  "bn_diag",
  "bn_interp",
  "bn_ir",
  "bn_source",
- "bn_stdlib",
  "bn_value",
+ "cc",
+]
+
+[[package]]
+name = "bn_ffi"
+version = "0.6.14"
+dependencies = [
+ "bn_core_ffi",
+ "bn_rt",
+ "libc",
 ]
 
 [[package]]
@@ -475,7 +495,6 @@ dependencies = [
  "bn_host_net",
  "bn_interp",
  "bn_ir",
- "bn_lib_ffi",
  "bn_os_process",
  "bn_rt",
  "bn_runtime_instrumentation",
@@ -570,11 +589,11 @@ dependencies = [
 name = "bn_lib_ffi"
 version = "0.6.14"
 dependencies = [
+ "bn_core_ffi",
  "bn_diag",
  "bn_interp",
  "bn_runtime",
  "bn_source",
- "bn_stdlib",
  "bn_types",
  "bn_value",
 ]
@@ -771,28 +790,12 @@ dependencies = [
  "bn_crypto",
  "bn_data",
  "bn_dispatch",
+ "bn_ffi",
  "bn_json",
  "bn_log",
  "bn_math",
  "bn_sqlite",
  "bn_web",
-]
-
-[[package]]
-name = "bn_stdlib"
-version = "0.6.14"
-dependencies = [
- "bn_abi",
- "bn_catalog",
- "bn_core_copy",
- "bn_core_text",
- "bn_limits",
- "bn_rt",
- "bn_types",
- "cc",
- "libc",
- "libffi",
- "libloading",
 ]
 
 [[package]]
@@ -845,6 +848,8 @@ dependencies = [
  "bn_compress",
  "bn_core_compress",
  "bn_core_data",
+ "bn_core_dispatch",
+ "bn_core_ffi",
  "bn_core_json",
  "bn_core_log",
  "bn_core_sqlite",
@@ -854,6 +859,7 @@ dependencies = [
  "bn_diag",
  "bn_dispatch",
  "bn_distribution",
+ "bn_ffi",
  "bn_frontend",
  "bn_interp",
  "bn_interpret_driver",
@@ -863,6 +869,7 @@ dependencies = [
  "bn_lib_crypto",
  "bn_lib_data",
  "bn_lib_dispatch",
+ "bn_lib_ffi",
  "bn_lib_json",
  "bn_lib_math",
  "bn_lib_sqlite",

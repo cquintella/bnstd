@@ -39,6 +39,14 @@ pub fn register(providers: &mut Providers) {
         bn_lib_dispatch::NAME,
         Arc::new(|| Box::new(bn_lib_dispatch::DispatchProvider)),
     );
+    providers.register(
+        bn_lib_ffi::NAME,
+        Arc::new(|| {
+            Box::new(bn_lib_ffi::FfiProvider::new(
+                bn_interpret_driver::libraries::current_ffi_paths(),
+            ))
+        }),
+    );
 }
 
 /// The log library, served by the thunks of its descriptor. A descriptor the
