@@ -463,7 +463,6 @@ dependencies = [
  "bn_ir",
  "bn_lib_dispatch",
  "bn_lib_ffi",
- "bn_lib_math",
  "bn_os_process",
  "bn_rt",
  "bn_runtime_instrumentation",
@@ -679,6 +678,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bn_math"
+version = "0.6.14"
+dependencies = [
+ "bn_catalog",
+ "bn_core_math",
+ "bn_core_text",
+ "bn_rt",
+ "bn_types",
+ "libc",
+]
+
+[[package]]
 name = "bn_os_process"
 version = "0.6.14"
 dependencies = [
@@ -748,6 +759,7 @@ dependencies = [
  "bn_data",
  "bn_json",
  "bn_log",
+ "bn_math",
  "bn_sqlite",
  "bn_web",
 ]
@@ -760,7 +772,6 @@ dependencies = [
  "bn_catalog",
  "bn_core_copy",
  "bn_core_dispatch",
- "bn_core_math",
  "bn_core_text",
  "bn_limits",
  "bn_rt",
@@ -838,11 +849,13 @@ dependencies = [
  "bn_lib_crypto",
  "bn_lib_data",
  "bn_lib_json",
+ "bn_lib_math",
  "bn_lib_sqlite",
  "bn_lib_web",
  "bn_llvm",
  "bn_log",
  "bn_lsp",
+ "bn_math",
  "bn_rt",
  "bn_source",
  "bn_sqlite",

@@ -28,6 +28,9 @@ members = [
     "libraries/bn_lib_data",
     "libraries/bn_data",
     "libraries/bn_std",
+    "libraries/bn_core_math",
+    "libraries/bn_math",
+    "libraries/bn_lib_math",
 ]
 
 [workspace.package]
@@ -96,16 +99,18 @@ bn_data = { path = "libraries/bn_data" }
 bn_diag = { path = "../basicnext/crates/bn_diag" }
 bn_distribution = { path = "../basicnext/libraries/bn_distribution" }
 bn_interp = { path = "../basicnext/crates/bn_interp" }
-bn_interpret_driver = { path = "../basicnext/crates/bn_interpret_driver", features = ["lib-math", "lib-dispatch", "lib-ffi"] }
+bn_interpret_driver = { path = "../basicnext/crates/bn_interpret_driver", features = ["lib-dispatch", "lib-ffi"] }
 bn_ir = { path = "../basicnext/crates/bn_ir" }
 bn_json = { path = "libraries/bn_json" }
 bn_lib_compress = { path = "libraries/bn_lib_compress" }
 bn_lib_crypto = { path = "libraries/bn_lib_crypto" }
 bn_lib_data = { path = "libraries/bn_lib_data" }
 bn_lib_json = { path = "libraries/bn_lib_json" }
+bn_lib_math = { path = "libraries/bn_lib_math" }
 bn_lib_sqlite = { path = "libraries/bn_lib_sqlite" }
 bn_lib_web = { path = "libraries/bn_lib_web" }
 bn_log = { path = "libraries/bn_log" }
+bn_math = { path = "libraries/bn_math" }
 bn_sqlite = { path = "libraries/bn_sqlite" }
 bn_source = { path = "../basicnext/crates/bn_source" }
 bn_value = { path = "../basicnext/crates/bn_value" }

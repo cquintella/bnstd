@@ -20,5 +20,6 @@ bn_crypto = { path = "../bn_crypto" }
 bn_data = { path = "../bn_data" }
 bn_json = { path = "../bn_json" }
 bn_log = { path = "../bn_log" }
+bn_math = { path = "../bn_math" }
 bn_sqlite = { path = "../bn_sqlite" }
 bn_web = { path = "../bn_web" }

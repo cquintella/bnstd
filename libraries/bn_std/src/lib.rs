@@ -14,6 +14,7 @@ pub use bn_crypto as crypto;
 pub use bn_data as data;
 pub use bn_json as json;
 pub use bn_log as log;
+pub use bn_math as math;
 pub use bn_sqlite as sqlite;
 pub use bn_web as web;
 

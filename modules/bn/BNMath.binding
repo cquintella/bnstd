@@ -1,0 +1,39 @@
+# BNMath binding descriptor: how each member of BNMath.bn is served by the
+# native library. One record per line, fields separated by one tab.
+binding	1
+archive	bn_math
+
+body	Gcd
+body	Lcm
+body	DegreeToRad
+body	RadToDegree
+
+native	ABS	bn_rt_math_fabs	static	f64	f64
+native	SIGN	bn_rt_math_fsign	static	f64	f64
+native	FLOOR	bn_rt_math_floor	static	f64	f64
+native	CEIL	bn_rt_math_ceil	static	f64	f64
+native	TRUNC	bn_rt_math_trunc	static	f64	f64
+native	EXP	bn_rt_math_exp	static	f64	f64
+native	LOG	bn_rt_math_log	static	f64	f64
+native	LOG10	bn_rt_math_log10	static	f64	f64
+native	LOG2	bn_rt_math_log2	static	f64	f64
+native	POW	bn_rt_math_pow	static	f64,f64	f64
+native	SIN	bn_rt_math_sin	static	f64	f64
+native	COS	bn_rt_math_cos	static	f64	f64
+native	TAN	bn_rt_math_tan	static	f64	f64
+native	ASIN	bn_rt_math_asin	static	f64	f64
+native	ACOS	bn_rt_math_acos	static	f64	f64
+native	ATAN	bn_rt_math_atan	static	f64	f64
+native	ATAN2	bn_rt_math_atan2	static	f64,f64	f64
+native	SQRT	bn_rt_math_sqrt	static	f64	f64
+native	HYPOT	bn_rt_math_hypot	static	f64,f64	f64
+native	FMA	bn_rt_math_fma	static	f64,f64,f64	f64
+native	VAL	bn_rt_math_val	static	string	f64
+native	StudentT	bn_rt_math_student_t	static	f64,f64	f64
+native	StudentTPvalue	bn_rt_math_student_t_pvalue	static	f64,f64	f64
+native	StudentTQuantile	bn_rt_math_student_t_quantile	static	f64,f64	f64
+native	TOHOUR	bn_rt_math_tohour	static	i64	i32
+native	TOWEEKDAY	bn_rt_math_toweekday	static	i64	i32
+native	TODATE	bn_rt_math_todate	static	i64	i32
+native	TOTIME	bn_rt_math_totime	static	i64	i32
+native	TOTIMESTAMP	bn_rt_math_totimestamp	static	i32,i32	i64

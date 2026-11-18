@@ -40,7 +40,7 @@ for descriptor in "$library_root"/modules/bn/*.binding; do
         exit 2
     fi
 done
-for extra_archive in bn_crypto bn_json bn_compress bn_sqlite bn_data; do
+for extra_archive in bn_crypto bn_json bn_compress bn_sqlite bn_data bn_math; do
     file_name=$(archive_file "$extra_archive")
     if [ ! -f "$archive_root/debug/$file_name" ]; then
         setting=$(printf '%s' "$extra_archive" | LC_ALL=C tr '[:lower:]' '[:upper:]')_LIB
