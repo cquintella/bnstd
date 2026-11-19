@@ -30,7 +30,6 @@ const INTERPRETER_SIDE: &[&str] = &[
     "libraries/bn_lib_crypto/src",
     "libraries/bn_lib_dispatch/src",
     "libraries/bn_lib_ffi/src",
-    "libraries/bn_lib_json/src",
     "libraries/bn_lib_math/src",
     "libraries/bn_lib_web/src",
 ];

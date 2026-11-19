@@ -297,16 +297,6 @@ libraries/bn_lib_crypto/src/lib.rs	prose	out-of-range value
 libraries/bn_lib_crypto/src/lib.rs	prose	out-of-range value
 libraries/bn_lib_crypto/src/lib.rs	prose	streaming receiver is invalid
 libraries/bn_lib_crypto/src/lib.rs	prose	streaming receiver is invalid
-libraries/bn_lib_json/src/lib.rs	identifier	BNJson
-libraries/bn_lib_json/src/lib.rs	identifier	BNJson.Json
-libraries/bn_lib_json/src/lib.rs	prose	BNJson.Json is invalid
-libraries/bn_lib_json/src/lib.rs	prose	an INTEGER in range
-libraries/bn_lib_json/src/lib.rs	prose	non-BNJson.Json value
-libraries/bn_lib_json/src/lib.rs	prose	non-BOOLEAN value
-libraries/bn_lib_json/src/lib.rs	prose	non-FLOAT value
-libraries/bn_lib_json/src/lib.rs	prose	non-INTEGER value
-libraries/bn_lib_json/src/lib.rs	prose	non-STRING value
-libraries/bn_lib_json/src/lib.rs	prose	out-of-range value
 libraries/bn_lib_web/src/lib.rs	identifier	BNLog.Logger
 libraries/bn_lib_web/src/lib.rs	identifier	BNLog.Logger
 libraries/bn_lib_web/src/lib.rs	identifier	BNWeb

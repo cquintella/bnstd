@@ -25,3 +25,19 @@ pub use bn_rt::*;
 
 pub mod json_abi;
 pub use json_abi::*;
+
+/// Thunks generated from the BNJson descriptor by the core's shared
+/// generator: the calls `bni` makes into the exports above.
+pub mod thunks {
+    #![allow(unsafe_code, reason = "generated thunks for the exports of this crate")]
+    include!(concat!(env!("OUT_DIR"), "/json_thunks.rs"));
+}
+
+/// The module name a program imports.
+pub const LIBRARY_NAME: &str = "BNJson";
+
+/// The descriptor path a host reports when a thunk does not match.
+pub const BINDING_PATH: &str = "modules/bn/BNJson.binding";
+
+/// The descriptor the thunks were generated from.
+pub const BINDING_TEXT: &str = include_str!("../../../modules/bn/BNJson.binding");

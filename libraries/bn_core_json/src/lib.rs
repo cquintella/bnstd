@@ -6,7 +6,7 @@
 //! `bn_core_json` — Basic Next JSON domain core.
 //!
 //! Bounded parse and stringify, the per-task document table, and `JsonFailure`.
-//! `bn_lib_json` and `bn_rt::json_abi` both call this crate.
+//! `bn_json` calls this crate on both backends.
 
 #![allow(clippy::missing_errors_doc)]
 #![allow(clippy::must_use_candidate)]

@@ -6,9 +6,8 @@
 #![allow(clippy::missing_errors_doc)] // Every failure is a `JsonFailure`.
 #![allow(clippy::must_use_candidate)] // Callers check the handle or the bool.
 
-//! The `BNJson` document table. One table serves both adapters: `bn_lib_json`
-//! calls this Rust API and `bn_rt::json_abi` wraps the same functions, so a
-//! handle means the same thing interpreted and compiled (W3).
+//! The `BNJson` document table. One table serves both backends:
+//! `bn_json`'s exports call this Rust API, so a handle means the same thing interpreted and compiled (W3).
 //!
 //! Bounds are enforced where they are breached. A `set` that would push a
 //! document past the depth limit fails at that call rather than leaving a

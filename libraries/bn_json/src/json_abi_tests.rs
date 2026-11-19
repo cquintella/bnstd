@@ -9,9 +9,14 @@ use bn_core_json::{
     kind, length, move_into, parse_document, release, set_at, set_value, store,
 };
 
+/// The context a compiled program passes.
+fn ctx() -> *const bn_abi::bn_ctx {
+    bn_rt::bn_abi_program_context()
+}
+
 #[test]
 fn object_round_trips_and_fails_closed() {
-    let handle = bn_rt_json_object();
+    let handle = bn_rt_json_object(ctx());
     assert_eq!(
         set_value(handle, "name", serde_json::Value::from("pardal")),
         Ok(())
@@ -30,8 +35,8 @@ fn object_round_trips_and_fails_closed() {
 
 #[test]
 fn nesting_moves_the_child_and_cannot_build_a_cycle() {
-    let parent = bn_rt_json_object();
-    let child = bn_rt_json_object();
+    let parent = bn_rt_json_object(ctx());
+    let child = bn_rt_json_object(ctx());
     assert_eq!(set_value(child, "k", serde_json::Value::from("v")), Ok(()));
     assert_eq!(move_into(parent, "nest", child), Ok(()));
     // The child handle is consumed: a value lives in exactly one place.
@@ -44,10 +49,10 @@ fn nesting_moves_the_child_and_cannot_build_a_cycle() {
     assert_eq!(get_string(copy, "k").as_deref(), Ok("v"));
     assert!(document(parent).is_some());
     // The shortest possible cycle is refused outright.
-    let solo = bn_rt_json_object();
+    let solo = bn_rt_json_object(ctx());
     assert_eq!(move_into(solo, "self", solo), Err(JsonFailure::SelfMove));
     // Clone is the explicit way to duplicate, and the copy is independent.
-    let original = bn_rt_json_array();
+    let original = bn_rt_json_array(ctx());
     let duplicate = clone_document(original).expect("clone");
     assert_ne!(original, duplicate);
     assert!(release(original));
@@ -101,23 +106,29 @@ fn reads_tell_missing_from_wrong_kind_and_out_of_range() {
 
 #[test]
 fn abi_records_the_failure_for_the_emitted_code() {
-    let handle = bn_rt_json_object();
+    let handle = bn_rt_json_object(ctx());
     let key = crate::string::c_string_from_bytes(b"pi");
-    assert_ne!(bn_rt_json_set_float(handle, key, f64::NAN), BN_JSON_OK);
+    assert_ne!(
+        bn_rt_json_set_float(ctx(), handle, key, f64::NAN),
+        BN_JSON_OK
+    );
+    // Emitted code adopts the call's report before it reads the Error.
+    bn_rt::bn_abi_adopt_report(ctx());
     let record = crate::error_abi::bn_rt_error_take(1, std::ptr::null());
     assert_eq!(
         crate::error_abi::bn_rt_error_code(record),
         i64::from(bn_core_json::codes::INVALID_ARGUMENT)
     );
-    assert_eq!(bn_rt_json_set_float(handle, key, 3.5), BN_JSON_OK);
+    assert_eq!(bn_rt_json_set_float(ctx(), handle, key, 3.5), BN_JSON_OK);
     let mut value = 0.0;
-    let rc = bn_rt_json_get_float(handle, key, &raw mut value);
+    let rc = bn_rt_json_get_float(ctx(), handle, key, &raw mut value);
     assert_eq!(rc, BN_JSON_OK);
     assert!((value - 3.5).abs() < f64::EPSILON);
     let absent = crate::string::c_string_from_bytes(b"absent");
     let mut dummy = 0;
-    let rc = bn_rt_json_get_integer(handle, absent, &raw mut dummy);
+    let rc = bn_rt_json_get_integer(ctx(), handle, absent, &raw mut dummy);
     assert_eq!(rc, BN_JSON_FAILED);
+    bn_rt::bn_abi_adopt_report(ctx());
     let record = crate::error_abi::bn_rt_error_take(1, std::ptr::null());
     assert_eq!(
         crate::error_abi::bn_rt_error_code(record),

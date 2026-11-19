@@ -16,7 +16,6 @@ members = [
     "libraries/bn_crypto",
     "libraries/bn_lib_crypto",
     "libraries/bn_core_json",
-    "libraries/bn_lib_json",
     "libraries/bn_json",
     "libraries/bn_core_compress",
     "libraries/bn_lib_compress",
@@ -114,7 +113,6 @@ bn_lib_compress = { path = "libraries/bn_lib_compress" }
 bn_lib_crypto = { path = "libraries/bn_lib_crypto" }
 bn_lib_dispatch = { path = "libraries/bn_lib_dispatch" }
 bn_lib_ffi = { path = "libraries/bn_lib_ffi" }
-bn_lib_json = { path = "libraries/bn_lib_json" }
 bn_lib_math = { path = "libraries/bn_lib_math" }
 bn_lib_web = { path = "libraries/bn_lib_web" }
 bn_log = { path = "libraries/bn_log" }
