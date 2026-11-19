@@ -36,6 +36,8 @@ const ARCHIVE: &str = "bn_web";
 /// The backend whose gaps the surface allow file lists for `bnc`.
 const NATIVE_BACKEND: &str = "bnc";
 /// The macro that exports the retain and release hooks of a counted table.
+/// The context parameter of a version-0 export, as the library spells it.
+const CONTEXT_WORD: &str = "*const bn_ctx";
 const COUNTED_MACRO: &str = "counted_abi!(";
 /// The macro that lists every counted table as `(table, retain, release)`.
 const COUNTED_LIST_MACRO: &str = "counted_abis!(\n";
@@ -222,9 +224,18 @@ fn rust_result(word: &str) -> (&'static str, Option<&'static str>) {
     }
 }
 
-/// The signature a record expands to in the C ABI convention.
-fn expansion(words: &[&str], receiver: Receiver, result: &str) -> (Vec<String>, String) {
+/// The signature a record expands to in the C ABI convention. A version-0
+/// descriptor (`abi 0`) passes the call's context first.
+fn expansion(
+    words: &[&str],
+    receiver: Receiver,
+    result: &str,
+    with_context: bool,
+) -> (Vec<String>, String) {
     let mut parameters = Vec::new();
+    if with_context {
+        parameters.push(CONTEXT_WORD.to_owned());
+    }
     if receiver == Receiver::Instance {
         parameters.push("u64".to_owned());
     }
@@ -375,6 +386,7 @@ fn problems(sources: &Sources) -> Vec<String> {
             member,
             declaration,
             native,
+            table.passes_context(&native.symbol),
             &sources.exports,
             &sources.library_dir,
         ));
@@ -399,6 +411,7 @@ fn native_problems(
     member: &str,
     declaration: &Declared,
     native: &NativeBinding,
+    with_context: bool,
     exports: &[Export],
     library_dir: &str,
 ) -> Vec<String> {
@@ -444,7 +457,7 @@ fn native_problems(
         ));
         return found;
     };
-    let (parameters, returned) = expansion(&words, native.receiver, &result);
+    let (parameters, returned) = expansion(&words, native.receiver, &result, with_context);
     if export.parameters != parameters || export.result != returned {
         found.push(format!(
             "{member}: {} is ({}) -> {:?}, the record expands to ({}) -> {returned:?}",
