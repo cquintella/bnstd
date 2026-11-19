@@ -21,10 +21,10 @@ operations remain language/runtime operations.
 | BNCrypto | native/provider | bncrypto.md | bn_stdlib/crypto*; bn_lib_crypto |
 | BNDispatch | native/provider | bndispatch.md | bn_core_dispatch; bn_stdlib/dispatch*; bn_lib_dispatch |
 | BNMath | native/provider | math.md | bn_core_math; bn_stdlib/math*; bn_lib_math |
-| BNData | native/provider | bndata.md | bn_stdlib/dataframe*; bn_lib_data |
+| BNData | native/provider | bndata.md | bn_stdlib/dataframe*; bn_data (NativeProvider) |
 | BNJson | native/provider | bnjson.md | bn_core_json; bn_stdlib/json*; bn_lib_json |
 | BNCompress | native/provider | bncompress.md | bn_core_compress; bn_stdlib/compress*; bn_lib_compress |
-| BNSqlite | native/provider | bnsqlite.md | bn_core_sqlite; bn_stdlib/sqlite*; bn_lib_sqlite |
+| BNSqlite | native/provider | bnsqlite.md | bn_core_sqlite; bn_stdlib/sqlite*; bn_sqlite (NativeProvider) |
 | BNFfi | native/provider | bnffi.md | bn_stdlib/ffi*; bn_lib_ffi |
 
 Contracts currently reside in the core's language/0.6 tree. Native package

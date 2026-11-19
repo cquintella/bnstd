@@ -7,6 +7,11 @@ use super::{
 };
 use super::{BNValueBytes, BNValueKind, BNValuePayload};
 
+/// The context a compiled program passes.
+fn ctx() -> *const bn_abi::bn_ctx {
+    bn_rt::bn_abi_program_context()
+}
+
 #[test]
 fn structural_abi_copies_views_and_invalidates_closed_handles() {
     let name = c"id";
@@ -34,7 +39,7 @@ fn structural_abi_copies_views_and_invalidates_closed_handles() {
     );
     let mut second = 0;
     assert_eq!(
-        bn_rt_dataframe_append_rows(first, first, &raw mut second),
+        bn_rt_dataframe_append_rows(ctx(), first, first, &raw mut second),
         BN_DATAFRAME_OK
     );
     let mut selected = 0;
@@ -42,6 +47,7 @@ fn structural_abi_copies_views_and_invalidates_closed_handles() {
     let columns = [0_u32];
     assert_eq!(
         bn_rt_dataframe_select(
+            ctx(),
             second,
             rows.as_ptr().cast(),
             1,
@@ -55,13 +61,16 @@ fn structural_abi_copies_views_and_invalidates_closed_handles() {
     );
     let mut appended = 0;
     assert_eq!(
-        bn_rt_dataframe_append_columns(first, selected, &raw mut appended),
+        bn_rt_dataframe_append_columns(ctx(), first, selected, &raw mut appended),
         BN_DATAFRAME_CONTRACT_ERROR
     );
-    assert_eq!(bn_rt_dataframe_close(first), BN_DATAFRAME_OK);
-    assert_eq!(bn_rt_dataframe_close(first), BN_DATAFRAME_INVALID_HANDLE);
-    assert_eq!(bn_rt_dataframe_close(second), BN_DATAFRAME_OK);
-    assert_eq!(bn_rt_dataframe_close(selected), BN_DATAFRAME_OK);
+    assert_eq!(bn_rt_dataframe_close(ctx(), first), BN_DATAFRAME_OK);
+    assert_eq!(
+        bn_rt_dataframe_close(ctx(), first),
+        BN_DATAFRAME_INVALID_HANDLE
+    );
+    assert_eq!(bn_rt_dataframe_close(ctx(), second), BN_DATAFRAME_OK);
+    assert_eq!(bn_rt_dataframe_close(ctx(), selected), BN_DATAFRAME_OK);
 }
 
 #[test]
@@ -98,7 +107,7 @@ fn empty_views_may_use_null_data_pointers() {
         ),
         BN_DATAFRAME_OK
     );
-    assert_eq!(bn_rt_dataframe_close(frame), BN_DATAFRAME_OK);
+    assert_eq!(bn_rt_dataframe_close(ctx(), frame), BN_DATAFRAME_OK);
 }
 
 #[test]
@@ -108,11 +117,11 @@ fn empty_frame_counts_are_exported_and_closed_handles_are_rejected() {
         bn_rt_dataframe_create(std::ptr::null(), 0, &raw mut frame),
         BN_DATAFRAME_OK
     );
-    assert_eq!(bn_rt_dataframe_row_count(frame), 0);
-    assert_eq!(bn_rt_dataframe_column_count(frame), 0);
-    assert_eq!(bn_rt_dataframe_close(frame), BN_DATAFRAME_OK);
-    assert_eq!(bn_rt_dataframe_row_count(frame), 0);
-    assert_eq!(bn_rt_dataframe_column_count(frame), 0);
+    assert_eq!(bn_rt_dataframe_row_count(ctx(), frame), 0);
+    assert_eq!(bn_rt_dataframe_column_count(ctx(), frame), 0);
+    assert_eq!(bn_rt_dataframe_close(ctx(), frame), BN_DATAFRAME_OK);
+    assert_eq!(bn_rt_dataframe_row_count(ctx(), frame), 0);
+    assert_eq!(bn_rt_dataframe_column_count(ctx(), frame), 0);
 }
 
 #[test]
@@ -170,7 +179,7 @@ fn hostile_column_names_are_rejected_with_invalid_argument() {
         bn_rt_dataframe_create(&raw const exact_view, 1, &raw mut frame),
         BN_DATAFRAME_OK
     );
-    assert_eq!(bn_rt_dataframe_close(frame), BN_DATAFRAME_OK);
+    assert_eq!(bn_rt_dataframe_close(ctx(), frame), BN_DATAFRAME_OK);
 }
 
 #[test]
@@ -204,6 +213,9 @@ fn invalid_value_kind_is_rejected_safely() {
 #[test]
 fn catch_unwind_prevents_process_abort_on_panic() {
     // An unmapped / invalid handle returns BN_DATAFRAME_INVALID_HANDLE without unwinding
-    assert_eq!(bn_rt_dataframe_close(999_999), BN_DATAFRAME_INVALID_HANDLE);
-    assert_eq!(bn_rt_dataframe_row_count(999_999), 0);
+    assert_eq!(
+        bn_rt_dataframe_close(ctx(), 999_999),
+        BN_DATAFRAME_INVALID_HANDLE
+    );
+    assert_eq!(bn_rt_dataframe_row_count(ctx(), 999_999), 0);
 }

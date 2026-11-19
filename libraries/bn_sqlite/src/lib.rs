@@ -30,3 +30,19 @@ pub use bn_rt::*;
 pub mod sqlite_abi;
 pub mod sqlite_error;
 pub use sqlite_abi::*;
+
+/// Thunks generated from the BNSqlite descriptor by the core's shared
+/// generator: the calls `bni` makes into the exports above.
+pub mod thunks {
+    #![allow(unsafe_code, reason = "generated thunks for the exports of this crate")]
+    include!(concat!(env!("OUT_DIR"), "/sqlite_thunks.rs"));
+}
+
+/// The module name a program imports.
+pub const LIBRARY_NAME: &str = "BNSqlite";
+
+/// The descriptor path a host reports when a thunk does not match.
+pub const BINDING_PATH: &str = "modules/bn/BNSqlite.binding";
+
+/// The descriptor the thunks were generated from.
+pub const BINDING_TEXT: &str = include_str!("../../../modules/bn/BNSqlite.binding");

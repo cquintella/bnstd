@@ -1,9 +1,10 @@
 # BNSqlite binding descriptor: how each member of BNSqlite.bn is served by the
 # native library. One record per line, fields separated by one tab.
 binding	1
+abi	0
 archive	bn_sqlite
 
-handle	Connection	bn_rt_sqlite_retain	bn_rt_sqlite_close
+handle	Connection	bn_rt_sqlite_retain	bn_rt_sqlite_release
 
 body	Connection.CONSTRUCTOR
 native	Connection.Exec	bn_rt_sqlite_exec	self	string	void|error

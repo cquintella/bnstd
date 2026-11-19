@@ -31,6 +31,27 @@ pub mod dataframe_ops;
 
 pub use dataframe_abi::*;
 pub use dataframe_na_abi::*;
+pub use dataframe_ops::*;
+
+/// Thunks generated from the BNData descriptor by the core's shared
+/// generator: the calls `bni` makes into the exports above.
+pub mod thunks {
+    #![allow(
+        unsafe_code,
+        clippy::missing_docs_in_private_items,
+        reason = "generated thunks for the exports of this crate"
+    )]
+    include!(concat!(env!("OUT_DIR"), "/data_thunks.rs"));
+}
+
+/// The module name a program imports.
+pub const LIBRARY_NAME: &str = "BNData";
+
+/// The descriptor path a host reports when a thunk does not match.
+pub const BINDING_PATH: &str = "modules/bn/BNData.binding";
+
+/// The descriptor the thunks were generated from.
+pub const BINDING_TEXT: &str = include_str!("../../../modules/bn/BNData.binding");
 
 use std::ffi::c_char;
 
@@ -56,7 +77,7 @@ pub extern "C" fn bn_rt_dataframe_set_integer_cell(
     column: i32,
     row: u32,
     value: i64,
-) -> u32 {
+) -> i32 {
     let Ok(column) = u32::try_from(column) else {
         return dataframe_abi::BN_DATAFRAME_INVALID_ARGUMENT;
     };

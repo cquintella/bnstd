@@ -1,5 +1,6 @@
 //! Stable C ABI for the structural `BNData.DataFrame` operations.
 
+use bn_abi::bn_ctx;
 use std::collections::HashMap;
 use std::ffi::c_char;
 use std::sync::Mutex;
@@ -19,17 +20,17 @@ pub use bn_core_data::{
 pub use bn_core_data::abi::{
     BNDataFrameColumnView, BNDataFrameHandle, BNValue, BNValueBytes, BNValueKind, BNValuePayload,
 };
-pub(crate) type BNDataFrameStatus = u32;
+/// The `int32_t` status of an export: 0 is success (the version-0 ABI).
+pub(crate) type BNDataFrameStatus = i32;
 
 pub(crate) const BN_DATAFRAME_OK: BNDataFrameStatus = 0;
 pub(crate) const BN_DATAFRAME_INVALID_ARGUMENT: BNDataFrameStatus =
-    bn_core_data::codes::INVALID_ARGUMENT as u32;
-pub const BN_DATAFRAME_NOT_FOUND: BNDataFrameStatus = bn_core_data::codes::NOT_FOUND as u32;
-pub const BN_DATAFRAME_TYPE_MISMATCH: BNDataFrameStatus = bn_core_data::codes::TYPE_MISMATCH as u32;
-pub const BN_DATAFRAME_OUT_OF_RANGE: BNDataFrameStatus = bn_core_data::codes::OUT_OF_RANGE as u32;
-pub const BN_DATAFRAME_IO_FAILED: BNDataFrameStatus = bn_core_data::codes::IO_FAILED as u32;
-pub const BN_DATAFRAME_INVALID_FORMAT: BNDataFrameStatus =
-    bn_core_data::codes::INVALID_FORMAT as u32;
+    bn_core_data::codes::INVALID_ARGUMENT;
+pub const BN_DATAFRAME_NOT_FOUND: BNDataFrameStatus = bn_core_data::codes::NOT_FOUND;
+pub const BN_DATAFRAME_TYPE_MISMATCH: BNDataFrameStatus = bn_core_data::codes::TYPE_MISMATCH;
+pub const BN_DATAFRAME_OUT_OF_RANGE: BNDataFrameStatus = bn_core_data::codes::OUT_OF_RANGE;
+pub const BN_DATAFRAME_IO_FAILED: BNDataFrameStatus = bn_core_data::codes::IO_FAILED;
+pub const BN_DATAFRAME_INVALID_FORMAT: BNDataFrameStatus = bn_core_data::codes::INVALID_FORMAT;
 
 pub const BN_DATAFRAME_INVALID_HANDLE: BNDataFrameStatus = BN_DATAFRAME_INVALID_ARGUMENT;
 pub(crate) const BN_DATAFRAME_CONTRACT_ERROR: BNDataFrameStatus = BN_DATAFRAME_INVALID_ARGUMENT;
@@ -37,14 +38,32 @@ pub const BN_DATAFRAME_DUPLICATE_COLUMN: BNDataFrameStatus = BN_DATAFRAME_INVALI
 pub const BN_DATAFRAME_COLUMN_LENGTH_MISMATCH: BNDataFrameStatus = BN_DATAFRAME_INVALID_ARGUMENT;
 pub const BN_DATAFRAME_POLICY_DENIED: BNDataFrameStatus = BN_DATAFRAME_IO_FAILED;
 
-pub(crate) fn failed(operation: &str, failure: &DataFailure) -> BNDataFrameStatus {
+/// Reports `failure` on this thread's runtime report: for the C ABI that one
+/// library calls in another (`bn_rt_dataframe_create`), which carries no
+/// context of its own.
+pub(crate) fn failed_on_thread(operation: &str, failure: &DataFailure) -> BNDataFrameStatus {
     bn_rt::set_error_report(
         failure.code(),
         operation,
         failure.message(),
         failure.cause(),
     );
-    failure.code().cast_unsigned()
+    failure.code()
+}
+
+/// Reports `failure` on the call's context and returns its status.
+pub(crate) fn failed(
+    ctx: *const bn_ctx,
+    operation: &str,
+    failure: &DataFailure,
+) -> BNDataFrameStatus {
+    bn_abi::report_failure(
+        ctx,
+        failure.code(),
+        operation,
+        &failure.message(),
+        &failure.cause(),
+    )
 }
 
 /// Maximum allowed byte length for column names passed across the C ABI.
@@ -114,20 +133,23 @@ pub(crate) fn input_string(pointer: *const c_char) -> Option<String> {
 }
 
 fn add_column(
+    ctx: *const bn_ctx,
     frame: BNDataFrameHandle,
     name: *const c_char,
     values: Vec<StoredValue>,
     op_name: &str,
 ) -> BNDataFrameStatus {
     let Some(name) = input_string(name) else {
-        return failed(op_name, &DataFailure::InvalidHandle);
+        return failed(ctx, op_name, &DataFailure::InvalidHandle);
     };
     with_frames(|frames| {
         let Some(frame) = frames.get_mut(&frame) else {
-            return failed(op_name, &DataFailure::InvalidHandle);
+            return failed(ctx, op_name, &DataFailure::InvalidHandle);
         };
-        add_dataframe_column(frame, name, values)
-            .map_or_else(|failure| failed(op_name, &failure), |()| BN_DATAFRAME_OK)
+        add_dataframe_column(frame, name, values).map_or_else(
+            |failure| failed(ctx, op_name, &failure),
+            |()| BN_DATAFRAME_OK,
+        )
     })
 }
 
@@ -204,7 +226,7 @@ unsafe fn read_string_vector(ptr: *const u8, len: i32) -> Vec<String> {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dataframe_new() -> u64 {
+pub extern "C" fn bn_rt_dataframe_new(_ctx: *const bn_ctx) -> u64 {
     store_frame(DataFrameResource {
         columns: Vec::new(),
     })
@@ -212,6 +234,7 @@ pub extern "C" fn bn_rt_dataframe_new() -> u64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_add_integer(
+    ctx: *const bn_ctx,
     frame: BNDataFrameHandle,
     name: *const c_char,
     ptr: *const u8,
@@ -220,6 +243,7 @@ pub extern "C" fn bn_rt_dataframe_add_integer(
 ) -> BNDataFrameStatus {
     if len < 0 || (len > 0 && ptr.is_null()) {
         return failed(
+            ctx,
             "BNData.DataFrame.AddIntegerColumn",
             &DataFailure::InvalidHandle,
         );
@@ -228,11 +252,18 @@ pub extern "C" fn bn_rt_dataframe_add_integer(
         .into_iter()
         .map(StoredValue::Integer)
         .collect();
-    add_column(frame, name, values, "BNData.DataFrame.AddIntegerColumn")
+    add_column(
+        ctx,
+        frame,
+        name,
+        values,
+        "BNData.DataFrame.AddIntegerColumn",
+    )
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_add_float(
+    ctx: *const bn_ctx,
     frame: BNDataFrameHandle,
     name: *const c_char,
     ptr: *const u8,
@@ -241,6 +272,7 @@ pub extern "C" fn bn_rt_dataframe_add_float(
 ) -> BNDataFrameStatus {
     if len < 0 || (len > 0 && ptr.is_null()) {
         return failed(
+            ctx,
             "BNData.DataFrame.AddFloatColumn",
             &DataFailure::InvalidHandle,
         );
@@ -249,11 +281,12 @@ pub extern "C" fn bn_rt_dataframe_add_float(
         .into_iter()
         .map(StoredValue::Float)
         .collect();
-    add_column(frame, name, values, "BNData.DataFrame.AddFloatColumn")
+    add_column(ctx, frame, name, values, "BNData.DataFrame.AddFloatColumn")
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_add_boolean(
+    ctx: *const bn_ctx,
     frame: BNDataFrameHandle,
     name: *const c_char,
     ptr: *const u8,
@@ -262,6 +295,7 @@ pub extern "C" fn bn_rt_dataframe_add_boolean(
 ) -> BNDataFrameStatus {
     if len < 0 || (len > 0 && ptr.is_null()) {
         return failed(
+            ctx,
             "BNData.DataFrame.AddBooleanColumn",
             &DataFailure::InvalidHandle,
         );
@@ -270,11 +304,18 @@ pub extern "C" fn bn_rt_dataframe_add_boolean(
         .into_iter()
         .map(StoredValue::Boolean)
         .collect();
-    add_column(frame, name, values, "BNData.DataFrame.AddBooleanColumn")
+    add_column(
+        ctx,
+        frame,
+        name,
+        values,
+        "BNData.DataFrame.AddBooleanColumn",
+    )
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_add_string(
+    ctx: *const bn_ctx,
     frame: BNDataFrameHandle,
     name: *const c_char,
     ptr: *const u8,
@@ -283,6 +324,7 @@ pub extern "C" fn bn_rt_dataframe_add_string(
 ) -> BNDataFrameStatus {
     if len < 0 || (len > 0 && ptr.is_null()) {
         return failed(
+            ctx,
             "BNData.DataFrame.AddStringColumn",
             &DataFailure::InvalidHandle,
         );
@@ -291,25 +333,34 @@ pub extern "C" fn bn_rt_dataframe_add_string(
         .into_iter()
         .map(|s| StoredValue::String(s.into_bytes()))
         .collect();
-    add_column(frame, name, values, "BNData.DataFrame.AddStringColumn")
+    add_column(ctx, frame, name, values, "BNData.DataFrame.AddStringColumn")
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_set_label(
+    ctx: *const bn_ctx,
     frame: BNDataFrameHandle,
     old_label: *const c_char,
     new_label: *const c_char,
 ) -> BNDataFrameStatus {
     let (Some(old_label), Some(new_label)) = (input_string(old_label), input_string(new_label))
     else {
-        return failed("BNData.DataFrame.SetLabel", &DataFailure::InvalidHandle);
+        return failed(
+            ctx,
+            "BNData.DataFrame.SetLabel",
+            &DataFailure::InvalidHandle,
+        );
     };
     with_frames(|frames| {
         let Some(frame) = frames.get_mut(&frame) else {
-            return failed("BNData.DataFrame.SetLabel", &DataFailure::InvalidHandle);
+            return failed(
+                ctx,
+                "BNData.DataFrame.SetLabel",
+                &DataFailure::InvalidHandle,
+            );
         };
         set_column_label(frame, &old_label, &new_label).map_or_else(
-            |failure| failed("BNData.DataFrame.SetLabel", &failure),
+            |failure| failed(ctx, "BNData.DataFrame.SetLabel", &failure),
             |()| BN_DATAFRAME_OK,
         )
     })
@@ -336,6 +387,7 @@ macro_rules! get_scalar {
     ($name:ident, $output:ty, $variant:ident, $method:literal, $expected:literal) => {
         #[unsafe(no_mangle)]
         pub extern "C" fn $name(
+            ctx: *const bn_ctx,
             frame: BNDataFrameHandle,
             row: i64,
             name: *const c_char,
@@ -344,6 +396,7 @@ macro_rules! get_scalar {
         ) -> BNDataFrameStatus {
             if out.is_null() || out_na.is_null() {
                 return failed(
+                    ctx,
                     concat!("BNData.DataFrame.", $method),
                     &DataFailure::InvalidHandle,
                 );
@@ -363,6 +416,7 @@ macro_rules! get_scalar {
                 Ok(_) => {
                     let col_name = input_string(name).unwrap_or_default();
                     failed(
+                        ctx,
                         concat!("BNData.DataFrame.", $method),
                         &DataFailure::TypeMismatch {
                             expected: $expected,
@@ -370,7 +424,7 @@ macro_rules! get_scalar {
                         },
                     )
                 }
-                Err(failure) => failed(concat!("BNData.DataFrame.", $method), &failure),
+                Err(failure) => failed(ctx, concat!("BNData.DataFrame.", $method), &failure),
             }
         }
     };
@@ -387,6 +441,7 @@ get_scalar!(bn_rt_dataframe_get_float, f64, Float, "GetFloat", "FLOAT");
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_get_boolean(
+    ctx: *const bn_ctx,
     frame: BNDataFrameHandle,
     row: i64,
     name: *const c_char,
@@ -394,7 +449,11 @@ pub extern "C" fn bn_rt_dataframe_get_boolean(
     out_na: *mut u8,
 ) -> BNDataFrameStatus {
     if out.is_null() || out_na.is_null() {
-        return failed("BNData.DataFrame.GetBoolean", &DataFailure::InvalidHandle);
+        return failed(
+            ctx,
+            "BNData.DataFrame.GetBoolean",
+            &DataFailure::InvalidHandle,
+        );
     }
     match cell(frame, row, name) {
         Ok(StoredValue::Boolean(val)) => unsafe {
@@ -409,6 +468,7 @@ pub extern "C" fn bn_rt_dataframe_get_boolean(
         Ok(_) => {
             let col_name = input_string(name).unwrap_or_default();
             failed(
+                ctx,
                 "BNData.DataFrame.GetBoolean",
                 &DataFailure::TypeMismatch {
                     expected: "BOOLEAN",
@@ -416,12 +476,13 @@ pub extern "C" fn bn_rt_dataframe_get_boolean(
                 },
             )
         }
-        Err(failure) => failed("BNData.DataFrame.GetBoolean", &failure),
+        Err(failure) => failed(ctx, "BNData.DataFrame.GetBoolean", &failure),
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_get_string(
+    ctx: *const bn_ctx,
     frame: BNDataFrameHandle,
     row: i64,
     name: *const c_char,
@@ -429,13 +490,18 @@ pub extern "C" fn bn_rt_dataframe_get_string(
     out_na: *mut u8,
 ) -> BNDataFrameStatus {
     if out.is_null() || out_na.is_null() {
-        return failed("BNData.DataFrame.GetString", &DataFailure::InvalidHandle);
+        return failed(
+            ctx,
+            "BNData.DataFrame.GetString",
+            &DataFailure::InvalidHandle,
+        );
     }
     match cell(frame, row, name) {
         Ok(StoredValue::String(value) | StoredValue::Bytes(value)) => {
             let value = bn_rt::text_abi::owned_c_string(&value);
             if value.is_null() {
                 return failed(
+                    ctx,
                     "BNData.DataFrame.GetString",
                     &DataFailure::InvalidFormat("out of memory".into()),
                 );
@@ -456,6 +522,7 @@ pub extern "C" fn bn_rt_dataframe_get_string(
         Ok(_) => {
             let col_name = input_string(name).unwrap_or_default();
             failed(
+                ctx,
                 "BNData.DataFrame.GetString",
                 &DataFailure::TypeMismatch {
                     expected: "STRING",
@@ -463,12 +530,14 @@ pub extern "C" fn bn_rt_dataframe_get_string(
                 },
             )
         }
-        Err(failure) => failed("BNData.DataFrame.GetString", &failure),
+        Err(failure) => failed(ctx, "BNData.DataFrame.GetString", &failure),
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_reduce(
+    ctx: *const bn_ctx,
+
     frame: BNDataFrameHandle,
     name: *const c_char,
     operation: u32,
@@ -488,14 +557,14 @@ pub extern "C" fn bn_rt_dataframe_reduce(
         "Max",
     ]
     .get(operation as usize) else {
-        return failed("BNData.DataFrame.Reduce", &DataFailure::InvalidHandle);
+        return failed(ctx, "BNData.DataFrame.Reduce", &DataFailure::InvalidHandle);
     };
     let op_name = format!("BNData.DataFrame.{method}");
     if out.is_null() || out_na.is_null() {
-        return failed(&op_name, &DataFailure::InvalidHandle);
+        return failed(ctx, &op_name, &DataFailure::InvalidHandle);
     }
     let Some(name) = input_string(name) else {
-        return failed(&op_name, &DataFailure::InvalidHandle);
+        return failed(ctx, &op_name, &DataFailure::InvalidHandle);
     };
     let result = with_frames(|frames| {
         let frame = frames.get(&frame).ok_or(DataFailure::InvalidHandle)?;
@@ -520,7 +589,7 @@ pub extern "C" fn bn_rt_dataframe_reduce(
             out_na.write(1);
             BN_DATAFRAME_OK
         },
-        Err(failure) => failed(&op_name, &failure),
+        Err(failure) => failed(ctx, &op_name, &failure),
     }
 }
 
@@ -528,12 +597,13 @@ macro_rules! dataframe_stat {
     ($fn_name:ident, $op_idx:expr) => {
         #[unsafe(no_mangle)]
         pub extern "C" fn $fn_name(
+            ctx: *const bn_ctx,
             frame: BNDataFrameHandle,
             name: *const c_char,
             out: *mut f64,
         ) -> BNDataFrameStatus {
             let mut na: u8 = 0;
-            bn_rt_dataframe_reduce(frame, name, $op_idx, out, &mut na)
+            bn_rt_dataframe_reduce(ctx, frame, name, $op_idx, out, &mut na)
         }
     };
 }
@@ -550,25 +620,32 @@ dataframe_stat!(bn_rt_dataframe_max, 9);
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_mode(
+    ctx: *const bn_ctx,
     frame: BNDataFrameHandle,
     name: *const c_char,
     out: *mut f64,
     out_na: *mut u8,
 ) -> BNDataFrameStatus {
-    bn_rt_dataframe_reduce(frame, name, 4, out, out_na)
+    bn_rt_dataframe_reduce(ctx, frame, name, 4, out, out_na)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_column_name(
+    ctx: *const bn_ctx,
     frame: BNDataFrameHandle,
     index: i64,
     out: *mut *mut c_char,
 ) -> BNDataFrameStatus {
     if out.is_null() {
-        return failed("BNData.DataFrame.ColumnName", &DataFailure::InvalidHandle);
+        return failed(
+            ctx,
+            "BNData.DataFrame.ColumnName",
+            &DataFailure::InvalidHandle,
+        );
     }
     let Ok(idx) = usize::try_from(index) else {
         return failed(
+            ctx,
             "BNData.DataFrame.ColumnName",
             &DataFailure::ColumnIndexOutOfRange {
                 column: index,
@@ -592,6 +669,7 @@ pub extern "C" fn bn_rt_dataframe_column_name(
             let c_str = bn_rt::text_abi::owned_c_string(name.as_bytes());
             if c_str.is_null() {
                 return failed(
+                    ctx,
                     "BNData.DataFrame.ColumnName",
                     &DataFailure::InvalidFormat("out of memory".into()),
                 );
@@ -601,7 +679,7 @@ pub extern "C" fn bn_rt_dataframe_column_name(
             }
             BN_DATAFRAME_OK
         }
-        Err(failure) => failed("BNData.DataFrame.ColumnName", &failure),
+        Err(failure) => failed(ctx, "BNData.DataFrame.ColumnName", &failure),
     }
 }
 
@@ -624,13 +702,13 @@ pub(crate) fn add_integer_column_storage(
 ) -> Result<u32, BNDataFrameStatus> {
     with_frames(|frames| {
         let Some(resource) = frames.get_mut(&frame) else {
-            return Err(failed(
+            return Err(failed_on_thread(
                 "BNData.DataFrame.AddIntegerColumn",
                 &DataFailure::InvalidHandle,
             ));
         };
         let index = u32::try_from(resource.columns.len()).map_err(|_| {
-            failed(
+            failed_on_thread(
                 "BNData.DataFrame.AddIntegerColumn",
                 &DataFailure::InvalidFormat("column count overflow".into()),
             )
@@ -640,7 +718,7 @@ pub(crate) fn add_integer_column_storage(
             name.to_owned(),
             vec![StoredValue::Integer(0); usize::try_from(length).unwrap_or(0)],
         )
-        .map_err(|failure| failed("BNData.DataFrame.AddIntegerColumn", &failure))?;
+        .map_err(|failure| failed_on_thread("BNData.DataFrame.AddIntegerColumn", &failure))?;
         Ok(index)
     })
 }
@@ -653,7 +731,7 @@ pub(crate) fn set_integer_cell_storage(
 ) -> BNDataFrameStatus {
     with_frames(|frames| {
         let Some(resource) = frames.get_mut(&frame) else {
-            return failed(
+            return failed_on_thread(
                 "BNData.DataFrame.SetIntegerCell",
                 &DataFailure::InvalidHandle,
             );
@@ -667,7 +745,7 @@ pub(crate) fn set_integer_cell_storage(
                     .get_mut(usize::try_from(row).unwrap_or(usize::MAX))
             })
         else {
-            return failed(
+            return failed_on_thread(
                 "BNData.DataFrame.SetIntegerCell",
                 &DataFailure::RowIndexOutOfRange {
                     row: i64::from(row),
@@ -686,7 +764,7 @@ pub(crate) fn column_name_storage(
 ) -> Result<String, BNDataFrameStatus> {
     with_frames(|frames| {
         let Some(resource) = frames.get(&frame) else {
-            return Err(failed(
+            return Err(failed_on_thread(
                 "BNData.DataFrame.ColumnName",
                 &DataFailure::InvalidHandle,
             ));
@@ -694,7 +772,7 @@ pub(crate) fn column_name_storage(
         bn_core_data::column_name(resource, usize::try_from(index).unwrap_or(usize::MAX))
             .map(str::to_owned)
             .map_err(|_| {
-                failed(
+                failed_on_thread(
                     "BNData.DataFrame.ColumnName",
                     &DataFailure::ColumnIndexOutOfRange {
                         column: i64::from(index),
@@ -805,7 +883,7 @@ pub extern "C" fn bn_rt_dataframe_create(
 ) -> BNDataFrameStatus {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if out_frame.is_null() || (column_count > 0 && columns.is_null()) {
-            return failed("BNData.DataFrame.Create", &DataFailure::InvalidHandle);
+            return failed_on_thread("BNData.DataFrame.Create", &DataFailure::InvalidHandle);
         }
         let views = if column_count == 0 {
             &[]
@@ -821,7 +899,7 @@ pub extern "C" fn bn_rt_dataframe_create(
             .map(|view| unsafe { copy_column(view) })
             .collect::<Option<Vec<_>>>()
         else {
-            return failed(
+            return failed_on_thread(
                 "BNData.DataFrame.Create",
                 &DataFailure::InvalidArgument("invalid column view".into()),
             );
@@ -833,7 +911,7 @@ pub extern "C" fn bn_rt_dataframe_create(
         }
         BN_DATAFRAME_OK
     }))
-    .unwrap_or_else(|_| failed("BNData.DataFrame.Create", &DataFailure::InvalidHandle))
+    .unwrap_or_else(|_| failed_on_thread("BNData.DataFrame.Create", &DataFailure::InvalidHandle))
 }
 
 pub use crate::dataframe_csv::{bn_rt_dataframe_read_csv, bn_rt_dataframe_write_csv};
@@ -849,7 +927,10 @@ pub use crate::dataframe_ops::{
 /// One more binding holds the frame behind `frame` (a copy). Handle 0 is
 /// the error case of `DataFrame OR Error`, which holds no frame.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dataframe_retain(frame: BNDataFrameHandle) -> BNDataFrameStatus {
+pub extern "C" fn bn_rt_dataframe_retain(
+    ctx: *const bn_ctx,
+    frame: BNDataFrameHandle,
+) -> BNDataFrameStatus {
     if frame == 0 {
         return BN_DATAFRAME_OK;
     }
@@ -862,6 +943,7 @@ pub extern "C" fn bn_rt_dataframe_retain(frame: BNDataFrameHandle) -> BNDataFram
         BN_DATAFRAME_OK
     } else {
         failed(
+            ctx,
             bn_core_data::catalog::text("msg.bndata_dataframe_retain"),
             &DataFailure::InvalidHandle,
         )
@@ -871,7 +953,10 @@ pub extern "C" fn bn_rt_dataframe_retain(frame: BNDataFrameHandle) -> BNDataFram
 /// Closes a frame handle. Decrements reference count, freeing the frame when
 /// reaching 0. Handle 0 is the error case of `DataFrame OR Error`.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dataframe_close(frame: BNDataFrameHandle) -> BNDataFrameStatus {
+pub extern "C" fn bn_rt_dataframe_close(
+    ctx: *const bn_ctx,
+    frame: BNDataFrameHandle,
+) -> BNDataFrameStatus {
     if frame == 0 {
         return BN_DATAFRAME_OK;
     }
@@ -882,11 +967,11 @@ pub extern "C" fn bn_rt_dataframe_close(frame: BNDataFrameHandle) -> BNDataFrame
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .release(frame);
         if matches!(released, Release::Unknown) {
-            return failed("BNData.DataFrame.Close", &DataFailure::InvalidHandle);
+            return failed(ctx, "BNData.DataFrame.Close", &DataFailure::InvalidHandle);
         }
         BN_DATAFRAME_OK
     }))
-    .unwrap_or_else(|_| failed("BNData.DataFrame.Close", &DataFailure::InvalidHandle))
+    .unwrap_or_else(|_| failed(ctx, "BNData.DataFrame.Close", &DataFailure::InvalidHandle))
 }
 
 #[cfg(test)]

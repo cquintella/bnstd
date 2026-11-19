@@ -23,14 +23,8 @@ pub fn register(providers: &mut Providers) {
         bn_lib_compress::NAME,
         Arc::new(|| Box::new(bn_lib_compress::CompressProvider::default())),
     );
-    providers.register(
-        bn_lib_sqlite::NAME,
-        Arc::new(|| Box::new(bn_lib_sqlite::SqliteProvider::default())),
-    );
-    providers.register(
-        bn_lib_data::NAME,
-        Arc::new(|| Box::new(bn_lib_data::DataProvider::default())),
-    );
+    providers.register(bn_sqlite::LIBRARY_NAME, Arc::new(sqlite_library));
+    providers.register(bn_data::LIBRARY_NAME, Arc::new(data_library));
     providers.register(
         bn_lib_math::NAME,
         Arc::new(|| Box::new(bn_lib_math::MathProvider)),
@@ -49,25 +43,60 @@ pub fn register(providers: &mut Providers) {
     );
 }
 
-/// The log library, served by the thunks of its descriptor. A descriptor the
-/// host cannot load answers every call with `LIBRARY_PROVIDER_UNAVAILABLE`.
+/// The log library, served by the thunks of its descriptor.
 fn log_library() -> Box<dyn bn_interp::provider::Provider> {
-    let Ok(table) = bn_ir::binding::BindingTable::parse(bn_log::log_binding_text()) else {
-        return Box::new(Unloaded);
-    };
-    match bn_interp::native_provider::NativeProvider::load(
+    native_library(
         bn_log::log_library_name(),
         bn_log::log_binding_path(),
-        &table,
+        bn_log::log_binding_text(),
         bn_log::library_thunk,
         bn_log::struct_layout,
-    ) {
+    )
+}
+
+/// BNData, served by the thunks of its descriptor.
+fn data_library() -> Box<dyn bn_interp::provider::Provider> {
+    native_library(
+        bn_data::LIBRARY_NAME,
+        bn_data::BINDING_PATH,
+        bn_data::BINDING_TEXT,
+        bn_data::thunks::library_thunk,
+        bn_data::thunks::struct_layout,
+    )
+}
+
+/// BNSqlite, served by the thunks of its descriptor.
+fn sqlite_library() -> Box<dyn bn_interp::provider::Provider> {
+    native_library(
+        bn_sqlite::LIBRARY_NAME,
+        bn_sqlite::BINDING_PATH,
+        bn_sqlite::BINDING_TEXT,
+        bn_sqlite::thunks::library_thunk,
+        bn_sqlite::thunks::struct_layout,
+    )
+}
+
+/// A library served by thunks. A descriptor or thunk the host cannot load
+/// answers every call with `LIBRARY_PROVIDER_UNAVAILABLE`.
+fn native_library(
+    name: &'static str,
+    path: &'static str,
+    descriptor: &'static str,
+    thunks: bn_interp::native_provider::ThunkLookup,
+    fields: bn_interp::native_provider::FieldLookup,
+) -> Box<dyn bn_interp::provider::Provider> {
+    let Ok(table) = bn_ir::binding::BindingTable::parse(descriptor) else {
+        return Box::new(Unloaded { name });
+    };
+    match bn_interp::native_provider::NativeProvider::load(name, path, &table, thunks, fields) {
         Ok(provider) => Box::new(provider),
-        Err(_) => Box::new(Unloaded),
+        Err(_) => Box::new(Unloaded { name }),
     }
 }
 
-struct Unloaded;
+struct Unloaded {
+    name: &'static str,
+}
 
 impl bn_interp::provider::Provider for Unloaded {
     fn call(
@@ -77,7 +106,7 @@ impl bn_interp::provider::Provider for Unloaded {
         _arguments: Vec<bn_value::Value>,
         span: bn_source::Span,
     ) -> Result<bn_value::Value, bn_diag::Diagnostic> {
-        let name = bn_log::log_library_name();
+        let name = self.name;
         Err(bn_interp::runtime_error(
             bn_diag::DiagId::LIBRARY_PROVIDER_UNAVAILABLE,
             bn_catalog::fill("modules", "msg.provider_unavailable", &[("name", &name)]),

@@ -6,6 +6,7 @@
 //! C ABI of `DataFrame.CountNA`, `DropNA` and `FillNA` (bndata.md, "Missing
 //! values"); the rule is `dataframe::na`, which `bni` calls too.
 
+use bn_abi::bn_ctx;
 use std::ffi::c_char;
 
 use crate::dataframe_abi::{
@@ -46,15 +47,16 @@ fn is_not_available(cell: &StoredValue) -> bool {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_count_na(
+    ctx: *const bn_ctx,
     frame: BNDataFrameHandle,
     name: *const c_char,
     out_count: *mut i64,
 ) -> BNDataFrameStatus {
     let Some(name) = input_string(name) else {
-        return failed(COUNT_NA, &DataFailure::InvalidHandle);
+        return failed(ctx, COUNT_NA, &DataFailure::InvalidHandle);
     };
     if out_count.is_null() {
-        return failed(COUNT_NA, &DataFailure::InvalidHandle);
+        return failed(ctx, COUNT_NA, &DataFailure::InvalidHandle);
     }
     let counted = with_frames(|frames| {
         frames
@@ -69,7 +71,7 @@ pub extern "C" fn bn_rt_dataframe_count_na(
             unsafe { out_count.write(count) };
             BN_DATAFRAME_OK
         }
-        Err(failure) => failed(COUNT_NA, &failure),
+        Err(failure) => failed(ctx, COUNT_NA, &failure),
     }
 }
 
@@ -77,11 +79,12 @@ pub extern "C" fn bn_rt_dataframe_count_na(
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_drop_na(
+    ctx: *const bn_ctx,
     frame: BNDataFrameHandle,
     out_frame: *mut BNDataFrameHandle,
 ) -> BNDataFrameStatus {
     if out_frame.is_null() {
-        return failed(DROP_NA, &DataFailure::InvalidHandle);
+        return failed(ctx, DROP_NA, &DataFailure::InvalidHandle);
     }
     let kept = with_frames(|frames| {
         frames
@@ -89,7 +92,7 @@ pub extern "C" fn bn_rt_dataframe_drop_na(
             .map(|resource| drop_not_available(resource, is_not_available))
     });
     let Some(kept) = kept else {
-        return failed(DROP_NA, &DataFailure::InvalidHandle);
+        return failed(ctx, DROP_NA, &DataFailure::InvalidHandle);
     };
     let handle = store_frame(kept);
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
@@ -101,12 +104,13 @@ pub extern "C" fn bn_rt_dataframe_drop_na(
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_fill_na(
+    ctx: *const bn_ctx,
     frame: BNDataFrameHandle,
     name: *const c_char,
     value: f64,
 ) -> BNDataFrameStatus {
     let Some(name) = input_string(name) else {
-        return failed(FILL_NA, &DataFailure::InvalidHandle);
+        return failed(ctx, FILL_NA, &DataFailure::InvalidHandle);
     };
     let filled = with_frames(|frames| {
         frames
@@ -114,5 +118,8 @@ pub extern "C" fn bn_rt_dataframe_fill_na(
             .ok_or(DataFailure::InvalidHandle)
             .and_then(|resource| fill_not_available(resource, &name, value, &CELLS))
     });
-    filled.map_or_else(|failure| failed(FILL_NA, &failure), |()| BN_DATAFRAME_OK)
+    filled.map_or_else(
+        |failure| failed(ctx, FILL_NA, &failure),
+        |()| BN_DATAFRAME_OK,
+    )
 }

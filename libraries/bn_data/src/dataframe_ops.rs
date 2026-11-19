@@ -1,5 +1,6 @@
 //! Structural and transform operations for the C ABI `BNData.DataFrame`.
 
+use bn_abi::bn_ctx;
 use bn_core_data::{
     DataFailure, DataFrameJoin, DataFrameJoinConfig, StoredValue, copy_dataframe_column,
     join_dataframes, select_dataframe, transpose_dataframe, zscore_column,
@@ -22,13 +23,18 @@ pub(crate) fn is_missing(value: &StoredValue) -> bool {
 /// Appends rows and returns a new owning frame handle.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_append_rows(
+    ctx: *const bn_ctx,
     left: BNDataFrameHandle,
     right: BNDataFrameHandle,
     out_frame: *mut BNDataFrameHandle,
 ) -> BNDataFrameStatus {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if out_frame.is_null() {
-            return failed("BNData.DataFrame.AppendRows", &DataFailure::InvalidHandle);
+            return failed(
+                ctx,
+                "BNData.DataFrame.AppendRows",
+                &DataFailure::InvalidHandle,
+            );
         }
         let result = with_frames(|frames| {
             let (Some(left), Some(right)) = (frames.get(&left), frames.get(&right)) else {
@@ -38,7 +44,7 @@ pub extern "C" fn bn_rt_dataframe_append_rows(
         });
         let frame = match result {
             Ok(frame) => frame,
-            Err(failure) => return failed("BNData.DataFrame.AppendRows", &failure),
+            Err(failure) => return failed(ctx, "BNData.DataFrame.AppendRows", &failure),
         };
         let handle = store_frame(frame);
         // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
@@ -47,12 +53,19 @@ pub extern "C" fn bn_rt_dataframe_append_rows(
         }
         BN_DATAFRAME_OK
     }))
-    .unwrap_or_else(|_| failed("BNData.DataFrame.AppendRows", &DataFailure::InvalidHandle))
+    .unwrap_or_else(|_| {
+        failed(
+            ctx,
+            "BNData.DataFrame.AppendRows",
+            &DataFailure::InvalidHandle,
+        )
+    })
 }
 
 /// Appends columns and returns a new owning frame handle.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_append_columns(
+    ctx: *const bn_ctx,
     left: BNDataFrameHandle,
     right: BNDataFrameHandle,
     out_frame: *mut BNDataFrameHandle,
@@ -60,6 +73,7 @@ pub extern "C" fn bn_rt_dataframe_append_columns(
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if out_frame.is_null() {
             return failed(
+                ctx,
                 "BNData.DataFrame.AppendColumns",
                 &DataFailure::InvalidHandle,
             );
@@ -72,7 +86,7 @@ pub extern "C" fn bn_rt_dataframe_append_columns(
         });
         let frame = match result {
             Ok(frame) => frame,
-            Err(failure) => return failed("BNData.DataFrame.AppendColumns", &failure),
+            Err(failure) => return failed(ctx, "BNData.DataFrame.AppendColumns", &failure),
         };
         let handle = store_frame(frame);
         // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
@@ -83,6 +97,7 @@ pub extern "C" fn bn_rt_dataframe_append_columns(
     }))
     .unwrap_or_else(|_| {
         failed(
+            ctx,
             "BNData.DataFrame.AppendColumns",
             &DataFailure::InvalidHandle,
         )
@@ -90,6 +105,7 @@ pub extern "C" fn bn_rt_dataframe_append_columns(
 }
 
 pub fn bn_rt_dataframe_join_internal(
+    ctx: *const bn_ctx,
     left: BNDataFrameHandle,
     right: BNDataFrameHandle,
     left_key: *const c_char,
@@ -98,11 +114,11 @@ pub fn bn_rt_dataframe_join_internal(
     out_frame: *mut BNDataFrameHandle,
 ) -> BNDataFrameStatus {
     if out_frame.is_null() {
-        return failed("BNData.DataFrame.Join", &DataFailure::InvalidHandle);
+        return failed(ctx, "BNData.DataFrame.Join", &DataFailure::InvalidHandle);
     }
     let (Some(left_key), Some(right_key)) = (input_string(left_key), input_string(right_key))
     else {
-        return failed("BNData.DataFrame.Join", &DataFailure::InvalidHandle);
+        return failed(ctx, "BNData.DataFrame.Join", &DataFailure::InvalidHandle);
     };
     let Some(join_kind) = [
         DataFrameJoin::Inner,
@@ -112,7 +128,7 @@ pub fn bn_rt_dataframe_join_internal(
     ]
     .get(kind as usize)
     .copied() else {
-        return failed("BNData.DataFrame.Join", &DataFailure::InvalidHandle);
+        return failed(ctx, "BNData.DataFrame.Join", &DataFailure::InvalidHandle);
     };
     let result = with_frames(|frames| {
         let (Some(left), Some(right)) = (frames.get(&left), frames.get(&right)) else {
@@ -134,7 +150,7 @@ pub fn bn_rt_dataframe_join_internal(
     });
     let result = match result {
         Ok(value) => value,
-        Err(failure) => return failed("BNData.DataFrame.Join", &failure),
+        Err(failure) => return failed(ctx, "BNData.DataFrame.Join", &failure),
     };
     let handle = store_frame(result);
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
@@ -146,79 +162,86 @@ pub fn bn_rt_dataframe_join_internal(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_join(
+    ctx: *const bn_ctx,
     left: BNDataFrameHandle,
     right: BNDataFrameHandle,
     left_key: *const c_char,
     right_key: *const c_char,
     out_frame: *mut BNDataFrameHandle,
 ) -> BNDataFrameStatus {
-    bn_rt_dataframe_join_internal(left, right, left_key, right_key, 0, out_frame)
+    bn_rt_dataframe_join_internal(ctx, left, right, left_key, right_key, 0, out_frame)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_left_join(
+    ctx: *const bn_ctx,
     left: BNDataFrameHandle,
     right: BNDataFrameHandle,
     left_key: *const c_char,
     right_key: *const c_char,
     out_frame: *mut BNDataFrameHandle,
 ) -> BNDataFrameStatus {
-    bn_rt_dataframe_join_internal(left, right, left_key, right_key, 1, out_frame)
+    bn_rt_dataframe_join_internal(ctx, left, right, left_key, right_key, 1, out_frame)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_right_join(
+    ctx: *const bn_ctx,
     left: BNDataFrameHandle,
     right: BNDataFrameHandle,
     left_key: *const c_char,
     right_key: *const c_char,
     out_frame: *mut BNDataFrameHandle,
 ) -> BNDataFrameStatus {
-    bn_rt_dataframe_join_internal(left, right, left_key, right_key, 2, out_frame)
+    bn_rt_dataframe_join_internal(ctx, left, right, left_key, right_key, 2, out_frame)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_full_join(
+    ctx: *const bn_ctx,
     left: BNDataFrameHandle,
     right: BNDataFrameHandle,
     left_key: *const c_char,
     right_key: *const c_char,
     out_frame: *mut BNDataFrameHandle,
 ) -> BNDataFrameStatus {
-    bn_rt_dataframe_join_internal(left, right, left_key, right_key, 3, out_frame)
+    bn_rt_dataframe_join_internal(ctx, left, right, left_key, right_key, 3, out_frame)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_convert_integer(
+    ctx: *const bn_ctx,
     frame: BNDataFrameHandle,
     name: *const c_char,
 ) -> BNDataFrameStatus {
-    convert_text_column(frame, name, "BNData.DataFrame.ConvertToInteger", true)
+    convert_text_column(ctx, frame, name, "BNData.DataFrame.ConvertToInteger", true)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_convert_float(
+    ctx: *const bn_ctx,
     frame: BNDataFrameHandle,
     name: *const c_char,
 ) -> BNDataFrameStatus {
-    convert_text_column(frame, name, "BNData.DataFrame.ConvertToFloat", false)
+    convert_text_column(ctx, frame, name, "BNData.DataFrame.ConvertToFloat", false)
 }
 
 /// `ConvertToInteger` / `ConvertToFloat` with the rule `bni` uses
 /// (`dataframe::convert_cell`); only the cell representation differs.
 fn convert_text_column(
+    ctx: *const bn_ctx,
     frame: BNDataFrameHandle,
     name: *const c_char,
     operation: &'static str,
     to_integer: bool,
 ) -> BNDataFrameStatus {
     let Some(name) = input_string(name) else {
-        return failed(operation, &DataFailure::InvalidHandle);
+        return failed(ctx, operation, &DataFailure::InvalidHandle);
     };
     let not_text = || bn_core_data::conversion_failed(&name);
     with_frames(|frames| {
         let Some(resource) = frames.get_mut(&frame) else {
-            return failed(operation, &DataFailure::InvalidHandle);
+            return failed(ctx, operation, &DataFailure::InvalidHandle);
         };
         let converted = bn_core_data::convert_dataframe_column(resource, &name, |value| {
             let StoredValue::String(bytes) = value else {
@@ -233,13 +256,16 @@ fn convert_text_column(
                 bn_core_data::ConvertedCell::NotAvailable => StoredValue::NotAvailable,
             })
         });
-        converted.map_or_else(|failure| failed(operation, &failure), |()| BN_DATAFRAME_OK)
+        converted.map_or_else(
+            |failure| failed(ctx, operation, &failure),
+            |()| BN_DATAFRAME_OK,
+        )
     })
 }
 
 /// Returns the number of rows in a frame.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dataframe_row_count(frame: BNDataFrameHandle) -> i64 {
+pub extern "C" fn bn_rt_dataframe_row_count(_ctx: *const bn_ctx, frame: BNDataFrameHandle) -> i64 {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         with_frames(|frames| {
             frames.get(&frame).map_or(0, |resource| {
@@ -255,7 +281,10 @@ pub extern "C" fn bn_rt_dataframe_row_count(frame: BNDataFrameHandle) -> i64 {
 
 /// Returns the number of columns in a frame.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dataframe_column_count(frame: BNDataFrameHandle) -> i64 {
+pub extern "C" fn bn_rt_dataframe_column_count(
+    _ctx: *const bn_ctx,
+    frame: BNDataFrameHandle,
+) -> i64 {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         with_frames(|frames| {
             frames
@@ -266,10 +295,10 @@ pub extern "C" fn bn_rt_dataframe_column_count(frame: BNDataFrameHandle) -> i64 
     .unwrap_or(0)
 }
 
-
 /// Selects rows and columns and returns a new owning frame handle.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_select(
+    ctx: *const bn_ctx,
     frame: BNDataFrameHandle,
     rows_ptr: *const u8,
     rows_len: i32,
@@ -284,10 +313,12 @@ pub extern "C" fn bn_rt_dataframe_select(
             || (rows_len > 0 && rows_ptr.is_null())
             || (cols_len > 0 && cols_ptr.is_null())
         {
-            return failed("BNData.DataFrame.Select", &DataFailure::InvalidHandle);
+            return failed(ctx, "BNData.DataFrame.Select", &DataFailure::InvalidHandle);
         }
-        let row_indices = unsafe { crate::dataframe_abi::read_integer_vector(rows_ptr, rows_len, rows_elem) };
-        let column_indices = unsafe { crate::dataframe_abi::read_integer_vector(cols_ptr, cols_len, cols_elem) };
+        let row_indices =
+            unsafe { crate::dataframe_abi::read_integer_vector(rows_ptr, rows_len, rows_elem) };
+        let column_indices =
+            unsafe { crate::dataframe_abi::read_integer_vector(cols_ptr, cols_len, cols_elem) };
         let result = with_frames(|frames| {
             let Some(source) = frames.get(&frame) else {
                 return Err(DataFailure::InvalidHandle);
@@ -296,7 +327,7 @@ pub extern "C" fn bn_rt_dataframe_select(
         });
         let result = match result {
             Ok(result) => result,
-            Err(failure) => return failed("BNData.DataFrame.Select", &failure),
+            Err(failure) => return failed(ctx, "BNData.DataFrame.Select", &failure),
         };
         let handle = store_frame(result);
         // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
@@ -305,11 +336,12 @@ pub extern "C" fn bn_rt_dataframe_select(
         }
         BN_DATAFRAME_OK
     }))
-    .unwrap_or_else(|_| failed("BNData.DataFrame.Select", &DataFailure::InvalidHandle))
+    .unwrap_or_else(|_| failed(ctx, "BNData.DataFrame.Select", &DataFailure::InvalidHandle))
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_slice(
+    ctx: *const bn_ctx,
     frame: BNDataFrameHandle,
     start_row: i64,
     row_count: i64,
@@ -318,23 +350,17 @@ pub extern "C" fn bn_rt_dataframe_slice(
     out_frame: *mut BNDataFrameHandle,
 ) -> BNDataFrameStatus {
     if out_frame.is_null() {
-        return failed("BNData.DataFrame.Slice", &DataFailure::InvalidHandle);
+        return failed(ctx, "BNData.DataFrame.Slice", &DataFailure::InvalidHandle);
     }
     let result = with_frames(|frames| {
         let Some(source) = frames.get(&frame) else {
             return Err(DataFailure::InvalidHandle);
         };
-        bn_core_data::slice_dataframe(
-            source,
-            start_row,
-            row_count,
-            start_column,
-            column_count,
-        )
+        bn_core_data::slice_dataframe(source, start_row, row_count, start_column, column_count)
     });
     let result = match result {
         Ok(value) => value,
-        Err(failure) => return failed("BNData.DataFrame.Slice", &failure),
+        Err(failure) => return failed(ctx, "BNData.DataFrame.Slice", &failure),
     };
     let handle = store_frame(result);
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
@@ -346,11 +372,16 @@ pub extern "C" fn bn_rt_dataframe_slice(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_transpose(
+    ctx: *const bn_ctx,
     frame: BNDataFrameHandle,
     out_frame: *mut BNDataFrameHandle,
 ) -> BNDataFrameStatus {
     if out_frame.is_null() {
-        return failed("BNData.DataFrame.Transpose", &DataFailure::InvalidHandle);
+        return failed(
+            ctx,
+            "BNData.DataFrame.Transpose",
+            &DataFailure::InvalidHandle,
+        );
     }
     let result = with_frames(|frames| {
         frames
@@ -365,7 +396,7 @@ pub extern "C" fn bn_rt_dataframe_transpose(
     });
     let result = match result {
         Ok(value) => value,
-        Err(failure) => return failed("BNData.DataFrame.Transpose", &failure),
+        Err(failure) => return failed(ctx, "BNData.DataFrame.Transpose", &failure),
     };
     let handle = store_frame(result);
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
@@ -378,16 +409,17 @@ pub extern "C" fn bn_rt_dataframe_transpose(
 /// Computes a numeric z-score column and returns a new owning frame.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_zscore(
+    ctx: *const bn_ctx,
     frame: BNDataFrameHandle,
     name: *const c_char,
     out_frame: *mut BNDataFrameHandle,
 ) -> BNDataFrameStatus {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if out_frame.is_null() {
-            return failed("BNData.DataFrame.ZScore", &DataFailure::InvalidHandle);
+            return failed(ctx, "BNData.DataFrame.ZScore", &DataFailure::InvalidHandle);
         }
         let Some(name) = input_string(name) else {
-            return failed("BNData.DataFrame.ZScore", &DataFailure::InvalidHandle);
+            return failed(ctx, "BNData.DataFrame.ZScore", &DataFailure::InvalidHandle);
         };
         let result = with_frames(|frames| {
             let Some(source) = frames.get(&frame) else {
@@ -408,7 +440,7 @@ pub extern "C" fn bn_rt_dataframe_zscore(
         });
         let result = match result {
             Ok(result) => result,
-            Err(failure) => return failed("BNData.DataFrame.ZScore", &failure),
+            Err(failure) => return failed(ctx, "BNData.DataFrame.ZScore", &failure),
         };
         let handle = store_frame(result);
         // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
@@ -417,11 +449,12 @@ pub extern "C" fn bn_rt_dataframe_zscore(
         }
         BN_DATAFRAME_OK
     }))
-    .unwrap_or_else(|_| failed("BNData.DataFrame.ZScore", &DataFailure::InvalidHandle))
+    .unwrap_or_else(|_| failed(ctx, "BNData.DataFrame.ZScore", &DataFailure::InvalidHandle))
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_copy_integer(
+    ctx: *const bn_ctx,
     frame: BNDataFrameHandle,
     name: *const c_char,
     ptr: *mut u8,
@@ -429,10 +462,18 @@ pub extern "C" fn bn_rt_dataframe_copy_integer(
     elem_code: i32,
 ) -> BNDataFrameStatus {
     if ptr.is_null() && len > 0 {
-        return failed("BNData.DataFrame.CopyInteger", &DataFailure::InvalidHandle);
+        return failed(
+            ctx,
+            "BNData.DataFrame.CopyInteger",
+            &DataFailure::InvalidHandle,
+        );
     }
     let Some(name) = input_string(name) else {
-        return failed("BNData.DataFrame.CopyInteger", &DataFailure::InvalidHandle);
+        return failed(
+            ctx,
+            "BNData.DataFrame.CopyInteger",
+            &DataFailure::InvalidHandle,
+        );
     };
     let target_len = usize::try_from(len).unwrap_or(0);
     let result = with_frames(|frames| {
@@ -451,6 +492,7 @@ pub extern "C" fn bn_rt_dataframe_copy_integer(
         Ok(values) => {
             if values.len() > target_len {
                 return failed(
+                    ctx,
                     "BNData.DataFrame.CopyInteger",
                     &DataFailure::DestinationLengthMismatch {
                         expected: values.len(),
@@ -475,12 +517,13 @@ pub extern "C" fn bn_rt_dataframe_copy_integer(
             }
             BN_DATAFRAME_OK
         }
-        Err(failure) => failed("BNData.DataFrame.CopyInteger", &failure),
+        Err(failure) => failed(ctx, "BNData.DataFrame.CopyInteger", &failure),
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dataframe_copy_float(
+    ctx: *const bn_ctx,
     frame: BNDataFrameHandle,
     name: *const c_char,
     ptr: *mut u8,
@@ -488,10 +531,18 @@ pub extern "C" fn bn_rt_dataframe_copy_float(
     elem_code: i32,
 ) -> BNDataFrameStatus {
     if ptr.is_null() && len > 0 {
-        return failed("BNData.DataFrame.CopyFloat", &DataFailure::InvalidHandle);
+        return failed(
+            ctx,
+            "BNData.DataFrame.CopyFloat",
+            &DataFailure::InvalidHandle,
+        );
     }
     let Some(name) = input_string(name) else {
-        return failed("BNData.DataFrame.CopyFloat", &DataFailure::InvalidHandle);
+        return failed(
+            ctx,
+            "BNData.DataFrame.CopyFloat",
+            &DataFailure::InvalidHandle,
+        );
     };
     let target_len = usize::try_from(len).unwrap_or(0);
     let result = with_frames(|frames| {
@@ -510,6 +561,7 @@ pub extern "C" fn bn_rt_dataframe_copy_float(
         Ok(values) => {
             if values.len() > target_len {
                 return failed(
+                    ctx,
                     "BNData.DataFrame.CopyFloat",
                     &DataFailure::DestinationLengthMismatch {
                         expected: values.len(),
@@ -528,6 +580,6 @@ pub extern "C" fn bn_rt_dataframe_copy_float(
             }
             BN_DATAFRAME_OK
         }
-        Err(failure) => failed("BNData.DataFrame.CopyFloat", &failure),
+        Err(failure) => failed(ctx, "BNData.DataFrame.CopyFloat", &failure),
     }
 }

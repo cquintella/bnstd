@@ -1,6 +1,7 @@
 # BNData binding descriptor: how each member of BNData.bn is served by the
 # native library. One record per line, fields separated by one tab.
 binding	1
+abi	0
 archive	bn_data
 
 handle	DataFrame	bn_rt_dataframe_retain	bn_rt_dataframe_close

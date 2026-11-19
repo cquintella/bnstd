@@ -364,10 +364,12 @@ dependencies = [
 name = "bn_data"
 version = "0.6.14"
 dependencies = [
+ "bn_abi",
  "bn_core_copy",
  "bn_core_data",
  "bn_core_math",
  "bn_rt",
+ "bn_thunk_build",
  "bn_types",
  "libc",
 ]
@@ -569,21 +571,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bn_lib_data"
-version = "0.6.14"
-dependencies = [
- "bn_catalog",
- "bn_core_data",
- "bn_core_math",
- "bn_data",
- "bn_diag",
- "bn_interp",
- "bn_source",
- "bn_types",
- "bn_value",
-]
-
-[[package]]
 name = "bn_lib_dispatch"
 version = "0.6.14"
 dependencies = [
@@ -633,22 +620,6 @@ dependencies = [
  "bn_core_text",
  "bn_diag",
  "bn_interp",
- "bn_runtime",
- "bn_source",
- "bn_types",
- "bn_value",
-]
-
-[[package]]
-name = "bn_lib_sqlite"
-version = "0.6.14"
-dependencies = [
- "bn_core_data",
- "bn_core_sqlite",
- "bn_diag",
- "bn_interp",
- "bn_lib_data",
- "bn_rt",
  "bn_runtime",
  "bn_source",
  "bn_types",
@@ -787,11 +758,13 @@ version = "0.6.14"
 name = "bn_sqlite"
 version = "0.6.14"
 dependencies = [
+ "bn_abi",
  "bn_core_copy",
  "bn_core_data",
  "bn_core_sqlite",
  "bn_data",
  "bn_rt",
+ "bn_thunk_build",
  "bn_types",
  "libc",
 ]
@@ -889,12 +862,10 @@ dependencies = [
  "bn_json",
  "bn_lib_compress",
  "bn_lib_crypto",
- "bn_lib_data",
  "bn_lib_dispatch",
  "bn_lib_ffi",
  "bn_lib_json",
  "bn_lib_math",
- "bn_lib_sqlite",
  "bn_lib_web",
  "bn_llvm",
  "bn_log",

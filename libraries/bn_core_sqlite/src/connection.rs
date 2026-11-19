@@ -285,7 +285,21 @@ pub fn retain(handle: u64) -> bool {
     }
 }
 
+/// `Close()`: closes the connection. The handle stays valid, as a closed
+/// connection whose members fail with `CLOSED`, until its last binding ends
+/// ([`release`]), as an `FS.File` does.
 pub fn close(handle: u64) -> Result<(), SqliteFailure> {
+    let state = registry().get(handle).ok_or(SqliteFailure::Closed)?;
+    let mut inner = state.lock_inner();
+    if inner.connection.take().is_none() {
+        return Err(SqliteFailure::Closed);
+    }
+    Ok(())
+}
+
+/// One binding of `handle` ended; the last one drops the handle and closes a
+/// connection still open.
+pub fn release(handle: u64) -> Result<(), SqliteFailure> {
     let reg = registry();
     let mut holders = reg.holders.write().unwrap_or_else(PoisonError::into_inner);
     let Some(count) = holders.get_mut(&handle) else {
@@ -297,20 +311,13 @@ pub fn close(handle: u64) -> Result<(), SqliteFailure> {
     }
     holders.remove(&handle);
     drop(holders);
-
     let state = reg
         .connections
         .write()
         .unwrap_or_else(PoisonError::into_inner)
         .remove(&handle);
-
-    let Some(state) = state else {
-        return Err(SqliteFailure::Closed);
-    };
-
-    let mut inner = state.lock_inner();
-    if inner.connection.take().is_none() {
-        return Err(SqliteFailure::Closed);
+    if let Some(state) = state {
+        drop(state.lock_inner().connection.take());
     }
     Ok(())
 }
