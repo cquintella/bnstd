@@ -24,3 +24,4 @@ bn_types = { path = "../../../basicnext/crates/bn_types" }
 
 [build-dependencies]
 bn_ir = { path = "../../../basicnext/crates/bn_ir" }
+bn_thunk_build = { path = "../../../basicnext/crates/bn_thunk_build" }
