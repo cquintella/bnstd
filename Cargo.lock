@@ -198,9 +198,11 @@ dependencies = [
 name = "bn_compress"
 version = "0.6.14"
 dependencies = [
+ "bn_abi",
  "bn_core_compress",
  "bn_core_copy",
  "bn_rt",
+ "bn_thunk_build",
  "bn_types",
  "libc",
 ]
@@ -544,20 +546,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bn_lib_compress"
-version = "0.6.14"
-dependencies = [
- "bn_catalog",
- "bn_core_compress",
- "bn_diag",
- "bn_interp",
- "bn_rt",
- "bn_source",
- "bn_types",
- "bn_value",
-]
-
-[[package]]
 name = "bn_lib_crypto"
 version = "0.6.14"
 dependencies = [
@@ -848,7 +836,6 @@ dependencies = [
  "bn_interpret_driver",
  "bn_ir",
  "bn_json",
- "bn_lib_compress",
  "bn_lib_crypto",
  "bn_lib_dispatch",
  "bn_lib_ffi",

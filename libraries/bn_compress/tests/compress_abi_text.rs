@@ -53,6 +53,8 @@ impl Drop for BnString {
 
 fn assert_invalid_text(code: i32, operation: &str) {
     assert_eq!(code, CODE_INVALID_ARGUMENT, "{operation}");
+    // Emitted code adopts the call's report before it reads the Error.
+    bn_rt::bn_abi_adopt_report(ctx());
     let (reported, reported_operation, message, _) = take_error_report();
     assert_eq!(reported, CODE_INVALID_ARGUMENT, "{operation}");
     assert_eq!(
@@ -62,13 +64,24 @@ fn assert_invalid_text(code: i32, operation: &str) {
     assert!(!message.is_empty(), "{operation}");
 }
 
+/// The context a compiled program passes.
+fn ctx() -> *const bn_abi::bn_ctx {
+    bn_rt::bn_abi_program_context()
+}
+
 #[test]
 fn null_and_non_utf8_paths_are_invalid_arguments() {
     let bad = BnString::new(&[0xff, 0xfe]);
     let mut handle = 0u64;
     for path in [std::ptr::null(), bad.as_ptr()] {
-        assert_invalid_text(bn_rt_zip_create(path, &raw mut handle), "ZipArchive.Create");
-        assert_invalid_text(bn_rt_zip_open(path, &raw mut handle), "ZipArchive.Open");
+        assert_invalid_text(
+            bn_rt_zip_create(ctx(), path, &raw mut handle),
+            "ZipArchive.Create",
+        );
+        assert_invalid_text(
+            bn_rt_zip_open(ctx(), path, &raw mut handle),
+            "ZipArchive.Open",
+        );
     }
     assert_eq!(handle, 0, "no archive is stored for a rejected path");
 }
@@ -79,25 +92,25 @@ fn every_text_argument_is_checked_before_the_handle() {
     let good = BnString::new(b"entry.txt");
     let null: *const c_char = std::ptr::null();
     assert_invalid_text(
-        bn_rt_zip_add_text(UNKNOWN_HANDLE, null, good.as_ptr()),
+        bn_rt_zip_add_text(ctx(), UNKNOWN_HANDLE, null, good.as_ptr()),
         "ZipArchive.AddText",
     );
     assert_invalid_text(
-        bn_rt_zip_add_text(UNKNOWN_HANDLE, good.as_ptr(), bad.as_ptr()),
+        bn_rt_zip_add_text(ctx(), UNKNOWN_HANDLE, good.as_ptr(), bad.as_ptr()),
         "ZipArchive.AddText",
     );
     assert_invalid_text(
-        bn_rt_zip_extract_file(UNKNOWN_HANDLE, good.as_ptr(), null),
+        bn_rt_zip_extract_file(ctx(), UNKNOWN_HANDLE, good.as_ptr(), null),
         "ZipArchive.ExtractFile",
     );
     let mut buffer = 0u64;
     assert_invalid_text(
-        bn_rt_compress_deflate_text(bad.as_ptr(), &raw mut buffer),
+        bn_rt_compress_deflate_text(ctx(), bad.as_ptr(), &raw mut buffer),
         "DeflateText",
     );
     // Valid text passes the check and reaches the handle lookup.
     assert_eq!(
-        bn_rt_zip_add_text(UNKNOWN_HANDLE, good.as_ptr(), good.as_ptr()),
+        bn_rt_zip_add_text(ctx(), UNKNOWN_HANDLE, good.as_ptr(), good.as_ptr()),
         CODE_NOT_FOUND
     );
 }

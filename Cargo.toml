@@ -18,7 +18,6 @@ members = [
     "libraries/bn_core_json",
     "libraries/bn_json",
     "libraries/bn_core_compress",
-    "libraries/bn_lib_compress",
     "libraries/bn_compress",
     "libraries/bn_core_sqlite",
     "libraries/bn_sqlite",
@@ -109,7 +108,6 @@ bn_interp = { path = "../basicnext/crates/bn_interp" }
 bn_interpret_driver = { path = "../basicnext/crates/bn_interpret_driver" }
 bn_ir = { path = "../basicnext/crates/bn_ir" }
 bn_json = { path = "libraries/bn_json" }
-bn_lib_compress = { path = "libraries/bn_lib_compress" }
 bn_lib_crypto = { path = "libraries/bn_lib_crypto" }
 bn_lib_dispatch = { path = "libraries/bn_lib_dispatch" }
 bn_lib_ffi = { path = "libraries/bn_lib_ffi" }

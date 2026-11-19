@@ -116,15 +116,6 @@ libraries/bn_json/src/json_abi.rs	identifier	BNJson.Json.Parse
 libraries/bn_json/src/json_abi.rs	identifier	BNJson.Json.SetJson
 libraries/bn_json/src/json_abi.rs	identifier	BNJson.Json.SetJsonAt
 libraries/bn_json/src/json_abi.rs	identifier	BNJson.Json.Stringify
-libraries/bn_lib_compress/src/lib.rs	identifier	BNCompress
-libraries/bn_lib_compress/src/lib.rs	identifier	BNCompress.Bytes
-libraries/bn_lib_compress/src/lib.rs	identifier	BNCompress.Bytes
-libraries/bn_lib_compress/src/lib.rs	prose	BNCompress function
-libraries/bn_lib_compress/src/lib.rs	prose	BNCrypto.Bytes value
-libraries/bn_lib_compress/src/lib.rs	prose	non-Bytes value
-libraries/bn_lib_compress/src/lib.rs	prose	non-INTEGER value
-libraries/bn_lib_compress/src/lib.rs	prose	non-STRING value
-libraries/bn_lib_compress/src/lib.rs	prose	non-ZipArchive value
 libraries/bn_lib_crypto/src/lib.rs	identifier	BNCrypto
 libraries/bn_lib_crypto/src/lib.rs	identifier	BNCrypto.Bytes
 libraries/bn_lib_crypto/src/lib.rs	identifier	BNCrypto.Bytes

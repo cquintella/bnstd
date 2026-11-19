@@ -27,3 +27,19 @@ pub(crate) mod counted;
 
 pub mod compress_abi;
 pub use compress_abi::*;
+
+/// Thunks generated from the BNCompress descriptor by the core's shared
+/// generator: the calls `bni` makes into the exports above.
+pub mod thunks {
+    #![allow(unsafe_code, reason = "generated thunks for the exports of this crate")]
+    include!(concat!(env!("OUT_DIR"), "/compress_thunks.rs"));
+}
+
+/// The module name a program imports.
+pub const LIBRARY_NAME: &str = "BNCompress";
+
+/// The descriptor path a host reports when a thunk does not match.
+pub const BINDING_PATH: &str = "modules/bn/BNCompress.binding";
+
+/// The descriptor the thunks were generated from.
+pub const BINDING_TEXT: &str = include_str!("../../../modules/bn/BNCompress.binding");

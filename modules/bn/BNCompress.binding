@@ -1,6 +1,7 @@
 # BNCompress binding descriptor: how each member of BNCompress.bn is served by the
 # native library. One record per line, fields separated by one tab.
 binding	1
+abi	0
 archive	bn_compress
 
 handle	Bytes	bn_rt_compress_bytes_retain	bn_rt_compress_bytes_release

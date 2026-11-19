@@ -23,7 +23,7 @@ operations remain language/runtime operations.
 | BNMath | native/provider | math.md | bn_core_math; bn_stdlib/math*; bn_lib_math |
 | BNData | native/provider | bndata.md | bn_stdlib/dataframe*; bn_data (NativeProvider) |
 | BNJson | native/provider | bnjson.md | bn_core_json; bn_stdlib/json*; bn_json (NativeProvider) |
-| BNCompress | native/provider | bncompress.md | bn_core_compress; bn_stdlib/compress*; bn_lib_compress |
+| BNCompress | native/provider | bncompress.md | bn_core_compress; bn_stdlib/compress*; bn_compress (NativeProvider) |
 | BNSqlite | native/provider | bnsqlite.md | bn_core_sqlite; bn_stdlib/sqlite*; bn_sqlite (NativeProvider) |
 | BNFfi | native/provider | bnffi.md | bn_stdlib/ffi*; bn_lib_ffi |
 
