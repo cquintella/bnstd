@@ -404,3 +404,197 @@ fn a_bnmath_stop_leaves_the_hosting_session_running() {
         );
     }
 }
+
+/// One value of every numeric type, for the polymorphic `BNMath` forms
+/// (math.md, "Integer and general numeric functions").
+const EVERY_NUMERIC_TYPE: &str = "    LET b AS BYTE = 7
+    LET i8 AS INT8 = -7
+    LET i16 AS INT16 = -300
+    LET i32 AS INTEGER = -70000
+    LET i64 AS INT64 = -5000000000
+    LET u16 AS UINT16 = 9
+    LET u32 AS UINT32 = 0
+    LET u64 AS UINT64 = 12
+    LET f32 AS FLOAT32 = -2.5
+    LET f64 AS FLOAT = -4.25
+";
+
+/// STOP-1 step 2 (guardian verdict 2026-11-19): `ABS` and `SIGN` take any
+/// numeric type and return the same type, on both backends.
+#[test]
+fn abs_and_sign_keep_every_numeric_type_on_both_backends() {
+    let mut source =
+        format!("IMPORT BNMath AS Math\nFUNCTION Start() AS VOID\n{EVERY_NUMERIC_TYPE}");
+    for name in [
+        "b", "i8", "i16", "i32", "i64", "u16", "u32", "u64", "f32", "f64",
+    ] {
+        source.push_str(&format!(
+            "    PRINT Math.ABS({name}), TYPEOF(Math.ABS({name})), Math.SIGN({name}), TYPEOF(Math.SIGN({name}))\n"
+        ));
+    }
+    source.push_str("END FUNCTION\n");
+    let expected = "\
+7 BYTE 1 BYTE
+7 INT8 -1 INT8
+300 INT16 -1 INT16
+70000 INT32 -1 INT32
+5000000000 INT64 -1 INT64
+9 UINT16 1 UINT16
+0 UINT32 0 UINT32
+12 UINT64 1 UINT64
+2.5 FLOAT32 -1.0 FLOAT32
+4.25 FLOAT64 -1.0 FLOAT64
+";
+    assert_dual_match(&source, expected);
+}
+
+/// `ABS(-INF)` is `INF`, `NAN` propagates, and `SIGN` keeps the sign of a
+/// zero (math.md), for `FLOAT` and `FLOAT32`; tested with `IS`, not by text.
+#[test]
+fn abs_and_sign_follow_ieee_754_on_both_backends() {
+    let source = r#"IMPORT BNMath AS Math
+FUNCTION Start() AS VOID
+    LET minus_inf AS FLOAT = -INF
+    LET nan AS FLOAT = NAN
+    LET minus_zero AS FLOAT = -0.0
+    LET plus_zero AS FLOAT = 0.0
+    LET nan32 AS FLOAT32 = NAN AS FLOAT32
+    LET minus_zero32 AS FLOAT32 = -0.0 AS FLOAT32
+    IF Math.ABS(minus_inf) IS INF THEN PRINT "abs -inf: inf" ELSE PRINT "abs -inf: wrong"
+    IF Math.ABS(nan) IS NAN THEN PRINT "abs nan: nan" ELSE PRINT "abs nan: wrong"
+    IF Math.SIGN(nan) IS NAN THEN PRINT "sign nan: nan" ELSE PRINT "sign nan: wrong"
+    IF 1.0 / Math.SIGN(minus_zero) IS -INF THEN PRINT "sign -0: -0" ELSE PRINT "sign -0: wrong"
+    IF 1.0 / Math.SIGN(plus_zero) IS INF THEN PRINT "sign +0: +0" ELSE PRINT "sign +0: wrong"
+    IF Math.SIGN(nan32) IS NAN THEN PRINT "sign nan32: nan" ELSE PRINT "sign nan32: wrong"
+    IF 1.0 / Math.SIGN(minus_zero32) IS -INF THEN PRINT "sign -0 f32: -0" ELSE PRINT "sign -0 f32: wrong"
+END FUNCTION
+"#;
+    let expected = "\
+abs -inf: inf
+abs nan: nan
+sign nan: nan
+sign -0: -0
+sign +0: +0
+sign nan32: nan
+sign -0 f32: -0
+";
+    assert_dual_match(source, expected);
+}
+
+/// Two-argument `MIN`/`MAX` use normal numeric promotion (0.6.md, "Numeric
+/// operands") and return the promoted type; `NAN` propagates and infinities
+/// compare in order.
+#[test]
+fn scalar_min_and_max_promote_on_both_backends() {
+    let source = format!(
+        "IMPORT BNMath AS Math\nFUNCTION Start() AS VOID\n{EVERY_NUMERIC_TYPE}{}",
+        r#"    PRINT Math.MIN(i16, i64), TYPEOF(Math.MIN(i16, i64))
+    PRINT Math.MAX(b, i8), TYPEOF(Math.MAX(b, i8))
+    PRINT Math.MIN(u16, u64), TYPEOF(Math.MIN(u16, u64))
+    PRINT Math.MAX(f32, f64), TYPEOF(Math.MAX(f32, f64))
+    PRINT Math.MIN(2, 1.5), TYPEOF(Math.MIN(2, 1.5))
+    PRINT Math.MIN(3, 9), TYPEOF(Math.MIN(3, 9))
+    LET nan AS FLOAT = NAN
+    LET one AS FLOAT = 1.0
+    LET minus_inf AS FLOAT = -INF
+    LET plus_inf AS FLOAT = INF
+    IF Math.MIN(nan, one) IS NAN THEN PRINT "min nan: nan" ELSE PRINT "min nan: wrong"
+    IF Math.MAX(one, nan) IS NAN THEN PRINT "max nan: nan" ELSE PRINT "max nan: wrong"
+    IF Math.MAX(minus_inf, plus_inf) IS INF THEN PRINT "max inf: inf" ELSE PRINT "max inf: wrong"
+    IF Math.MIN(minus_inf, plus_inf) IS -INF THEN PRINT "min inf: -inf" ELSE PRINT "min inf: wrong"
+END FUNCTION
+"#
+    );
+    let expected = "\
+-5000000000 INT64
+7 INT16
+9 UINT64
+-2.5 FLOAT64
+1.5 FLOAT64
+3 INT32
+min nan: nan
+max nan: nan
+max inf: inf
+min inf: -inf
+";
+    assert_dual_match(&source, expected);
+}
+
+/// A signed and an unsigned operand have no promoted type: `TYPE_MISMATCH`
+/// before the program runs, on both backends.
+#[test]
+fn scalar_min_of_a_signed_and_an_unsigned_operand_is_refused_on_both_backends() {
+    let dir = TestDir::new("math-min-mismatch").expect("test dir");
+    let file = dir.join("main.bn");
+    fs::write(
+        &file,
+        "IMPORT BNMath AS Math\nFUNCTION Start() AS VOID\n    LET i16 AS INT16 = -3\n    LET u16 AS UINT16 = 3\n    PRINT Math.MIN(i16, u16)\nEND FUNCTION\n",
+    )
+    .expect("write source");
+    let checked = bni()
+        .args(["check", file.to_str().expect("path")])
+        .output()
+        .expect("run bni check");
+    let artifact = dir.join(format!("prog{}", std::env::consts::EXE_SUFFIX));
+    let built = bnc()
+        .arg(&file)
+        .arg("-o")
+        .arg(&artifact)
+        .output()
+        .expect("run bnc");
+    for (backend, output) in [("bni", &checked), ("bnc", &built)] {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{backend}: {stderr}");
+        assert!(stderr.contains("TYPE_MISMATCH"), "{backend}: {stderr}");
+    }
+    assert!(!artifact.exists(), "bnc wrote no artifact");
+}
+
+/// One-argument `MIN`/`MAX` of a vector of every numeric element type return
+/// the element type; `NAN` in the data propagates (math.md, "Descriptive
+/// statistics"). The empty vector is in `every_bnmath_stop_...`.
+#[test]
+fn vector_min_and_max_keep_every_element_type_on_both_backends() {
+    let source = r#"IMPORT BNMath AS Math
+FUNCTION Start() AS VOID
+    LET vb AS BYTE[3] = [9, 2, 5]
+    LET v8 AS INT8[3] = [-3, 5, 1]
+    LET v16 AS INT16[3] = [-300, 200, 7]
+    LET v32 AS INTEGER[3] = [10, -5, 20]
+    LET v64 AS INT64[3] = [-5000000000, 4, 6000000000]
+    LET vu16 AS UINT16[3] = [9, 1, 60000]
+    LET vu32 AS UINT32[3] = [7, 4000000000, 3]
+    LET vu64 AS UINT64[3] = [12, 0, 5]
+    LET vf32 AS FLOAT32[3] = [-2.5 AS FLOAT32, 0.5 AS FLOAT32, 1.5 AS FLOAT32]
+    LET vf64 AS FLOAT[3] = [-4.25, 8.5, 0.0]
+    PRINT Math.MIN(vb), Math.MAX(vb), TYPEOF(Math.MIN(vb))
+    PRINT Math.MIN(v8), Math.MAX(v8), TYPEOF(Math.MIN(v8))
+    PRINT Math.MIN(v16), Math.MAX(v16), TYPEOF(Math.MIN(v16))
+    PRINT Math.MIN(v32), Math.MAX(v32), TYPEOF(Math.MIN(v32))
+    PRINT Math.MIN(v64), Math.MAX(v64), TYPEOF(Math.MIN(v64))
+    PRINT Math.MIN(vu16), Math.MAX(vu16), TYPEOF(Math.MIN(vu16))
+    PRINT Math.MIN(vu32), Math.MAX(vu32), TYPEOF(Math.MIN(vu32))
+    PRINT Math.MIN(vu64), Math.MAX(vu64), TYPEOF(Math.MIN(vu64))
+    PRINT Math.MIN(vf32), Math.MAX(vf32), TYPEOF(Math.MIN(vf32))
+    PRINT Math.MIN(vf64), Math.MAX(vf64), TYPEOF(Math.MIN(vf64))
+    LET with_nan AS FLOAT[2] = [1.0, NAN]
+    IF Math.MIN(with_nan) IS NAN THEN PRINT "min nan: nan" ELSE PRINT "min nan: wrong"
+    IF Math.MAX(with_nan) IS NAN THEN PRINT "max nan: nan" ELSE PRINT "max nan: wrong"
+END FUNCTION
+"#;
+    let expected = "\
+2 9 BYTE
+-3 5 INT8
+-300 200 INT16
+-5 20 INT32
+-5000000000 6000000000 INT64
+1 60000 UINT16
+3 4000000000 UINT32
+0 12 UINT64
+-2.5 1.5 FLOAT32
+-4.25 8.5 FLOAT64
+min nan: nan
+max nan: nan
+";
+    assert_dual_match(source, expected);
+}
