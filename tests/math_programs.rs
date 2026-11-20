@@ -261,6 +261,18 @@ const STOPS: &[Stop] = &[
         call: "Math.Correlation(a, b)",
         code: "VECTOR_LENGTH_MISMATCH",
     },
+    Stop {
+        name: "todate-out-of-civil-range",
+        declarations: &["LET t AS TIMESTAMP = 9223372036854775807 AS TIMESTAMP"],
+        call: "Math.TODATE(t)",
+        code: "FORMAT_OUT_OF_RANGE",
+    },
+    Stop {
+        name: "totime-before-year-one",
+        declarations: &["LET t AS TIMESTAMP = (-9223372036854775807 - 1) AS TIMESTAMP"],
+        call: "Math.TOTIME(t)",
+        code: "FORMAT_OUT_OF_RANGE",
+    },
 ];
 
 /// The program of `stop` and the `line:column` of its call: line 4 is the

@@ -98,14 +98,35 @@ pub extern "C" fn bn_rt_math_fma(_ctx: *const bn_ctx, x: f64, y: f64, z: f64) ->
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_math_todate(_ctx: *const bn_ctx, timestamp: i64) -> i32 {
-    civil::split_at(timestamp, std::ptr::null()).0
+pub extern "C" fn bn_rt_math_todate(ctx: *const bn_ctx, timestamp: i64, out: *mut i64) -> i32 {
+    civil_part(ctx, timestamp, out, |(days, _)| i64::from(days))
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_math_totime(_ctx: *const bn_ctx, timestamp: i64) -> i32 {
-    i32::try_from(civil::split_at(timestamp, std::ptr::null()).1).unwrap_or(0)
+pub extern "C" fn bn_rt_math_totime(ctx: *const bn_ctx, timestamp: i64, out: *mut i64) -> i32 {
+    civil_part(ctx, timestamp, out, |(_, millis)| i64::from(millis))
+}
+
+/// The part `pick` takes of `timestamp`'s UTC date and time, written through
+/// `out`; outside the years 0001 through 9999 the member stops with
+/// `FORMAT_OUT_OF_RANGE`, which the host prints at the call.
+#[allow(unsafe_code)]
+fn civil_part(
+    ctx: *const bn_ctx,
+    timestamp: i64,
+    out: *mut i64,
+    pick: fn((i32, u32)) -> i64,
+) -> i32 {
+    let Some(parts) = bn_core_text::civil::split(timestamp) else {
+        return bn_abi::report_stop(ctx, bn_diag::DiagId::FORMAT_OUT_OF_RANGE.code());
+    };
+    if out.is_null() {
+        return bn_abi::BN_NULL_ARGUMENT;
+    }
+    // SAFETY: `out` is non-null and points at the caller's result slot.
+    unsafe { *out = pick(parts) };
+    bn_abi::BN_OK
 }
 
 #[allow(unsafe_code)]

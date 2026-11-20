@@ -38,8 +38,8 @@ native	StudentTPvalue	bn_rt_math_student_t_pvalue	static	f64,f64	f64
 native	StudentTQuantile	bn_rt_math_student_t_quantile	static	f64,f64	f64
 native	TOHOUR	bn_rt_math_tohour	static	i64	i32
 native	TOWEEKDAY	bn_rt_math_toweekday	static	i64	i32
-native	TODATE	bn_rt_math_todate	static	i64	i32
-native	TOTIME	bn_rt_math_totime	static	i64	i32
+native	TODATE	bn_rt_math_todate	static	i64	i64|stop:FORMAT_OUT_OF_RANGE
+native	TOTIME	bn_rt_math_totime	static	i64	i64|stop:FORMAT_OUT_OF_RANGE
 native	TOTIMESTAMP	bn_rt_math_totimestamp	static	i32,i32	i64
 native	MEAN	bn_rt_math_vector_mean	static	vector	f64
 native	MEDIAN	bn_rt_math_vector_median	static	vector	f64
