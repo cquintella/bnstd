@@ -16,6 +16,7 @@
     reason = "integration tests and test helpers"
 )]
 
+use bn_crypto::codes::UNSUPPORTED_ALGORITHM;
 use bn_crypto::crypto_asymmetric::{KEY_ALG_ECDSA_P256, KEY_ALG_ED25519, KEY_ALG_X25519};
 use bn_crypto::crypto_hash::{
     HASH_BLAKE2B, HASH_BLAKE3, HASH_SHA3_256, HASH_SHA3_512, HASH_SHA256, HASH_SHA384, HASH_SHA512,
@@ -23,7 +24,6 @@ use bn_crypto::crypto_hash::{
 };
 use bn_crypto::crypto_mac::{MAC_BLAKE3_KEYED, MAC_HMAC_SHA256, MAC_HMAC_SHA384, MAC_HMAC_SHA512};
 use bn_crypto::crypto_policy::CryptoPolicy;
-use bn_crypto::codes::UNSUPPORTED_ALGORITHM;
 
 const FIPS: CryptoPolicy = CryptoPolicy {
     allow_legacy: false,

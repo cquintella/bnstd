@@ -108,8 +108,7 @@ impl WebProvider {
             }
             "Get" | "GetDecoded" => {
                 require_arity(name, arguments, 3, span)?;
-                let (Value::String(url), Value::Integer(max, _)) =
-                    (&arguments[1], &arguments[2])
+                let (Value::String(url), Value::Integer(max, _)) = (&arguments[1], &arguments[2])
                 else {
                     return Err(arg_err("Arguments", span));
                 };
@@ -132,11 +131,8 @@ impl WebProvider {
             }
             "GetWithHeaders" | "GetDecodedWithHeaders" => {
                 require_arity(name, arguments, 4, span)?;
-                let (
-                    Value::String(url),
-                    Value::Object { handle: h_h, .. },
-                    Value::Integer(max, _),
-                ) = (&arguments[1], &arguments[2], &arguments[3])
+                let (Value::String(url), Value::Object { handle: h_h, .. }, Value::Integer(max, _)) =
+                    (&arguments[1], &arguments[2], &arguments[3])
                 else {
                     return Err(arg_err("Arguments", span));
                 };
@@ -159,11 +155,8 @@ impl WebProvider {
             }
             "GetQuery" => {
                 require_arity(name, arguments, 4, span)?;
-                let (
-                    Value::String(url),
-                    Value::Object { handle: q_h, .. },
-                    Value::Integer(max, _),
-                ) = (&arguments[1], &arguments[2], &arguments[3])
+                let (Value::String(url), Value::Object { handle: q_h, .. }, Value::Integer(max, _)) =
+                    (&arguments[1], &arguments[2], &arguments[3])
                 else {
                     return Err(arg_err("Arguments", span));
                 };
@@ -234,8 +227,7 @@ impl WebProvider {
             }
             "Head" => {
                 require_arity(name, arguments, 3, span)?;
-                let (Value::String(url), Value::Integer(max, _)) =
-                    (&arguments[1], &arguments[2])
+                let (Value::String(url), Value::Integer(max, _)) = (&arguments[1], &arguments[2])
                 else {
                     return Err(arg_err("Arguments", span));
                 };
@@ -258,11 +250,8 @@ impl WebProvider {
             }
             "HeadWithHeaders" => {
                 require_arity(name, arguments, 4, span)?;
-                let (
-                    Value::String(url),
-                    Value::Object { handle: h_h, .. },
-                    Value::Integer(max, _),
-                ) = (&arguments[1], &arguments[2], &arguments[3])
+                let (Value::String(url), Value::Object { handle: h_h, .. }, Value::Integer(max, _)) =
+                    (&arguments[1], &arguments[2], &arguments[3])
                 else {
                     return Err(arg_err("Arguments", span));
                 };
@@ -285,8 +274,7 @@ impl WebProvider {
             }
             "Delete" => {
                 require_arity(name, arguments, 3, span)?;
-                let (Value::String(url), Value::Integer(max, _)) =
-                    (&arguments[1], &arguments[2])
+                let (Value::String(url), Value::Integer(max, _)) = (&arguments[1], &arguments[2])
                 else {
                     return Err(arg_err("Arguments", span));
                 };
@@ -309,11 +297,8 @@ impl WebProvider {
             }
             "DeleteWithHeaders" => {
                 require_arity(name, arguments, 4, span)?;
-                let (
-                    Value::String(url),
-                    Value::Object { handle: h_h, .. },
-                    Value::Integer(max, _),
-                ) = (&arguments[1], &arguments[2], &arguments[3])
+                let (Value::String(url), Value::Object { handle: h_h, .. }, Value::Integer(max, _)) =
+                    (&arguments[1], &arguments[2], &arguments[3])
                 else {
                     return Err(arg_err("Arguments", span));
                 };
@@ -336,8 +321,7 @@ impl WebProvider {
             }
             "Options" => {
                 require_arity(name, arguments, 3, span)?;
-                let (Value::String(url), Value::Integer(max, _)) =
-                    (&arguments[1], &arguments[2])
+                let (Value::String(url), Value::Integer(max, _)) = (&arguments[1], &arguments[2])
                 else {
                     return Err(arg_err("Arguments", span));
                 };
@@ -360,11 +344,8 @@ impl WebProvider {
             }
             "OptionsWithHeaders" => {
                 require_arity(name, arguments, 4, span)?;
-                let (
-                    Value::String(url),
-                    Value::Object { handle: h_h, .. },
-                    Value::Integer(max, _),
-                ) = (&arguments[1], &arguments[2], &arguments[3])
+                let (Value::String(url), Value::Object { handle: h_h, .. }, Value::Integer(max, _)) =
+                    (&arguments[1], &arguments[2], &arguments[3])
                 else {
                     return Err(arg_err("Arguments", span));
                 };
@@ -553,11 +534,8 @@ impl WebProvider {
             }
             "PostFields" => {
                 require_arity(name, arguments, 4, span)?;
-                let (
-                    Value::String(url),
-                    Value::Object { handle: f_h, .. },
-                    Value::Integer(max, _),
-                ) = (&arguments[1], &arguments[2], &arguments[3])
+                let (Value::String(url), Value::Object { handle: f_h, .. }, Value::Integer(max, _)) =
+                    (&arguments[1], &arguments[2], &arguments[3])
                 else {
                     return Err(arg_err("Arguments", span));
                 };
@@ -618,11 +596,8 @@ impl WebProvider {
             }
             "PostForm" => {
                 require_arity(name, arguments, 4, span)?;
-                let (
-                    Value::String(url),
-                    Value::Object { handle: f_h, .. },
-                    Value::Integer(max, _),
-                ) = (&arguments[1], &arguments[2], &arguments[3])
+                let (Value::String(url), Value::Object { handle: f_h, .. }, Value::Integer(max, _)) =
+                    (&arguments[1], &arguments[2], &arguments[3])
                 else {
                     return Err(arg_err("Arguments", span));
                 };

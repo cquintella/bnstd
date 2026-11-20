@@ -18,11 +18,11 @@
     reason = "integration tests and test helpers"
 )]
 
+use bn_crypto::codes::INVALID_ARGUMENT;
 use bn_crypto::crypto_abi::{
     bn_rt_crypto_bytes_from_hex, bn_rt_crypto_bytes_from_text, bn_rt_crypto_bytes_length,
 };
 use bn_crypto::crypto_secret_abi::{bn_rt_crypto_secret_from_text, bn_rt_crypto_secret_length};
-use bn_crypto::codes::INVALID_ARGUMENT;
 
 #[test]
 fn a_null_text_makes_no_buffer() {

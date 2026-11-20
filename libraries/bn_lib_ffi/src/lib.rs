@@ -32,13 +32,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use bn_diag::Diagnostic;
-use bn_interp::name_not_found;
-use bn_interp::provider::{CoreContext, Provider};
-use bn_interp::require_arity_pub as require_arity;
-use bn_interp::type_mismatch;
-use bn_runtime::Handle;
-use bn_source::Span;
 use bn_core_ffi::ffi::{
     CValuePayload, ERROR_INVALID_ARGUMENT, ERROR_INVALID_SIGNATURE, ERROR_VALUE_OUT_OF_RANGE,
     MSG_ARRAY_BYTE_SIZE_OVERFLOW, TYPE_ARRAY, TYPE_BOOL, TYPE_DOUBLE, TYPE_FLOAT, TYPE_HANDLE,
@@ -47,6 +40,13 @@ use bn_core_ffi::ffi::{
     TYPE_ULONG, TYPE_VOID, allocate_record, call_c_function, get_handle_ptr, get_record,
     read_bytes_from_ptr, read_c_string, release_record, write_bytes_to_ptr,
 };
+use bn_diag::Diagnostic;
+use bn_interp::name_not_found;
+use bn_interp::provider::{CoreContext, Provider};
+use bn_interp::require_arity_pub as require_arity;
+use bn_interp::type_mismatch;
+use bn_runtime::Handle;
+use bn_source::Span;
 use bn_types::{FloatType, IntegerType};
 use bn_value::Value;
 
@@ -101,7 +101,6 @@ impl Default for FfiProvider {
 }
 
 impl FfiProvider {
-
     fn scalar_value(&self, handle: Handle, span: Span) -> Result<Value, Diagnostic> {
         let Some(&rec_id) = self.records.get(&handle) else {
             return Ok(Value::Null);
@@ -619,7 +618,10 @@ impl FfiProvider {
         };
         if let Some(&rec_id) = self.records.get(&val_h) {
             bn_core_ffi::ffi::retain_record(rec_id);
-            self.args.entry(args_h).or_default().push(FfiArg::Record(rec_id));
+            self.args
+                .entry(args_h)
+                .or_default()
+                .push(FfiArg::Record(rec_id));
         } else if let Some(&(region_h, type_code, elem_size)) = self.arrays.get(&val_h) {
             self.args.entry(args_h).or_default().push(FfiArg::Array {
                 region: region_h,
@@ -682,7 +684,11 @@ impl FfiProvider {
                 FfiArg::Record(rec_id) => {
                     arg_rec_ids.push(rec_id);
                 }
-                FfiArg::Array { region: region_h, type_code, elem_size } => {
+                FfiArg::Array {
+                    region: region_h,
+                    type_code,
+                    elem_size,
+                } => {
                     // Prepare array buffer for passing to C
                     let len = core.memory().len(region_h, span)?;
                     let Some(total_bytes) = len.checked_mul(elem_size) else {

@@ -169,10 +169,7 @@ fn test_unsupported_algorithm_keypair_generation() {
     // Ed25519 and P-256 keys) are not key-pair selectors.
     for algorithm in [1, 4, 5] {
         let err = bn_keypair_generate_internal(algorithm).expect_err("not a key-pair selector");
-        assert_eq!(
-            err.code(),
-            bn_crypto::codes::UNSUPPORTED_ALGORITHM
-        );
+        assert_eq!(err.code(), bn_crypto::codes::UNSUPPORTED_ALGORITHM);
     }
 }
 

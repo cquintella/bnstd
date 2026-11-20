@@ -213,40 +213,42 @@ impl Provider for DispatchProvider {
         let mut state = shared_dispatch()
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        Some(if let Some(count) = state.holders.get_mut(&(kind_key, *id)) {
-            *count -= 1;
-            if *count == 0 {
-                state.holders.remove(&(kind_key, *id));
-                match kind_key {
-                    KIND_GROUP => {
-                        state.groups.remove(id);
+        Some(
+            if let Some(count) = state.holders.get_mut(&(kind_key, *id)) {
+                *count -= 1;
+                if *count == 0 {
+                    state.holders.remove(&(kind_key, *id));
+                    match kind_key {
+                        KIND_GROUP => {
+                            state.groups.remove(id);
+                        }
+                        KIND_BARRIER => {
+                            state.barriers.remove(id);
+                        }
+                        KIND_SEMAPHORE => {
+                            state.semaphores.remove(id);
+                        }
+                        KIND_MUTEX => {
+                            state.mutexes.remove(id);
+                        }
+                        KIND_QUEUE => {
+                            state.queues.remove(id);
+                        }
+                        KIND_TICKET => {
+                            state.tickets.remove(id);
+                        }
+                        _ => {}
                     }
-                    KIND_BARRIER => {
-                        state.barriers.remove(id);
-                    }
-                    KIND_SEMAPHORE => {
-                        state.semaphores.remove(id);
-                    }
-                    KIND_MUTEX => {
-                        state.mutexes.remove(id);
-                    }
-                    KIND_QUEUE => {
-                        state.queues.remove(id);
-                    }
-                    KIND_TICKET => {
-                        state.tickets.remove(id);
-                    }
-                    _ => {}
                 }
-            }
-            Ok(())
-        } else {
-            Err(runtime_error(
-                bn_diag::DiagId::DOUBLE_RELEASE,
-                "dispatch handle was already released",
-                span,
-            ))
-        })
+                Ok(())
+            } else {
+                Err(runtime_error(
+                    bn_diag::DiagId::DOUBLE_RELEASE,
+                    "dispatch handle was already released",
+                    span,
+                ))
+            },
+        )
     }
 
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {

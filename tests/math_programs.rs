@@ -187,3 +187,220 @@ END FUNCTION
     assert_eq!(code, 0);
     assert_eq!(output, "0.5\n5\n4\n");
 }
+
+/// One BNMath member whose contract stops the program (DEC-63): the
+/// declarations that set it up, the call, and the run-time diagnostic.
+struct Stop {
+    name: &'static str,
+    declarations: &'static [&'static str],
+    call: &'static str,
+    code: &'static str,
+}
+
+const STOPS: &[Stop] = &[
+    Stop {
+        name: "abs-of-min-int8",
+        declarations: &["LET v AS INT8 = -127 - 1"],
+        call: "Math.ABS(v)",
+        code: "NUMERIC_OVERFLOW",
+    },
+    Stop {
+        name: "abs-of-min-int16",
+        declarations: &["LET v AS INT16 = -32767 - 1"],
+        call: "Math.ABS(v)",
+        code: "NUMERIC_OVERFLOW",
+    },
+    Stop {
+        name: "abs-of-min-integer",
+        declarations: &["LET v AS INTEGER = -2147483647 - 1"],
+        call: "Math.ABS(v)",
+        code: "NUMERIC_OVERFLOW",
+    },
+    Stop {
+        name: "abs-of-min-int64",
+        declarations: &["LET v AS INT64 = -9223372036854775807 - 1"],
+        call: "Math.ABS(v)",
+        code: "NUMERIC_OVERFLOW",
+    },
+    Stop {
+        name: "min-of-empty-float",
+        declarations: &["LET v AS FLOAT[0] = []"],
+        call: "Math.MIN(v)",
+        code: "INDEX_OUT_OF_BOUNDS",
+    },
+    Stop {
+        name: "max-of-empty-integer",
+        declarations: &["LET v AS INTEGER[0] = []"],
+        call: "Math.MAX(v)",
+        code: "INDEX_OUT_OF_BOUNDS",
+    },
+    Stop {
+        name: "dot-length-mismatch",
+        declarations: &[
+            "LET a AS FLOAT[2] = [1.0, 2.0]",
+            "LET b AS FLOAT[3] = [1.0, 2.0, 3.0]",
+        ],
+        call: "Math.Dot(a, b)",
+        code: "VECTOR_LENGTH_MISMATCH",
+    },
+    Stop {
+        name: "covariance-length-mismatch",
+        declarations: &[
+            "LET a AS FLOAT[2] = [1.0, 2.0]",
+            "LET b AS FLOAT[3] = [1.0, 2.0, 3.0]",
+        ],
+        call: "Math.Covariance(a, b)",
+        code: "VECTOR_LENGTH_MISMATCH",
+    },
+    Stop {
+        name: "correlation-length-mismatch",
+        declarations: &[
+            "LET a AS FLOAT[2] = [1.0, 2.0]",
+            "LET b AS FLOAT[3] = [1.0, 2.0, 3.0]",
+        ],
+        call: "Math.Correlation(a, b)",
+        code: "VECTOR_LENGTH_MISMATCH",
+    },
+];
+
+/// The program of `stop` and the `line:column` of its call: line 4 is the
+/// first declaration, then `PRINT "before"`, then `PRINT <call>` (column 11).
+fn stop_program(stop: &Stop) -> (String, String) {
+    let mut source = String::from("IMPORT BNMath AS Math\n\nFUNCTION Start() AS VOID\n");
+    for declaration in stop.declarations {
+        source.push_str(&format!("    {declaration}\n"));
+    }
+    source.push_str(&format!(
+        "    PRINT \"before\"\n    PRINT {}\n    PRINT \"after\"\nEND FUNCTION\n",
+        stop.call
+    ));
+    let line = 5 + stop.declarations.len();
+    (source, format!("main.bn:{line}:11"))
+}
+
+/// (exit code, stdout, stderr) of `bni run` and of the `bnc` artifact.
+fn stop_outcomes(directory: &TestDir) -> [(&'static str, Option<i32>, String, String); 2] {
+    let file = directory.join("main.bn");
+    let interpreted = bni()
+        .args(["run", file.to_str().expect("path")])
+        .output()
+        .expect("run bni");
+    let artifact = directory.join(format!("prog{}", std::env::consts::EXE_SUFFIX));
+    let built = bnc()
+        .arg(&file)
+        .arg("-o")
+        .arg(&artifact)
+        .output()
+        .expect("run bnc");
+    // A refused build is the `bnc` outcome, so every stop is reported.
+    let compiled = if built.status.success() {
+        Command::new(&artifact)
+            .current_dir(directory.path())
+            .output()
+            .expect("run compiled artifact")
+    } else {
+        built
+    };
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).to_string();
+    [
+        (
+            "bni",
+            interpreted.status.code(),
+            text(&interpreted.stdout),
+            text(&interpreted.stderr),
+        ),
+        (
+            "bnc",
+            compiled.status.code(),
+            text(&compiled.stdout),
+            text(&compiled.stderr),
+        ),
+    ]
+}
+
+/// STOP-1 step 2 (DEC-63): every BNMath stop prints its run-time diagnostic
+/// at the program's call site and exits 1 on both backends, with the output
+/// printed before it intact and nothing after it.
+#[test]
+fn every_bnmath_stop_reports_its_call_site_on_both_backends() {
+    let mut failures = Vec::new();
+    for stop in STOPS {
+        let directory = TestDir::new(&format!("math-stop-{}", stop.name)).expect("test dir");
+        let (source, site) = stop_program(stop);
+        fs::write(directory.join("main.bn"), source).expect("write source");
+        let outcomes = stop_outcomes(&directory);
+        for (backend, code, stdout, stderr) in &outcomes {
+            let label = format!("{} on {backend}", stop.name);
+            if *code != Some(1) {
+                failures.push(format!("{label}: exit {code:?}, stderr {stderr:?}"));
+            }
+            if stdout != "before\n" {
+                failures.push(format!("{label}: stdout {stdout:?}"));
+            }
+            if !stderr.contains(&format!("error[{}]", stop.code)) {
+                failures.push(format!("{label}: no error[{}] in {stderr:?}", stop.code));
+            }
+            if !stderr.contains(&site) {
+                failures.push(format!("{label}: no call site {site} in {stderr:?}"));
+            }
+        }
+        if outcomes[0].3 != outcomes[1].3 {
+            failures.push(format!(
+                "{}: bni and bnc print different diagnostics:\n{}\n---\n{}",
+                stop.name, outcomes[0].3, outcomes[1].3
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// STOP-1 step 2 (DEC-63; `docs` 9.7): a stop inside a library never ends
+/// the host. `bni eval --format json` hosts the program in-process; after a
+/// stop it still answers with its JSON result: the diagnostic at the call,
+/// the output printed before it.
+#[test]
+fn a_bnmath_stop_leaves_the_hosting_session_running() {
+    for stop in STOPS {
+        let mut source = String::from("IMPORT BNMath AS Math\n");
+        for declaration in stop.declarations {
+            source.push_str(&format!("{declaration}\n"));
+        }
+        source.push_str(&format!("PRINT \"before\"\nPRINT {}\n", stop.call));
+        let line = 3 + stop.declarations.len();
+        let mut child = bni()
+            .args(["eval", "--stdin", "--format", "json"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn bni eval");
+        {
+            use std::io::Write as _;
+            let mut input = child.stdin.take().expect("stdin");
+            input.write_all(source.as_bytes()).expect("write stdin");
+        }
+        let output = child.wait_with_output().expect("bni eval");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let result: serde_json::Value = serde_json::from_str(&stdout).unwrap_or_else(|error| {
+            panic!(
+                "{}: the host answered no JSON result ({error}); stdout {stdout:?}, stderr {:?}",
+                stop.name,
+                String::from_utf8_lossy(&output.stderr)
+            )
+        });
+        assert_eq!(result["ok"], false, "{}: {result}", stop.name);
+        assert_eq!(result["stdout"], "before\n", "{}: {result}", stop.name);
+        let diagnostic = &result["diagnostics"][0];
+        assert_eq!(diagnostic["code"], stop.code, "{}: {result}", stop.name);
+        assert_eq!(
+            diagnostic["labels"][0]["start"]["line"], line,
+            "{}: {result}",
+            stop.name
+        );
+        assert_eq!(
+            diagnostic["labels"][0]["start"]["column"], 7,
+            "{}: {result}",
+            stop.name
+        );
+    }
+}

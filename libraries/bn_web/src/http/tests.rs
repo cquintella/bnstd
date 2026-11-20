@@ -699,4 +699,3 @@ fn egress_policy_multi_a_first_allowlisted_later_out_of_cidr() {
 }
 
 include!("tests_part2.rs");
-

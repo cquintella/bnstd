@@ -88,10 +88,7 @@ fn crypto_any_key_id(value: &Value) -> Option<u64> {
         return None;
     };
     (provider.as_ref() == NAME
-        && matches!(
-            kind.as_ref(),
-            KIND_KEY | KIND_PUBLIC_KEY | KIND_PRIVATE_KEY
-        ))
+        && matches!(kind.as_ref(), KIND_KEY | KIND_PUBLIC_KEY | KIND_PRIVATE_KEY))
     .then_some(*id)
 }
 
@@ -200,9 +197,12 @@ impl Provider for CryptoProvider {
             "RandomBytes" | "GenerateNonce" | "GenerateKey" | "ImportKey" => {
                 self.key_or_entropy(method, member, arguments, span)
             }
-            "RandomInt" | "RandomToken" | "RandomUuidV4" | "UuidV7" | "RandomPassword" | "RandomPasswordFields" => {
-                csprng_dispatch(method, member, arguments, span)
-            }
+            "RandomInt"
+            | "RandomToken"
+            | "RandomUuidV4"
+            | "UuidV7"
+            | "RandomPassword"
+            | "RandomPasswordFields" => csprng_dispatch(method, member, arguments, span),
             "NewSecretKey" | "NewSecretKeyWith" | "SecretKeyFromBytes" | "WrapKey"
             | "UnwrapKey" | "UnwrapKeyWith" | "Bits" | "Purpose" | "ExportSecret" | "Encrypt"
             | "Decrypt" | "EncryptText" | "DecryptText" | "EncryptFile" | "DecryptFile" => {
@@ -244,7 +244,13 @@ impl Provider for CryptoProvider {
                 let opts = Value::Record {
                     record: RecordValue::new("HashOptions", vec![arguments[1].clone(), policy]),
                 };
-                self.hash_op(core, "HashWith", member, &[arguments[0].clone(), opts], span)
+                self.hash_op(
+                    core,
+                    "HashWith",
+                    member,
+                    &[arguments[0].clone(), opts],
+                    span,
+                )
             }
             "NewFields" if member.contains("Hasher") => {
                 require_arity(member, arguments, 3, span)?;
@@ -337,10 +343,7 @@ impl Provider for CryptoProvider {
                     ),
                 };
                 let opts = Value::Record {
-                    record: RecordValue::new(
-                        "KeyPairOptions",
-                        vec![arguments[0].clone(), policy],
-                    ),
+                    record: RecordValue::new("KeyPairOptions", vec![arguments[0].clone(), policy]),
                 };
                 let kp = self.asymmetric_op(
                     core.host().filesystem(),
@@ -493,8 +496,8 @@ impl Provider for CryptoProvider {
                             span,
                         ))
                     }),
-                    KIND_SECRET_KEY => Some(
-                        if let Some(holders) = self.secret_key_holders.get_mut(id) {
+                    KIND_SECRET_KEY => {
+                        Some(if let Some(holders) = self.secret_key_holders.get_mut(id) {
                             *holders -= 1;
                             if *holders == 0 {
                                 self.secret_key_holders.remove(id);
@@ -509,8 +512,8 @@ impl Provider for CryptoProvider {
                                 "BNCrypto.SecretKey was already released",
                                 span,
                             ))
-                        },
-                    ),
+                        })
+                    }
                     _ => None,
                 }
             }

@@ -185,9 +185,7 @@ fn timed_get(scheme: &'static str, port: u16) -> Result<std::time::Duration, Str
     });
     let limit = std::time::Duration::from_millis(CLIENT_DEADLINE_MS) + DEADLINE_SLACK;
     match finished.recv_timeout(limit) {
-        Ok(Err(failure)) if failure.code() == crate::codes::TIMEOUT => {
-            Ok(started.elapsed())
-        }
+        Ok(Err(failure)) if failure.code() == crate::codes::TIMEOUT => Ok(started.elapsed()),
         Ok(other) => Err(format!("expected TIMEOUT, got {other:?}")),
         Err(_) => Err(format!("the call did not return within {limit:?}")),
     }

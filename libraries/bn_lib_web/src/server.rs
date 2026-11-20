@@ -449,15 +449,10 @@ impl WebProvider {
                     self.filters.get(handle).cloned().unwrap_or_default(),
                     std::sync::Arc::clone(&state),
                 );
-                crate::web::spawn_listener_thread(
-                    &state,
-                    listener,
-                    request_handler,
-                    Some(config),
-                )
-                .map_err(|message| {
-                    runtime_error(bn_diag::DiagId::WEB_LISTEN, message.message(), span)
-                })?;
+                crate::web::spawn_listener_thread(&state, listener, request_handler, Some(config))
+                    .map_err(|message| {
+                        runtime_error(bn_diag::DiagId::WEB_LISTEN, message.message(), span)
+                    })?;
                 Ok(Value::Null)
             }
             "Stop" => {
@@ -542,9 +537,7 @@ impl WebProvider {
                         let handler = self
                             .handlers
                             .get(handle)
-                            .and_then(|handlers| {
-                                handlers.get(&format!("{method_name}\n{pattern}"))
-                            })
+                            .and_then(|handlers| handlers.get(&format!("{method_name}\n{pattern}")))
                             .cloned()
                             .ok_or_else(|| {
                                 runtime_error(
@@ -554,8 +547,7 @@ impl WebProvider {
                                 )
                             })?;
                         let request_id =
-                            crate::web_state::new_request_id(&crate::web_state::SystemEntropy)
-                                .ok();
+                            crate::web_state::new_request_id(&crate::web_state::SystemEntropy).ok();
                         if let Some(request_id) = request_id.as_deref()
                             && let Some(response) = self.responses.get_mut(response_handle)
                         {
@@ -573,12 +565,7 @@ impl WebProvider {
                             .get(response_handle)
                             .map_or(500, |response| response.status);
                         if let Ok(server) = state.lock() {
-                            server.log_access(
-                                &method_name,
-                                &path,
-                                status,
-                                request_id.as_deref(),
-                            );
+                            server.log_access(&method_name, &path, status, request_id.as_deref());
                         }
                         result
                     }
@@ -591,9 +578,9 @@ impl WebProvider {
                                     span,
                                 )
                             })?;
-                            server.match_static_mount(&path).map(|(m, sub)| {
-                                (m.clone(), sub.to_owned(), server.static_opener())
-                            })
+                            server
+                                .match_static_mount(&path)
+                                .map(|(m, sub)| (m.clone(), sub.to_owned(), server.static_opener()))
                         };
                         if let Some((mount, subpath, opener)) = static_data {
                             let inm = request
