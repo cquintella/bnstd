@@ -19,10 +19,7 @@ pub fn register(providers: &mut Providers) {
     providers.register(bn_compress::LIBRARY_NAME, Arc::new(compress_library));
     providers.register(bn_sqlite::LIBRARY_NAME, Arc::new(sqlite_library));
     providers.register(bn_data::LIBRARY_NAME, Arc::new(data_library));
-    providers.register(
-        bn_lib_math::NAME,
-        Arc::new(|| Box::new(bn_lib_math::MathProvider)),
-    );
+    providers.register(bn_math::LIBRARY_NAME, Arc::new(math_library));
     providers.register(
         bn_lib_dispatch::NAME,
         Arc::new(|| Box::new(bn_lib_dispatch::DispatchProvider)),
@@ -78,6 +75,17 @@ fn compress_library() -> Box<dyn bn_interp::provider::Provider> {
         bn_compress::BINDING_TEXT,
         bn_compress::thunks::library_thunk,
         bn_compress::thunks::struct_layout,
+    )
+}
+
+/// BNMath, served by the thunks of its descriptor.
+fn math_library() -> Box<dyn bn_interp::provider::Provider> {
+    native_library(
+        bn_math::LIBRARY_NAME,
+        bn_math::BINDING_PATH,
+        bn_math::BINDING_TEXT,
+        bn_math::thunks::library_thunk,
+        bn_math::thunks::struct_layout,
     )
 }
 

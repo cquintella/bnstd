@@ -27,6 +27,24 @@ pub mod math;
 pub mod math_abi;
 pub mod math_vector_abi;
 pub mod stats;
+pub mod typed_abi;
 
 pub use math_abi::*;
 pub use math_vector_abi::*;
+pub use typed_abi::*;
+
+/// Thunks generated from the BNMath descriptor by the core's shared
+/// generator: the calls `bni` makes into the exports above.
+pub mod thunks {
+    #![allow(unsafe_code, reason = "generated thunks for the exports of this crate")]
+    include!(concat!(env!("OUT_DIR"), "/math_thunks.rs"));
+}
+
+/// The module name a program imports.
+pub const LIBRARY_NAME: &str = "BNMath";
+
+/// The descriptor path a host reports when a thunk does not match.
+pub const BINDING_PATH: &str = "modules/bn/BNMath.binding";
+
+/// The descriptor the thunks were generated from.
+pub const BINDING_TEXT: &str = include_str!("../../../modules/bn/BNMath.binding");

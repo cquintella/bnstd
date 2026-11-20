@@ -172,6 +172,9 @@ fn result_word_of(member: &str, declared: &Declared) -> String {
     }
 }
 
+/// The result word of a member with the `stop` convention, after its value.
+const STOP_SUFFIX: &str = "|stop";
+
 fn result_word(result: ResultConvention) -> String {
     match result {
         ResultConvention::Void => "void".to_owned(),
@@ -180,6 +183,7 @@ fn result_word(result: ResultConvention) -> String {
         ResultConvention::ValueOrError(value) => format!("{}|error", value.word()),
         ResultConvention::ValueOrNa(value) => format!("{}|na", value.word()),
         ResultConvention::ValueOrNaOrError(value) => format!("{}|na|error", value.word()),
+        ResultConvention::ValueOrStop(value) => format!("{}{STOP_SUFFIX}", value.word()),
     }
 }
 
@@ -217,7 +221,11 @@ fn rust_result(word: &str) -> (&'static str, Option<&'static str>) {
         "handle" => Some("*mut u64"),
         _ => Some("?"),
     };
-    match word.strip_suffix("|error") {
+    // A `stop` member crosses as `T OR Error`: a status and the value through `out`.
+    match word
+        .strip_suffix("|error")
+        .or_else(|| word.strip_suffix(STOP_SUFFIX))
+    {
         Some("void") => ("i32", None),
         Some(fallible) => ("i32", out(fallible)),
         None => (value(word), None),
@@ -445,7 +453,8 @@ fn native_problems(
     }
     let result = result_word(native.result);
     let implied_result = result_word_of(member, declaration);
-    if result != implied_result {
+    // A `stop` member declares its plain value type: it returns no `Error`.
+    if result.strip_suffix(STOP_SUFFIX).unwrap_or(&result) != implied_result {
         found.push(format!(
             "{member}: result {result}, declared {implied_result}"
         ));

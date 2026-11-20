@@ -1,6 +1,7 @@
 # BNMath binding descriptor: how each member of BNMath.bn is served by the
 # native library. One record per line, fields separated by one tab.
 binding	1
+abi	0
 archive	bn_math
 
 body	Gcd
@@ -54,9 +55,72 @@ native	Kurtosis	bn_rt_math_vector_kurtosis	static	vector	f64
 native	PSkewness	bn_rt_math_vector_pskewness	static	vector	f64
 native	PKurtosis	bn_rt_math_vector_pkurtosis	static	vector	f64
 native	Quantile	bn_rt_math_vector_quantile	static	vector,f64	f64
-native	Covariance	bn_rt_math_vector_covariance_direct	static	vector,vector	f64
-native	Correlation	bn_rt_math_vector_correlation_direct	static	vector,vector	f64
+native	Covariance	bn_rt_math_vector_covariance	static	vector,vector	f64|stop:VECTOR_LENGTH_MISMATCH
+native	Correlation	bn_rt_math_vector_correlation	static	vector,vector	f64|stop:VECTOR_LENGTH_MISMATCH
 native	Sum	bn_rt_math_vector_sum	static	vector	f64
 native	Product	bn_rt_math_vector_product	static	vector	f64
-native	Dot	bn_rt_math_vector_dot_direct	static	vector,vector	f64
+native	Dot	bn_rt_math_vector_dot	static	vector,vector	f64|stop:VECTOR_LENGTH_MISMATCH
 native	RANGE	bn_rt_math_vector_range	static	vector	f64
+
+# Typed members of the polymorphic forms: <Public>_<TYPE>, and
+# <Public>_<TYPE>_VECTOR for the one-vector MIN/MAX.
+native	ABS_BYTE	bn_rt_math_abs_byte	static	i64	i64
+native	SIGN_BYTE	bn_rt_math_sign_byte	static	i64	i64
+native	MIN_BYTE	bn_rt_math_min_byte	static	i64,i64	i64
+native	MAX_BYTE	bn_rt_math_max_byte	static	i64,i64	i64
+native	MIN_BYTE_VECTOR	bn_rt_math_min_byte_vector	static	vector	i64|stop:INDEX_OUT_OF_BOUNDS
+native	MAX_BYTE_VECTOR	bn_rt_math_max_byte_vector	static	vector	i64|stop:INDEX_OUT_OF_BOUNDS
+native	ABS_INT8	bn_rt_math_abs_int8	static	i64	i64|stop:NUMERIC_OVERFLOW
+native	SIGN_INT8	bn_rt_math_sign_int8	static	i64	i64
+native	MIN_INT8	bn_rt_math_min_int8	static	i64,i64	i64
+native	MAX_INT8	bn_rt_math_max_int8	static	i64,i64	i64
+native	MIN_INT8_VECTOR	bn_rt_math_min_int8_vector	static	vector	i64|stop:INDEX_OUT_OF_BOUNDS
+native	MAX_INT8_VECTOR	bn_rt_math_max_int8_vector	static	vector	i64|stop:INDEX_OUT_OF_BOUNDS
+native	ABS_INT16	bn_rt_math_abs_int16	static	i64	i64|stop:NUMERIC_OVERFLOW
+native	SIGN_INT16	bn_rt_math_sign_int16	static	i64	i64
+native	MIN_INT16	bn_rt_math_min_int16	static	i64,i64	i64
+native	MAX_INT16	bn_rt_math_max_int16	static	i64,i64	i64
+native	MIN_INT16_VECTOR	bn_rt_math_min_int16_vector	static	vector	i64|stop:INDEX_OUT_OF_BOUNDS
+native	MAX_INT16_VECTOR	bn_rt_math_max_int16_vector	static	vector	i64|stop:INDEX_OUT_OF_BOUNDS
+native	ABS_INT32	bn_rt_math_abs_int32	static	i64	i64|stop:NUMERIC_OVERFLOW
+native	SIGN_INT32	bn_rt_math_sign_int32	static	i64	i64
+native	MIN_INT32	bn_rt_math_min_int32	static	i64,i64	i64
+native	MAX_INT32	bn_rt_math_max_int32	static	i64,i64	i64
+native	MIN_INT32_VECTOR	bn_rt_math_min_int32_vector	static	vector	i64|stop:INDEX_OUT_OF_BOUNDS
+native	MAX_INT32_VECTOR	bn_rt_math_max_int32_vector	static	vector	i64|stop:INDEX_OUT_OF_BOUNDS
+native	ABS_INT64	bn_rt_math_abs_int64	static	i64	i64|stop:NUMERIC_OVERFLOW
+native	SIGN_INT64	bn_rt_math_sign_int64	static	i64	i64
+native	MIN_INT64	bn_rt_math_min_int64	static	i64,i64	i64
+native	MAX_INT64	bn_rt_math_max_int64	static	i64,i64	i64
+native	MIN_INT64_VECTOR	bn_rt_math_min_int64_vector	static	vector	i64|stop:INDEX_OUT_OF_BOUNDS
+native	MAX_INT64_VECTOR	bn_rt_math_max_int64_vector	static	vector	i64|stop:INDEX_OUT_OF_BOUNDS
+native	ABS_UINT16	bn_rt_math_abs_uint16	static	i64	i64
+native	SIGN_UINT16	bn_rt_math_sign_uint16	static	i64	i64
+native	MIN_UINT16	bn_rt_math_min_uint16	static	i64,i64	i64
+native	MAX_UINT16	bn_rt_math_max_uint16	static	i64,i64	i64
+native	MIN_UINT16_VECTOR	bn_rt_math_min_uint16_vector	static	vector	i64|stop:INDEX_OUT_OF_BOUNDS
+native	MAX_UINT16_VECTOR	bn_rt_math_max_uint16_vector	static	vector	i64|stop:INDEX_OUT_OF_BOUNDS
+native	ABS_UINT32	bn_rt_math_abs_uint32	static	i64	i64
+native	SIGN_UINT32	bn_rt_math_sign_uint32	static	i64	i64
+native	MIN_UINT32	bn_rt_math_min_uint32	static	i64,i64	i64
+native	MAX_UINT32	bn_rt_math_max_uint32	static	i64,i64	i64
+native	MIN_UINT32_VECTOR	bn_rt_math_min_uint32_vector	static	vector	i64|stop:INDEX_OUT_OF_BOUNDS
+native	MAX_UINT32_VECTOR	bn_rt_math_max_uint32_vector	static	vector	i64|stop:INDEX_OUT_OF_BOUNDS
+native	ABS_UINT64	bn_rt_math_abs_uint64	static	i64	i64
+native	SIGN_UINT64	bn_rt_math_sign_uint64	static	i64	i64
+native	MIN_UINT64	bn_rt_math_min_uint64	static	i64,i64	i64
+native	MAX_UINT64	bn_rt_math_max_uint64	static	i64,i64	i64
+native	MIN_UINT64_VECTOR	bn_rt_math_min_uint64_vector	static	vector	i64|stop:INDEX_OUT_OF_BOUNDS
+native	MAX_UINT64_VECTOR	bn_rt_math_max_uint64_vector	static	vector	i64|stop:INDEX_OUT_OF_BOUNDS
+native	ABS_FLOAT32	bn_rt_math_abs_float32	static	f64	f64
+native	SIGN_FLOAT32	bn_rt_math_sign_float32	static	f64	f64
+native	MIN_FLOAT32	bn_rt_math_min_float32	static	f64,f64	f64
+native	MAX_FLOAT32	bn_rt_math_max_float32	static	f64,f64	f64
+native	MIN_FLOAT32_VECTOR	bn_rt_math_min_float32_vector	static	vector	f64|stop:INDEX_OUT_OF_BOUNDS
+native	MAX_FLOAT32_VECTOR	bn_rt_math_max_float32_vector	static	vector	f64|stop:INDEX_OUT_OF_BOUNDS
+native	ABS_FLOAT64	bn_rt_math_abs_float64	static	f64	f64
+native	SIGN_FLOAT64	bn_rt_math_sign_float64	static	f64	f64
+native	MIN_FLOAT64	bn_rt_math_min_float64	static	f64,f64	f64
+native	MAX_FLOAT64	bn_rt_math_max_float64	static	f64,f64	f64
+native	MIN_FLOAT64_VECTOR	bn_rt_math_min_float64_vector	static	vector	f64|stop:INDEX_OUT_OF_BOUNDS
+native	MAX_FLOAT64_VECTOR	bn_rt_math_max_float64_vector	static	vector	f64|stop:INDEX_OUT_OF_BOUNDS

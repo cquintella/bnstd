@@ -3,27 +3,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-use std::ffi::c_char;
-
-pub(crate) fn fail(code: &str, message: &str) -> ! {
-    bn_rt::trap_abi::fail(code, message)
-}
-
-pub(crate) fn fail_at(trap: *const c_char, code: &str, message: &str) -> ! {
-    bn_rt::trap_abi::fail_at(trap, code, message)
-}
-
 #[must_use]
 pub fn parse_val(text: &str) -> f64 {
     bn_core_text::parse_val(text)
-}
-
-pub(crate) fn iabs(value: i64) -> i64 {
-    bn_core_math::iabs(value).unwrap_or_else(|| fail("NUMERIC_OVERFLOW", "BNMath.ABS overflowed"))
-}
-
-pub(crate) fn isign(value: i64) -> i64 {
-    bn_core_math::isign(value)
 }
 
 pub(crate) fn tohour(milliseconds: i64) -> i32 {

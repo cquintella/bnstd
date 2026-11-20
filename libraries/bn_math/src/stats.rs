@@ -3,35 +3,6 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-use super::math::fail;
-
-#[allow(unsafe_code)] // C ABI: INTEGER[] buffer from LLVM alloca.
-pub(crate) fn i32_slice<'a>(ptr: *const i32, len: i32) -> &'a [i32] {
-    if ptr.is_null() || len <= 0 {
-        return &[];
-    }
-    // SAFETY: the pointer and the length describe a buffer the caller allocated and keeps alive for this call.
-    unsafe { std::slice::from_raw_parts(ptr, usize::try_from(len).unwrap_or(0)) }
-}
-
-pub(crate) fn vmin_i32(values: &[i32]) -> i32 {
-    bn_core_math::vmin_i32(values).unwrap_or_else(|| {
-        fail(
-            "INDEX_OUT_OF_BOUNDS",
-            "BNMath reduction received an empty vector",
-        )
-    })
-}
-
-pub(crate) fn vmax_i32(values: &[i32]) -> i32 {
-    bn_core_math::vmax_i32(values).unwrap_or_else(|| {
-        fail(
-            "INDEX_OUT_OF_BOUNDS",
-            "BNMath reduction received an empty vector",
-        )
-    })
-}
-
 pub use bn_core_math::{Reduction, Statistic, reduce, reduce_f64};
 
 #[cfg(test)]
