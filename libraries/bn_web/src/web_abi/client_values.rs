@@ -6,7 +6,7 @@
 //! The C ABI of the values the `BNWeb` client exchanges: `ClientReply`, `Headers`, `Query`, `Fields` and `Form`.
 
 use super::{
-    BN_WEB_FAILED, BN_WEB_OK, WebFailure, alloc_handle, c_char, c_string, record_failure,
+    BN_WEB_FAILED, BN_WEB_OK, WebFailure, alloc_handle, bn_ctx, c_char, c_string, record_failure,
     string_text, table, write_string,
 };
 
@@ -20,7 +20,7 @@ pub(super) fn write_u64(out: *mut u64, value: u64) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_reply_create() -> u64 {
+pub extern "C" fn bn_web_client_reply_create(_ctx: *const bn_ctx) -> u64 {
     let handle = alloc_handle();
     table()
         .lock_table()
@@ -30,7 +30,7 @@ pub extern "C" fn bn_web_client_reply_create() -> u64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_reply_status(handle: u64) -> i64 {
+pub extern "C" fn bn_web_client_reply_status(_ctx: *const bn_ctx, handle: u64) -> i64 {
     let wrapper = table();
     let guard = wrapper.lock_table();
     guard
@@ -40,7 +40,10 @@ pub extern "C" fn bn_web_client_reply_status(handle: u64) -> i64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_reply_http_version(handle: u64) -> *mut c_char {
+pub extern "C" fn bn_web_client_reply_http_version(
+    _ctx: *const bn_ctx,
+    handle: u64,
+) -> *mut c_char {
     let wrapper = table();
     let guard = wrapper.lock_table();
     let version = guard
@@ -51,7 +54,7 @@ pub extern "C" fn bn_web_client_reply_http_version(handle: u64) -> *mut c_char {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_reply_body_size(handle: u64) -> i64 {
+pub extern "C" fn bn_web_client_reply_body_size(_ctx: *const bn_ctx, handle: u64) -> i64 {
     let wrapper = table();
     let guard = wrapper.lock_table();
     guard
@@ -61,14 +64,14 @@ pub extern "C" fn bn_web_client_reply_body_size(handle: u64) -> i64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_reply_total_ms(handle: u64) -> i64 {
+pub extern "C" fn bn_web_client_reply_total_ms(_ctx: *const bn_ctx, handle: u64) -> i64 {
     let wrapper = table();
     let guard = wrapper.lock_table();
     guard.client_replies.get(&handle).map_or(0, |r| r.total_ms)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_reply_connect_ms(handle: u64) -> i64 {
+pub extern "C" fn bn_web_client_reply_connect_ms(_ctx: *const bn_ctx, handle: u64) -> i64 {
     let wrapper = table();
     let guard = wrapper.lock_table();
     guard
@@ -79,12 +82,14 @@ pub extern "C" fn bn_web_client_reply_connect_ms(handle: u64) -> i64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_client_reply_header(
+    ctx: *const bn_ctx,
     handle: u64,
     name: *const c_char,
     out: *mut *mut c_char,
 ) -> i32 {
     let Some(name_str) = string_text(name) else {
         return record_failure(
+            ctx,
             "ClientReply.Header",
             &WebFailure::InvalidArgument("invalid_name".into()),
         );
@@ -93,6 +98,7 @@ pub extern "C" fn bn_web_client_reply_header(
     let guard = wrapper.lock_table();
     let Some(reply) = guard.client_replies.get(&handle) else {
         return record_failure(
+            ctx,
             "ClientReply.Header",
             &WebFailure::InvalidArgument("invalid_reply".into()),
         );
@@ -100,12 +106,16 @@ pub extern "C" fn bn_web_client_reply_header(
     if let Some(val) = reply.header(&name_str) {
         write_string(out, val)
     } else {
-        record_failure("ClientReply.Header", &WebFailure::HeaderNotFound(name_str))
+        record_failure(
+            ctx,
+            "ClientReply.Header",
+            &WebFailure::HeaderNotFound(name_str),
+        )
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_reply_header_count(handle: u64) -> i64 {
+pub extern "C" fn bn_web_client_reply_header_count(_ctx: *const bn_ctx, handle: u64) -> i64 {
     let wrapper = table();
     let guard = wrapper.lock_table();
     guard
@@ -116,6 +126,7 @@ pub extern "C" fn bn_web_client_reply_header_count(handle: u64) -> i64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_client_reply_header_name(
+    ctx: *const bn_ctx,
     handle: u64,
     index: i64,
     out: *mut *mut c_char,
@@ -130,6 +141,7 @@ pub extern "C" fn bn_web_client_reply_header_name(
         write_string(out, name)
     } else {
         record_failure(
+            ctx,
             "ClientReply.HeaderName",
             &WebFailure::IndexOutOfRange {
                 index: i128::from(index),
@@ -141,6 +153,7 @@ pub extern "C" fn bn_web_client_reply_header_name(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_client_reply_header_value(
+    ctx: *const bn_ctx,
     handle: u64,
     index: i64,
     out: *mut *mut c_char,
@@ -155,6 +168,7 @@ pub extern "C" fn bn_web_client_reply_header_value(
         write_string(out, val)
     } else {
         record_failure(
+            ctx,
             "ClientReply.HeaderValue",
             &WebFailure::IndexOutOfRange {
                 index: i128::from(index),
@@ -166,6 +180,7 @@ pub extern "C" fn bn_web_client_reply_header_value(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_client_reply_body_text(
+    ctx: *const bn_ctx,
     handle: u64,
     maximum: i64,
     out: *mut *mut c_char,
@@ -180,12 +195,13 @@ pub extern "C" fn bn_web_client_reply_body_text(
     };
     match reply.body_text(maximum) {
         Ok(text) => write_string(out, &text),
-        Err(err) => record_failure("ClientReply.BodyText", &err),
+        Err(err) => record_failure(ctx, "ClientReply.BodyText", &err),
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_client_reply_body_bytes(
+    ctx: *const bn_ctx,
     handle: u64,
     maximum: i64,
     out_handle: *mut u64,
@@ -195,6 +211,7 @@ pub extern "C" fn bn_web_client_reply_body_bytes(
         let guard = wrapper.lock_table();
         let Some(r) = guard.client_replies.get(&handle) else {
             return record_failure(
+                ctx,
                 "ClientReply.BodyBytes",
                 &WebFailure::InvalidArgument("invalid_reply".into()),
             );
@@ -207,12 +224,13 @@ pub extern "C" fn bn_web_client_reply_body_bytes(
             write_u64(out_handle, byte_handle);
             BN_WEB_OK
         }
-        Err(err) => record_failure("ClientReply.BodyBytes", &err),
+        Err(err) => record_failure(ctx, "ClientReply.BodyBytes", &err),
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_client_reply_body_decoded_text(
+    ctx: *const bn_ctx,
     handle: u64,
     maximum: i64,
     out: *mut *mut c_char,
@@ -227,12 +245,13 @@ pub extern "C" fn bn_web_client_reply_body_decoded_text(
     };
     match reply.body_decoded_text(maximum) {
         Ok(text) => write_string(out, &text),
-        Err(err) => record_failure("ClientReply.BodyDecodedText", &err),
+        Err(err) => record_failure(ctx, "ClientReply.BodyDecodedText", &err),
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_client_reply_body_decoded_bytes(
+    ctx: *const bn_ctx,
     handle: u64,
     maximum: i64,
     out_handle: *mut u64,
@@ -242,6 +261,7 @@ pub extern "C" fn bn_web_client_reply_body_decoded_bytes(
         let guard = wrapper.lock_table();
         let Some(r) = guard.client_replies.get(&handle) else {
             return record_failure(
+                ctx,
                 "ClientReply.BodyDecodedBytes",
                 &WebFailure::InvalidArgument("invalid_reply".into()),
             );
@@ -254,12 +274,16 @@ pub extern "C" fn bn_web_client_reply_body_decoded_bytes(
             write_u64(out_handle, byte_handle);
             BN_WEB_OK
         }
-        Err(err) => record_failure("ClientReply.BodyDecodedBytes", &err),
+        Err(err) => record_failure(ctx, "ClientReply.BodyDecodedBytes", &err),
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_reply_peer_address(handle: u64, out: *mut *mut c_char) -> i32 {
+pub extern "C" fn bn_web_client_reply_peer_address(
+    ctx: *const bn_ctx,
+    handle: u64,
+    out: *mut *mut c_char,
+) -> i32 {
     let wrapper = table();
     let guard = wrapper.lock_table();
     let Some(reply) = guard.client_replies.get(&handle) else {
@@ -269,6 +293,7 @@ pub extern "C" fn bn_web_client_reply_peer_address(handle: u64, out: *mut *mut c
         write_string(out, &addr.to_string())
     } else {
         record_failure(
+            ctx,
             "ClientReply.PeerAddress",
             &WebFailure::NotFound("peer_address_not_found".into()),
         )
@@ -278,7 +303,7 @@ pub extern "C" fn bn_web_client_reply_peer_address(handle: u64, out: *mut *mut c
 // ---- Headers C ABI -------------------------------------------------------
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_headers_create() -> u64 {
+pub extern "C" fn bn_web_headers_create(_ctx: *const bn_ctx) -> u64 {
     let handle = alloc_handle();
     table()
         .lock_table()
@@ -288,16 +313,22 @@ pub extern "C" fn bn_web_headers_create() -> u64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_headers_new(out_handle: *mut u64) -> i32 {
-    let handle = bn_web_headers_create();
+pub extern "C" fn bn_web_headers_new(ctx: *const bn_ctx, out_handle: *mut u64) -> i32 {
+    let handle = bn_web_headers_create(ctx);
     write_u64(out_handle, handle);
     BN_WEB_OK
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_headers_add(handle: u64, name: *const c_char, val: *const c_char) -> i32 {
+pub extern "C" fn bn_web_headers_add(
+    ctx: *const bn_ctx,
+    handle: u64,
+    name: *const c_char,
+    val: *const c_char,
+) -> i32 {
     let (Some(name_str), Some(val_str)) = (string_text(name), string_text(val)) else {
         return record_failure(
+            ctx,
             "Headers.Add",
             &WebFailure::InvalidArgument("invalid_header".into()),
         );
@@ -306,6 +337,7 @@ pub extern "C" fn bn_web_headers_add(handle: u64, name: *const c_char, val: *con
     let mut guard = wrapper.lock_table();
     let Some(headers) = guard.headers.get_mut(&handle) else {
         return record_failure(
+            ctx,
             "Headers.Add",
             &WebFailure::InvalidArgument("invalid_headers_handle".into()),
         );
@@ -315,9 +347,15 @@ pub extern "C" fn bn_web_headers_add(handle: u64, name: *const c_char, val: *con
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_headers_set(handle: u64, name: *const c_char, val: *const c_char) -> i32 {
+pub extern "C" fn bn_web_headers_set(
+    ctx: *const bn_ctx,
+    handle: u64,
+    name: *const c_char,
+    val: *const c_char,
+) -> i32 {
     let (Some(name_str), Some(val_str)) = (string_text(name), string_text(val)) else {
         return record_failure(
+            ctx,
             "Headers.Set",
             &WebFailure::InvalidArgument("invalid_header".into()),
         );
@@ -326,6 +364,7 @@ pub extern "C" fn bn_web_headers_set(handle: u64, name: *const c_char, val: *con
     let mut guard = wrapper.lock_table();
     let Some(headers) = guard.headers.get_mut(&handle) else {
         return record_failure(
+            ctx,
             "Headers.Set",
             &WebFailure::InvalidArgument("invalid_headers_handle".into()),
         );
@@ -335,7 +374,7 @@ pub extern "C" fn bn_web_headers_set(handle: u64, name: *const c_char, val: *con
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_headers_count(handle: u64) -> i64 {
+pub extern "C" fn bn_web_headers_count(_ctx: *const bn_ctx, handle: u64) -> i64 {
     let wrapper = table();
     let guard = wrapper.lock_table();
     guard
@@ -346,6 +385,7 @@ pub extern "C" fn bn_web_headers_count(handle: u64) -> i64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_headers_get(
+    ctx: *const bn_ctx,
     handle: u64,
     name: *const c_char,
     out: *mut *mut c_char,
@@ -361,14 +401,14 @@ pub extern "C" fn bn_web_headers_get(
     if let Some(val) = headers.get(&name_str) {
         write_string(out, val)
     } else {
-        record_failure("Headers.Get", &WebFailure::HeaderNotFound(name_str))
+        record_failure(ctx, "Headers.Get", &WebFailure::HeaderNotFound(name_str))
     }
 }
 
 // ---- Query C ABI ---------------------------------------------------------
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_query_create() -> u64 {
+pub extern "C" fn bn_web_query_create(_ctx: *const bn_ctx) -> u64 {
     let handle = alloc_handle();
     table()
         .lock_table()
@@ -378,16 +418,22 @@ pub extern "C" fn bn_web_query_create() -> u64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_query_new(out_handle: *mut u64) -> i32 {
-    let handle = bn_web_query_create();
+pub extern "C" fn bn_web_query_new(ctx: *const bn_ctx, out_handle: *mut u64) -> i32 {
+    let handle = bn_web_query_create(ctx);
     write_u64(out_handle, handle);
     BN_WEB_OK
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_query_add(handle: u64, name: *const c_char, val: *const c_char) -> i32 {
+pub extern "C" fn bn_web_query_add(
+    ctx: *const bn_ctx,
+    handle: u64,
+    name: *const c_char,
+    val: *const c_char,
+) -> i32 {
     let (Some(name_str), Some(val_str)) = (string_text(name), string_text(val)) else {
         return record_failure(
+            ctx,
             "Query.Add",
             &WebFailure::InvalidArgument("invalid_query".into()),
         );
@@ -396,6 +442,7 @@ pub extern "C" fn bn_web_query_add(handle: u64, name: *const c_char, val: *const
     let mut guard = wrapper.lock_table();
     let Some(query) = guard.queries.get_mut(&handle) else {
         return record_failure(
+            ctx,
             "Query.Add",
             &WebFailure::InvalidArgument("invalid_query_handle".into()),
         );
@@ -405,7 +452,11 @@ pub extern "C" fn bn_web_query_add(handle: u64, name: *const c_char, val: *const
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_query_encode(handle: u64, out: *mut *mut c_char) -> i32 {
+pub extern "C" fn bn_web_query_encode(
+    _ctx: *const bn_ctx,
+    handle: u64,
+    out: *mut *mut c_char,
+) -> i32 {
     let wrapper = table();
     let guard = wrapper.lock_table();
     let Some(query) = guard.queries.get(&handle) else {
@@ -418,7 +469,7 @@ pub extern "C" fn bn_web_query_encode(handle: u64, out: *mut *mut c_char) -> i32
 // ---- Fields C ABI --------------------------------------------------------
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_fields_create() -> u64 {
+pub extern "C" fn bn_web_fields_create(_ctx: *const bn_ctx) -> u64 {
     let handle = alloc_handle();
     table()
         .lock_table()
@@ -428,16 +479,22 @@ pub extern "C" fn bn_web_fields_create() -> u64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_fields_new(out_handle: *mut u64) -> i32 {
-    let handle = bn_web_fields_create();
+pub extern "C" fn bn_web_fields_new(ctx: *const bn_ctx, out_handle: *mut u64) -> i32 {
+    let handle = bn_web_fields_create(ctx);
     write_u64(out_handle, handle);
     BN_WEB_OK
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_fields_add(handle: u64, name: *const c_char, val: *const c_char) -> i32 {
+pub extern "C" fn bn_web_fields_add(
+    ctx: *const bn_ctx,
+    handle: u64,
+    name: *const c_char,
+    val: *const c_char,
+) -> i32 {
     let (Some(name_str), Some(val_str)) = (string_text(name), string_text(val)) else {
         return record_failure(
+            ctx,
             "Fields.Add",
             &WebFailure::InvalidArgument("invalid_field".into()),
         );
@@ -446,6 +503,7 @@ pub extern "C" fn bn_web_fields_add(handle: u64, name: *const c_char, val: *cons
     let mut guard = wrapper.lock_table();
     let Some(fields) = guard.fields.get_mut(&handle) else {
         return record_failure(
+            ctx,
             "Fields.Add",
             &WebFailure::InvalidArgument("invalid_fields_handle".into()),
         );
@@ -455,7 +513,11 @@ pub extern "C" fn bn_web_fields_add(handle: u64, name: *const c_char, val: *cons
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_fields_encode(handle: u64, out: *mut *mut c_char) -> i32 {
+pub extern "C" fn bn_web_fields_encode(
+    _ctx: *const bn_ctx,
+    handle: u64,
+    out: *mut *mut c_char,
+) -> i32 {
     let wrapper = table();
     let guard = wrapper.lock_table();
     let Some(fields) = guard.fields.get(&handle) else {
@@ -468,7 +530,7 @@ pub extern "C" fn bn_web_fields_encode(handle: u64, out: *mut *mut c_char) -> i3
 // ---- Form C ABI ----------------------------------------------------------
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_form_create() -> u64 {
+pub extern "C" fn bn_web_form_create(_ctx: *const bn_ctx) -> u64 {
     let handle = alloc_handle();
     table()
         .lock_table()
@@ -478,20 +540,22 @@ pub extern "C" fn bn_web_form_create() -> u64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_form_new(out_handle: *mut u64) -> i32 {
-    let handle = bn_web_form_create();
+pub extern "C" fn bn_web_form_new(ctx: *const bn_ctx, out_handle: *mut u64) -> i32 {
+    let handle = bn_web_form_create(ctx);
     write_u64(out_handle, handle);
     BN_WEB_OK
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_form_add_field(
+    ctx: *const bn_ctx,
     handle: u64,
     name: *const c_char,
     val: *const c_char,
 ) -> i32 {
     let (Some(name_str), Some(val_str)) = (string_text(name), string_text(val)) else {
         return record_failure(
+            ctx,
             "Form.AddField",
             &WebFailure::InvalidArgument("invalid_field".into()),
         );
@@ -500,6 +564,7 @@ pub extern "C" fn bn_web_form_add_field(
     let mut guard = wrapper.lock_table();
     let Some(form) = guard.forms.get_mut(&handle) else {
         return record_failure(
+            ctx,
             "Form.AddField",
             &WebFailure::InvalidArgument("invalid_form_handle".into()),
         );
@@ -510,6 +575,7 @@ pub extern "C" fn bn_web_form_add_field(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_form_add_file(
+    ctx: *const bn_ctx,
     handle: u64,
     name: *const c_char,
     path: *const c_char,
@@ -517,6 +583,7 @@ pub extern "C" fn bn_web_form_add_file(
 ) -> i32 {
     let (Some(name_str), Some(path_str)) = (string_text(name), string_text(path)) else {
         return record_failure(
+            ctx,
             "Form.AddFile",
             &WebFailure::InvalidArgument("invalid_file_params".into()),
         );
@@ -526,6 +593,7 @@ pub extern "C" fn bn_web_form_add_file(
     let mut guard = wrapper.lock_table();
     let Some(form) = guard.forms.get_mut(&handle) else {
         return record_failure(
+            ctx,
             "Form.AddFile",
             &WebFailure::InvalidArgument("invalid_form_handle".into()),
         );

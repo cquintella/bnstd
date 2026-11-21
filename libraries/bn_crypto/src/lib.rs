@@ -45,4 +45,22 @@ pub mod crypto_policy;
 pub mod crypto_secret_abi;
 pub mod crypto_sign;
 
+pub use crypto::{bn_rt_crypto_sha256, bn_rt_crypto_sha512};
 pub use crypto_abi::*;
+
+/// The library name in `IMPORT BNCrypto`.
+pub const LIBRARY_NAME: &str = "BNCrypto";
+/// Path of the binding descriptor relative to `modules/bn`.
+pub const BINDING_PATH: &str = "BNCrypto.binding";
+/// Embedded binding descriptor text.
+pub const BINDING_TEXT: &str = include_str!("../../../modules/bn/BNCrypto.binding");
+
+/// Generated thunks for `BNCrypto`.
+#[allow(
+    non_snake_case,
+    unsafe_code,
+    reason = "generated thunks match BN names and dereference marshalled pointers"
+)]
+pub mod thunks {
+    include!(concat!(env!("OUT_DIR"), "/crypto_thunks.rs"));
+}

@@ -16,7 +16,7 @@ use sha2::Sha256;
 
 use crate::crypto_abi::{BN_CRYPTO_INVALID_ARGUMENT, BN_CRYPTO_OK, failed};
 use crate::crypto_error::CryptoFailure;
-use crate::crypto_secret_abi::{SecretKeyEntry, with_secret_keys};
+use crate::crypto_secret_abi::SecretKeyEntry;
 use crate::{c_str, c_string};
 
 /// OWASP minimum parameters for Argon2id: m=19456 KiB (19 MiB), t=2, p=1.
@@ -260,11 +260,7 @@ pub fn bn_hkdf_sha256(
 // C ABI exports for password hashing and HKDF
 // ---------------------------------------------------------------------------
 
-fn store_secret_key(entry: SecretKeyEntry) -> u64 {
-    let handle = crate::crypto_abi::next_handle();
-    with_secret_keys(|keys| keys.insert(handle, entry));
-    handle
-}
+use crate::crypto_secret_abi::store_secret_key;
 
 fn str_from_ptr<'a>(ptr: *const c_char) -> Option<&'a str> {
     // The ABI takes a BN STRING (header before the payload). There is no
@@ -276,7 +272,10 @@ fn str_from_ptr<'a>(ptr: *const c_char) -> Option<&'a str> {
 /// C ABI: `HashPassword(password)` -> STRING.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_hash_password(raw_pw: *const c_char) -> *mut c_char {
+pub extern "C" fn bn_rt_crypto_hash_password(
+    _ctx: *const bn_abi::bn_ctx,
+    raw_pw: *const c_char,
+) -> *mut c_char {
     let Some(password) = str_from_ptr(raw_pw) else {
         return c_string("");
     };
@@ -290,6 +289,7 @@ pub extern "C" fn bn_rt_crypto_hash_password(raw_pw: *const c_char) -> *mut c_ch
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_verify_password(
+    _ctx: *const bn_abi::bn_ctx,
     raw_pw: *const c_char,
     raw_phc: *const c_char,
 ) -> i32 {
@@ -306,11 +306,12 @@ pub extern "C" fn bn_rt_crypto_verify_password(
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_hkdf(
+    ctx: *const bn_abi::bn_ctx,
     ikm_handle: u64,
     salt_handle: u64,
     info_handle: u64,
     len: i64,
-    out_handle: *mut i64,
+    out_handle: *mut u64,
 ) -> i32 {
     if out_handle.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
@@ -318,7 +319,7 @@ pub extern "C" fn bn_rt_crypto_hkdf(
     let ikm_bytes =
         match crate::crypto_abi::any_key_material(ikm_handle, crate::catalog::text("op.hkdf")) {
             Ok(material) => material,
-            Err(failure) => return failed(&failure),
+            Err(failure) => return failed(ctx, &failure),
         };
     let salt_bytes = if salt_handle == 0 {
         Vec::new()
@@ -333,9 +334,12 @@ pub extern "C" fn bn_rt_crypto_hkdf(
             .unwrap_or_default()
     };
     let Ok(key_len) = usize::try_from(len) else {
-        return failed(&CryptoFailure::HkdfLength {
-            operation: crate::catalog::text("op.hkdf"),
-        });
+        return failed(
+            ctx,
+            &CryptoFailure::HkdfLength {
+                operation: crate::catalog::text("op.hkdf"),
+            },
+        );
     };
 
     match bn_hkdf_sha256(&ikm_bytes, &salt_bytes, &info_bytes, key_len) {
@@ -347,19 +351,19 @@ pub extern "C" fn bn_rt_crypto_hkdf(
                 alg: "HKDF".to_string(),
                 zeroized: false,
             });
-            let handle_i64 = i64::try_from(handle).unwrap_or(i64::MAX);
             // SAFETY: `out_handle` was checked non-null at entry; it is the caller's slot.
-            unsafe { *out_handle = handle_i64 };
+            unsafe { *out_handle = handle };
             BN_CRYPTO_OK
         }
-        Err(err) => failed(&err),
+        Err(err) => failed(ctx, &err),
     }
 }
 
 /// Writes the derived key `result` as a new `SecretKey` handle through `out`.
 #[allow(unsafe_code)] // C ABI: writes the caller's out slot.
 fn derived_key_status(
-    out: *mut i64,
+    ctx: *const bn_abi::bn_ctx,
+    out: *mut u64,
     result: Result<zeroize::Zeroizing<Vec<u8>>, CryptoFailure>,
     algorithm_key: &str,
 ) -> i32 {
@@ -370,10 +374,10 @@ fn derived_key_status(
         Ok(material) => {
             let handle = store_secret_key(derived_key_entry(material, algorithm_key));
             // SAFETY: `out` was checked non-null; it is the caller's slot.
-            unsafe { *out = i64::try_from(handle).unwrap_or(i64::MAX) };
+            unsafe { *out = handle };
             BN_CRYPTO_OK
         }
-        Err(failure) => failed(&failure),
+        Err(failure) => failed(ctx, &failure),
     }
 }
 
@@ -382,6 +386,7 @@ fn derived_key_status(
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_hash_password_with(
+    ctx: *const bn_abi::bn_ctx,
     raw_pw: *const c_char,
     memory_kib: i32,
     iterations: i32,
@@ -409,7 +414,7 @@ pub extern "C" fn bn_rt_crypto_hash_password_with(
             unsafe { *out = c_string(&phc) };
             BN_CRYPTO_OK
         }
-        Err(failure) => failed(&failure),
+        Err(failure) => failed(ctx, &failure),
     }
 }
 
@@ -418,6 +423,7 @@ pub extern "C" fn bn_rt_crypto_hash_password_with(
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_needs_rehash(
+    _ctx: *const bn_abi::bn_ctx,
     raw_phc: *const c_char,
     memory_kib: i32,
     iterations: i32,
@@ -437,6 +443,7 @@ pub extern "C" fn bn_rt_crypto_needs_rehash(
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_hash_password_with_i64(
+    ctx: *const bn_abi::bn_ctx,
     raw_pw: *const c_char,
     memory_kib: i64,
     iterations: i64,
@@ -460,13 +467,14 @@ pub extern "C" fn bn_rt_crypto_hash_password_with_i64(
             unsafe { *out = c_string(&phc) };
             BN_CRYPTO_OK
         }
-        Err(failure) => failed(&failure),
+        Err(failure) => failed(ctx, &failure),
     }
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_needs_rehash_i64(
+    _ctx: *const bn_abi::bn_ctx,
     raw_phc: *const c_char,
     memory_kib: i64,
     iterations: i64,
@@ -482,7 +490,12 @@ pub extern "C" fn bn_rt_crypto_needs_rehash_i64(
 /// C ABI: `DeriveKey(password, salt) AS SecretKey OR Error`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_derive_key(raw_pw: *const c_char, salt: u64, out: *mut i64) -> i32 {
+pub extern "C" fn bn_rt_crypto_derive_key(
+    ctx: *const bn_abi::bn_ctx,
+    raw_pw: *const c_char,
+    salt: u64,
+    out: *mut u64,
+) -> i32 {
     let operation = crate::catalog::text("op.derive_key");
     let result = str_from_ptr(raw_pw)
         .ok_or(CryptoFailure::Utf8)
@@ -493,7 +506,7 @@ pub extern "C" fn bn_rt_crypto_derive_key(raw_pw: *const c_char, salt: u64, out:
             .ok_or(CryptoFailure::Key(operation))?;
             bn_derive_key(password, &salt)
         });
-    derived_key_status(out, result, "key.alg.argon2id")
+    derived_key_status(ctx, out, result, "key.alg.argon2id")
 }
 
 /// C ABI: `DeriveSubkey(master, context) AS SecretKey OR Error`. A zeroized
@@ -501,9 +514,10 @@ pub extern "C" fn bn_rt_crypto_derive_key(raw_pw: *const c_char, salt: u64, out:
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_derive_subkey(
+    ctx: *const bn_abi::bn_ctx,
     master: u64,
     raw_context: *const c_char,
-    out: *mut i64,
+    out: *mut u64,
 ) -> i32 {
     let result =
         crate::crypto_abi::any_key_material(master, crate::catalog::text("op.derive_subkey"))
@@ -511,5 +525,5 @@ pub extern "C" fn bn_rt_crypto_derive_subkey(
                 let context = str_from_ptr(raw_context).ok_or(CryptoFailure::Utf8)?;
                 bn_derive_subkey(&material, context)
             });
-    derived_key_status(out, result, "key.alg.hkdf")
+    derived_key_status(ctx, out, result, "key.alg.hkdf")
 }

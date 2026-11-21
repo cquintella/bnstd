@@ -269,7 +269,11 @@ use crate::{c_str, c_string};
 /// C ABI: `Hash(data)` handle helper returning `Bytes` handle directly.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_hash_handle(data_handle: i64, alg: i32) -> i64 {
+pub extern "C" fn bn_rt_crypto_hash_handle(
+    ctx: *const bn_abi::bn_ctx,
+    data_handle: i64,
+    alg: i32,
+) -> i64 {
     let Ok(u_handle) = u64::try_from(data_handle) else {
         return 0;
     };
@@ -280,7 +284,7 @@ pub extern "C" fn bn_rt_crypto_hash_handle(data_handle: i64, alg: i32) -> i64 {
     match bn_hash(&bytes, alg) {
         Ok(digest) => i64::try_from(store(digest)).unwrap_or(0),
         Err(err) => {
-            failed(&err);
+            failed(ctx, &err);
             0
         }
     }
@@ -289,7 +293,7 @@ pub extern "C" fn bn_rt_crypto_hash_handle(data_handle: i64, alg: i32) -> i64 {
 /// C ABI: `Hash(data)` using default SHA-256 algorithm.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_hash(data_handle: u64) -> u64 {
+pub extern "C" fn bn_rt_crypto_hash(ctx: *const bn_abi::bn_ctx, data_handle: u64) -> u64 {
     let data = crate::crypto_abi::with_buffers(|b| b.get(&data_handle).cloned());
     let Some(bytes) = data else {
         return 0;
@@ -297,7 +301,7 @@ pub extern "C" fn bn_rt_crypto_hash(data_handle: u64) -> u64 {
     match bn_hash(&bytes, 1) {
         Ok(digest) => store(digest),
         Err(err) => {
-            failed(&err);
+            failed(ctx, &err);
             0
         }
     }
@@ -306,24 +310,25 @@ pub extern "C" fn bn_rt_crypto_hash(data_handle: u64) -> u64 {
 /// `HashWith` after the options are read: hashes the live buffer `data_handle`
 /// and writes the digest handle. A released buffer is `USE_AFTER_RELEASE`.
 #[allow(unsafe_code)]
-fn hash_handle_status(data_handle: i64, alg: i32, out_handle: *mut i64) -> i32 {
+fn hash_handle_status(
+    ctx: *const bn_abi::bn_ctx,
+    data_handle: u64,
+    alg: i32,
+    out_handle: *mut u64,
+) -> i32 {
     if out_handle.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
-    let bytes = u64::try_from(data_handle)
-        .ok()
-        .and_then(|handle| crate::crypto_abi::with_buffers(|b| b.get(&handle).cloned()))
+    let bytes = crate::crypto_abi::with_buffers(|b| b.get(&data_handle).cloned())
         .unwrap_or_else(|| crate::arc_abi::abort_use_after_release());
     match bn_hash(&bytes, alg) {
         Ok(digest) => {
-            let handle_i64 = i64::try_from(store(digest)).unwrap_or(i64::MAX);
-            // SAFETY: `out_handle` was checked non-null above and points to the
-            // caller's result slot.
+            let handle = store(digest);
             // SAFETY: `out_handle` was checked non-null at entry; it is the caller's slot.
-            unsafe { *out_handle = handle_i64 };
+            unsafe { *out_handle = handle };
             BN_CRYPTO_OK
         }
-        Err(err) => failed(&err),
+        Err(err) => failed(ctx, &err),
     }
 }
 
@@ -333,9 +338,10 @@ const HASH_OPTS_ALG_OFFSET: usize = 16;
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_hash_with(
-    data_handle: i64,
+    ctx: *const bn_abi::bn_ctx,
+    data_handle: u64,
     opts_ptr: *const u8,
-    out_handle: *mut i64,
+    out_handle: *mut u64,
 ) -> i32 {
     if out_handle.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
@@ -352,39 +358,46 @@ pub extern "C" fn bn_rt_crypto_hash_with(
         crate::crypto_policy::read_policy(opts_ptr, crate::crypto_policy::HASH_OPTS_POLICY_OFFSET)
     };
     if let Err(failure) = policy.admits_hash(alg) {
-        return failed(&failure);
+        return failed(ctx, &failure);
     }
-    hash_handle_status(data_handle, alg, out_handle)
+    hash_handle_status(ctx, data_handle, alg, out_handle)
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_hash_with_fields(
-    data_handle: i64,
+    ctx: *const bn_abi::bn_ctx,
+    data_handle: u64,
     alg: i64,
     allow_legacy: i32,
     fips_only: i32,
-    out_handle: *mut i64,
+    out_handle: *mut u64,
 ) -> i32 {
     let Ok(alg) = i32::try_from(alg) else {
-        return failed(&CryptoFailure::UnsupportedAlgorithm {
-            operation: "BNCrypto.HashWith",
-        });
+        return failed(
+            ctx,
+            &CryptoFailure::UnsupportedAlgorithm {
+                operation: "BNCrypto.HashWith",
+            },
+        );
     };
     let policy = crate::crypto_policy::CryptoPolicy {
         allow_legacy: allow_legacy != 0,
         fips_only: fips_only != 0,
     };
     if let Err(failure) = policy.admits_hash(alg) {
-        return failed(&failure);
+        return failed(ctx, &failure);
     }
-    hash_handle_status(data_handle, alg, out_handle)
+    hash_handle_status(ctx, data_handle, alg, out_handle)
 }
 
 /// C ABI: `HashText(text)`. Computes default SHA-256 hex string and returns STRING.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_hash_text(text: *const c_char) -> *mut c_char {
+pub extern "C" fn bn_rt_crypto_hash_text(
+    _ctx: *const bn_abi::bn_ctx,
+    text: *const c_char,
+) -> *mut c_char {
     let Some(input_str) = c_str(text) else {
         return c_string("");
     };
@@ -396,19 +409,21 @@ pub extern "C" fn bn_rt_crypto_hash_text(text: *const c_char) -> *mut c_char {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_hash_file_default(
+    ctx: *const bn_abi::bn_ctx,
     path_ptr: *const c_char,
-    out_handle: *mut i64,
+    out_handle: *mut u64,
 ) -> i32 {
-    bn_rt_crypto_hash_file(path_ptr, HASH_SHA256, out_handle)
+    bn_rt_crypto_hash_file(ctx, path_ptr, HASH_SHA256, out_handle)
 }
 
 /// C ABI: `HashFile(path, alg)`. Streams file and writes `Bytes` handle to `*out_handle`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_hash_file(
+    ctx: *const bn_abi::bn_ctx,
     path_ptr: *const c_char,
     alg: i32,
-    out_handle: *mut i64,
+    out_handle: *mut u64,
 ) -> i32 {
     if path_ptr.is_null() || out_handle.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
@@ -419,12 +434,11 @@ pub extern "C" fn bn_rt_crypto_hash_file(
     match crate::policy::with_fs(|fs| bn_hash_file(fs, Path::new(path_str), alg)) {
         Ok(digest) => {
             let handle = store(digest);
-            let handle_i64 = i64::try_from(handle).unwrap_or(i64::MAX);
             // SAFETY: `out_handle` was checked non-null at entry; it is the caller's slot.
-            unsafe { *out_handle = handle_i64 };
+            unsafe { *out_handle = handle };
             BN_CRYPTO_OK
         }
-        Err(err) => failed(&err),
+        Err(err) => failed(ctx, &err),
     }
 }
 
@@ -432,7 +446,11 @@ pub extern "C" fn bn_rt_crypto_hash_file(
 /// `HashOptions` record.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_hasher_new_with(opts_ptr: *const u8, out_handle: *mut i64) -> i32 {
+pub extern "C" fn bn_rt_crypto_hasher_new_with(
+    ctx: *const bn_abi::bn_ctx,
+    opts_ptr: *const u8,
+    out_handle: *mut u64,
+) -> i32 {
     if opts_ptr.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
@@ -444,104 +462,130 @@ pub extern "C" fn bn_rt_crypto_hasher_new_with(opts_ptr: *const u8, out_handle: 
         crate::crypto_policy::read_policy(opts_ptr, crate::crypto_policy::HASH_OPTS_POLICY_OFFSET)
     };
     if let Err(failure) = policy.admits_hash(alg) {
-        return failed(&failure);
+        return failed(ctx, &failure);
     }
-    bn_rt_crypto_hasher_new(alg, out_handle)
+    bn_rt_crypto_hasher_new(ctx, i64::from(alg), out_handle)
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_hasher_new_fields(
+    ctx: *const bn_abi::bn_ctx,
     alg: i64,
     allow_legacy: i32,
     fips_only: i32,
-    out_handle: *mut i64,
+    out_handle: *mut u64,
 ) -> i32 {
-    let Ok(alg) = i32::try_from(alg) else {
-        return failed(&CryptoFailure::UnsupportedAlgorithm {
-            operation: "BNCrypto.Hasher.NewWith",
-        });
+    let Ok(alg_i32) = i32::try_from(alg) else {
+        return failed(
+            ctx,
+            &CryptoFailure::UnsupportedAlgorithm {
+                operation: "BNCrypto.Hasher.NewWith",
+            },
+        );
     };
     let policy = crate::crypto_policy::CryptoPolicy {
         allow_legacy: allow_legacy != 0,
         fips_only: fips_only != 0,
     };
-    if let Err(failure) = policy.admits_hash(alg) {
-        return failed(&failure);
+    if let Err(failure) = policy.admits_hash(alg_i32) {
+        return failed(ctx, &failure);
     }
-    bn_rt_crypto_hasher_new(alg, out_handle)
+    bn_rt_crypto_hasher_new(ctx, alg, out_handle)
 }
 
 /// C ABI: `Hasher.New(alg)`. Creates a new Hasher handle.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_hasher_new(alg: i32, out_handle: *mut i64) -> i32 {
+pub extern "C" fn bn_rt_crypto_hasher_new(
+    ctx: *const bn_abi::bn_ctx,
+    alg: i64,
+    out_handle: *mut u64,
+) -> i32 {
     if out_handle.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
+    let Ok(alg) = i32::try_from(alg) else {
+        return failed(
+            ctx,
+            &CryptoFailure::UnsupportedAlgorithm {
+                operation: "BNCrypto.Hasher.New",
+            },
+        );
+    };
     match Hasher::new(alg) {
         Ok(hasher) => {
-            let handle = insert_hasher(hasher);
+            let handle = insert_hasher(hasher).cast_unsigned();
             // SAFETY: `out_handle` was checked non-null at entry; it is the caller's slot.
             unsafe { *out_handle = handle };
             BN_CRYPTO_OK
         }
-        Err(err) => failed(&err),
+        Err(err) => failed(ctx, &err),
     }
 }
 
 /// C ABI: `hasher.Update(data)` using `Bytes` handle.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_hasher_update_handle(hasher_handle: i64, data_handle: i64) -> i32 {
-    let Ok(u_handle) = u64::try_from(data_handle) else {
-        return BN_CRYPTO_INVALID_ARGUMENT;
-    };
-    let data = crate::crypto_abi::with_buffers(|b| b.get(&u_handle).cloned());
+pub extern "C" fn bn_rt_crypto_hasher_update_handle(
+    ctx: *const bn_abi::bn_ctx,
+    hasher_handle: u64,
+    data_handle: u64,
+) -> i32 {
+    let data = crate::crypto_abi::with_buffers(|b| b.get(&data_handle).cloned());
     let Some(bytes) = data else {
         return BN_CRYPTO_INVALID_ARGUMENT;
     };
-    match update_hasher(hasher_handle, &bytes) {
+    match update_hasher(hasher_handle.cast_signed(), &bytes) {
         Ok(()) => BN_CRYPTO_OK,
-        Err(err) => failed(&err),
+        Err(err) => failed(ctx, &err),
     }
 }
 
 /// C ABI: `hasher.Finish() -> Bytes`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_hasher_finish_handle(hasher_handle: i64) -> u64 {
-    let mut out = 0i64;
-    let rc = bn_rt_crypto_hasher_finish(hasher_handle, &raw mut out);
-    if rc == 0 { out.cast_unsigned() } else { 0 }
+pub extern "C" fn bn_rt_crypto_hasher_finish_handle(
+    ctx: *const bn_abi::bn_ctx,
+    hasher_handle: u64,
+) -> u64 {
+    let mut out = 0u64;
+    let rc = bn_rt_crypto_hasher_finish(ctx, hasher_handle.cast_signed(), &raw mut out);
+    if rc == 0 { out } else { 0 }
 }
 
 /// C ABI: `hasher.Finish()`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_hasher_finish(hasher_handle: i64, out_handle: *mut i64) -> i32 {
+pub extern "C" fn bn_rt_crypto_hasher_finish(
+    ctx: *const bn_abi::bn_ctx,
+    hasher_handle: i64,
+    out_handle: *mut u64,
+) -> i32 {
     if out_handle.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
     match finish_hasher(hasher_handle) {
         Ok(digest) => {
             let handle = store(digest);
-            let handle_i64 = i64::try_from(handle).unwrap_or(i64::MAX);
             // SAFETY: `out_handle` was checked non-null at entry; it is the caller's slot.
-            unsafe { *out_handle = handle_i64 };
+            unsafe { *out_handle = handle };
             BN_CRYPTO_OK
         }
-        Err(err) => failed(&err),
+        Err(err) => failed(ctx, &err),
     }
 }
 
 /// C ABI: one more binding holds the hasher. Handle 0 holds nothing.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_hasher_retain(hasher_handle: i64) -> i32 {
-    match retain_hasher(hasher_handle) {
+pub extern "C" fn bn_rt_crypto_hasher_retain(
+    ctx: *const bn_abi::bn_ctx,
+    hasher_handle: u64,
+) -> i32 {
+    match retain_hasher(hasher_handle.cast_signed()) {
         Ok(()) => BN_CRYPTO_OK,
-        Err(err) => failed(&err),
+        Err(err) => failed(ctx, &err),
     }
 }
 
@@ -549,7 +593,10 @@ pub extern "C" fn bn_rt_crypto_hasher_retain(hasher_handle: i64) -> i32 {
 /// not a hasher (it was finished, or the binding was already taken).
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_hasher_release(hasher_handle: i64) -> i32 {
-    let _ = release_hasher(hasher_handle);
+pub extern "C" fn bn_rt_crypto_hasher_release(
+    _ctx: *const bn_abi::bn_ctx,
+    hasher_handle: u64,
+) -> i32 {
+    let _ = release_hasher(hasher_handle.cast_signed());
     BN_CRYPTO_OK
 }

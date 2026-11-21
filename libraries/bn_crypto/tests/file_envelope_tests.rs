@@ -193,25 +193,39 @@ fn test_file_c_abi_roundtrip() {
     let data = b"Testing C ABI streaming file encryption and decryption!";
     fs::write(&in_path, data).unwrap();
 
-    let key_handle = bn_rt_crypto_secret_key_generate(256, std::ptr::null(), std::ptr::null());
+    let key_handle =
+        bn_rt_crypto_secret_key_generate(std::ptr::null(), 256, std::ptr::null(), std::ptr::null());
     assert_ne!(key_handle, 0, "generate secret key");
 
     let in_str = BnString::new(in_path.to_str().unwrap().as_bytes());
     let enc_str = BnString::new(enc_path.to_str().unwrap().as_bytes());
     let out_str = BnString::new(out_path.to_str().unwrap().as_bytes());
 
-    let enc_rc = bn_rt_crypto_encrypt_file(key_handle, in_str.as_ptr(), enc_str.as_ptr());
+    let enc_rc = bn_rt_crypto_encrypt_file(
+        std::ptr::null(),
+        key_handle,
+        in_str.as_ptr(),
+        enc_str.as_ptr(),
+    );
     assert_eq!(enc_rc, 0, "C ABI encrypt file must succeed");
     assert!(enc_path.exists());
 
-    let dec_rc = bn_rt_crypto_decrypt_file(key_handle, enc_str.as_ptr(), out_str.as_ptr());
+    let dec_rc = bn_rt_crypto_decrypt_file(
+        std::ptr::null(),
+        key_handle,
+        enc_str.as_ptr(),
+        out_str.as_ptr(),
+    );
     assert_eq!(dec_rc, 0, "C ABI decrypt file must succeed");
     assert!(out_path.exists());
 
     let recovered = fs::read(&out_path).unwrap();
     assert_eq!(recovered, data);
 
-    assert_eq!(bn_rt_crypto_secret_key_release(key_handle), 0);
+    assert_eq!(
+        bn_rt_crypto_secret_key_release(std::ptr::null(), key_handle),
+        0
+    );
     let _ = fs::remove_file(&in_path);
     let _ = fs::remove_file(&enc_path);
     let _ = fs::remove_file(&out_path);

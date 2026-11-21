@@ -314,13 +314,17 @@ pub fn random_password(opts: PasswordGenOptions) -> Result<String, CryptoFailure
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_random_bytes(length: i64, out: *mut u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_random_bytes(
+    ctx: *const bn_abi::bn_ctx,
+    length: i64,
+    out: *mut u64,
+) -> i32 {
     if out.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
     let bytes = match random_bytes(i128::from(length)) {
         Ok(b) => b,
-        Err(err) => return failed(&err),
+        Err(err) => return failed(ctx, &err),
     };
     let handle = store(bytes);
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
@@ -339,7 +343,12 @@ const PASSWORD_OPTS_SYMBOLS_OFFSET: usize = PASSWORD_OPTS_HEADER_BYTES + 7;
 /// Generates an unbiased random integer in `[min, max]`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_random_int(min: i64, max: i64, out: *mut i64) -> i32 {
+pub extern "C" fn bn_rt_crypto_random_int(
+    ctx: *const bn_abi::bn_ctx,
+    min: i64,
+    max: i64,
+    out: *mut i64,
+) -> i32 {
     if out.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
@@ -351,14 +360,18 @@ pub extern "C" fn bn_rt_crypto_random_int(min: i64, max: i64, out: *mut i64) -> 
             unsafe { *out = val };
             BN_CRYPTO_OK
         }
-        Err(err) => failed(&err),
+        Err(err) => failed(ctx, &err),
     }
 }
 
 /// Generates a URL-safe base64 string from `n_bytes` random bytes without padding.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_random_token(n_bytes: i64, out: *mut *mut c_char) -> i32 {
+pub extern "C" fn bn_rt_crypto_random_token(
+    ctx: *const bn_abi::bn_ctx,
+    n_bytes: i64,
+    out: *mut *mut c_char,
+) -> i32 {
     if out.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
@@ -370,14 +383,14 @@ pub extern "C" fn bn_rt_crypto_random_token(n_bytes: i64, out: *mut *mut c_char)
             unsafe { *out = c_string(&tok) };
             BN_CRYPTO_OK
         }
-        Err(err) => failed(&err),
+        Err(err) => failed(ctx, &err),
     }
 }
 
 /// Generates a canonical RFC 4122 UUID version 4 string.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_random_uuid_v4() -> *mut c_char {
+pub extern "C" fn bn_rt_crypto_random_uuid_v4(_ctx: *const bn_abi::bn_ctx) -> *mut c_char {
     let u = random_uuid_v4();
     c_string(&u)
 }
@@ -385,7 +398,7 @@ pub extern "C" fn bn_rt_crypto_random_uuid_v4() -> *mut c_char {
 /// Generates a time-ordered RFC 9562 UUID version 7 string.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_uuid_v7() -> *mut c_char {
+pub extern "C" fn bn_rt_crypto_uuid_v7(_ctx: *const bn_abi::bn_ctx) -> *mut c_char {
     let u = uuid_v7();
     c_string(&u)
 }
@@ -393,7 +406,11 @@ pub extern "C" fn bn_rt_crypto_uuid_v7() -> *mut c_char {
 /// Generates a secure random password with requested length and character classes.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_random_password(opts_ptr: *const u8, out: *mut *mut c_char) -> i32 {
+pub extern "C" fn bn_rt_crypto_random_password(
+    ctx: *const bn_abi::bn_ctx,
+    opts_ptr: *const u8,
+    out: *mut *mut c_char,
+) -> i32 {
     if out.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
@@ -429,13 +446,14 @@ pub extern "C" fn bn_rt_crypto_random_password(opts_ptr: *const u8, out: *mut *m
             unsafe { *out = c_string(&pwd) };
             BN_CRYPTO_OK
         }
-        Err(err) => failed(&err),
+        Err(err) => failed(ctx, &err),
     }
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_random_password_fields(
+    ctx: *const bn_abi::bn_ctx,
     length: i64,
     upper: i32,
     lower: i32,
@@ -446,6 +464,7 @@ pub extern "C" fn bn_rt_crypto_random_password_fields(
     if out.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
+    // SAFETY: `out` was checked non-null and points at a writable `*mut c_char` out slot.
     unsafe { *out = std::ptr::null_mut() };
     let opts = PasswordGenOptions {
         length: usize::try_from(length).unwrap_or(0),
@@ -456,9 +475,10 @@ pub extern "C" fn bn_rt_crypto_random_password_fields(
     };
     match random_password(opts) {
         Ok(pwd) => {
+            // SAFETY: `out` was checked non-null and points at a writable `*mut c_char` out slot.
             unsafe { *out = c_string(&pwd) };
             BN_CRYPTO_OK
         }
-        Err(err) => failed(&err),
+        Err(err) => failed(ctx, &err),
     }
 }

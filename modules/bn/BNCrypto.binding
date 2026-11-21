@@ -1,6 +1,7 @@
 # BNCrypto binding descriptor: how each member of BNCrypto.bn is served by the
 # native library. One record per line, fields separated by one tab.
 binding	1
+abi	0
 archive	bn_crypto
 
 handle	Bytes	bn_rt_crypto_bytes_retain	bn_rt_crypto_bytes_release
@@ -105,11 +106,11 @@ native	FromPem	bn_rt_crypto_from_pem	static	string	handle|error
 native	NewSecret	bn_rt_crypto_secret_from_text	static	string	handle
 native	SecretFromText	bn_rt_crypto_secret_from_text	static	string	handle
 native	NewSecretKey	bn_rt_crypto_secret_key_generate_default	static	-	handle
-native	NewSecretKeyWith	bn_rt_crypto_secret_key_generate_default	static	struct	handle
+native	NewSecretKeyWith	bn_rt_crypto_secret_key_generate	static	struct	handle
 native	SecretKeyFromBytes	bn_rt_crypto_secret_key_from_bytes_default	static	handle,string	handle
 native	WrapKey	bn_rt_crypto_secret_key_wrap	static	handle,handle	handle
 native	UnwrapKey	bn_rt_crypto_secret_key_unwrap_default	static	handle,handle	handle
-native	UnwrapKeyWith	bn_rt_crypto_secret_key_unwrap_default	static	handle,handle,struct	handle
+native	UnwrapKeyWith	bn_rt_crypto_secret_key_unwrap	static	handle,handle,struct	handle
 native	Encrypt	bn_rt_crypto_encrypt_status	static	handle,handle	handle|error
 native	Decrypt	bn_rt_crypto_decrypt_status	static	handle,handle	handle|error
 native	EncryptWithFields	bn_rt_crypto_encrypt_with_fields	static	handle,handle,i64,handle,bool	handle|error

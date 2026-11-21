@@ -10,8 +10,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The provider and its two adapters.
-const WEB_SOURCES: [&str; 2] = ["libraries/bn_web/src", "libraries/bn_lib_web/src"];
+/// The provider and its C ABI adapter.
+const WEB_SOURCES: [&str; 1] = ["libraries/bn_web/src"];
 /// The call that turned a message back into a code.
 const PARSED_FAILURE: &str = "from_message(";
 /// Units a hard-coded limit is written in.

@@ -57,7 +57,6 @@ fn collect(directory: &Path, files: &mut Vec<PathBuf>) {
 /// native side. They convert handles and values; the transfer rules live in
 /// the provider core (`libraries/bn_web/src/web`, `http`).
 const WEB_ADAPTERS: &[&str] = &[
-    "libraries/bn_lib_web/src",
     "libraries/bn_web/src/web_abi",
     "libraries/bn_web/src/web_abi.rs",
 ];

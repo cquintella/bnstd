@@ -27,7 +27,7 @@ mod server_abi_tests {
 
     extern "C" fn test_route_handler(_req: u64, resp: u64) {
         let msg = c_string("native ok");
-        assert_eq!(bn_web_response_write(resp, msg), BN_WEB_OK);
+        assert_eq!(bn_web_response_write(std::ptr::null(), resp, msg), BN_WEB_OK);
     }
 
     fn free_port() -> u16 {
@@ -37,17 +37,17 @@ mod server_abi_tests {
 
     #[test]
     fn compiled_server_binds_listener_serves_request_and_stops() {
-        let handle = bn_web_server_create();
+        let handle = bn_web_server_create(std::ptr::null());
         let method = c_string("GET");
         let pattern = c_string("/test");
         assert_eq!(
-            bn_web_server_route(handle, method, pattern, test_route_handler),
+            bn_web_server_route(std::ptr::null(), handle, method, pattern, test_route_handler),
             BN_WEB_OK
         );
         let port = free_port();
         let addr = c_string("127.0.0.1");
         assert_eq!(
-            bn_web_server_start(handle, addr, i32::from(port)),
+            bn_web_server_start(std::ptr::null(), handle, addr, i32::from(port)),
             BN_WEB_OK
         );
 
@@ -60,15 +60,16 @@ mod server_abi_tests {
         assert!(response.starts_with("HTTP/1.1 200"), "{response}");
         assert!(response.contains("native ok"), "{response}");
 
-        assert_eq!(bn_web_server_stop(handle, 1000), BN_WEB_OK);
+        assert_eq!(bn_web_server_stop(std::ptr::null(), handle, 1000), BN_WEB_OK);
     }
 
     #[test]
     fn compiled_server_start_with_options_and_start_tls() {
-        let handle = bn_web_server_create();
+        let handle = bn_web_server_create(std::ptr::null());
         let mut opt_handle = 0u64;
         assert_eq!(
             bn_web_server_options_new(
+                std::ptr::null(),
                 10,
                 64,
                 10,
@@ -94,10 +95,10 @@ mod server_abi_tests {
         let port = free_port();
         let addr = c_string("127.0.0.1");
         assert_eq!(
-            bn_web_server_start_with_options(handle, addr, i32::from(port), opt_handle),
+            bn_web_server_start_with_options(std::ptr::null(), handle, addr, i32::from(port), opt_handle),
             BN_WEB_OK
         );
-        assert_eq!(bn_web_server_stop(handle, 1000), BN_WEB_OK);
+        assert_eq!(bn_web_server_stop(std::ptr::null(), handle, 1000), BN_WEB_OK);
 
         let cert_str = include_str!("../../../../tests/fixtures/tls/server.pem");
         let key_str = include_str!("../../../../tests/fixtures/tls/server-key.pem");
@@ -105,15 +106,16 @@ mod server_abi_tests {
         let key_c = c_string(key_str);
         let mut tls_handle = 0u64;
         assert_eq!(
-            bn_web_tls_from_pem(cert_c, key_c, &raw mut tls_handle),
+            bn_web_tls_from_pem(std::ptr::null(), cert_c, key_c, &raw mut tls_handle),
             BN_WEB_OK
         );
 
-        let tls_server = bn_web_server_create();
+        let tls_server = bn_web_server_create(std::ptr::null());
         let tls_port = free_port();
         let tls_addr = c_string("127.0.0.1");
         assert_eq!(
             bn_web_server_start_tls_with_options(
+                std::ptr::null(),
                 tls_server,
                 tls_addr,
                 i32::from(tls_port),
@@ -122,7 +124,7 @@ mod server_abi_tests {
             ),
             BN_WEB_OK
         );
-        assert_eq!(bn_web_server_stop(tls_server, 1000), BN_WEB_OK);
+        assert_eq!(bn_web_server_stop(std::ptr::null(), tls_server, 1000), BN_WEB_OK);
     }
 }
 

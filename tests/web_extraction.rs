@@ -11,7 +11,6 @@ fn bnweb_is_owned_and_runs_from_the_external_distribution() {
         .join("basicnext");
     for path in [
         "libraries/bn_web",
-        "libraries/bn_lib_web",
         "modules/bn/BNWeb.bn",
         "modules/bn/BNWeb.binding",
     ] {

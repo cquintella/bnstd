@@ -38,9 +38,108 @@ mod test_support;
 pub mod tls;
 pub mod tls_roots;
 pub mod web;
+#[allow(
+    clippy::not_unsafe_ptr_arg_deref,
+    reason = "C ABI out-parameters are checked non-null before dereference"
+)]
 pub(crate) mod web_abi;
 pub mod web_error;
 pub mod web_state;
 pub use web::*;
-pub use web_abi::counted_handle_hook;
+pub use web_abi::*;
 pub use web_error::{SizeLimit, WebFailure};
+
+/// The library name in `IMPORT BNWeb`.
+pub const LIBRARY_NAME: &str = "BNWeb";
+/// Path of the binding descriptor relative to `modules/bn`.
+pub const BINDING_PATH: &str = "BNWeb.binding";
+/// Embedded binding descriptor text.
+pub const BINDING_TEXT: &str = include_str!("../../../modules/bn/BNWeb.binding");
+
+/// Generated thunks for `BNWeb`.
+#[allow(
+    unsafe_code,
+    reason = "generated thunks dereference marshalled pointers"
+)]
+#[allow(
+    clippy::similar_names,
+    reason = "generated thunk parameter names word0..wordN"
+)]
+pub mod thunks {
+    include!(concat!(env!("OUT_DIR"), "/web_thunks.rs"));
+
+    const ADD_FILTER_PARAMS: &[bn_abi::thunk::Word] =
+        &[bn_abi::thunk::Word::Handle, bn_abi::thunk::Word::Callback];
+    const ROUTE_PARAMS: &[bn_abi::thunk::Word] = &[
+        bn_abi::thunk::Word::Handle,
+        bn_abi::thunk::Word::String,
+        bn_abi::thunk::Word::String,
+        bn_abi::thunk::Word::Callback,
+    ];
+
+    fn add_filter_thunk(
+        ctx: &bn_abi::bn_ctx,
+        args: &[bn_abi::thunk::Argument],
+    ) -> Result<bn_abi::thunk::Value, bn_abi::thunk::Failure> {
+        let [
+            bn_abi::thunk::Argument::Handle(handle),
+            bn_abi::thunk::Argument::Callback(cb),
+        ] = *args
+        else {
+            return Err(bn_abi::thunk::Failure { status: 1 });
+        };
+        let status = crate::web_abi::add_filter_callback(ctx, handle, cb);
+        if status == 0 {
+            Ok(bn_abi::thunk::Value::None)
+        } else {
+            Err(bn_abi::thunk::Failure { status })
+        }
+    }
+
+    fn route_thunk(
+        ctx: &bn_abi::bn_ctx,
+        args: &[bn_abi::thunk::Argument],
+    ) -> Result<bn_abi::thunk::Value, bn_abi::thunk::Failure> {
+        let [
+            bn_abi::thunk::Argument::Handle(handle),
+            bn_abi::thunk::Argument::String(method),
+            bn_abi::thunk::Argument::String(pattern),
+            bn_abi::thunk::Argument::Callback(cb),
+        ] = *args
+        else {
+            return Err(bn_abi::thunk::Failure { status: 1 });
+        };
+        let status = crate::web_abi::route_callback(ctx, handle, method, pattern, cb);
+        if status == 0 {
+            Ok(bn_abi::thunk::Value::None)
+        } else {
+            Err(bn_abi::thunk::Failure { status })
+        }
+    }
+
+    const ADD_FILTER_ENTRY: bn_abi::thunk::Entry = bn_abi::thunk::Entry::new(
+        "bn_web_server_add_filter",
+        true,
+        ADD_FILTER_PARAMS,
+        bn_abi::thunk::ResultShape::VoidOrError,
+        add_filter_thunk,
+    );
+
+    const ROUTE_ENTRY: bn_abi::thunk::Entry = bn_abi::thunk::Entry::new(
+        "bn_web_server_route",
+        true,
+        ROUTE_PARAMS,
+        bn_abi::thunk::ResultShape::VoidOrError,
+        route_thunk,
+    );
+
+    /// Looks up a thunk entry for `BNWeb`, including custom callback thunks.
+    #[must_use]
+    pub fn library_thunk(symbol: &str) -> Option<&'static bn_abi::thunk::Entry> {
+        match symbol {
+            "bn_web_server_add_filter" => Some(&ADD_FILTER_ENTRY),
+            "bn_web_server_route" => Some(&ROUTE_ENTRY),
+            _ => generated_thunk(symbol),
+        }
+    }
+}

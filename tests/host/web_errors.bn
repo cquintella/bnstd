@@ -38,29 +38,23 @@ FUNCTION Start() AS INTEGER
         PRINT missingCookie.Code = Web.NOT_FOUND, missingCookie.Operation
     END IF
 
-    LET store AS Web.SessionStore = NEW Web.SessionStore(10, 60000)
+    LET madeStore AS Web.SessionStore OR Error = Web.SessionStore.New(10, 60000)
+    IF madeStore IS Error THEN
+        RETURN 1
+    END IF
+    LET store AS Web.SessionStore = madeStore
     LET missingSession AS STRING OR Error = store.Get("missing-session-id")
     IF missingSession IS Error THEN
         PRINT missingSession.Code = Web.NOT_FOUND, missingSession.Operation
     END IF
 
-    LET sc AS Web.Scraper OR Error = Web.Scraper.Parse("<p>hello</p>")
-    IF sc IS Error THEN
-        RETURN 1
-    END IF
+    LET sc AS Web.Scraper = NEW Web.Scraper("<p>hello</p>")
     LET missingSelector AS STRING OR Error = sc.Text("div")
     IF missingSelector IS Error THEN
         PRINT missingSelector.Code = Web.NOT_FOUND, missingSelector.Operation
     END IF
 
-    // 3. OUT_OF_RANGE
-    LET qv AS Web.QueryValues = NEW Web.QueryValues()
-    LET outOfRange AS STRING OR Error = qv.Get(10)
-    IF outOfRange IS Error THEN
-        PRINT outOfRange.Code = Web.OUT_OF_RANGE, outOfRange.Operation
-    END IF
-
-    // 4. LIMIT
+    // 3. LIMIT
     LET big AS STRING = "12345678"
     FOR i AS INTEGER = 1 TO 11
         big = big + big

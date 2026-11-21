@@ -30,6 +30,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::web_error::WebFailure;
 use crate::web_state::CookieOptions;
+use bn_abi::bn_ctx;
 
 // SAFETY: the foreign signature matches the C or system function this module calls.
 unsafe extern "C" {
@@ -87,15 +88,25 @@ pub(crate) const BN_WEB_FAILED: i32 = 1;
 /// A boolean crosses the C ABI as `i32`: this value is false, any other is true.
 pub(crate) const BN_FALSE: i32 = 0;
 
-pub(crate) fn record_failure(operation: &str, failure: &WebFailure) -> i32 {
+pub(crate) fn record_failure(ctx: *const bn_ctx, operation: &str, failure: &WebFailure) -> i32 {
     let mut parts = operation.rsplit('.');
     let method = parts.next().unwrap_or_default();
     let class = parts.next().unwrap_or_default();
-    let op_name = if class.is_empty() || class == "BNWeb" {
-        format!("BNWeb.{method}\0")
+    let op_plain = if class.is_empty() || class == "BNWeb" {
+        format!("BNWeb.{method}")
     } else {
-        format!("BNWeb.{class}.{method}\0")
+        format!("BNWeb.{class}.{method}")
     };
+    if !ctx.is_null() {
+        let _ = bn_abi::report_failure(
+            ctx,
+            failure.code(),
+            &op_plain,
+            &failure.message(),
+            &failure.cause(),
+        );
+    }
+    let op_name = format!("{op_plain}\0");
     let msg = format!("{}\0", failure.message());
     let cause = format!("{}\0", failure.cause());
     // SAFETY: the three strings were just built with a trailing NUL and live for this call.
@@ -112,10 +123,74 @@ pub(crate) fn record_failure(operation: &str, failure: &WebFailure) -> i32 {
 
 // ---- State Table ---------------------------------------------------------
 
+pub(crate) struct InterpretedCallback(pub(crate) bn_abi::callback::BnCallback);
+
+// SAFETY: `BnCallback` is constructed by the interpreter for a thread-safe `HostEnv` + `Module`
+// and invoked through `interp_web_trampoline` which synchronizes via `Mutex`/`Arc`.
+unsafe impl Send for InterpretedCallback {}
+// SAFETY: same as `Send`.
+unsafe impl Sync for InterpretedCallback {}
+
+impl Drop for InterpretedCallback {
+    fn drop(&mut self) {
+        if let Some(drop_fn) = self.0.drop_context {
+            drop_fn(self.0.context);
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) enum CallbackHandler {
+    Native(extern "C" fn(u64, u64)),
+    Interpreted(Arc<InterpretedCallback>),
+}
+
+impl CallbackHandler {
+    pub(crate) fn call(&self, req_handle: u64, resp_handle: u64) -> bool {
+        match self {
+            Self::Native(func) => {
+                func(req_handle, resp_handle);
+                true
+            }
+            Self::Interpreted(cb) => {
+                let Some(task) = cb.0.task else {
+                    return false;
+                };
+                // `bni` releases `LibraryHandle` parameters when the callback function returns,
+                // so retain one reference for the callback's own parameter scope.
+                {
+                    let wrapper = table();
+                    let mut guard = wrapper.lock_table();
+                    let _ = guard.requests.retain(req_handle);
+                    let _ = guard.responses.retain(resp_handle);
+                }
+                let args = [
+                    bn_abi::callback::BnCallbackValue {
+                        kind: bn_abi::callback::BnCallbackValueKind::Handle,
+                        flags: 0,
+                        payload: bn_abi::callback::BnCallbackPayload { handle: req_handle },
+                    },
+                    bn_abi::callback::BnCallbackValue {
+                        kind: bn_abi::callback::BnCallbackValueKind::Handle,
+                        flags: 0,
+                        payload: bn_abi::callback::BnCallbackPayload {
+                            handle: resp_handle,
+                        },
+                    },
+                ];
+                let mut out = bn_abi::callback::BnCallbackValue::null();
+                let mut err = bn_abi::callback::BnCallbackError::empty();
+                let status = task(cb.0.context, args.as_ptr(), 2, &raw mut out, &raw mut err);
+                status == 0
+            }
+        }
+    }
+}
+
 pub(crate) struct ServerEntry {
     pub(crate) state: Arc<Mutex<crate::web::ServerState>>,
-    pub(crate) filters: Vec<extern "C" fn(u64, u64)>,
-    pub(crate) routes: Vec<(String, String, extern "C" fn(u64, u64))>,
+    pub(crate) filters: Vec<CallbackHandler>,
+    pub(crate) routes: Vec<(String, String, CallbackHandler)>,
 }
 
 #[derive(Default)]
@@ -146,7 +221,7 @@ pub(crate) struct WebTable {
 macro_rules! counted_abi {
     ($table:ident, $retain_fn:ident, $release_fn:ident) => {
         #[unsafe(no_mangle)]
-        pub extern "C" fn $retain_fn(handle: u64) -> i32 {
+        pub extern "C" fn $retain_fn(_ctx: *const bn_ctx, handle: u64) -> i32 {
             if handle == 0 {
                 return BN_WEB_OK;
             }
@@ -160,7 +235,7 @@ macro_rules! counted_abi {
         }
 
         #[unsafe(no_mangle)]
-        pub extern "C" fn $release_fn(handle: u64) -> i32 {
+        pub extern "C" fn $release_fn(_ctx: *const bn_ctx, handle: u64) -> i32 {
             if handle == 0 {
                 return BN_WEB_OK;
             }
@@ -183,7 +258,7 @@ macro_rules! counted_abis {
         $(counted_abi!($table, $retain_fn, $release_fn);)+
 
         /// The counted-handle hooks by descriptor symbol.
-        pub(crate) const COUNTED_HOOKS: &[(&str, extern "C" fn(u64) -> i32)] = &[
+        pub(crate) const COUNTED_HOOKS: &[(&str, extern "C" fn(*const bn_ctx, u64) -> i32)] = &[
             $(
                 (stringify!($retain_fn), $retain_fn),
                 (stringify!($release_fn), $release_fn),
@@ -255,7 +330,7 @@ pub fn counted_handle_hook(symbol: &str, handle: u64) -> Option<bool> {
     COUNTED_HOOKS
         .iter()
         .find(|(name, _)| *name == symbol)
-        .map(|(_, hook)| hook(handle) == BN_WEB_OK)
+        .map(|(_, hook)| hook(std::ptr::null(), handle) == BN_WEB_OK)
 }
 
 pub(crate) struct WebTableWrapper(pub(crate) Mutex<WebTable>);
@@ -291,7 +366,7 @@ pub(crate) fn alloc_handle() -> u64 {
 // ---- Response C ABI ------------------------------------------------------
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_response_create() -> u64 {
+pub extern "C" fn bn_web_response_create(_ctx: *const bn_ctx) -> u64 {
     let handle = alloc_handle();
     let wrapper = table();
     let mut guard = wrapper.lock_table();
@@ -302,9 +377,10 @@ pub extern "C" fn bn_web_response_create() -> u64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_response_set_status(handle: u64, status: i64) -> i32 {
+pub extern "C" fn bn_web_response_set_status(ctx: *const bn_ctx, handle: u64, status: i64) -> i32 {
     let Ok(u16_status) = u16::try_from(status) else {
         return record_failure(
+            ctx,
             "Response.SetStatus",
             &WebFailure::InvalidArgument("status code out of range".into()),
         );
@@ -313,21 +389,26 @@ pub extern "C" fn bn_web_response_set_status(handle: u64, status: i64) -> i32 {
     let mut guard = wrapper.lock_table();
     let Some(response) = guard.responses.get_mut(&handle) else {
         return record_failure(
+            ctx,
             "Response.SetStatus",
             &WebFailure::Closed("response handle closed".into()),
         );
     };
     if response.is_committed() {
-        return record_failure("Response.SetStatus", &WebFailure::ResponseCommittedOrClosed);
+        return record_failure(
+            ctx,
+            "Response.SetStatus",
+            &WebFailure::ResponseCommittedOrClosed,
+        );
     }
     match response.set_status(u16_status) {
         Ok(()) => BN_WEB_OK,
-        Err(err) => record_failure("Response.SetStatus", &err),
+        Err(err) => record_failure(ctx, "Response.SetStatus", &err),
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_response_status(handle: u64) -> i64 {
+pub extern "C" fn bn_web_response_status(_ctx: *const bn_ctx, handle: u64) -> i64 {
     let wrapper = table();
     let guard = wrapper.lock_table();
     guard
@@ -338,12 +419,14 @@ pub extern "C" fn bn_web_response_status(handle: u64) -> i64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_response_set_header(
+    ctx: *const bn_ctx,
     handle: u64,
     name: *const c_char,
     value: *const c_char,
 ) -> i32 {
     let (Some(name_str), Some(val_str)) = (string_text(name), string_text(value)) else {
         return record_failure(
+            ctx,
             "Response.SetHeader",
             &WebFailure::InvalidArgument("invalid string".into()),
         );
@@ -352,27 +435,34 @@ pub extern "C" fn bn_web_response_set_header(
     let mut guard = wrapper.lock_table();
     let Some(response) = guard.responses.get_mut(&handle) else {
         return record_failure(
+            ctx,
             "Response.SetHeader",
             &WebFailure::Closed("response handle closed".into()),
         );
     };
     if response.is_committed() {
-        return record_failure("Response.SetHeader", &WebFailure::ResponseCommittedOrClosed);
+        return record_failure(
+            ctx,
+            "Response.SetHeader",
+            &WebFailure::ResponseCommittedOrClosed,
+        );
     }
     match response.set_header(&name_str, &val_str) {
         Ok(()) => BN_WEB_OK,
-        Err(err) => record_failure("Response.SetHeader", &err),
+        Err(err) => record_failure(ctx, "Response.SetHeader", &err),
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_response_header(
+    ctx: *const bn_ctx,
     handle: u64,
     name: *const c_char,
     out: *mut *mut c_char,
 ) -> i32 {
     let Some(name_str) = string_text(name) else {
         return record_failure(
+            ctx,
             "Response.Header",
             &WebFailure::InvalidArgument("invalid header name".into()),
         );
@@ -381,6 +471,7 @@ pub extern "C" fn bn_web_response_header(
     let guard = wrapper.lock_table();
     let Some(response) = guard.responses.get(&handle) else {
         return record_failure(
+            ctx,
             "Response.Header",
             &WebFailure::Closed("response closed".into()),
         );
@@ -389,6 +480,7 @@ pub extern "C" fn bn_web_response_header(
         write_string(out, val)
     } else {
         record_failure(
+            ctx,
             "Response.Header",
             &WebFailure::HeaderNotFound("response header is not present".into()),
         )
@@ -397,6 +489,7 @@ pub extern "C" fn bn_web_response_header(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_response_set_cookie(
+    ctx: *const bn_ctx,
     handle: u64,
     name: *const c_char,
     val: *const c_char,
@@ -405,6 +498,7 @@ pub extern "C" fn bn_web_response_set_cookie(
     max_age_ms: i64,
 ) -> i32 {
     set_response_cookie(
+        ctx,
         handle,
         "Response.SetCookie",
         name,
@@ -418,6 +512,7 @@ pub extern "C" fn bn_web_response_set_cookie(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_response_set_cookie_with_policy(
+    ctx: *const bn_ctx,
     handle: u64,
     name: *const c_char,
     val: *const c_char,
@@ -429,6 +524,7 @@ pub extern "C" fn bn_web_response_set_cookie_with_policy(
     same_site: *const c_char,
 ) -> i32 {
     set_response_cookie(
+        ctx,
         handle,
         "Response.SetCookieWithPolicy",
         name,
@@ -452,6 +548,7 @@ fn cookie_policy(
 
 /// `Response.SetCookie` with the default policy or the one its arguments name.
 fn set_response_cookie(
+    ctx: *const bn_ctx,
     handle: u64,
     operation: &str,
     name: *const c_char,
@@ -463,6 +560,7 @@ fn set_response_cookie(
 ) -> i32 {
     let (Some(name_str), Some(val_str)) = (string_text(name), string_text(val)) else {
         return record_failure(
+            ctx,
             operation,
             &WebFailure::InvalidArgument("invalid cookie name or value".into()),
         );
@@ -472,31 +570,36 @@ fn set_response_cookie(
     let options = match policy {
         Ok(opt) => opt,
         Err(err) => {
-            return record_failure(operation, &err);
+            return record_failure(ctx, operation, &err);
         }
     };
     let max_age = match crate::web_state::cookie_max_age(max_age_ms.into()) {
         Ok(age) => (!age.is_zero()).then_some(age),
-        Err(err) => return record_failure(operation, &err),
+        Err(err) => return record_failure(ctx, operation, &err),
     };
     let domain_opt = (!domain_str.is_empty()).then_some(domain_str.as_str());
 
     let wrapper = table();
     let mut guard = wrapper.lock_table();
     let Some(response) = guard.responses.get_mut(&handle) else {
-        return record_failure(operation, &WebFailure::Closed("response closed".into()));
+        return record_failure(
+            ctx,
+            operation,
+            &WebFailure::Closed("response closed".into()),
+        );
     };
     if response.is_committed() {
-        return record_failure(operation, &WebFailure::ResponseCommittedOrClosed);
+        return record_failure(ctx, operation, &WebFailure::ResponseCommittedOrClosed);
     }
     match response.set_cookie(&name_str, &val_str, domain_opt, &path_str, max_age, options) {
         Ok(()) => BN_WEB_OK,
-        Err(err) => record_failure(operation, &err),
+        Err(err) => record_failure(ctx, operation, &err),
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_response_clear_cookie(
+    ctx: *const bn_ctx,
     handle: u64,
     name: *const c_char,
     domain: *const c_char,
@@ -504,6 +607,7 @@ pub extern "C" fn bn_web_response_clear_cookie(
 ) -> i32 {
     let Some(name_str) = string_text(name) else {
         return record_failure(
+            ctx,
             "Response.ClearCookie",
             &WebFailure::InvalidArgument("invalid cookie name".into()),
         );
@@ -516,63 +620,79 @@ pub extern "C" fn bn_web_response_clear_cookie(
     let mut guard = wrapper.lock_table();
     let Some(response) = guard.responses.get_mut(&handle) else {
         return record_failure(
+            ctx,
             "Response.ClearCookie",
             &WebFailure::Closed("response closed".into()),
         );
     };
     if response.is_committed() {
         return record_failure(
+            ctx,
             "Response.ClearCookie",
             &WebFailure::ResponseCommittedOrClosed,
         );
     }
     match response.clear_cookie(&name_str, domain_opt, &path_str) {
         Ok(()) => BN_WEB_OK,
-        Err(err) => record_failure("Response.ClearCookie", &err),
+        Err(err) => record_failure(ctx, "Response.ClearCookie", &err),
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_response_write(handle: u64, body: *const c_char) -> i32 {
+pub extern "C" fn bn_web_response_write(
+    ctx: *const bn_ctx,
+    handle: u64,
+    body: *const c_char,
+) -> i32 {
     let body_str = string_text(body).unwrap_or_default();
     let wrapper = table();
     let mut guard = wrapper.lock_table();
     let Some(response) = guard.responses.get_mut(&handle) else {
         return record_failure(
+            ctx,
             "Response.Write",
             &WebFailure::Closed("response closed".into()),
         );
     };
     if response.is_committed() {
-        return record_failure("Response.Write", &WebFailure::ResponseCommittedOrClosed);
+        return record_failure(
+            ctx,
+            "Response.Write",
+            &WebFailure::ResponseCommittedOrClosed,
+        );
     }
     match response.write(&body_str) {
         Ok(()) => BN_WEB_OK,
-        Err(err) => record_failure("Response.Write", &err),
+        Err(err) => record_failure(ctx, "Response.Write", &err),
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_response_commit(handle: u64) -> i32 {
+pub extern "C" fn bn_web_response_commit(ctx: *const bn_ctx, handle: u64) -> i32 {
     let wrapper = table();
     let mut guard = wrapper.lock_table();
     let Some(response) = guard.responses.get_mut(&handle) else {
         return record_failure(
+            ctx,
             "Response.Commit",
             &WebFailure::Closed("response closed".into()),
         );
     };
     if response.is_committed() {
-        return record_failure("Response.Commit", &WebFailure::ResponseCommittedOrClosed);
+        return record_failure(
+            ctx,
+            "Response.Commit",
+            &WebFailure::ResponseCommittedOrClosed,
+        );
     }
     match response.commit() {
         Ok(()) => BN_WEB_OK,
-        Err(err) => record_failure("Response.Commit", &err),
+        Err(err) => record_failure(ctx, "Response.Commit", &err),
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_response_is_committed(handle: u64) -> i32 {
+pub extern "C" fn bn_web_response_is_committed(_ctx: *const bn_ctx, handle: u64) -> i32 {
     let wrapper = table();
     let guard = wrapper.lock_table();
     // `i32`, not `bool`: the caller reads the full register, and a C `bool`
@@ -586,10 +706,10 @@ pub extern "C" fn bn_web_response_is_committed(handle: u64) -> i32 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_response_close(handle: u64) -> i32 {
+pub extern "C" fn bn_web_response_close(_ctx: *const bn_ctx, handle: u64) -> i32 {
     let wrapper = table();
     let mut guard = wrapper.lock_table();
-    if let Some(mut response) = guard.responses.remove(&handle) {
+    if let Some(response) = guard.responses.values.get_mut(&handle) {
         let () = response.close();
     }
     BN_WEB_OK
@@ -598,7 +718,7 @@ pub extern "C" fn bn_web_response_close(handle: u64) -> i32 {
 // ---- Request C ABI -------------------------------------------------------
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_request_create() -> u64 {
+pub extern "C" fn bn_web_request_create(_ctx: *const bn_ctx) -> u64 {
     let handle = alloc_handle();
     let wrapper = table();
     let mut guard = wrapper.lock_table();
@@ -609,7 +729,7 @@ pub extern "C" fn bn_web_request_create() -> u64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_request_method(handle: u64) -> *mut c_char {
+pub extern "C" fn bn_web_request_method(_ctx: *const bn_ctx, handle: u64) -> *mut c_char {
     let wrapper = table();
     let guard = wrapper.lock_table();
     guard
@@ -619,7 +739,7 @@ pub extern "C" fn bn_web_request_method(handle: u64) -> *mut c_char {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_request_target(handle: u64) -> *mut c_char {
+pub extern "C" fn bn_web_request_target(_ctx: *const bn_ctx, handle: u64) -> *mut c_char {
     let wrapper = table();
     let guard = wrapper.lock_table();
     guard
@@ -630,12 +750,14 @@ pub extern "C" fn bn_web_request_target(handle: u64) -> *mut c_char {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_request_header(
+    ctx: *const bn_ctx,
     handle: u64,
     name: *const c_char,
     out: *mut *mut c_char,
 ) -> i32 {
     let Some(name_str) = string_text(name) else {
         return record_failure(
+            ctx,
             "Request.Header",
             &WebFailure::InvalidArgument("invalid header name".into()),
         );
@@ -644,24 +766,27 @@ pub extern "C" fn bn_web_request_header(
     let guard = wrapper.lock_table();
     let Some(request) = guard.requests.get(&handle) else {
         return record_failure(
+            ctx,
             "Request.Header",
             &WebFailure::Closed("request closed".into()),
         );
     };
     match request.header(&name_str) {
         Ok(vals) => write_string(out, vals.get(0).unwrap_or("")),
-        Err(err) => record_failure("Request.Header", &err),
+        Err(err) => record_failure(ctx, "Request.Header", &err),
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_request_param(
+    ctx: *const bn_ctx,
     handle: u64,
     name: *const c_char,
     out: *mut *mut c_char,
 ) -> i32 {
     let Some(name_str) = string_text(name) else {
         return record_failure(
+            ctx,
             "Request.Param",
             &WebFailure::InvalidArgument("invalid param name".into()),
         );
@@ -670,6 +795,7 @@ pub extern "C" fn bn_web_request_param(
     let guard = wrapper.lock_table();
     let Some(request) = guard.requests.get(&handle) else {
         return record_failure(
+            ctx,
             "Request.Param",
             &WebFailure::Closed("request closed".into()),
         );
@@ -677,18 +803,20 @@ pub extern "C" fn bn_web_request_param(
     if let Some(val) = request.param(&name_str) {
         write_string(out, val)
     } else {
-        record_failure("Request.Param", &WebFailure::RouteParameterNotFound)
+        record_failure(ctx, "Request.Param", &WebFailure::RouteParameterNotFound)
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_request_cookie(
+    ctx: *const bn_ctx,
     handle: u64,
     name: *const c_char,
     out: *mut *mut c_char,
 ) -> i32 {
     let Some(name_str) = string_text(name) else {
         return record_failure(
+            ctx,
             "Request.Cookie",
             &WebFailure::InvalidArgument("invalid cookie name".into()),
         );
@@ -697,6 +825,7 @@ pub extern "C" fn bn_web_request_cookie(
     let guard = wrapper.lock_table();
     let Some(request) = guard.requests.get(&handle) else {
         return record_failure(
+            ctx,
             "Request.Cookie",
             &WebFailure::Closed("request closed".into()),
         );
@@ -704,20 +833,29 @@ pub extern "C" fn bn_web_request_cookie(
     if let Some(val) = request.cookie(&name_str) {
         write_string(out, val)
     } else {
-        record_failure("Request.Cookie", &WebFailure::RequestCookieNotFound)
+        record_failure(ctx, "Request.Cookie", &WebFailure::RequestCookieNotFound)
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_request_body(handle: u64, max_bytes: i64, out: *mut *mut c_char) -> i32 {
+pub extern "C" fn bn_web_request_body(
+    ctx: *const bn_ctx,
+    handle: u64,
+    max_bytes: i64,
+    out: *mut *mut c_char,
+) -> i32 {
     let wrapper = table();
     let guard = wrapper.lock_table();
     let Some(request) = guard.requests.get(&handle) else {
-        return record_failure("Request.Body", &WebFailure::Closed("request closed".into()));
+        return record_failure(
+            ctx,
+            "Request.Body",
+            &WebFailure::Closed("request closed".into()),
+        );
     };
     match request.body(i128::from(max_bytes)) {
         Ok(text) => write_string(out, text),
-        Err(err) => record_failure("Request.Body", &err),
+        Err(err) => record_failure(ctx, "Request.Body", &err),
     }
 }
 
@@ -730,6 +868,10 @@ mod client_bodies;
 mod client_transfer;
 #[path = "web_abi/client_values.rs"]
 mod client_values;
+
+pub use client_bodies::*;
+pub use client_transfer::*;
+pub use client_values::*;
 
 #[cfg(test)]
 #[path = "web_abi/cookie_policy_tests.rs"]

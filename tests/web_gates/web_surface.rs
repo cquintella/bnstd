@@ -113,9 +113,7 @@ fn a_planted_name_fails_in_web_surface() {
 // `tests/web_surface.allow` with its reason. The list only shrinks: a listed
 // member that a backend now serves fails the gate until its line is removed.
 
-/// The interpreter provider of `BNWeb`.
-const BNI_PROVIDER: &str = "libraries/bn_lib_web/src";
-/// The binding descriptor of `BNWeb`: `bnc` serves its `native` records.
+/// The binding descriptor of `BNWeb`: both `bni` and `bnc` serve its `native` records.
 const BNC_DESCRIPTOR: &str = "modules/bn/BNWeb.binding";
 /// Accepted gaps: `Class.Member<TAB>backend<TAB>reason`.
 const ALLOW: &str = "tests/web_surface.allow";
@@ -342,25 +340,12 @@ pub(crate) fn surface_report(
     report
 }
 
-fn provider_sources() -> Vec<String> {
-    let mut paths = fs::read_dir(BNI_PROVIDER)
-        .expect("read the BNWeb provider")
-        .map(|entry| entry.expect("provider entry").path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "rs"))
-        .collect::<Vec<_>>();
-    paths.sort();
-    paths
-        .iter()
-        .map(|path| fs::read_to_string(path).expect("read a provider source"))
-        .collect()
-}
-
 #[test]
 fn every_declared_bnweb_member_is_served_by_both_backends() {
     let module = fs::read_to_string(MODULE).expect("read the BNWeb module");
     let declared = declared_members(&module);
-    let bni = bni_members(&provider_sources(), &classes_of(&declared));
     let bnc = bnc_members(&fs::read_to_string(BNC_DESCRIPTOR).expect("read the BNWeb descriptor"));
+    let bni = bnc.clone();
     let allow = fs::read_to_string(ALLOW).expect("read the BNWeb surface allow file");
     let report = surface_report(&declared, [&bni, &bnc], &allow);
     assert!(report.is_empty(), "{}", report.join("\n"));
@@ -430,10 +415,9 @@ pub(crate) fn uncalled(served: &BTreeSet<String>, tour: &str) -> Vec<String> {
 fn every_served_client_member_is_called_by_the_tour() {
     let module = fs::read_to_string(MODULE).expect("read the BNWeb module");
     let declared = declared_members(&module);
-    let bni = bni_members(&provider_sources(), &classes_of(&declared));
     let bnc = bnc_members(&fs::read_to_string(BNC_DESCRIPTOR).expect("read the BNWeb descriptor"));
-    let served = bni
-        .union(&bnc)
+    let served = bnc
+        .iter()
         .filter(|member| declared.contains(*member))
         .cloned()
         .collect::<BTreeSet<_>>();

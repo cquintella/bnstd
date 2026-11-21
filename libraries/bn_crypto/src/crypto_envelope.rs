@@ -222,24 +222,32 @@ fn admit_aead(alg: i32, operation: &'static str) -> Result<(), CryptoFailure> {
 
 /// Writes a new `Bytes` handle through `out`, or records `failure`.
 #[allow(unsafe_code)] // C ABI: writes the caller's out slot.
-fn handle_status(out: *mut i64, result: Result<Vec<u8>, CryptoFailure>) -> i32 {
+fn handle_status(
+    ctx: *const bn_abi::bn_ctx,
+    out: *mut u64,
+    result: Result<Vec<u8>, CryptoFailure>,
+) -> i32 {
     if out.is_null() {
         return crate::crypto_abi::BN_CRYPTO_INVALID_ARGUMENT;
     }
     match result {
         Ok(bytes) => {
-            let handle = i64::try_from(store(bytes)).unwrap_or(i64::MAX);
+            let handle = store(bytes);
             // SAFETY: `out` was checked non-null; it is the caller's slot.
             unsafe { *out = handle };
             crate::crypto_abi::BN_CRYPTO_OK
         }
-        Err(failure) => failed(&failure),
+        Err(failure) => failed(ctx, &failure),
     }
 }
 
 /// Writes a new STRING through `out`, or records `failure`.
 #[allow(unsafe_code)] // C ABI: writes the caller's out slot.
-fn string_status(out: *mut *mut c_char, result: Result<String, CryptoFailure>) -> i32 {
+fn string_status(
+    ctx: *const bn_abi::bn_ctx,
+    out: *mut *mut c_char,
+    result: Result<String, CryptoFailure>,
+) -> i32 {
     if out.is_null() {
         return crate::crypto_abi::BN_CRYPTO_INVALID_ARGUMENT;
     }
@@ -249,28 +257,38 @@ fn string_status(out: *mut *mut c_char, result: Result<String, CryptoFailure>) -
             unsafe { *out = c_string(&text) };
             crate::crypto_abi::BN_CRYPTO_OK
         }
-        Err(failure) => failed(&failure),
+        Err(failure) => failed(ctx, &failure),
     }
 }
 
 /// C ABI: `Encrypt(key, plaintext) AS Bytes OR Error`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_encrypt_status(key: u64, plaintext: u64, out: *mut i64) -> i32 {
+pub extern "C" fn bn_rt_crypto_encrypt_status(
+    ctx: *const bn_abi::bn_ctx,
+    key: u64,
+    plaintext: u64,
+    out: *mut u64,
+) -> i32 {
     let operation = crate::catalog::text("op.encrypt");
     let result = secret_material(key, operation)
         .and_then(|material| bn_encrypt_envelope(&material, &buffer(plaintext, operation)?));
-    handle_status(out, result)
+    handle_status(ctx, out, result)
 }
 
 /// C ABI: `Decrypt(key, sealed) AS Bytes OR Error`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_decrypt_status(key: u64, sealed: u64, out: *mut i64) -> i32 {
+pub extern "C" fn bn_rt_crypto_decrypt_status(
+    ctx: *const bn_abi::bn_ctx,
+    key: u64,
+    sealed: u64,
+    out: *mut u64,
+) -> i32 {
     let operation = crate::catalog::text("op.decrypt");
     let result = secret_material(key, operation)
         .and_then(|material| bn_decrypt_envelope(&material, &buffer(sealed, operation)?));
-    handle_status(out, result)
+    handle_status(ctx, out, result)
 }
 
 /// C ABI: `EncryptWith(key, plaintext, opts)`; emitted code passes the fields
@@ -278,12 +296,13 @@ pub extern "C" fn bn_rt_crypto_decrypt_status(key: u64, sealed: u64, out: *mut i
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_encrypt_with(
+    ctx: *const bn_abi::bn_ctx,
     key: u64,
     plaintext: u64,
     alg: i32,
     aad: u64,
     include_key_id: i32,
-    out: *mut i64,
+    out: *mut u64,
 ) -> i32 {
     let operation = crate::catalog::text("op.encrypt_with");
     // The key first, then the options, in the order the interpreter checks them.
@@ -296,7 +315,7 @@ pub extern "C" fn bn_rt_crypto_encrypt_with(
         };
         bn_encrypt_envelope_with(&material, &buffer(plaintext, operation)?, &options)
     });
-    handle_status(out, result)
+    handle_status(ctx, out, result)
 }
 
 /// C ABI: `DecryptWith(key, sealed, opts)`; emitted code passes `alg` and the
@@ -304,11 +323,12 @@ pub extern "C" fn bn_rt_crypto_encrypt_with(
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_decrypt_with(
+    ctx: *const bn_abi::bn_ctx,
     key: u64,
     sealed: u64,
     alg: i32,
     aad: u64,
-    out: *mut i64,
+    out: *mut u64,
 ) -> i32 {
     let operation = crate::catalog::text("op.decrypt_with");
     // The key first, then the options, in the order the interpreter checks them.
@@ -317,48 +337,57 @@ pub extern "C" fn bn_rt_crypto_decrypt_with(
         let aad = buffer(aad, operation)?;
         bn_decrypt_envelope_with(&material, &buffer(sealed, operation)?, &aad)
     });
-    handle_status(out, result)
+    handle_status(ctx, out, result)
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_encrypt_with_fields(
+    ctx: *const bn_abi::bn_ctx,
     key: u64,
     plaintext: u64,
     alg: i64,
     aad: u64,
     include_key_id: i32,
-    out: *mut i64,
+    out: *mut u64,
 ) -> i32 {
     let Ok(alg) = i32::try_from(alg) else {
-        return failed(&CryptoFailure::UnsupportedAlgorithm {
-            operation: "BNCrypto.EncryptWith",
-        });
+        return failed(
+            ctx,
+            &CryptoFailure::UnsupportedAlgorithm {
+                operation: "BNCrypto.EncryptWith",
+            },
+        );
     };
-    bn_rt_crypto_encrypt_with(key, plaintext, alg, aad, include_key_id, out)
+    bn_rt_crypto_encrypt_with(ctx, key, plaintext, alg, aad, include_key_id, out)
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_decrypt_with_fields(
+    ctx: *const bn_abi::bn_ctx,
     key: u64,
     sealed: u64,
     alg: i64,
     aad: u64,
-    out: *mut i64,
+    out: *mut u64,
 ) -> i32 {
     let Ok(alg) = i32::try_from(alg) else {
-        return failed(&CryptoFailure::UnsupportedAlgorithm {
-            operation: "BNCrypto.DecryptWith",
-        });
+        return failed(
+            ctx,
+            &CryptoFailure::UnsupportedAlgorithm {
+                operation: "BNCrypto.DecryptWith",
+            },
+        );
     };
-    bn_rt_crypto_decrypt_with(key, sealed, alg, aad, out)
+    bn_rt_crypto_decrypt_with(ctx, key, sealed, alg, aad, out)
 }
 
 /// C ABI: `EncryptText(key, text) AS STRING OR Error`: the envelope as unpadded base64url.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_encrypt_text_status(
+    ctx: *const bn_abi::bn_ctx,
     key: u64,
     text: *const c_char,
     out: *mut *mut c_char,
@@ -369,7 +398,7 @@ pub extern "C" fn bn_rt_crypto_encrypt_text_status(
         bn_encrypt_envelope(&material, plain.as_bytes())
             .map(|sealed| encode_base64url_unpadded(&sealed))
     });
-    string_status(out, result)
+    string_status(ctx, out, result)
 }
 
 /// C ABI: `DecryptText(key, token) AS STRING OR Error`. A token that is not
@@ -377,6 +406,7 @@ pub extern "C" fn bn_rt_crypto_encrypt_text_status(
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_decrypt_text_status(
+    ctx: *const bn_abi::bn_ctx,
     key: u64,
     token: *const c_char,
     out: *mut *mut c_char,
@@ -389,5 +419,5 @@ pub extern "C" fn bn_rt_crypto_decrypt_text_status(
         let plain = bn_decrypt_envelope(&material, &sealed)?;
         String::from_utf8(plain).map_err(|_| CryptoFailure::Utf8)
     });
-    string_status(out, result)
+    string_status(ctx, out, result)
 }

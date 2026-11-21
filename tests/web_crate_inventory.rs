@@ -84,7 +84,7 @@ fn moved_crate_tests_match_the_ledger() {
             continue;
         }
         let parts: Vec<_> = fields[5].split("::").collect();
-        if parts[0] == "bn_web" || parts[0] == "bn_lib_web" {
+        if parts[0] == "bn_web" {
             expected.insert((
                 parts[0].to_owned(),
                 parts.last().expect("test name").to_string(),
@@ -92,9 +92,7 @@ fn moved_crate_tests_match_the_ledger() {
         }
     }
     let mut actual = BTreeSet::new();
-    for package in ["bn_web", "bn_lib_web"] {
-        scan_crate_tests_in_dir(&root.join("libraries").join(package), package, &mut actual);
-    }
+    scan_crate_tests_in_dir(&root.join("libraries/bn_web"), "bn_web", &mut actual);
     assert!(!expected.is_empty(), "no external crate identities");
     assert_eq!(actual, expected, "external crate test identity drift");
 }

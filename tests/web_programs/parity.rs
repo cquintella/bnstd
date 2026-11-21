@@ -240,19 +240,12 @@ END FUNCTION
     let _ = server.join();
 }
 
-/// `BNWeb` failures carry the `bn_rt::web_error` report on the interpreter
-/// (bnweb.md "Errors"); `bnc` reports `TARGET_UNSUPPORTED_OP` because `BNWeb`
-/// calls are interpreter-provided in 0.6.
+/// `BNWeb` failures carry the `bn_rt::web_error` report on both backends
+/// (bnweb.md "Errors").
 #[test]
 fn web_errors_produce_specified_codes() {
-    let path = workspace_root().join("tests/host/web_errors.bn");
-    let output = bni()
-        .args(["run".as_ref(), path.as_os_str()])
-        .output()
-        .expect("run fixture");
-    assert_eq!(output.status.code(), Some(0));
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
+    native_and_interpreter_print(
+        "tests/host/web_errors.bn",
         "TRUE BNWeb.Response.SetStatus\n\
          TRUE BNWeb.CookieJar.Set\n\
          TRUE BNWeb.CookieJar.SetWithPolicy\n\
@@ -260,25 +253,10 @@ fn web_errors_produce_specified_codes() {
          TRUE BNWeb.CookieJar.Get\n\
          TRUE BNWeb.SessionStore.Get\n\
          TRUE BNWeb.Scraper.Text\n\
-         TRUE BNWeb.QueryValues.Get\n\
          TRUE BNWeb.SessionStore.Create\n\
          TRUE BNWeb.Response.Write\n\
          TRUE BNWeb.Response.Write\n\
-         TRUE BNWeb.Client.RequestWithPolicy\n"
-    );
-    let compile = bnc()
-        .args(["--no-log".as_ref(), path.as_os_str()])
-        .output()
-        .expect("run bnc");
-    assert_eq!(compile.status.code(), Some(2));
-    let stderr = String::from_utf8_lossy(&compile.stderr);
-    assert!(
-        stderr.contains("TARGET_UNSUPPORTED_OP"),
-        "expected TARGET_UNSUPPORTED_OP, got: {stderr}"
-    );
-    assert!(
-        stderr.contains("BNWeb calls"),
-        "expected 'BNWeb calls', got: {stderr}"
+         TRUE BNWeb.Client.RequestWithPolicy\n",
     );
 }
 

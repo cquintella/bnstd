@@ -46,21 +46,21 @@ impl Drop for BnString {
 #[test]
 fn test_bytes_zeroize_overwrites_memory_with_zeros() {
     let text = BnString::new(b"super-secret-password-123");
-    let handle = bn_rt_crypto_bytes_from_text(text.as_ptr());
+    let handle = bn_rt_crypto_bytes_from_text(std::ptr::null(), text.as_ptr());
     assert_ne!(handle, 0);
 
-    let len = bn_rt_crypto_bytes_length(handle);
+    let len = bn_rt_crypto_bytes_length(std::ptr::null(), handle);
     assert_eq!(len, 25);
 
     // Call zeroize
-    let status = bn_rt_crypto_bytes_zeroize(handle);
+    let status = bn_rt_crypto_bytes_zeroize(std::ptr::null(), handle);
     assert_eq!(status, 0);
 
     // Length is still 25, but content in hex is all zeros
-    let len_after = bn_rt_crypto_bytes_length(handle);
+    let len_after = bn_rt_crypto_bytes_length(std::ptr::null(), handle);
     assert_eq!(len_after, 25);
 
-    let hex_ptr = bn_rt_crypto_bytes_to_hex(handle);
+    let hex_ptr = bn_rt_crypto_bytes_to_hex(std::ptr::null(), handle);
     // SAFETY: hex_ptr points to valid null-terminated C string returned by runtime.
     let hex_str = unsafe { std::ffi::CStr::from_ptr(hex_ptr) }
         .to_str()
@@ -69,28 +69,35 @@ fn test_bytes_zeroize_overwrites_memory_with_zeros() {
     bn_rt_str_release(hex_ptr);
 
     // Release buffer
-    assert_eq!(bn_rt_crypto_bytes_release(handle), 0);
+    assert_eq!(bn_rt_crypto_bytes_release(std::ptr::null(), handle), 0);
     // After release, zeroize or length returns invalid handle
-    assert_ne!(bn_rt_crypto_bytes_zeroize(handle), 0);
-    assert_eq!(bn_rt_crypto_bytes_length(handle), -1);
+    assert_ne!(bn_rt_crypto_bytes_zeroize(std::ptr::null(), handle), 0);
+    assert_eq!(bn_rt_crypto_bytes_length(std::ptr::null(), handle), -1);
 }
 
 #[test]
 fn test_temporary_buffers_in_seal_and_open() {
     let mut key_handle = 0u64;
-    assert_eq!(bn_rt_crypto_generate_key(1, &mut key_handle), 0); // AES-GCM
+    assert_eq!(
+        bn_rt_crypto_generate_key(std::ptr::null(), 1, &mut key_handle),
+        0
+    ); // AES-GCM
     assert_ne!(key_handle, 0);
     let mut nonce_handle = 0u64;
-    assert_eq!(bn_rt_crypto_generate_nonce(1, &mut nonce_handle), 0);
+    assert_eq!(
+        bn_rt_crypto_generate_nonce(std::ptr::null(), 1, &mut nonce_handle),
+        0
+    );
     assert_ne!(nonce_handle, 0);
 
     let text = BnString::new(b"confidential-message");
-    let pt_handle = bn_rt_crypto_bytes_from_text(text.as_ptr());
+    let pt_handle = bn_rt_crypto_bytes_from_text(std::ptr::null(), text.as_ptr());
     let aad_text = BnString::new(b"public-aad");
-    let aad_handle = bn_rt_crypto_bytes_from_text(aad_text.as_ptr());
+    let aad_handle = bn_rt_crypto_bytes_from_text(std::ptr::null(), aad_text.as_ptr());
 
     let mut ct_handle = 0u64;
     let seal_res = bn_rt_crypto_seal(
+        std::ptr::null(),
         0,
         key_handle,
         nonce_handle,
@@ -103,6 +110,7 @@ fn test_temporary_buffers_in_seal_and_open() {
 
     let mut recovered_handle = 0u64;
     let open_res = bn_rt_crypto_open(
+        std::ptr::null(),
         0,
         key_handle,
         nonce_handle,
@@ -113,7 +121,7 @@ fn test_temporary_buffers_in_seal_and_open() {
     assert_eq!(open_res, 0);
     assert_ne!(recovered_handle, 0);
 
-    let hex_ptr = bn_rt_crypto_bytes_to_hex(recovered_handle);
+    let hex_ptr = bn_rt_crypto_bytes_to_hex(std::ptr::null(), recovered_handle);
     // SAFETY: hex_ptr points to valid null-terminated C string returned by runtime.
     let hex_str = unsafe { std::ffi::CStr::from_ptr(hex_ptr) }
         .to_str()
@@ -122,10 +130,10 @@ fn test_temporary_buffers_in_seal_and_open() {
     bn_rt_str_release(hex_ptr);
 
     // Clean up
-    bn_rt_crypto_bytes_release(pt_handle);
-    bn_rt_crypto_bytes_release(aad_handle);
-    bn_rt_crypto_bytes_release(nonce_handle);
-    bn_rt_crypto_bytes_release(ct_handle);
-    bn_rt_crypto_bytes_release(recovered_handle);
-    bn_rt_crypto_key_zeroize(key_handle);
+    bn_rt_crypto_bytes_release(std::ptr::null(), pt_handle);
+    bn_rt_crypto_bytes_release(std::ptr::null(), aad_handle);
+    bn_rt_crypto_bytes_release(std::ptr::null(), nonce_handle);
+    bn_rt_crypto_bytes_release(std::ptr::null(), ct_handle);
+    bn_rt_crypto_bytes_release(std::ptr::null(), recovered_handle);
+    bn_rt_crypto_key_zeroize(std::ptr::null(), key_handle);
 }

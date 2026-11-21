@@ -189,7 +189,10 @@ fn store_secret(bytes: Vec<u8>) -> u64 {
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_secret_from_text(text: *const c_char) -> u64 {
+pub extern "C" fn bn_rt_crypto_secret_from_text(
+    _ctx: *const bn_abi::bn_ctx,
+    text: *const c_char,
+) -> u64 {
     // Not a BN STRING: refused, no handle (an empty secret is not a default).
     match c_str(text) {
         Some(text) => store_secret(text.as_bytes().to_vec()),
@@ -200,7 +203,7 @@ pub extern "C" fn bn_rt_crypto_secret_from_text(text: *const c_char) -> u64 {
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_secret_length(handle: u64) -> i64 {
+pub extern "C" fn bn_rt_crypto_secret_length(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i64 {
     with_secrets(|secrets| {
         secrets
             .get(&handle)
@@ -211,14 +214,18 @@ pub extern "C" fn bn_rt_crypto_secret_length(handle: u64) -> i64 {
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_secret_to_bytes(handle: u64) -> u64 {
+pub extern "C" fn bn_rt_crypto_secret_to_bytes(_ctx: *const bn_abi::bn_ctx, handle: u64) -> u64 {
     let bytes = with_secrets(|secrets| secrets.get(&handle).map(|b| b.to_vec()));
     bytes.map_or(0, store)
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_secret_constant_time_equals(a: u64, b: u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_secret_constant_time_equals(
+    _ctx: *const bn_abi::bn_ctx,
+    a: u64,
+    b: u64,
+) -> i32 {
     let a_bytes = with_secrets(|secrets| secrets.get(&a).cloned());
     let b_bytes = with_secrets(|secrets| secrets.get(&b).cloned());
     match (a_bytes, b_bytes) {
@@ -231,7 +238,7 @@ pub extern "C" fn bn_rt_crypto_secret_constant_time_equals(a: u64, b: u64) -> i3
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_secret_zeroize(handle: u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_secret_zeroize(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
     with_secrets(|secrets| {
         if let Some(buf) = secrets.get_mut(&handle) {
             buf.as_mut_slice().zeroize();
@@ -244,7 +251,7 @@ pub extern "C" fn bn_rt_crypto_secret_zeroize(handle: u64) -> i32 {
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_secret_retain(handle: u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_secret_retain(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
     let held = bn_core_copy::table::<Secrets>()
         .0
         .lock()
@@ -259,7 +266,7 @@ pub extern "C" fn bn_rt_crypto_secret_retain(handle: u64) -> i32 {
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_secret_release(handle: u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_secret_release(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
     let released = bn_core_copy::table::<Secrets>()
         .0
         .lock()
@@ -295,7 +302,7 @@ pub(crate) fn with_secret_keys<T>(
     operation(&mut keys.0.lock().unwrap_or_else(PoisonError::into_inner).values)
 }
 
-fn store_secret_key(entry: SecretKeyEntry) -> u64 {
+pub(crate) fn store_secret_key(entry: SecretKeyEntry) -> u64 {
     let handle = next_handle();
     bn_core_copy::table::<SecretKeys>()
         .0
@@ -308,13 +315,14 @@ fn store_secret_key(entry: SecretKeyEntry) -> u64 {
 /// C ABI: `NewSecretKey() -> SecretKey`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_secret_key_generate_default() -> u64 {
-    bn_rt_crypto_secret_key_generate(256, std::ptr::null(), std::ptr::null())
+pub extern "C" fn bn_rt_crypto_secret_key_generate_default(ctx: *const bn_abi::bn_ctx) -> u64 {
+    bn_rt_crypto_secret_key_generate(ctx, 256, std::ptr::null(), std::ptr::null())
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_secret_key_generate(
+    _ctx: *const bn_abi::bn_ctx,
     bits: i64,
     purpose: *const c_char,
     alg: *const c_char,
@@ -340,15 +348,17 @@ pub extern "C" fn bn_rt_crypto_secret_key_generate(
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_secret_key_from_bytes_default(
+    ctx: *const bn_abi::bn_ctx,
     bytes_handle: u64,
     purpose: *const c_char,
 ) -> u64 {
-    bn_rt_crypto_secret_key_from_bytes(bytes_handle, purpose, std::ptr::null())
+    bn_rt_crypto_secret_key_from_bytes(ctx, bytes_handle, purpose, std::ptr::null())
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_secret_key_from_bytes(
+    _ctx: *const bn_abi::bn_ctx,
     bytes_handle: u64,
     purpose: *const c_char,
     alg: *const c_char,
@@ -371,7 +381,10 @@ pub extern "C" fn bn_rt_crypto_secret_key_from_bytes(
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_secret_key_id(handle: u64) -> *mut c_char {
+pub extern "C" fn bn_rt_crypto_secret_key_id(
+    _ctx: *const bn_abi::bn_ctx,
+    handle: u64,
+) -> *mut c_char {
     with_secret_keys(|keys| {
         keys.get(&handle).map_or(std::ptr::null_mut(), |entry| {
             let id = compute_secret_key_id(&entry.material);
@@ -382,7 +395,7 @@ pub extern "C" fn bn_rt_crypto_secret_key_id(handle: u64) -> *mut c_char {
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_secret_key_bits(handle: u64) -> i64 {
+pub extern "C" fn bn_rt_crypto_secret_key_bits(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i64 {
     with_secret_keys(|keys| {
         keys.get(&handle).map_or(-1, |entry| {
             if entry.zeroized {
@@ -396,7 +409,7 @@ pub extern "C" fn bn_rt_crypto_secret_key_bits(handle: u64) -> i64 {
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_secret_key_length(handle: u64) -> i64 {
+pub extern "C" fn bn_rt_crypto_secret_key_length(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i64 {
     with_secret_keys(|keys| {
         keys.get(&handle).map_or(-1, |entry| {
             if entry.zeroized {
@@ -410,7 +423,10 @@ pub extern "C" fn bn_rt_crypto_secret_key_length(handle: u64) -> i64 {
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_secret_key_purpose(handle: u64) -> *mut c_char {
+pub extern "C" fn bn_rt_crypto_secret_key_purpose(
+    _ctx: *const bn_abi::bn_ctx,
+    handle: u64,
+) -> *mut c_char {
     with_secret_keys(|keys| {
         keys.get(&handle)
             .map_or(std::ptr::null_mut(), |entry| c_string(&entry.purpose))
@@ -419,7 +435,10 @@ pub extern "C" fn bn_rt_crypto_secret_key_purpose(handle: u64) -> *mut c_char {
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_secret_key_algorithm(handle: u64) -> *mut c_char {
+pub extern "C" fn bn_rt_crypto_secret_key_algorithm(
+    _ctx: *const bn_abi::bn_ctx,
+    handle: u64,
+) -> *mut c_char {
     with_secret_keys(|keys| {
         keys.get(&handle)
             .map_or(std::ptr::null_mut(), |entry| c_string(&entry.alg))
@@ -428,7 +447,11 @@ pub extern "C" fn bn_rt_crypto_secret_key_algorithm(handle: u64) -> *mut c_char 
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_secret_key_export(handle: u64, format: *const c_char) -> u64 {
+pub extern "C" fn bn_rt_crypto_secret_key_export(
+    _ctx: *const bn_abi::bn_ctx,
+    handle: u64,
+    format: *const c_char,
+) -> u64 {
     let bytes = with_secret_keys(|keys| keys.get(&handle).map(|entry| entry.material.to_vec()));
     let Some(material) = bytes else {
         return 0;
@@ -444,7 +467,11 @@ pub extern "C" fn bn_rt_crypto_secret_key_export(handle: u64, format: *const c_c
 
 #[allow(unsafe_code, clippy::similar_names)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_secret_key_wrap(kek_handle: u64, key_handle: u64) -> u64 {
+pub extern "C" fn bn_rt_crypto_secret_key_wrap(
+    _ctx: *const bn_abi::bn_ctx,
+    kek_handle: u64,
+    key_handle: u64,
+) -> u64 {
     let kek_bytes = with_secret_keys(|keys| keys.get(&kek_handle).map(|e| e.material.to_vec()));
     let key_bytes = with_secret_keys(|keys| keys.get(&key_handle).map(|e| e.material.to_vec()));
     let (Some(kek), Some(key_data)) = (kek_bytes, key_bytes) else {
@@ -460,10 +487,12 @@ pub extern "C" fn bn_rt_crypto_secret_key_wrap(kek_handle: u64, key_handle: u64)
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_secret_key_unwrap_default(
+    ctx: *const bn_abi::bn_ctx,
     kek_handle: u64,
     wrapped_handle: u64,
 ) -> u64 {
     bn_rt_crypto_secret_key_unwrap(
+        ctx,
         kek_handle,
         wrapped_handle,
         256,
@@ -475,6 +504,7 @@ pub extern "C" fn bn_rt_crypto_secret_key_unwrap_default(
 #[allow(unsafe_code, clippy::similar_names)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_secret_key_unwrap(
+    _ctx: *const bn_abi::bn_ctx,
     kek_handle: u64,
     wrapped_handle: u64,
     bits: i64,
@@ -512,7 +542,7 @@ pub extern "C" fn bn_rt_crypto_secret_key_unwrap(
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_secret_key_zeroize(handle: u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_secret_key_zeroize(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
     with_secret_keys(|keys| {
         if let Some(entry) = keys.get_mut(&handle) {
             entry.material.as_mut_slice().zeroize();
@@ -526,7 +556,7 @@ pub extern "C" fn bn_rt_crypto_secret_key_zeroize(handle: u64) -> i32 {
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_secret_key_retain(handle: u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_secret_key_retain(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
     let held = bn_core_copy::table::<SecretKeys>()
         .0
         .lock()
@@ -541,7 +571,7 @@ pub extern "C" fn bn_rt_crypto_secret_key_retain(handle: u64) -> i32 {
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_secret_key_release(handle: u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_secret_key_release(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
     let released = bn_core_copy::table::<SecretKeys>()
         .0
         .lock()

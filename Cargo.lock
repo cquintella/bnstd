@@ -327,12 +327,14 @@ dependencies = [
  "argon2",
  "blake2",
  "blake3",
+ "bn_abi",
  "bn_catalog",
  "bn_catalog_build",
  "bn_core_copy",
  "bn_core_text",
  "bn_limits",
  "bn_rt",
+ "bn_thunk_build",
  "bn_types",
  "chacha20poly1305",
  "curve25519-dalek",
@@ -420,8 +422,10 @@ dependencies = [
 name = "bn_ffi"
 version = "0.6.14"
 dependencies = [
+ "bn_abi",
  "bn_core_ffi",
  "bn_rt",
+ "bn_thunk_build",
  "libc",
 ]
 
@@ -546,58 +550,6 @@ dependencies = [
  "bn_types",
  "libc",
  "serde_json",
-]
-
-[[package]]
-name = "bn_lib_crypto"
-version = "0.6.14"
-dependencies = [
- "bn_catalog",
- "bn_crypto",
- "bn_diag",
- "bn_interp",
- "bn_rt",
- "bn_source",
- "bn_types",
- "bn_value",
- "zeroize",
-]
-
-[[package]]
-name = "bn_lib_ffi"
-version = "0.6.14"
-dependencies = [
- "bn_core_ffi",
- "bn_diag",
- "bn_interp",
- "bn_runtime",
- "bn_source",
- "bn_types",
- "bn_value",
-]
-
-[[package]]
-name = "bn_lib_web"
-version = "0.6.14"
-dependencies = [
- "bn_catalog",
- "bn_core_dispatch",
- "bn_core_log",
- "bn_crypto",
- "bn_diag",
- "bn_dispatch",
- "bn_host_net",
- "bn_interp",
- "bn_lib_crypto",
- "bn_limits",
- "bn_log",
- "bn_rt",
- "bn_runtime",
- "bn_source",
- "bn_types",
- "bn_value",
- "bn_web",
- "rustls",
 ]
 
 [[package]]
@@ -761,6 +713,7 @@ dependencies = [
 name = "bn_web"
 version = "0.6.14"
 dependencies = [
+ "bn_abi",
  "bn_catalog",
  "bn_catalog_build",
  "bn_core_compress",
@@ -772,6 +725,7 @@ dependencies = [
  "bn_limits",
  "bn_log",
  "bn_rt",
+ "bn_thunk_build",
  "bn_types",
  "http-body-util",
  "hyper",
@@ -813,9 +767,6 @@ dependencies = [
  "bn_interpret_driver",
  "bn_ir",
  "bn_json",
- "bn_lib_crypto",
- "bn_lib_ffi",
- "bn_lib_web",
  "bn_llvm",
  "bn_log",
  "bn_lsp",

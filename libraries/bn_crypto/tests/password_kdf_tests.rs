@@ -28,7 +28,8 @@ fn buffer(bytes: &[u8]) -> u64 {
     let hex =
         bn_crypto::string::c_string_from_bytes(bn_crypto::crypto::encode_hex(bytes).as_bytes());
     let mut handle = 0_u64;
-    let rc = bn_crypto::crypto_abi::bn_rt_crypto_bytes_from_hex(hex, &raw mut handle);
+    let rc =
+        bn_crypto::crypto_abi::bn_rt_crypto_bytes_from_hex(std::ptr::null(), hex, &raw mut handle);
     bn_crypto::string::bn_rt_str_release(hex);
     assert_eq!(rc, 0, "the call succeeds");
     handle
@@ -77,7 +78,7 @@ fn test_hkdf_key_derivation() {
 #[test]
 fn test_c_abi_password_and_hkdf() {
     let pw_str = bn_crypto::string::c_string_from_bytes(b"test-c-abi-password");
-    let phc_ptr = bn_rt_crypto_hash_password(pw_str);
+    let phc_ptr = bn_rt_crypto_hash_password(std::ptr::null(), pw_str);
     assert!(!phc_ptr.is_null());
 
     // SAFETY: the runtime returned this NUL-terminated STRING, alive until it is released.
@@ -87,12 +88,12 @@ fn test_c_abi_password_and_hkdf() {
     assert!(phc_slice.starts_with("$argon2id$"));
 
     // Verify correct password
-    let match_rc = bn_rt_crypto_verify_password(pw_str, phc_ptr);
+    let match_rc = bn_rt_crypto_verify_password(std::ptr::null(), pw_str, phc_ptr);
     assert_eq!(match_rc, 1);
 
     // Verify wrong password
     let wrong_str = bn_crypto::string::c_string_from_bytes(b"wrong-pw");
-    let mismatch_rc = bn_rt_crypto_verify_password(wrong_str, phc_ptr);
+    let mismatch_rc = bn_rt_crypto_verify_password(std::ptr::null(), wrong_str, phc_ptr);
     assert_eq!(mismatch_rc, 0);
 
     bn_rt_str_release(phc_ptr);
@@ -107,8 +108,9 @@ fn test_c_abi_password_and_hkdf() {
     let info_bytes = b"info-label";
     let info_handle = buffer(info_bytes);
 
-    let mut out_key_handle = 0i64;
+    let mut out_key_handle = 0u64;
     let rc_hkdf = bn_rt_crypto_hkdf(
+        std::ptr::null(),
         ikm_handle,
         salt_handle,
         info_handle,
@@ -118,11 +120,11 @@ fn test_c_abi_password_and_hkdf() {
     assert_eq!(rc_hkdf, 0);
     assert_ne!(out_key_handle, 0);
 
-    let bits = bn_rt_crypto_secret_key_bits(out_key_handle.cast_unsigned());
+    let bits = bn_rt_crypto_secret_key_bits(std::ptr::null(), out_key_handle);
     assert_eq!(bits, 256);
 
-    let _ = bn_rt_crypto_bytes_release(ikm_handle);
-    let _ = bn_rt_crypto_bytes_release(salt_handle);
-    let _ = bn_rt_crypto_bytes_release(info_handle);
-    let _ = bn_rt_crypto_secret_key_release(out_key_handle.cast_unsigned());
+    let _ = bn_rt_crypto_bytes_release(std::ptr::null(), ikm_handle);
+    let _ = bn_rt_crypto_bytes_release(std::ptr::null(), salt_handle);
+    let _ = bn_rt_crypto_bytes_release(std::ptr::null(), info_handle);
+    let _ = bn_rt_crypto_secret_key_release(std::ptr::null(), out_key_handle);
 }

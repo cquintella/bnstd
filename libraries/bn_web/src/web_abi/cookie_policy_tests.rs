@@ -10,8 +10,9 @@ use super::*;
 
 #[test]
 fn cookie_jar_set_stores_the_default_policy() {
-    let jar = bn_web_cookie_jar_create();
+    let jar = bn_web_cookie_jar_create(std::ptr::null());
     let status = bn_web_cookie_jar_set(
+        std::ptr::null(),
         jar,
         c_string("sid"),
         c_string("1"),

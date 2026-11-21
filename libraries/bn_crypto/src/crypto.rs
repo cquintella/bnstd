@@ -142,7 +142,10 @@ pub fn decode_hex(text: &str) -> Option<Vec<u8>> {
 /// valid digest.
 #[allow(unsafe_code)] // C ABI: owned UTF-8 STRING.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_sha256(text: *const c_char) -> *mut c_char {
+pub extern "C" fn bn_rt_crypto_sha256(
+    _ctx: *const bn_abi::bn_ctx,
+    text: *const c_char,
+) -> *mut c_char {
     let Some(text) = c_str(text) else {
         return c_string("");
     };
@@ -153,7 +156,10 @@ pub extern "C" fn bn_rt_crypto_sha256(text: *const c_char) -> *mut c_char {
 /// behaviour match [`bn_rt_crypto_sha256`].
 #[allow(unsafe_code)] // C ABI: owned UTF-8 STRING.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_sha512(text: *const c_char) -> *mut c_char {
+pub extern "C" fn bn_rt_crypto_sha512(
+    _ctx: *const bn_abi::bn_ctx,
+    text: *const c_char,
+) -> *mut c_char {
     let Some(text) = c_str(text) else {
         return c_string("");
     };

@@ -63,51 +63,85 @@ fn test_ed25519_keypair_and_key_ids() {
 fn test_asymmetric_key_c_abi() {
     let mut pub_handle = 0u64;
     let mut priv_handle = 0u64;
-    let rc = bn_rt_crypto_keypair_generate(30, &raw mut pub_handle, &raw mut priv_handle);
+    let rc = bn_rt_crypto_keypair_generate(
+        std::ptr::null(),
+        30,
+        &raw mut pub_handle,
+        &raw mut priv_handle,
+    );
     assert_eq!(rc, 0);
     assert_ne!(pub_handle, 0);
     assert_ne!(priv_handle, 0);
 
-    let pub_id_ptr = bn_rt_crypto_public_key_id(pub_handle);
+    let pub_id_ptr = bn_rt_crypto_public_key_id(std::ptr::null(), pub_handle);
     assert!(!pub_id_ptr.is_null());
     // SAFETY: the runtime returned this NUL-terminated STRING, alive until it is released.
     let pub_id = unsafe { CStr::from_ptr(pub_id_ptr) }.to_str().unwrap();
     assert_eq!(pub_id.len(), 64);
 
-    let priv_id_ptr = bn_rt_crypto_private_key_id(priv_handle);
+    let priv_id_ptr = bn_rt_crypto_private_key_id(std::ptr::null(), priv_handle);
     assert!(!priv_id_ptr.is_null());
     // SAFETY: the runtime returned this NUL-terminated STRING, alive until it is released.
     let priv_id = unsafe { CStr::from_ptr(priv_id_ptr) }.to_str().unwrap();
     assert_eq!(priv_id, pub_id);
 
-    assert_eq!(bn_rt_crypto_public_key_algorithm(pub_handle), 30);
-    assert_eq!(bn_rt_crypto_private_key_algorithm(priv_handle), 30);
+    assert_eq!(
+        bn_rt_crypto_public_key_algorithm(std::ptr::null(), pub_handle),
+        30
+    );
+    assert_eq!(
+        bn_rt_crypto_private_key_algorithm(std::ptr::null(), priv_handle),
+        30
+    );
 
-    let derived_pub = bn_rt_crypto_private_key_public_key(priv_handle);
+    let derived_pub = bn_rt_crypto_private_key_public_key(std::ptr::null(), priv_handle);
     assert_ne!(derived_pub, 0);
-    let derived_id_ptr = bn_rt_crypto_public_key_id(derived_pub);
+    let derived_id_ptr = bn_rt_crypto_public_key_id(std::ptr::null(), derived_pub);
     assert!(!derived_id_ptr.is_null());
     // SAFETY: the runtime returned this NUL-terminated STRING, alive until it is released.
     let derived_id = unsafe { CStr::from_ptr(derived_id_ptr) }.to_str().unwrap();
     assert_eq!(derived_id, pub_id);
 
-    assert_eq!(bn_rt_crypto_private_key_zeroize(priv_handle), 0);
+    assert_eq!(
+        bn_rt_crypto_private_key_zeroize(std::ptr::null(), priv_handle),
+        0
+    );
     // The public half holds no secret: it stays derivable after zeroize.
-    assert_eq!(bn_rt_crypto_private_key_algorithm(priv_handle), 30);
-    let after_zeroize = bn_rt_crypto_private_key_public_key(priv_handle);
+    assert_eq!(
+        bn_rt_crypto_private_key_algorithm(std::ptr::null(), priv_handle),
+        30
+    );
+    let after_zeroize = bn_rt_crypto_private_key_public_key(std::ptr::null(), priv_handle);
     assert_ne!(after_zeroize, 0);
-    assert_eq!(bn_rt_crypto_public_key_release(after_zeroize), 0);
+    assert_eq!(
+        bn_rt_crypto_public_key_release(std::ptr::null(), after_zeroize),
+        0
+    );
 
     bn_rt_str_release(pub_id_ptr);
     bn_rt_str_release(priv_id_ptr);
     bn_rt_str_release(derived_id_ptr);
 
-    assert_eq!(bn_rt_crypto_public_key_release(pub_handle), 0);
-    assert_eq!(bn_rt_crypto_private_key_release(priv_handle), 0);
-    assert_eq!(bn_rt_crypto_public_key_release(derived_pub), 0);
+    assert_eq!(
+        bn_rt_crypto_public_key_release(std::ptr::null(), pub_handle),
+        0
+    );
+    assert_eq!(
+        bn_rt_crypto_private_key_release(std::ptr::null(), priv_handle),
+        0
+    );
+    assert_eq!(
+        bn_rt_crypto_public_key_release(std::ptr::null(), derived_pub),
+        0
+    );
 
     // An unsupported selector reports its own code natively, as in bni.
-    let rc = bn_rt_crypto_keypair_generate(999, &raw mut pub_handle, &raw mut priv_handle);
+    let rc = bn_rt_crypto_keypair_generate(
+        std::ptr::null(),
+        999,
+        &raw mut pub_handle,
+        &raw mut priv_handle,
+    );
     assert_ne!(rc, 0);
 }
 
@@ -402,13 +436,13 @@ fn test_fingerprint_abi_refuses_unknown_handle_and_null_slot() {
     use bn_crypto::crypto_sign::bn_rt_crypto_public_fingerprint;
     let mut out: *mut std::ffi::c_char = std::ptr::null_mut();
     assert_ne!(
-        bn_rt_crypto_public_fingerprint(u64::MAX, 1, std::ptr::addr_of_mut!(out)),
+        bn_rt_crypto_public_fingerprint(std::ptr::null(), u64::MAX, 1, std::ptr::addr_of_mut!(out)),
         0
     );
     assert!(out.is_null());
     let (pub_handle, _) = bn_ed25519_keypair_generate().expect("generate ed25519 keypair");
     assert_ne!(
-        bn_rt_crypto_public_fingerprint(pub_handle, 1, std::ptr::null_mut()),
+        bn_rt_crypto_public_fingerprint(std::ptr::null(), pub_handle, 1, std::ptr::null_mut()),
         0
     );
 }

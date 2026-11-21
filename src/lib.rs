@@ -3,32 +3,19 @@
 use bn_interpret_driver::libraries::Providers;
 use std::{path::Path, sync::Arc};
 
-/// Register the native ABI distribution and Web provider.
+/// Register the native ABI distribution.
 pub fn register(providers: &mut Providers) {
     bn_distribution::register(providers);
-    providers.register(
-        bn_lib_web::NAME,
-        Arc::new(|| Box::new(bn_lib_web::WebProvider::default())),
-    );
+    providers.register(bn_web::LIBRARY_NAME, Arc::new(web_library));
     providers.register(bn_log::log_library_name(), Arc::new(log_library));
-    providers.register(
-        bn_lib_crypto::NAME,
-        Arc::new(|| Box::new(bn_lib_crypto::CryptoProvider::default())),
-    );
+    providers.register(bn_crypto::LIBRARY_NAME, Arc::new(crypto_library));
     providers.register(bn_json::LIBRARY_NAME, Arc::new(json_library));
     providers.register(bn_compress::LIBRARY_NAME, Arc::new(compress_library));
     providers.register(bn_sqlite::LIBRARY_NAME, Arc::new(sqlite_library));
     providers.register(bn_data::LIBRARY_NAME, Arc::new(data_library));
     providers.register(bn_math::LIBRARY_NAME, Arc::new(math_library));
     providers.register(bn_dispatch::LIBRARY_NAME, Arc::new(dispatch_library));
-    providers.register(
-        bn_lib_ffi::NAME,
-        Arc::new(|| {
-            Box::new(bn_lib_ffi::FfiProvider::new(
-                bn_interpret_driver::libraries::current_ffi_paths(),
-            ))
-        }),
-    );
+    providers.register(bn_ffi::LIBRARY_NAME, Arc::new(ffi_library));
 }
 
 /// The log library, served by the thunks of its descriptor.
@@ -108,6 +95,40 @@ fn dispatch_library() -> Box<dyn bn_interp::provider::Provider> {
     )
 }
 
+/// BNCrypto, served by the thunks of its descriptor.
+fn crypto_library() -> Box<dyn bn_interp::provider::Provider> {
+    native_library(
+        bn_crypto::LIBRARY_NAME,
+        bn_crypto::BINDING_PATH,
+        bn_crypto::BINDING_TEXT,
+        bn_crypto::thunks::library_thunk,
+        bn_crypto::thunks::struct_layout,
+    )
+}
+
+/// BNFfi, served by the thunks of its descriptor.
+fn ffi_library() -> Box<dyn bn_interp::provider::Provider> {
+    bn_ffi::set_search_paths(bn_interpret_driver::libraries::current_ffi_paths());
+    native_library(
+        bn_ffi::LIBRARY_NAME,
+        bn_ffi::BINDING_PATH,
+        bn_ffi::BINDING_TEXT,
+        bn_ffi::thunks::library_thunk,
+        bn_ffi::thunks::struct_layout,
+    )
+}
+
+/// BNWeb, served by the thunks of its descriptor.
+fn web_library() -> Box<dyn bn_interp::provider::Provider> {
+    native_library(
+        bn_web::LIBRARY_NAME,
+        bn_web::BINDING_PATH,
+        bn_web::BINDING_TEXT,
+        bn_web::thunks::library_thunk,
+        bn_web::thunks::struct_layout,
+    )
+}
+
 /// A library served by thunks. A descriptor or thunk the host cannot load
 /// answers every call with `LIBRARY_PROVIDER_UNAVAILABLE`.
 fn native_library(
@@ -152,8 +173,8 @@ pub fn program_entry(entry: Option<&Path>) {
     let directory = entry
         .filter(|path| path.is_file())
         .and_then(Path::parent)
-        .map_or(bn_lib_web::ProgramDirectory::None, |path| {
-            bn_lib_web::ProgramDirectory::Known(path.to_path_buf())
+        .map_or(bn_web::tls_roots::ProgramDirectory::None, |path| {
+            bn_web::tls_roots::ProgramDirectory::Known(path.to_path_buf())
         });
-    bn_lib_web::set_program_directory(directory);
+    bn_web::tls_roots::set_program_directory(directory);
 }

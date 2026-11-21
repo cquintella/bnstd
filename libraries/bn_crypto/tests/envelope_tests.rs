@@ -86,36 +86,49 @@ fn test_envelope_roundtrip_and_tamper() {
 
 #[test]
 fn test_envelope_c_abi() {
-    let key_handle = bn_rt_crypto_secret_key_generate(256, std::ptr::null(), std::ptr::null());
+    let key_handle =
+        bn_rt_crypto_secret_key_generate(std::ptr::null(), 256, std::ptr::null(), std::ptr::null());
     assert!(key_handle > 0);
 
     let text = BnString::new(b"Sensitive payload data");
-    let text_handle = bn_rt_crypto_bytes_from_text(text.as_ptr());
+    let text_handle = bn_rt_crypto_bytes_from_text(std::ptr::null(), text.as_ptr());
     assert!(text_handle > 0);
 
-    let mut sealed: i64 = 0;
+    let mut sealed_handle = 0u64;
     assert_eq!(
-        bn_rt_crypto_encrypt_status(key_handle, text_handle, &raw mut sealed),
+        bn_rt_crypto_encrypt_status(
+            std::ptr::null(),
+            key_handle,
+            text_handle,
+            &raw mut sealed_handle
+        ),
         0
     );
-    let sealed_handle = u64::try_from(sealed).expect("handle");
     assert!(sealed_handle > 0);
-    let sealed_len = bn_rt_crypto_bytes_length(sealed_handle);
+    let sealed_len = bn_rt_crypto_bytes_length(std::ptr::null(), sealed_handle);
     assert_eq!(sealed_len, 31 + 22 + 16);
 
-    let mut decrypted: i64 = 0;
+    let mut decrypted_handle = 0u64;
     assert_eq!(
-        bn_rt_crypto_decrypt_status(key_handle, sealed_handle, &raw mut decrypted),
+        bn_rt_crypto_decrypt_status(
+            std::ptr::null(),
+            key_handle,
+            sealed_handle,
+            &raw mut decrypted_handle
+        ),
         0
     );
-    let decrypted_handle = u64::try_from(decrypted).expect("handle");
-    assert_eq!(bn_rt_crypto_bytes_length(decrypted_handle), 22);
+    assert_eq!(
+        bn_rt_crypto_bytes_length(std::ptr::null(), decrypted_handle),
+        22
+    );
 
     // A wrong key is a failure the status reports, never a handle.
-    let other_key = bn_rt_crypto_secret_key_generate(256, std::ptr::null(), std::ptr::null());
-    let mut refused: i64 = 0;
+    let other_key =
+        bn_rt_crypto_secret_key_generate(std::ptr::null(), 256, std::ptr::null(), std::ptr::null());
+    let mut refused = 0u64;
     assert_ne!(
-        bn_rt_crypto_decrypt_status(other_key, sealed_handle, &raw mut refused),
+        bn_rt_crypto_decrypt_status(std::ptr::null(), other_key, sealed_handle, &raw mut refused),
         0
     );
     assert_eq!(refused, 0);
@@ -123,14 +136,24 @@ fn test_envelope_c_abi() {
     // Text helper C ABI
     let mut token_ptr: *mut c_char = std::ptr::null_mut();
     assert_eq!(
-        bn_rt_crypto_encrypt_text_status(key_handle, text.as_ptr(), &raw mut token_ptr),
+        bn_rt_crypto_encrypt_text_status(
+            std::ptr::null(),
+            key_handle,
+            text.as_ptr(),
+            &raw mut token_ptr
+        ),
         0
     );
     assert!(!token_ptr.is_null());
 
     let mut recovered_ptr: *mut c_char = std::ptr::null_mut();
     assert_eq!(
-        bn_rt_crypto_decrypt_text_status(key_handle, token_ptr, &raw mut recovered_ptr),
+        bn_rt_crypto_decrypt_text_status(
+            std::ptr::null(),
+            key_handle,
+            token_ptr,
+            &raw mut recovered_ptr
+        ),
         0
     );
     let recovered_bytes = slice_from_raw(recovered_ptr).expect("slice from raw STRING");
@@ -140,9 +163,9 @@ fn test_envelope_c_abi() {
     // Clean up
     bn_rt_str_release(token_ptr);
     bn_rt_str_release(recovered_ptr);
-    bn_rt_crypto_bytes_release(text_handle);
-    bn_rt_crypto_bytes_release(sealed_handle);
-    bn_rt_crypto_bytes_release(decrypted_handle);
-    bn_rt_crypto_secret_key_release(key_handle);
-    bn_rt_crypto_secret_key_release(other_key);
+    bn_rt_crypto_bytes_release(std::ptr::null(), text_handle);
+    bn_rt_crypto_bytes_release(std::ptr::null(), sealed_handle);
+    bn_rt_crypto_bytes_release(std::ptr::null(), decrypted_handle);
+    bn_rt_crypto_secret_key_release(std::ptr::null(), key_handle);
+    bn_rt_crypto_secret_key_release(std::ptr::null(), other_key);
 }

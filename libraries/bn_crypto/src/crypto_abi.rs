@@ -55,14 +55,20 @@ fn store_key(algorithm: i32, material: zeroize::Zeroizing<Vec<u8>>) -> u64 {
 /// The material of the `Key` `handle`: `Err(BN_CRYPTO_INVALID_HANDLE)` for an
 /// unknown or released handle, and the `INVALID_ARGUMENT` `Error` of
 /// `bncrypto.md` for a key erased with `Zeroize()`.
-pub(crate) fn get_key_material(handle: u64) -> Result<zeroize::Zeroizing<Vec<u8>>, i32> {
+pub(crate) fn get_key_material(
+    ctx: *const bn_abi::bn_ctx,
+    handle: u64,
+) -> Result<zeroize::Zeroizing<Vec<u8>>, i32> {
     let material = with_keys(|keys| {
         keys.get(&handle)
             .map(|entry| (!entry.zeroized).then(|| entry.material.clone()))
     });
     match material {
         Some(Some(material)) => Ok(material),
-        Some(None) => Err(failed(&crate::crypto_error::CryptoFailure::ZeroizedKey)),
+        Some(None) => Err(failed(
+            ctx,
+            &crate::crypto_error::CryptoFailure::ZeroizedKey,
+        )),
         None => Err(BN_CRYPTO_INVALID_HANDLE),
     }
 }
@@ -77,7 +83,10 @@ pub(crate) fn next_handle() -> u64 {
 /// handle (0), so a later use of it is `USE_AFTER_RELEASE`.
 #[allow(unsafe_code)] // C ABI: STRING in, opaque handle out.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_bytes_from_text(text: *const c_char) -> u64 {
+pub extern "C" fn bn_rt_crypto_bytes_from_text(
+    _ctx: *const bn_abi::bn_ctx,
+    text: *const c_char,
+) -> u64 {
     // Not a BN STRING: refused, no handle. An empty buffer here would become
     // an empty key or MAC key downstream.
     match c_str(text) {
@@ -93,15 +102,22 @@ pub extern "C" fn bn_rt_crypto_bytes_from_text(text: *const c_char) -> u64 {
 /// [`BN_CRYPTO_INVALID_ARGUMENT`] when the string is not even-length hex.
 #[allow(unsafe_code)] // C ABI: STRING in, opaque handle out through `out`.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_bytes_from_hex(text: *const c_char, out: *mut u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_bytes_from_hex(
+    ctx: *const bn_abi::bn_ctx,
+    text: *const c_char,
+    out: *mut u64,
+) -> i32 {
     if out.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
     let Some(text) = c_str(text) else {
-        return failed(&crate::crypto_error::CryptoFailure::Utf8);
+        return failed(ctx, &crate::crypto_error::CryptoFailure::Utf8);
     };
     let Some(bytes) = decode_hex(text) else {
-        return failed(&crate::crypto_error::CryptoFailure::Hex(text.to_owned()));
+        return failed(
+            ctx,
+            &crate::crypto_error::CryptoFailure::Hex(text.to_owned()),
+        );
     };
     let handle = store(bytes);
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
@@ -112,7 +128,7 @@ pub extern "C" fn bn_rt_crypto_bytes_from_hex(text: *const c_char, out: *mut u64
 /// Byte length of `handle`, or `-1` when the handle is unknown.
 #[allow(unsafe_code)] // C ABI: opaque handle in, length out.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_bytes_length(handle: u64) -> i64 {
+pub extern "C" fn bn_rt_crypto_bytes_length(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i64 {
     with_buffers(|buffers| {
         buffers
             .get(&handle)
@@ -125,7 +141,10 @@ pub extern "C" fn bn_rt_crypto_bytes_length(handle: u64) -> i64 {
 /// owned by the caller. An unknown handle yields `""`.
 #[allow(unsafe_code)] // C ABI: owned UTF-8 STRING.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_bytes_to_hex(handle: u64) -> *mut c_char {
+pub extern "C" fn bn_rt_crypto_bytes_to_hex(
+    _ctx: *const bn_abi::bn_ctx,
+    handle: u64,
+) -> *mut c_char {
     let hex = with_buffers(|buffers| buffers.get(&handle).map(|bytes| encode_hex(bytes)));
     c_string(&hex.unwrap_or_default())
 }
@@ -134,7 +153,7 @@ pub extern "C" fn bn_rt_crypto_bytes_to_hex(handle: u64) -> *mut c_char {
 /// of `Bytes OR Error`, which holds no buffer.
 #[allow(unsafe_code)] // C ABI: opaque handle in, status out.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_bytes_retain(handle: u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_bytes_retain(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
     if retain_bytes(handle) {
         BN_CRYPTO_OK
     } else {
@@ -147,7 +166,7 @@ pub extern "C" fn bn_rt_crypto_bytes_retain(handle: u64) -> i32 {
 /// Handle 0 is the error case of `Bytes OR Error`.
 #[allow(unsafe_code)] // C ABI: opaque handle in, status out.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_bytes_release(handle: u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_bytes_release(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
     if release_bytes(handle) {
         BN_CRYPTO_OK
     } else {
@@ -158,7 +177,7 @@ pub extern "C" fn bn_rt_crypto_bytes_release(handle: u64) -> i32 {
 /// Explicitly zeroizes the buffer memory in `handle`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_bytes_zeroize(handle: u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_bytes_zeroize(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
     if zeroize_bytes(handle) {
         BN_CRYPTO_OK
     } else {
@@ -169,7 +188,11 @@ pub extern "C" fn bn_rt_crypto_bytes_zeroize(handle: u64) -> i32 {
 /// Compares two `Bytes` buffers in constant time without short-circuiting.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_bytes_constant_time_equals(a: u64, b: u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_bytes_constant_time_equals(
+    _ctx: *const bn_abi::bn_ctx,
+    a: u64,
+    b: u64,
+) -> i32 {
     let a_bytes = with_buffers(|buffers| buffers.get(&a).cloned());
     let b_bytes = with_buffers(|buffers| buffers.get(&b).cloned());
     match (a_bytes, b_bytes) {
@@ -191,38 +214,19 @@ pub use crate::crypto_password::*;
 pub use crate::crypto_secret_abi::*;
 pub use crate::crypto_sign::*;
 
-#[allow(unsafe_code)]
-unsafe extern "C" {
-    fn bn_rt_error_set_report(
-        code: i32,
-        operation: *const std::ffi::c_char,
-        message: *const std::ffi::c_char,
-        cause: *const std::ffi::c_char,
-    );
-}
-
 /// Algorithm selector shared with the backends: `0` is AES-256-GCM, `1` is
 /// ChaCha20-Poly1305. Anything else is rejected.
 /// Records `failure` for the emitted code's `Error` and returns the status.
-#[allow(unsafe_code)]
-pub(crate) fn failed(failure: &crate::crypto_error::CryptoFailure) -> i32 {
-    let op = format!("{}\0", failure.operation());
-    let msg = format!("{}\0", failure.message());
-    let cause = format!("{}\0", failure.cause());
-    // SAFETY: the three strings were just created with a trailing NUL and live for this call.
-    unsafe {
-        bn_rt_error_set_report(
-            failure.code(),
-            op.as_ptr().cast(),
-            msg.as_ptr().cast(),
-            cause.as_ptr().cast(),
-        );
-    }
-    crate::set_error_report(
+pub(crate) fn failed(
+    ctx: *const bn_abi::bn_ctx,
+    failure: &crate::crypto_error::CryptoFailure,
+) -> i32 {
+    let _ = bn_abi::report_failure(
+        ctx,
         failure.code(),
         failure.operation(),
-        failure.message(),
-        failure.cause(),
+        &failure.message(),
+        &failure.cause(),
     );
     BN_CRYPTO_INVALID_ARGUMENT
 }
@@ -245,8 +249,14 @@ type AeadOperands = (
 );
 
 /// The AEAD operands, or the status to return (see [`get_key_material`]).
-fn borrow_aead(key_handle: u64, b: u64, c: u64, d: u64) -> Result<AeadOperands, i32> {
-    let key = get_key_material(key_handle)?;
+fn borrow_aead(
+    ctx: *const bn_abi::bn_ctx,
+    key_handle: u64,
+    b: u64,
+    c: u64,
+    d: u64,
+) -> Result<AeadOperands, i32> {
+    let key = get_key_material(ctx, key_handle)?;
     let (nonce, msg, aad) = with_buffers(|buffers| {
         Some((
             zeroize::Zeroizing::new(buffers.get(&b)?.to_vec()),
@@ -263,6 +273,7 @@ fn borrow_aead(key_handle: u64, b: u64, c: u64, d: u64) -> Result<AeadOperands, 
 #[allow(unsafe_code)] // C ABI: opaque handles in, opaque handle out through `out`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_seal(
+    ctx: *const bn_abi::bn_ctx,
     selector: i32,
     key: u64,
     nonce: u64,
@@ -276,12 +287,12 @@ pub extern "C" fn bn_rt_crypto_seal(
     let Some(algorithm) = algorithm(selector) else {
         return BN_CRYPTO_INVALID_ARGUMENT;
     };
-    let (key, nonce, plaintext, aad) = match borrow_aead(key, nonce, plaintext, aad) {
+    let (key, nonce, plaintext, aad) = match borrow_aead(ctx, key, nonce, plaintext, aad) {
         Ok(operands) => operands,
         Err(status) => return status,
     };
     let Some(sealed) = seal(algorithm, &key, &nonce, &plaintext, &aad) else {
-        return failed(&crate::crypto_error::CryptoFailure::Seal(algorithm));
+        return failed(ctx, &crate::crypto_error::CryptoFailure::Seal(algorithm));
     };
     let handle = store(sealed);
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
@@ -295,6 +306,7 @@ pub extern "C" fn bn_rt_crypto_seal(
 #[allow(unsafe_code)] // C ABI: opaque handles in, opaque handle out through `out`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_open(
+    ctx: *const bn_abi::bn_ctx,
     selector: i32,
     key: u64,
     nonce: u64,
@@ -308,12 +320,12 @@ pub extern "C" fn bn_rt_crypto_open(
     let Some(algorithm) = algorithm(selector) else {
         return BN_CRYPTO_INVALID_ARGUMENT;
     };
-    let (key, nonce, ciphertext, aad) = match borrow_aead(key, nonce, ciphertext, aad) {
+    let (key, nonce, ciphertext, aad) = match borrow_aead(ctx, key, nonce, ciphertext, aad) {
         Ok(operands) => operands,
         Err(status) => return status,
     };
     let Some(plain) = open(algorithm, &key, &nonce, &ciphertext, &aad) else {
-        return failed(&crate::crypto_error::CryptoFailure::Open(algorithm));
+        return failed(ctx, &crate::crypto_error::CryptoFailure::Open(algorithm));
     };
     let handle = store(plain);
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
@@ -325,62 +337,71 @@ pub extern "C" fn bn_rt_crypto_open(
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_seal_aes_gcm(
+    ctx: *const bn_abi::bn_ctx,
     key: u64,
     nonce: u64,
     plaintext: u64,
     aad: u64,
     out: *mut u64,
 ) -> i32 {
-    bn_rt_crypto_seal(0, key, nonce, plaintext, aad, out)
+    bn_rt_crypto_seal(ctx, 0, key, nonce, plaintext, aad, out)
 }
 
 /// C ABI: `SealChaCha20(key, nonce, plaintext, aad) -> Bytes OR Error`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_seal_chacha20(
+    ctx: *const bn_abi::bn_ctx,
     key: u64,
     nonce: u64,
     plaintext: u64,
     aad: u64,
     out: *mut u64,
 ) -> i32 {
-    bn_rt_crypto_seal(1, key, nonce, plaintext, aad, out)
+    bn_rt_crypto_seal(ctx, 1, key, nonce, plaintext, aad, out)
 }
 
 /// C ABI: `OpenAesGcm(key, nonce, ciphertext, aad) -> Bytes OR Error`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_open_aes_gcm(
+    ctx: *const bn_abi::bn_ctx,
     key: u64,
     nonce: u64,
     ciphertext: u64,
     aad: u64,
     out: *mut u64,
 ) -> i32 {
-    bn_rt_crypto_open(0, key, nonce, ciphertext, aad, out)
+    bn_rt_crypto_open(ctx, 0, key, nonce, ciphertext, aad, out)
 }
 
 /// C ABI: `OpenChaCha20(key, nonce, ciphertext, aad) -> Bytes OR Error`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_open_chacha20(
+    ctx: *const bn_abi::bn_ctx,
     key: u64,
     nonce: u64,
     ciphertext: u64,
     aad: u64,
     out: *mut u64,
 ) -> i32 {
-    bn_rt_crypto_open(1, key, nonce, ciphertext, aad, out)
+    bn_rt_crypto_open(ctx, 1, key, nonce, ciphertext, aad, out)
 }
 
 /// HMAC-SHA-256 over two buffers, storing the tag in a new buffer.
 #[allow(unsafe_code)] // C ABI: opaque handles in, opaque handle out through `out`.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_hmac(key: u64, data: u64, out: *mut u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_hmac(
+    ctx: *const bn_abi::bn_ctx,
+    key: u64,
+    data: u64,
+    out: *mut u64,
+) -> i32 {
     if out.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
-    let key = match get_key_material(key) {
+    let key = match get_key_material(ctx, key) {
         Ok(material) => material,
         Err(status) => return status,
     };
@@ -400,9 +421,9 @@ pub extern "C" fn bn_rt_crypto_hmac(key: u64, data: u64, out: *mut u64) -> i32 {
 /// C ABI: `HmacSha256(key, data) -> Bytes`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_hmac_sha256(key: u64, data: u64) -> u64 {
+pub extern "C" fn bn_rt_crypto_hmac_sha256(ctx: *const bn_abi::bn_ctx, key: u64, data: u64) -> u64 {
     let mut out = 0u64;
-    let rc = bn_rt_crypto_hmac(key, data, &raw mut out);
+    let rc = bn_rt_crypto_hmac(ctx, key, data, &raw mut out);
     if rc == 0 { out } else { 0 }
 }
 
@@ -410,8 +431,13 @@ pub extern "C" fn bn_rt_crypto_hmac_sha256(key: u64, data: u64) -> u64 {
 /// [`BN_CRYPTO_INVALID_HANDLE`] when a handle is unknown.
 #[unsafe(no_mangle)]
 #[allow(unsafe_code)] // C ABI: opaque handles in, boolean out.
-pub extern "C" fn bn_rt_crypto_hmac_verify(key: u64, data: u64, tag: u64) -> i32 {
-    let key = match get_key_material(key) {
+pub extern "C" fn bn_rt_crypto_hmac_verify(
+    ctx: *const bn_abi::bn_ctx,
+    key: u64,
+    data: u64,
+    tag: u64,
+) -> i32 {
+    let key = match get_key_material(ctx, key) {
         Ok(material) => material,
         Err(status) => return status,
     };
@@ -432,6 +458,7 @@ pub extern "C" fn bn_rt_crypto_hmac_verify(key: u64, data: u64, tag: u64) -> i32
 #[allow(unsafe_code)] // C ABI: opaque handles in, opaque handle out through `out`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_argon2id(
+    ctx: *const bn_abi::bn_ctx,
     password: u64,
     salt: u64,
     memory_kib: i64,
@@ -447,7 +474,7 @@ pub extern "C" fn bn_rt_crypto_argon2id(
         u32::try_from(iterations),
         u32::try_from(parallelism),
     ) else {
-        return failed(&crate::crypto_error::CryptoFailure::Argon2id);
+        return failed(ctx, &crate::crypto_error::CryptoFailure::Argon2id);
     };
     let Some((password, salt)) = with_buffers(|buffers| {
         Some((
@@ -469,7 +496,7 @@ pub extern "C" fn bn_rt_crypto_argon2id(
             tag_length: 32,
         },
     ) else {
-        return failed(&crate::crypto_error::CryptoFailure::Argon2id);
+        return failed(ctx, &crate::crypto_error::CryptoFailure::Argon2id);
     };
     let handle = store(tag);
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
@@ -489,14 +516,19 @@ fn scheme(selector: i32) -> Option<bool> {
 /// Public key for a private key handle, under the selected scheme.
 #[allow(unsafe_code)] // C ABI: opaque handle in, opaque handle out through `out`.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_public_key(selector: i32, private_key: u64, out: *mut u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_public_key(
+    ctx: *const bn_abi::bn_ctx,
+    selector: i32,
+    private_key: u64,
+    out: *mut u64,
+) -> i32 {
     if out.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
     let Some(ed25519) = scheme(selector) else {
         return BN_CRYPTO_INVALID_ARGUMENT;
     };
-    let private_key = match get_key_material(private_key) {
+    let private_key = match get_key_material(ctx, private_key) {
         Ok(material) => material,
         Err(status) => return status,
     };
@@ -506,11 +538,14 @@ pub extern "C" fn bn_rt_crypto_public_key(selector: i32, private_key: u64, out: 
         p256_public_key(&private_key)
     };
     let Some(public_key) = derived else {
-        return failed(&crate::crypto_error::CryptoFailure::Key(if ed25519 {
-            "BNCrypto.Ed25519PublicKey"
-        } else {
-            "BNCrypto.EcdsaP256PublicKey"
-        }));
+        return failed(
+            ctx,
+            &crate::crypto_error::CryptoFailure::Key(if ed25519 {
+                "BNCrypto.Ed25519PublicKey"
+            } else {
+                "BNCrypto.EcdsaP256PublicKey"
+            }),
+        );
     };
     let handle = store(public_key);
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
@@ -522,6 +557,7 @@ pub extern "C" fn bn_rt_crypto_public_key(selector: i32, private_key: u64, out: 
 #[allow(unsafe_code)] // C ABI: opaque handles in, opaque handle out through `out`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_sign(
+    ctx: *const bn_abi::bn_ctx,
     selector: i32,
     private_key: u64,
     message: u64,
@@ -533,7 +569,7 @@ pub extern "C" fn bn_rt_crypto_sign(
     let Some(ed25519) = scheme(selector) else {
         return BN_CRYPTO_INVALID_ARGUMENT;
     };
-    let private_key = match get_key_material(private_key) {
+    let private_key = match get_key_material(ctx, private_key) {
         Ok(material) => material,
         Err(status) => return status,
     };
@@ -546,11 +582,14 @@ pub extern "C" fn bn_rt_crypto_sign(
         p256_sign(&private_key, &message)
     };
     let Some(signature) = signed else {
-        return failed(&crate::crypto_error::CryptoFailure::Key(if ed25519 {
-            "BNCrypto.Ed25519Sign"
-        } else {
-            "BNCrypto.EcdsaP256Sign"
-        }));
+        return failed(
+            ctx,
+            &crate::crypto_error::CryptoFailure::Key(if ed25519 {
+                "BNCrypto.Ed25519Sign"
+            } else {
+                "BNCrypto.EcdsaP256Sign"
+            }),
+        );
     };
     let handle = store(signature);
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
@@ -563,6 +602,7 @@ pub extern "C" fn bn_rt_crypto_sign(
 #[allow(unsafe_code)] // C ABI: opaque handles in, boolean out.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_verify(
+    _ctx: *const bn_abi::bn_ctx,
     selector: i32,
     public_key: u64,
     message: u64,
@@ -590,64 +630,93 @@ pub extern "C" fn bn_rt_crypto_verify(
 /// C ABI: `Ed25519PublicKey(private_key) -> PublicKey OR Error`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_ed25519_public_key(private_key: u64, out: *mut u64) -> i32 {
-    bn_rt_crypto_public_key(0, private_key, out)
+pub extern "C" fn bn_rt_crypto_ed25519_public_key(
+    ctx: *const bn_abi::bn_ctx,
+    private_key: u64,
+    out: *mut u64,
+) -> i32 {
+    bn_rt_crypto_public_key(ctx, 0, private_key, out)
 }
 
 /// C ABI: `EcdsaP256PublicKey(private_key) -> PublicKey OR Error`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_p256_public_key(private_key: u64, out: *mut u64) -> i32 {
-    bn_rt_crypto_public_key(1, private_key, out)
+pub extern "C" fn bn_rt_crypto_p256_public_key(
+    ctx: *const bn_abi::bn_ctx,
+    private_key: u64,
+    out: *mut u64,
+) -> i32 {
+    bn_rt_crypto_public_key(ctx, 1, private_key, out)
 }
 
 /// C ABI: `Ed25519Sign(private_key, message) -> Bytes OR Error`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_ed25519_sign(private_key: u64, message: u64, out: *mut u64) -> i32 {
-    bn_rt_crypto_sign(0, private_key, message, out)
+pub extern "C" fn bn_rt_crypto_ed25519_sign(
+    ctx: *const bn_abi::bn_ctx,
+    private_key: u64,
+    message: u64,
+    out: *mut u64,
+) -> i32 {
+    bn_rt_crypto_sign(ctx, 0, private_key, message, out)
 }
 
 /// C ABI: `EcdsaP256Sign(private_key, message) -> Bytes OR Error`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_p256_sign(private_key: u64, message: u64, out: *mut u64) -> i32 {
-    bn_rt_crypto_sign(1, private_key, message, out)
+pub extern "C" fn bn_rt_crypto_p256_sign(
+    ctx: *const bn_abi::bn_ctx,
+    private_key: u64,
+    message: u64,
+    out: *mut u64,
+) -> i32 {
+    bn_rt_crypto_sign(ctx, 1, private_key, message, out)
 }
 
 /// C ABI: `Ed25519Verify(public_key, message, signature) -> BOOLEAN`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_ed25519_verify(
+    ctx: *const bn_abi::bn_ctx,
     public_key: u64,
     message: u64,
     signature: u64,
 ) -> i32 {
-    bn_rt_crypto_verify(0, public_key, message, signature)
+    bn_rt_crypto_verify(ctx, 0, public_key, message, signature)
 }
 
 /// C ABI: `EcdsaP256Verify(public_key, message, signature) -> BOOLEAN`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_p256_verify(public_key: u64, message: u64, signature: u64) -> i32 {
-    bn_rt_crypto_verify(1, public_key, message, signature)
+pub extern "C" fn bn_rt_crypto_p256_verify(
+    ctx: *const bn_abi::bn_ctx,
+    public_key: u64,
+    message: u64,
+    signature: u64,
+) -> i32 {
+    bn_rt_crypto_verify(ctx, 1, public_key, message, signature)
 }
 
 /// ML-KEM-768 key pair from a 64-byte seed handle, as `publicKey || seed`.
 #[allow(unsafe_code)] // C ABI: opaque handle in, two opaque handles out.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_kem_keypair(seed: u64, out: *mut u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_kem_keypair(
+    ctx: *const bn_abi::bn_ctx,
+    seed: u64,
+    out: *mut u64,
+) -> i32 {
     if out.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
-    let seed = match get_key_material(seed) {
+    let seed = match get_key_material(ctx, seed) {
         Ok(material) => material,
         Err(status) => return status,
     };
     let Some((mut public_key, private_key)) = ml_kem_keypair(&seed) else {
-        return failed(&crate::crypto_error::CryptoFailure::Seed(
-            "BNCrypto.MlKemKeypair",
-        ));
+        return failed(
+            ctx,
+            &crate::crypto_error::CryptoFailure::Seed("BNCrypto.MlKemKeypair"),
+        );
     };
     public_key.extend_from_slice(&private_key);
     let handle = store(public_key);
@@ -659,7 +728,11 @@ pub extern "C" fn bn_rt_crypto_kem_keypair(seed: u64, out: *mut u64) -> i32 {
 /// Encapsulates with fresh randomness, as `ciphertext || sharedSecret`.
 #[allow(unsafe_code)] // C ABI: opaque handle in, two opaque handles out.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_kem_encapsulate(public_key: u64, out: *mut u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_kem_encapsulate(
+    ctx: *const bn_abi::bn_ctx,
+    public_key: u64,
+    out: *mut u64,
+) -> i32 {
     if out.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
@@ -667,7 +740,7 @@ pub extern "C" fn bn_rt_crypto_kem_encapsulate(public_key: u64, out: *mut u64) -
         return BN_CRYPTO_INVALID_HANDLE;
     };
     let Some((mut ciphertext, secret)) = ml_kem_encapsulate(&public_key) else {
-        return failed(&crate::crypto_error::CryptoFailure::EncapsulationKey);
+        return failed(ctx, &crate::crypto_error::CryptoFailure::EncapsulationKey);
     };
     ciphertext.extend_from_slice(&secret);
     let handle = store(ciphertext);
@@ -680,6 +753,7 @@ pub extern "C" fn bn_rt_crypto_kem_encapsulate(public_key: u64, out: *mut u64) -
 #[allow(unsafe_code)] // C ABI: opaque handles in, opaque handle out through `out`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_kem_decapsulate(
+    ctx: *const bn_abi::bn_ctx,
     private_key: u64,
     ciphertext: u64,
     out: *mut u64,
@@ -687,7 +761,7 @@ pub extern "C" fn bn_rt_crypto_kem_decapsulate(
     if out.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
-    let private_key = match get_key_material(private_key) {
+    let private_key = match get_key_material(ctx, private_key) {
         Ok(material) => material,
         Err(status) => return status,
     };
@@ -695,7 +769,7 @@ pub extern "C" fn bn_rt_crypto_kem_decapsulate(
         return BN_CRYPTO_INVALID_HANDLE;
     };
     let Some(secret) = ml_kem_decapsulate(&private_key, &ciphertext) else {
-        return failed(&crate::crypto_error::CryptoFailure::Decapsulate);
+        return failed(ctx, &crate::crypto_error::CryptoFailure::Decapsulate);
     };
     let handle = store(secret);
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
@@ -706,18 +780,23 @@ pub extern "C" fn bn_rt_crypto_kem_decapsulate(
 /// ML-DSA-65 key pair from a 32-byte seed handle, as `verifyingKey || seed`.
 #[allow(unsafe_code)] // C ABI: opaque handle in, two opaque handles out.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_dsa_keypair(seed: u64, out: *mut u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_dsa_keypair(
+    ctx: *const bn_abi::bn_ctx,
+    seed: u64,
+    out: *mut u64,
+) -> i32 {
     if out.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
-    let seed = match get_key_material(seed) {
+    let seed = match get_key_material(ctx, seed) {
         Ok(material) => material,
         Err(status) => return status,
     };
     let Some((mut public_key, private_key)) = ml_dsa_keypair(&seed) else {
-        return failed(&crate::crypto_error::CryptoFailure::Seed(
-            "BNCrypto.MlDsaKeypair",
-        ));
+        return failed(
+            ctx,
+            &crate::crypto_error::CryptoFailure::Seed("BNCrypto.MlDsaKeypair"),
+        );
     };
     public_key.extend_from_slice(&private_key);
     let handle = store(public_key);
@@ -729,11 +808,16 @@ pub extern "C" fn bn_rt_crypto_dsa_keypair(seed: u64, out: *mut u64) -> i32 {
 /// ML-DSA-65 signature.
 #[allow(unsafe_code)] // C ABI: opaque handles in, opaque handle out through `out`.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_dsa_sign(private_key: u64, message: u64, out: *mut u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_dsa_sign(
+    ctx: *const bn_abi::bn_ctx,
+    private_key: u64,
+    message: u64,
+    out: *mut u64,
+) -> i32 {
     if out.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
-    let private_key = match get_key_material(private_key) {
+    let private_key = match get_key_material(ctx, private_key) {
         Ok(material) => material,
         Err(status) => return status,
     };
@@ -741,7 +825,7 @@ pub extern "C" fn bn_rt_crypto_dsa_sign(private_key: u64, message: u64, out: *mu
         return BN_CRYPTO_INVALID_HANDLE;
     };
     let Some(signature) = ml_dsa_sign(&private_key, &message) else {
-        return failed(&crate::crypto_error::CryptoFailure::SigningKey);
+        return failed(ctx, &crate::crypto_error::CryptoFailure::SigningKey);
     };
     let handle = store(signature);
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
@@ -752,7 +836,12 @@ pub extern "C" fn bn_rt_crypto_dsa_sign(private_key: u64, message: u64, out: *mu
 /// Verifies an ML-DSA-65 signature. `1` for valid, `0` for anything else.
 #[allow(unsafe_code)] // C ABI: opaque handles in, boolean out.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_dsa_verify(public_key: u64, message: u64, signature: u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_dsa_verify(
+    _ctx: *const bn_abi::bn_ctx,
+    public_key: u64,
+    message: u64,
+    signature: u64,
+) -> i32 {
     let Some((public_key, message, signature)) = with_buffers(|buffers| {
         Some((
             buffers.get(&public_key)?.clone(),
@@ -769,7 +858,13 @@ pub extern "C" fn bn_rt_crypto_dsa_verify(public_key: u64, message: u64, signatu
 /// bad offset can never yield a short buffer that looks like a key.
 #[allow(unsafe_code)] // C ABI: opaque handle in, opaque handle out through `out`.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_slice(data: u64, start: i64, length: i64, out: *mut u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_slice(
+    ctx: *const bn_abi::bn_ctx,
+    data: u64,
+    start: i64,
+    length: i64,
+    out: *mut u64,
+) -> i32 {
     if out.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
@@ -782,11 +877,14 @@ pub extern "C" fn bn_rt_crypto_slice(data: u64, start: i64, length: i64, out: *m
         .and_then(|(from, count)| Some((from, from.checked_add(count)?)))
         .filter(|(_, end)| *end <= data.len());
     let Some((start, end)) = range else {
-        return failed(&crate::crypto_error::CryptoFailure::Slice {
-            start,
-            length,
-            size: data.len(),
-        });
+        return failed(
+            ctx,
+            &crate::crypto_error::CryptoFailure::Slice {
+                start,
+                length,
+                size: data.len(),
+            },
+        );
     };
     let handle = store(data[start..end].to_vec());
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
@@ -797,13 +895,20 @@ pub extern "C" fn bn_rt_crypto_slice(data: u64, start: i64, length: i64, out: *m
 /// Generates a CSPRNG nonce suitable for `algorithm` and stores it in a new buffer.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_generate_nonce(algorithm: i32, out: *mut u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_generate_nonce(
+    ctx: *const bn_abi::bn_ctx,
+    algorithm: i64,
+    out: *mut u64,
+) -> i32 {
     if out.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
+    let Ok(algorithm) = i32::try_from(algorithm) else {
+        return failed(ctx, &crate::crypto_error::CryptoFailure::Algorithm(-1));
+    };
     let nonce = match crate::crypto::generate_nonce(algorithm) {
         Ok(n) => n,
-        Err(err) => return failed(&err),
+        Err(err) => return failed(ctx, &err),
     };
     let handle = store(nonce);
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
@@ -814,13 +919,20 @@ pub extern "C" fn bn_rt_crypto_generate_nonce(algorithm: i32, out: *mut u64) -> 
 /// Generates a new cryptographic key for `algorithm` using OS entropy.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_generate_key(algorithm: i32, out: *mut u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_generate_key(
+    ctx: *const bn_abi::bn_ctx,
+    algorithm: i64,
+    out: *mut u64,
+) -> i32 {
     if out.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
+    let Ok(algorithm) = i32::try_from(algorithm) else {
+        return failed(ctx, &crate::crypto_error::CryptoFailure::Algorithm(-1));
+    };
     let material = match crate::crypto::generate_key_material(algorithm) {
         Ok(m) => m,
-        Err(err) => return failed(&err),
+        Err(err) => return failed(ctx, &err),
     };
     let handle = store_key(algorithm, material);
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
@@ -832,24 +944,34 @@ pub extern "C" fn bn_rt_crypto_generate_key(algorithm: i32, out: *mut u64) -> i3
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_import_key(
+    ctx: *const bn_abi::bn_ctx,
     material_handle: u64,
-    algorithm: i32,
+    algorithm: i64,
     out: *mut u64,
 ) -> i32 {
     if out.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
+    let Ok(algorithm) = i32::try_from(algorithm) else {
+        return failed(ctx, &crate::crypto_error::CryptoFailure::Algorithm(-1));
+    };
     let Some(expected_len) = crate::crypto::required_key_length(algorithm) else {
-        return failed(&crate::crypto_error::CryptoFailure::Algorithm(algorithm));
+        return failed(
+            ctx,
+            &crate::crypto_error::CryptoFailure::Algorithm(algorithm),
+        );
     };
     let Some(raw_bytes) = with_buffers(|b| b.get(&material_handle).cloned()) else {
         return BN_CRYPTO_INVALID_HANDLE;
     };
     if raw_bytes.len() != expected_len {
-        return failed(&crate::crypto_error::CryptoFailure::KeyLength {
-            expected: expected_len,
-            actual: raw_bytes.len(),
-        });
+        return failed(
+            ctx,
+            &crate::crypto_error::CryptoFailure::KeyLength {
+                expected: expected_len,
+                actual: raw_bytes.len(),
+            },
+        );
     }
     let handle = store_key(algorithm, raw_bytes);
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
@@ -861,7 +983,7 @@ pub extern "C" fn bn_rt_crypto_import_key(
 /// handle is `USE_AFTER_RELEASE`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_key_length(key_handle: u64) -> i64 {
+pub extern "C" fn bn_rt_crypto_key_length(_ctx: *const bn_abi::bn_ctx, key_handle: u64) -> i64 {
     with_keys(|keys| {
         keys.get(&key_handle).map(|entry| {
             if entry.zeroized {
@@ -877,16 +999,19 @@ pub extern "C" fn bn_rt_crypto_key_length(key_handle: u64) -> i64 {
 /// The algorithm constant of `key_handle`. A released handle is `USE_AFTER_RELEASE`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_key_algorithm(key_handle: u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_key_algorithm(_ctx: *const bn_abi::bn_ctx, key_handle: u64) -> i64 {
     // The algorithm is not secret: it survives Zeroize (as `bni`).
-    with_keys(|keys| keys.get(&key_handle).map(|entry| entry.algorithm))
-        .unwrap_or_else(|| crate::arc_abi::abort_use_after_release())
+    with_keys(|keys| {
+        keys.get(&key_handle)
+            .map(|entry| i64::from(entry.algorithm))
+    })
+    .unwrap_or_else(|| crate::arc_abi::abort_use_after_release())
 }
 
 /// Explicitly zeroizes the key material in `key_handle`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_key_zeroize(key_handle: u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_key_zeroize(_ctx: *const bn_abi::bn_ctx, key_handle: u64) -> i32 {
     with_keys(|keys| {
         if let Some(entry) = keys.get_mut(&key_handle) {
             entry.material.zeroize();
@@ -901,7 +1026,7 @@ pub extern "C" fn bn_rt_crypto_key_zeroize(key_handle: u64) -> i32 {
 /// Retains a reference to `key_handle`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_key_retain(key_handle: u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_key_retain(_ctx: *const bn_abi::bn_ctx, key_handle: u64) -> i32 {
     if key_handle == 0 {
         return BN_CRYPTO_OK;
     }
@@ -920,7 +1045,7 @@ pub extern "C" fn bn_rt_crypto_key_retain(key_handle: u64) -> i32 {
 /// Releases a reference to `key_handle`. When refcount drops to 0, zeroizes and frees the key.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_key_release(key_handle: u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_key_release(_ctx: *const bn_abi::bn_ctx, key_handle: u64) -> i32 {
     if key_handle == 0 {
         return BN_CRYPTO_OK;
     }

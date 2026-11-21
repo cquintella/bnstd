@@ -242,6 +242,7 @@ use crate::crypto_abi::{BN_CRYPTO_INVALID_ARGUMENT, BN_CRYPTO_OK, failed, store}
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_mac_verify_handle(
+    _ctx: *const bn_abi::bn_ctx,
     key_handle: u64,
     data_handle: u64,
     tag_handle: u64,
@@ -274,21 +275,23 @@ const MAC_OPTS_ALG_OFFSET: usize = 16;
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_mac_default(
+    ctx: *const bn_abi::bn_ctx,
     key_handle: u64,
     data_handle: u64,
-    out_handle: *mut i64,
+    out_handle: *mut u64,
 ) -> i32 {
-    bn_rt_crypto_mac_with(key_handle, data_handle, std::ptr::null(), out_handle)
+    bn_rt_crypto_mac_with(ctx, key_handle, data_handle, std::ptr::null(), out_handle)
 }
 
 /// C ABI: `MacWith(key, data, opts)`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_mac_with(
+    ctx: *const bn_abi::bn_ctx,
     key_handle: u64,
     data_handle: u64,
     opts_ptr: *const u8,
-    out_handle: *mut i64,
+    out_handle: *mut u64,
 ) -> i32 {
     if out_handle.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
@@ -296,7 +299,7 @@ pub extern "C" fn bn_rt_crypto_mac_with(
     let operation = crate::catalog::text("op.mac");
     let key_bytes = match crate::crypto_abi::any_key_material(key_handle, operation) {
         Ok(material) => material,
-        Err(failure) => return failed(&failure),
+        Err(failure) => return failed(ctx, &failure),
     };
     let Some(data_bytes) = crate::crypto_abi::with_buffers(|bufs| bufs.get(&data_handle).cloned())
     else {
@@ -314,17 +317,16 @@ pub extern "C" fn bn_rt_crypto_mac_with(
         crate::crypto_policy::read_policy(opts_ptr, crate::crypto_policy::MAC_OPTS_POLICY_OFFSET)
     };
     if let Err(failure) = policy.admits_mac(alg) {
-        return failed(&failure);
+        return failed(ctx, &failure);
     }
     match bn_mac(&key_bytes, &data_bytes, alg) {
         Ok(tag) => {
             let handle = store(tag);
-            let handle_i64 = i64::try_from(handle).unwrap_or(i64::MAX);
             // SAFETY: `out_handle` was checked non-null at entry; it is the caller's slot.
-            unsafe { *out_handle = handle_i64 };
+            unsafe { *out_handle = handle };
             BN_CRYPTO_OK
         }
-        Err(err) => failed(&err),
+        Err(err) => failed(ctx, &err),
     }
 }
 
@@ -332,9 +334,10 @@ pub extern "C" fn bn_rt_crypto_mac_with(
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_mac_stream_new_with(
+    ctx: *const bn_abi::bn_ctx,
     key_handle: u64,
     opts_ptr: *const u8,
-    out_handle: *mut i64,
+    out_handle: *mut u64,
 ) -> i32 {
     let alg = if opts_ptr.is_null() {
         MAC_HMAC_SHA256
@@ -348,40 +351,44 @@ pub extern "C" fn bn_rt_crypto_mac_stream_new_with(
         crate::crypto_policy::read_policy(opts_ptr, crate::crypto_policy::MAC_OPTS_POLICY_OFFSET)
     };
     if let Err(failure) = policy.admits_mac(alg) {
-        return failed(&failure);
+        return failed(ctx, &failure);
     }
-    bn_rt_crypto_mac_stream_new(key_handle, alg, out_handle)
+    bn_rt_crypto_mac_stream_new(ctx, key_handle, alg, out_handle)
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_mac_with_fields(
+    ctx: *const bn_abi::bn_ctx,
     key_handle: u64,
     data_handle: u64,
     alg: i64,
     allow_legacy: i32,
     fips_only: i32,
-    out_handle: *mut i64,
+    out_handle: *mut u64,
 ) -> i32 {
     if out_handle.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
     let Ok(alg) = i32::try_from(alg) else {
-        return failed(&CryptoFailure::UnsupportedAlgorithm {
-            operation: "BNCrypto.MacWith",
-        });
+        return failed(
+            ctx,
+            &CryptoFailure::UnsupportedAlgorithm {
+                operation: "BNCrypto.MacWith",
+            },
+        );
     };
     let policy = crate::crypto_policy::CryptoPolicy {
         allow_legacy: allow_legacy != 0,
         fips_only: fips_only != 0,
     };
     if let Err(failure) = policy.admits_mac(alg) {
-        return failed(&failure);
+        return failed(ctx, &failure);
     }
     let operation = crate::catalog::text("op.mac");
     let key_bytes = match crate::crypto_abi::any_key_material(key_handle, operation) {
         Ok(material) => material,
-        Err(failure) => return failed(&failure),
+        Err(failure) => return failed(ctx, &failure),
     };
     let Some(data_bytes) = crate::crypto_abi::with_buffers(|bufs| bufs.get(&data_handle).cloned())
     else {
@@ -390,56 +397,61 @@ pub extern "C" fn bn_rt_crypto_mac_with_fields(
     match bn_mac(&key_bytes, &data_bytes, alg) {
         Ok(tag) => {
             let handle = store(tag);
-            let handle_i64 = i64::try_from(handle).unwrap_or(i64::MAX);
             // SAFETY: `out_handle` was checked non-null at entry; it is the caller's slot.
-            unsafe { *out_handle = handle_i64 };
+            unsafe { *out_handle = handle };
             BN_CRYPTO_OK
         }
-        Err(err) => failed(&err),
+        Err(err) => failed(ctx, &err),
     }
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_mac_stream_new_fields(
+    ctx: *const bn_abi::bn_ctx,
     key_handle: u64,
     alg: i64,
     allow_legacy: i32,
     fips_only: i32,
-    out_handle: *mut i64,
+    out_handle: *mut u64,
 ) -> i32 {
     let Ok(alg) = i32::try_from(alg) else {
-        return failed(&CryptoFailure::UnsupportedAlgorithm {
-            operation: "BNCrypto.MacStream.NewWith",
-        });
+        return failed(
+            ctx,
+            &CryptoFailure::UnsupportedAlgorithm {
+                operation: "BNCrypto.MacStream.NewWith",
+            },
+        );
     };
     let policy = crate::crypto_policy::CryptoPolicy {
         allow_legacy: allow_legacy != 0,
         fips_only: fips_only != 0,
     };
     if let Err(failure) = policy.admits_mac(alg) {
-        return failed(&failure);
+        return failed(ctx, &failure);
     }
-    bn_rt_crypto_mac_stream_new(key_handle, alg, out_handle)
+    bn_rt_crypto_mac_stream_new(ctx, key_handle, alg, out_handle)
 }
 
 /// C ABI: `MacStream.New(key) -> MacStream OR Error`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_mac_stream_new_default(
+    ctx: *const bn_abi::bn_ctx,
     key_handle: u64,
-    out_handle: *mut i64,
+    out_handle: *mut u64,
 ) -> i32 {
-    bn_rt_crypto_mac_stream_new(key_handle, MAC_HMAC_SHA256, out_handle)
+    bn_rt_crypto_mac_stream_new(ctx, key_handle, MAC_HMAC_SHA256, out_handle)
 }
 
 /// C ABI: `MacStream.New(key, alg)`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_mac_stream_new(
+    ctx: *const bn_abi::bn_ctx,
     key_handle: u64,
     alg: i32,
-    out_handle: *mut i64,
+    out_handle: *mut u64,
 ) -> i32 {
     if out_handle.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
@@ -449,16 +461,16 @@ pub extern "C" fn bn_rt_crypto_mac_stream_new(
         crate::catalog::text("op.mac_stream_new"),
     ) {
         Ok(material) => material,
-        Err(failure) => return failed(&failure),
+        Err(failure) => return failed(ctx, &failure),
     };
     match MacStream::new(&key_bytes, alg) {
         Ok(stream) => {
-            let handle = insert_mac_stream(stream);
+            let handle = insert_mac_stream(stream).cast_unsigned();
             // SAFETY: `out_handle` was checked non-null at entry; it is the caller's slot.
             unsafe { *out_handle = handle };
             BN_CRYPTO_OK
         }
-        Err(err) => failed(&err),
+        Err(err) => failed(ctx, &err),
     }
 }
 
@@ -466,70 +478,79 @@ pub extern "C" fn bn_rt_crypto_mac_stream_new(
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_mac_stream_update_handle(
-    stream_handle: i64,
-    data_handle: i64,
+    ctx: *const bn_abi::bn_ctx,
+    stream_handle: u64,
+    data_handle: u64,
 ) -> i32 {
-    let Ok(u_data) = u64::try_from(data_handle) else {
-        return BN_CRYPTO_INVALID_ARGUMENT;
-    };
-    let Some(data_bytes) = crate::crypto_abi::with_buffers(|bufs| bufs.get(&u_data).cloned())
+    let Some(data_bytes) = crate::crypto_abi::with_buffers(|bufs| bufs.get(&data_handle).cloned())
     else {
         return BN_CRYPTO_INVALID_ARGUMENT;
     };
-    match update_mac_stream(stream_handle, &data_bytes) {
+    match update_mac_stream(stream_handle.cast_signed(), &data_bytes) {
         Ok(()) => BN_CRYPTO_OK,
-        Err(err) => failed(&err),
+        Err(err) => failed(ctx, &err),
     }
 }
 
 /// C ABI: `MacStream.Finish() -> Bytes`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_mac_stream_finish_handle(stream_handle: i64) -> u64 {
-    let mut out = 0i64;
-    let rc = bn_rt_crypto_mac_stream_finish(stream_handle, &raw mut out);
-    if rc == 0 { out.cast_unsigned() } else { 0 }
+pub extern "C" fn bn_rt_crypto_mac_stream_finish_handle(
+    ctx: *const bn_abi::bn_ctx,
+    stream_handle: u64,
+) -> u64 {
+    let mut out = 0u64;
+    let rc = bn_rt_crypto_mac_stream_finish(ctx, stream_handle.cast_signed(), &raw mut out);
+    if rc == 0 { out } else { 0 }
 }
 
 /// C ABI: `MacStream.Finish()`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_mac_stream_finish(stream_handle: i64, out_handle: *mut i64) -> i32 {
+pub extern "C" fn bn_rt_crypto_mac_stream_finish(
+    ctx: *const bn_abi::bn_ctx,
+    stream_handle: i64,
+    out_handle: *mut u64,
+) -> i32 {
     if out_handle.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
     match finish_mac_stream(stream_handle) {
         Ok(tag) => {
             let handle = store(tag);
-            let handle_i64 = i64::try_from(handle).unwrap_or(i64::MAX);
             // SAFETY: `out_handle` was checked non-null at entry; it is the caller's slot.
-            unsafe { *out_handle = handle_i64 };
+            unsafe { *out_handle = handle };
             BN_CRYPTO_OK
         }
-        Err(err) => failed(&err),
+        Err(err) => failed(ctx, &err),
     }
 }
 
 /// C ABI: `MacStream.Verify(tag_handle)`. Returns 1 for match, 0 for mismatch/error.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_mac_stream_verify(stream_handle: i64, tag_handle: i64) -> i32 {
-    let Ok(u_tag) = u64::try_from(tag_handle) else {
+pub extern "C" fn bn_rt_crypto_mac_stream_verify(
+    _ctx: *const bn_abi::bn_ctx,
+    stream_handle: u64,
+    tag_handle: u64,
+) -> i32 {
+    let Some(tag_bytes) = crate::crypto_abi::with_buffers(|bufs| bufs.get(&tag_handle).cloned())
+    else {
         return 0;
     };
-    let Some(tag_bytes) = crate::crypto_abi::with_buffers(|bufs| bufs.get(&u_tag).cloned()) else {
-        return 0;
-    };
-    i32::from(verify_mac_stream(stream_handle, &tag_bytes))
+    i32::from(verify_mac_stream(stream_handle.cast_signed(), &tag_bytes))
 }
 
 /// C ABI: one more binding holds the stream. Handle 0 holds nothing.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_mac_stream_retain(stream_handle: i64) -> i32 {
-    match retain_mac_stream(stream_handle) {
+pub extern "C" fn bn_rt_crypto_mac_stream_retain(
+    ctx: *const bn_abi::bn_ctx,
+    stream_handle: u64,
+) -> i32 {
+    match retain_mac_stream(stream_handle.cast_signed()) {
         Ok(()) => BN_CRYPTO_OK,
-        Err(err) => failed(&err),
+        Err(err) => failed(ctx, &err),
     }
 }
 
@@ -537,9 +558,10 @@ pub extern "C" fn bn_rt_crypto_mac_stream_retain(stream_handle: i64) -> i32 {
 /// A missing handle was finished or verified.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_mac_stream_release(stream_handle: i64) -> i32 {
-    match release_mac_stream(stream_handle) {
-        Ok(_) => BN_CRYPTO_OK,
-        Err(err) => failed(&err),
-    }
+pub extern "C" fn bn_rt_crypto_mac_stream_release(
+    _ctx: *const bn_abi::bn_ctx,
+    stream_handle: u64,
+) -> i32 {
+    let _ = release_mac_stream(stream_handle.cast_signed());
+    BN_CRYPTO_OK
 }

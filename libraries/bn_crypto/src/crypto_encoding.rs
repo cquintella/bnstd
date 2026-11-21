@@ -449,14 +449,21 @@ fn on_live_buffer<T>(handle: u64, f: impl FnOnce(&[u8]) -> T) -> T {
 /// C ABI: `ToBase64(handle) -> STRING`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_bytes_to_base64(handle: u64) -> *mut c_char {
+pub extern "C" fn bn_rt_crypto_bytes_to_base64(
+    _ctx: *const bn_abi::bn_ctx,
+    handle: u64,
+) -> *mut c_char {
     c_string(&on_live_buffer(handle, bn_base64_encode))
 }
 
 /// C ABI: `FromBase64(text) -> Bytes OR Error`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_bytes_from_base64(text: *const c_char, out_handle: *mut i64) -> i32 {
+pub extern "C" fn bn_rt_crypto_bytes_from_base64(
+    ctx: *const bn_abi::bn_ctx,
+    text: *const c_char,
+    out_handle: *mut u64,
+) -> i32 {
     if out_handle.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
@@ -466,20 +473,22 @@ pub extern "C" fn bn_rt_crypto_bytes_from_base64(text: *const c_char, out_handle
     match bn_base64_decode(text_str) {
         Ok(bytes) => {
             let h = store(bytes);
-            let handle_i64 = i64::try_from(h).unwrap_or(i64::MAX);
             // SAFETY: `out_handle` was checked non-null above and points to the
             // caller's result slot.
-            unsafe { *out_handle = handle_i64 };
+            unsafe { *out_handle = h };
             BN_CRYPTO_OK
         }
-        Err(err) => failed(&err),
+        Err(err) => failed(ctx, &err),
     }
 }
 
 /// C ABI: `ToBase64Url(handle) -> STRING`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_bytes_to_base64url(handle: u64) -> *mut c_char {
+pub extern "C" fn bn_rt_crypto_bytes_to_base64url(
+    _ctx: *const bn_abi::bn_ctx,
+    handle: u64,
+) -> *mut c_char {
     c_string(&on_live_buffer(handle, bn_base64url_encode))
 }
 
@@ -487,8 +496,9 @@ pub extern "C" fn bn_rt_crypto_bytes_to_base64url(handle: u64) -> *mut c_char {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_bytes_from_base64url(
+    ctx: *const bn_abi::bn_ctx,
     text: *const c_char,
-    out_handle: *mut i64,
+    out_handle: *mut u64,
 ) -> i32 {
     if out_handle.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
@@ -499,20 +509,23 @@ pub extern "C" fn bn_rt_crypto_bytes_from_base64url(
     match bn_base64url_decode(text_str) {
         Ok(bytes) => {
             let h = store(bytes);
-            let handle_i64 = i64::try_from(h).unwrap_or(i64::MAX);
             // SAFETY: `out_handle` was checked non-null above and points to the
             // caller's result slot.
-            unsafe { *out_handle = handle_i64 };
+            unsafe { *out_handle = h };
             BN_CRYPTO_OK
         }
-        Err(err) => failed(&err),
+        Err(err) => failed(ctx, &err),
     }
 }
 
 /// C ABI: `Bytes.ToText(handle) -> STRING OR Error`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_bytes_to_text(handle: u64, out_str: *mut *mut c_char) -> i32 {
+pub extern "C" fn bn_rt_crypto_bytes_to_text(
+    ctx: *const bn_abi::bn_ctx,
+    handle: u64,
+    out_str: *mut *mut c_char,
+) -> i32 {
     if out_str.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
@@ -526,14 +539,18 @@ pub extern "C" fn bn_rt_crypto_bytes_to_text(handle: u64, out_str: *mut *mut c_c
             unsafe { *out_str = c_string(&s) };
             BN_CRYPTO_OK
         }
-        Err(err) => failed(&err),
+        Err(err) => failed(ctx, &err),
     }
 }
 
 /// C ABI: `Concat(a, b) -> Bytes`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_bytes_concat(a_handle: u64, b_handle: u64) -> u64 {
+pub extern "C" fn bn_rt_crypto_bytes_concat(
+    _ctx: *const bn_abi::bn_ctx,
+    a_handle: u64,
+    b_handle: u64,
+) -> u64 {
     let Some(a) = with_buffers(|bufs| bufs.get(&a_handle).cloned()) else {
         return 0;
     };
@@ -547,7 +564,11 @@ pub extern "C" fn bn_rt_crypto_bytes_concat(a_handle: u64, b_handle: u64) -> u64
 /// C ABI: `ToPem(label, handle) -> STRING`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_to_pem(label: *const c_char, handle: u64) -> *mut c_char {
+pub extern "C" fn bn_rt_crypto_to_pem(
+    _ctx: *const bn_abi::bn_ctx,
+    label: *const c_char,
+    handle: u64,
+) -> *mut c_char {
     let Some(label_str) = c_str(label) else {
         return c_string("");
     };
@@ -559,7 +580,11 @@ pub extern "C" fn bn_rt_crypto_to_pem(label: *const c_char, handle: u64) -> *mut
 /// C ABI: `FromPem(pem) -> Bytes OR Error`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_from_pem(pem: *const c_char, out_handle: *mut i64) -> i32 {
+pub extern "C" fn bn_rt_crypto_from_pem(
+    ctx: *const bn_abi::bn_ctx,
+    pem: *const c_char,
+    out_handle: *mut u64,
+) -> i32 {
     if out_handle.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
@@ -569,41 +594,40 @@ pub extern "C" fn bn_rt_crypto_from_pem(pem: *const c_char, out_handle: *mut i64
     match bn_pem_decode(pem_str) {
         Ok(bytes) => {
             let h = store(bytes);
-            let handle_i64 = i64::try_from(h).unwrap_or(i64::MAX);
             // SAFETY: `out_handle` was checked non-null above and points to the
             // caller's result slot.
-            unsafe { *out_handle = handle_i64 };
+            unsafe { *out_handle = h };
             BN_CRYPTO_OK
         }
-        Err(err) => failed(&err),
+        Err(err) => failed(ctx, &err),
     }
 }
 
 /// C ABI: `Checksum.Crc32(handle) -> INTEGER`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_crc32(handle: u64) -> i64 {
+pub extern "C" fn bn_rt_crypto_crc32(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i64 {
     on_live_buffer(handle, |bytes| i64::from(bn_crc32(bytes)))
 }
 
 /// C ABI: `Checksum.Crc32c(handle) -> INTEGER`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_crc32c(handle: u64) -> i64 {
+pub extern "C" fn bn_rt_crypto_crc32c(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i64 {
     on_live_buffer(handle, |bytes| i64::from(bn_crc32c(bytes)))
 }
 
 /// C ABI: `Checksum.Adler32(handle) -> INTEGER`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_adler32(handle: u64) -> i64 {
+pub extern "C" fn bn_rt_crypto_adler32(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i64 {
     on_live_buffer(handle, |bytes| i64::from(bn_adler32(bytes)))
 }
 
 /// C ABI: `Checksum.XxHash64(handle) -> INTEGER`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_xxhash64(handle: u64) -> i64 {
+pub extern "C" fn bn_rt_crypto_xxhash64(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i64 {
     #[allow(clippy::cast_possible_wrap)]
     on_live_buffer(handle, |bytes| bn_xxhash64(bytes) as i64)
 }
@@ -612,6 +636,7 @@ pub extern "C" fn bn_rt_crypto_xxhash64(handle: u64) -> i64 {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_verify_file_checksum(
+    _ctx: *const bn_abi::bn_ctx,
     path: *const c_char,
     expected: *const c_char,
 ) -> i32 {

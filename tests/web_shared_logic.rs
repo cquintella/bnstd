@@ -26,9 +26,6 @@ const INTERPRETER_SIDE: &[&str] = &[
     "crates/bn_interpret_driver/src",
     "crates/bn_host_fs/src",
     "crates/bn_host_net/src",
-    "libraries/bn_lib_crypto/src",
-    "libraries/bn_lib_ffi/src",
-    "libraries/bn_lib_web/src",
 ];
 
 /// Native side: the runtime ABI, the LLVM backend and the compile driver.
@@ -54,12 +51,7 @@ fn root() -> PathBuf {
 fn sources(directories: &[&str]) -> Vec<(String, String)> {
     let mut files = Vec::new();
     for directory in directories {
-        let source_root = if *directory == "libraries/bn_lib_web/src" {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        } else {
-            root()
-        };
-        collect(&source_root.join(directory), &mut files);
+        collect(&root().join(directory), &mut files);
     }
     files.sort();
     files

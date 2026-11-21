@@ -404,24 +404,34 @@ fn write_string(out: *mut *mut c_char, text: &str) -> i32 {
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_private_sign(key: u64, message: u64, out: *mut u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_private_sign(
+    ctx: *const bn_abi::bn_ctx,
+    key: u64,
+    message: u64,
+    out: *mut u64,
+) -> i32 {
     let material = match private_material(key, SIGN) {
         Ok(material) => material,
-        Err(failure) => return failed(&failure),
+        Err(failure) => return failed(ctx, &failure),
     };
     let message = match buffer(message) {
         Ok(message) => message,
-        Err(failure) => return failed(&failure),
+        Err(failure) => return failed(ctx, &failure),
     };
     match bn_sign(&material.seed, material.algorithm, &message) {
         Ok(signature) => write_handle(out, store(signature)),
-        Err(failure) => failed(&failure),
+        Err(failure) => failed(ctx, &failure),
     }
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_public_verify(key: u64, message: u64, signature: u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_public_verify(
+    _ctx: *const bn_abi::bn_ctx,
+    key: u64,
+    message: u64,
+    signature: u64,
+) -> i32 {
     let Some((raw, algorithm)) = public_material(key) else {
         return 0;
     };
@@ -433,25 +443,38 @@ pub extern "C" fn bn_rt_crypto_public_verify(key: u64, message: u64, signature: 
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_sign_file(key: u64, path: *const c_char, out: *mut u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_sign_file(
+    ctx: *const bn_abi::bn_ctx,
+    key: u64,
+    path: *const c_char,
+    out: *mut u64,
+) -> i32 {
     let Some(path) = c_str(path) else {
-        return failed(&CryptoFailure::Io {
-            operation: SIGN_FILE,
-        });
+        return failed(
+            ctx,
+            &CryptoFailure::Io {
+                operation: SIGN_FILE,
+            },
+        );
     };
     let material = match private_material(key, SIGN_FILE) {
         Ok(material) => material,
-        Err(failure) => return failed(&failure),
+        Err(failure) => return failed(ctx, &failure),
     };
     match crate::policy::with_fs(|fs| bn_sign_file(fs, &material.seed, material.algorithm, path)) {
         Ok(signature) => write_handle(out, store(signature)),
-        Err(failure) => failed(&failure),
+        Err(failure) => failed(ctx, &failure),
     }
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_verify_file(key: u64, path: *const c_char, signature: u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_verify_file(
+    _ctx: *const bn_abi::bn_ctx,
+    key: u64,
+    path: *const c_char,
+    signature: u64,
+) -> i32 {
     let (Some((raw, algorithm)), Some(path), Ok(signature)) =
         (public_material(key), c_str(path), buffer(signature))
     else {
@@ -465,46 +488,52 @@ pub extern "C" fn bn_rt_crypto_verify_file(key: u64, path: *const c_char, signat
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_private_export_pem(
+    ctx: *const bn_abi::bn_ctx,
     key: u64,
     format: i32,
     password: *const c_char,
     out: *mut *mut c_char,
 ) -> i32 {
     let Some(password) = c_str(password) else {
-        return failed(&CryptoFailure::Format { operation: EXPORT });
+        return failed(ctx, &CryptoFailure::Format { operation: EXPORT });
     };
     let material = match private_material(key, EXPORT) {
         Ok(material) => material,
-        Err(failure) => return failed(&failure),
+        Err(failure) => return failed(ctx, &failure),
     };
     match bn_export_private_pem(&material.seed, material.algorithm, format, password) {
         Ok(pem) => write_string(out, &pem),
-        Err(failure) => failed(&failure),
+        Err(failure) => failed(ctx, &failure),
     }
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_private_export_pem_plain(
+    ctx: *const bn_abi::bn_ctx,
     key: u64,
     format: i32,
     out: *mut *mut c_char,
 ) -> i32 {
     let material = match private_material(key, EXPORT_PLAIN) {
         Ok(material) => material,
-        Err(failure) => return failed(&failure),
+        Err(failure) => return failed(ctx, &failure),
     };
     match bn_export_private_pem_unencrypted(&material.seed, material.algorithm, format) {
         Ok(pem) => write_string(out, &pem),
-        Err(failure) => failed(&failure),
+        Err(failure) => failed(ctx, &failure),
     }
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_public_export_pem(key: u64, out: *mut *mut c_char) -> i32 {
+pub extern "C" fn bn_rt_crypto_public_export_pem(
+    ctx: *const bn_abi::bn_ctx,
+    key: u64,
+    out: *mut *mut c_char,
+) -> i32 {
     let Some(spki) = with_public_keys(|keys| keys.get(&key).map(|entry| entry.spki.clone())) else {
-        return failed(&CryptoFailure::Key("BNCrypto.PublicKey.ExportPem"));
+        return failed(ctx, &CryptoFailure::Key("BNCrypto.PublicKey.ExportPem"));
     };
     write_string(out, &bn_export_public_pem(&spki))
 }
@@ -512,46 +541,61 @@ pub extern "C" fn bn_rt_crypto_public_export_pem(key: u64, out: *mut *mut c_char
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_public_fingerprint(
+    ctx: *const bn_abi::bn_ctx,
     key: u64,
-    alg: i32,
+    alg: i64,
     out: *mut *mut c_char,
 ) -> i32 {
     let Some(spki) = with_public_keys(|keys| keys.get(&key).map(|entry| entry.spki.clone())) else {
-        return failed(&CryptoFailure::Key(
-            crate::crypto_asymmetric::fingerprint_operation(),
-        ));
+        return failed(
+            ctx,
+            &CryptoFailure::Key(crate::crypto_asymmetric::fingerprint_operation()),
+        );
+    };
+    let Ok(alg) = i32::try_from(alg) else {
+        return failed(
+            ctx,
+            &CryptoFailure::UnsupportedAlgorithm {
+                operation: crate::crypto_asymmetric::fingerprint_operation(),
+            },
+        );
     };
     match crate::crypto_asymmetric::bn_spki_fingerprint(&spki, alg) {
         Ok(text) => write_string(out, &text),
-        Err(failure) => failed(&failure),
+        Err(failure) => failed(ctx, &failure),
     }
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_load_private_key(
+    ctx: *const bn_abi::bn_ctx,
     pem: *const c_char,
     password: *const c_char,
     out: *mut u64,
 ) -> i32 {
     let Some(pem) = c_str(pem) else {
-        return failed(&parse(LOAD_PRIVATE));
+        return failed(ctx, &parse(LOAD_PRIVATE));
     };
     let password = c_str(password);
     match bn_load_private_pem(pem, password) {
         Ok(entry) => write_handle(out, store_private_key(entry)),
-        Err(failure) => failed(&failure),
+        Err(failure) => failed(ctx, &failure),
     }
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_load_public_key(pem: *const c_char, out: *mut u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_load_public_key(
+    ctx: *const bn_abi::bn_ctx,
+    pem: *const c_char,
+    out: *mut u64,
+) -> i32 {
     let Some(pem) = c_str(pem) else {
-        return failed(&parse(LOAD_PUBLIC));
+        return failed(ctx, &parse(LOAD_PUBLIC));
     };
     match bn_load_public_pem(pem) {
         Ok(entry) => write_handle(out, store_public_key(entry)),
-        Err(failure) => failed(&failure),
+        Err(failure) => failed(ctx, &failure),
     }
 }

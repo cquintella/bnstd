@@ -7,13 +7,14 @@
 
 use super::client_values::write_u64;
 use super::{
-    BN_WEB_OK, WebFailure, alloc_handle, c_char, log_client_access, record_failure, string_text,
-    table,
+    BN_WEB_OK, WebFailure, alloc_handle, bn_ctx, c_char, log_client_access, record_failure,
+    string_text, table,
 };
 
 // ---- Client Transfer C ABI -----------------------------------------------
 
 pub(crate) fn do_client_transfer(
+    ctx: *const bn_ctx,
     operation: &str,
     client_handle: u64,
     method: &str,
@@ -58,22 +59,24 @@ pub(crate) fn do_client_transfer(
             write_u64(out_reply, reply_handle);
             BN_WEB_OK
         }
-        Err(failure) => record_failure(operation, &failure),
+        Err(failure) => record_failure(ctx, operation, &failure),
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_client_get(
+    ctx: *const bn_ctx,
     client_handle: u64,
     url: *const c_char,
     maximum: i64,
     out_reply: *mut u64,
 ) -> i32 {
-    client_get("Client.Get", client_handle, url, 0, maximum, out_reply)
+    client_get(ctx, "Client.Get", client_handle, url, 0, maximum, out_reply)
 }
 
 /// The four `GET` members; `operation` names the one called.
 fn client_get(
+    ctx: *const bn_ctx,
     operation: &str,
     client_handle: u64,
     url: *const c_char,
@@ -83,11 +86,13 @@ fn client_get(
 ) -> i32 {
     let Some(url_str) = string_text(url) else {
         return record_failure(
+            ctx,
             operation,
             &WebFailure::InvalidArgument("invalid_url".into()),
         );
     };
     do_client_transfer(
+        ctx,
         operation,
         client_handle,
         "GET",
@@ -102,6 +107,7 @@ fn client_get(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_client_get_with_headers(
+    ctx: *const bn_ctx,
     client_handle: u64,
     url: *const c_char,
     headers: u64,
@@ -109,6 +115,7 @@ pub extern "C" fn bn_web_client_get_with_headers(
     out_reply: *mut u64,
 ) -> i32 {
     client_get(
+        ctx,
         "Client.GetWithHeaders",
         client_handle,
         url,
@@ -120,12 +127,14 @@ pub extern "C" fn bn_web_client_get_with_headers(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_client_get_decoded(
+    ctx: *const bn_ctx,
     client_handle: u64,
     url: *const c_char,
     maximum: i64,
     out_reply: *mut u64,
 ) -> i32 {
     client_get(
+        ctx,
         "Client.GetDecoded",
         client_handle,
         url,
@@ -137,6 +146,7 @@ pub extern "C" fn bn_web_client_get_decoded(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_client_get_decoded_with_headers(
+    ctx: *const bn_ctx,
     client_handle: u64,
     url: *const c_char,
     headers: u64,
@@ -144,6 +154,7 @@ pub extern "C" fn bn_web_client_get_decoded_with_headers(
     out_reply: *mut u64,
 ) -> i32 {
     client_get(
+        ctx,
         "Client.GetDecodedWithHeaders",
         client_handle,
         url,
@@ -166,6 +177,7 @@ fn append_query(url: &str, query_str: &str) -> String {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_client_get_query(
+    ctx: *const bn_ctx,
     client_handle: u64,
     url: *const c_char,
     query: u64,
@@ -174,6 +186,7 @@ pub extern "C" fn bn_web_client_get_query(
 ) -> i32 {
     let Some(url_str) = string_text(url) else {
         return record_failure(
+            ctx,
             "Client.GetQuery",
             &WebFailure::InvalidArgument("invalid_url".into()),
         );
@@ -189,6 +202,7 @@ pub extern "C" fn bn_web_client_get_query(
     };
     let full_url = append_query(&url_str, &q_enc);
     do_client_transfer(
+        ctx,
         "Client.GetQuery",
         client_handle,
         "GET",
@@ -203,6 +217,7 @@ pub extern "C" fn bn_web_client_get_query(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_client_get_query_with_headers(
+    ctx: *const bn_ctx,
     client_handle: u64,
     url: *const c_char,
     query: u64,
@@ -212,6 +227,7 @@ pub extern "C" fn bn_web_client_get_query_with_headers(
 ) -> i32 {
     let Some(url_str) = string_text(url) else {
         return record_failure(
+            ctx,
             "Client.GetQueryWithHeaders",
             &WebFailure::InvalidArgument("invalid_url".into()),
         );
@@ -227,6 +243,7 @@ pub extern "C" fn bn_web_client_get_query_with_headers(
     };
     let full_url = append_query(&url_str, &q_enc);
     do_client_transfer(
+        ctx,
         "Client.GetQueryWithHeaders",
         client_handle,
         "GET",
@@ -241,6 +258,7 @@ pub extern "C" fn bn_web_client_get_query_with_headers(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_client_head(
+    ctx: *const bn_ctx,
     client_handle: u64,
     url: *const c_char,
     maximum: i64,
@@ -248,11 +266,13 @@ pub extern "C" fn bn_web_client_head(
 ) -> i32 {
     let Some(url_str) = string_text(url) else {
         return record_failure(
+            ctx,
             "Client.Head",
             &WebFailure::InvalidArgument("invalid_url".into()),
         );
     };
     do_client_transfer(
+        ctx,
         "Client.Head",
         client_handle,
         "HEAD",
@@ -267,6 +287,7 @@ pub extern "C" fn bn_web_client_head(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_client_head_with_headers(
+    ctx: *const bn_ctx,
     client_handle: u64,
     url: *const c_char,
     headers: u64,
@@ -275,11 +296,13 @@ pub extern "C" fn bn_web_client_head_with_headers(
 ) -> i32 {
     let Some(url_str) = string_text(url) else {
         return record_failure(
+            ctx,
             "Client.HeadWithHeaders",
             &WebFailure::InvalidArgument("invalid_url".into()),
         );
     };
     do_client_transfer(
+        ctx,
         "Client.HeadWithHeaders",
         client_handle,
         "HEAD",
@@ -294,6 +317,7 @@ pub extern "C" fn bn_web_client_head_with_headers(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_client_delete(
+    ctx: *const bn_ctx,
     client_handle: u64,
     url: *const c_char,
     maximum: i64,
@@ -301,11 +325,13 @@ pub extern "C" fn bn_web_client_delete(
 ) -> i32 {
     let Some(url_str) = string_text(url) else {
         return record_failure(
+            ctx,
             "Client.Delete",
             &WebFailure::InvalidArgument("invalid_url".into()),
         );
     };
     do_client_transfer(
+        ctx,
         "Client.Delete",
         client_handle,
         "DELETE",
@@ -320,6 +346,7 @@ pub extern "C" fn bn_web_client_delete(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_client_delete_with_headers(
+    ctx: *const bn_ctx,
     client_handle: u64,
     url: *const c_char,
     headers: u64,
@@ -328,11 +355,13 @@ pub extern "C" fn bn_web_client_delete_with_headers(
 ) -> i32 {
     let Some(url_str) = string_text(url) else {
         return record_failure(
+            ctx,
             "Client.DeleteWithHeaders",
             &WebFailure::InvalidArgument("invalid_url".into()),
         );
     };
     do_client_transfer(
+        ctx,
         "Client.DeleteWithHeaders",
         client_handle,
         "DELETE",
@@ -347,6 +376,7 @@ pub extern "C" fn bn_web_client_delete_with_headers(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_client_options(
+    ctx: *const bn_ctx,
     client_handle: u64,
     url: *const c_char,
     maximum: i64,
@@ -354,11 +384,13 @@ pub extern "C" fn bn_web_client_options(
 ) -> i32 {
     let Some(url_str) = string_text(url) else {
         return record_failure(
+            ctx,
             "Client.Options",
             &WebFailure::InvalidArgument("invalid_url".into()),
         );
     };
     do_client_transfer(
+        ctx,
         "Client.Options",
         client_handle,
         "OPTIONS",
@@ -373,6 +405,7 @@ pub extern "C" fn bn_web_client_options(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_client_options_with_headers(
+    ctx: *const bn_ctx,
     client_handle: u64,
     url: *const c_char,
     headers: u64,
@@ -381,11 +414,13 @@ pub extern "C" fn bn_web_client_options_with_headers(
 ) -> i32 {
     let Some(url_str) = string_text(url) else {
         return record_failure(
+            ctx,
             "Client.OptionsWithHeaders",
             &WebFailure::InvalidArgument("invalid_url".into()),
         );
     };
     do_client_transfer(
+        ctx,
         "Client.OptionsWithHeaders",
         client_handle,
         "OPTIONS",
@@ -400,6 +435,7 @@ pub extern "C" fn bn_web_client_options_with_headers(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_client_request_method(
+    ctx: *const bn_ctx,
     client_handle: u64,
     method: *const c_char,
     url: *const c_char,
@@ -411,6 +447,7 @@ pub extern "C" fn bn_web_client_request_method(
 ) -> i32 {
     let (Some(method_str), Some(url_str)) = (string_text(method), string_text(url)) else {
         return record_failure(
+            ctx,
             "Client.RequestMethod",
             &WebFailure::InvalidArgument("invalid_params".into()),
         );
@@ -418,6 +455,7 @@ pub extern "C" fn bn_web_client_request_method(
     let body_str = string_text(body).unwrap_or_default();
     let ct = string_text(content_type);
     do_client_transfer(
+        ctx,
         "Client.RequestMethod",
         client_handle,
         &method_str,

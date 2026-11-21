@@ -405,6 +405,7 @@ pub fn bn_private_key_zeroize(handle: u64) -> bool {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_keypair_generate(
+    ctx: *const bn_abi::bn_ctx,
     alg: i32,
     out_pub: *mut u64,
     out_priv: *mut u64,
@@ -421,25 +422,31 @@ pub extern "C" fn bn_rt_crypto_keypair_generate(
             unsafe { *out_priv = priv_h };
             0
         }
-        Err(failure) => crate::crypto_abi::failed(&failure),
+        Err(failure) => crate::crypto_abi::failed(ctx, &failure),
     }
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_public_key_id(handle: u64) -> *mut c_char {
+pub extern "C" fn bn_rt_crypto_public_key_id(
+    _ctx: *const bn_abi::bn_ctx,
+    handle: u64,
+) -> *mut c_char {
     bn_public_key_id(handle).map_or(std::ptr::null_mut(), |id| c_string(&id))
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_public_key_algorithm(handle: u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_public_key_algorithm(
+    _ctx: *const bn_abi::bn_ctx,
+    handle: u64,
+) -> i32 {
     bn_public_key_algorithm(handle).unwrap_or(0)
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_public_key_retain(handle: u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_public_key_retain(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
     let held = bn_core_copy::table::<PublicKeys>()
         .0
         .lock()
@@ -454,7 +461,7 @@ pub extern "C" fn bn_rt_crypto_public_key_retain(handle: u64) -> i32 {
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_public_key_release(handle: u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_public_key_release(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
     let released = bn_core_copy::table::<PublicKeys>()
         .0
         .lock()
@@ -468,25 +475,37 @@ pub extern "C" fn bn_rt_crypto_public_key_release(handle: u64) -> i32 {
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_private_key_id(handle: u64) -> *mut c_char {
+pub extern "C" fn bn_rt_crypto_private_key_id(
+    _ctx: *const bn_abi::bn_ctx,
+    handle: u64,
+) -> *mut c_char {
     bn_private_key_id(handle).map_or(std::ptr::null_mut(), |id| c_string(&id))
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_private_key_algorithm(handle: u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_private_key_algorithm(
+    _ctx: *const bn_abi::bn_ctx,
+    handle: u64,
+) -> i32 {
     bn_private_key_algorithm(handle).unwrap_or(0)
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_private_key_public_key(handle: u64) -> u64 {
+pub extern "C" fn bn_rt_crypto_private_key_public_key(
+    _ctx: *const bn_abi::bn_ctx,
+    handle: u64,
+) -> u64 {
     bn_private_key_public_key(handle).unwrap_or(0)
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_private_key_zeroize(handle: u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_private_key_zeroize(
+    _ctx: *const bn_abi::bn_ctx,
+    handle: u64,
+) -> i32 {
     if bn_private_key_zeroize(handle) {
         0
     } else {
@@ -496,7 +515,7 @@ pub extern "C" fn bn_rt_crypto_private_key_zeroize(handle: u64) -> i32 {
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_private_key_retain(handle: u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_private_key_retain(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
     let held = bn_core_copy::table::<PrivateKeys>()
         .0
         .lock()
@@ -511,7 +530,10 @@ pub extern "C" fn bn_rt_crypto_private_key_retain(handle: u64) -> i32 {
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_private_key_release(handle: u64) -> i32 {
+pub extern "C" fn bn_rt_crypto_private_key_release(
+    _ctx: *const bn_abi::bn_ctx,
+    handle: u64,
+) -> i32 {
     let released = bn_core_copy::table::<PrivateKeys>()
         .0
         .lock()
@@ -535,14 +557,18 @@ const KEY_PAIR_OPTS_ALG_OFFSET: usize = 16;
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_keypair_generate_with(
+    ctx: *const bn_abi::bn_ctx,
     opts_ptr: *const u8,
     out_pub: *mut u64,
     out_priv: *mut u64,
 ) -> i32 {
     if opts_ptr.is_null() {
-        return crate::crypto_abi::failed(&CryptoFailure::UnsupportedAlgorithm {
-            operation: "BNCrypto.NewKeyPairWith",
-        });
+        return crate::crypto_abi::failed(
+            ctx,
+            &CryptoFailure::UnsupportedAlgorithm {
+                operation: "BNCrypto.NewKeyPairWith",
+            },
+        );
     }
     // SAFETY: `opts_ptr` was checked non-null and is the `KeyPairOptions`
     // record the backend laid out; `alg` is its `INT32` at its offset.
@@ -555,14 +581,15 @@ pub extern "C" fn bn_rt_crypto_keypair_generate_with(
         )
     };
     if let Err(failure) = policy.admits_key_pair(alg) {
-        return crate::crypto_abi::failed(&failure);
+        return crate::crypto_abi::failed(ctx, &failure);
     }
-    bn_rt_crypto_keypair_generate(alg, out_pub, out_priv)
+    bn_rt_crypto_keypair_generate(ctx, alg, out_pub, out_priv)
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_private_key_generate_fields(
+    ctx: *const bn_abi::bn_ctx,
     alg: i32,
     allow_legacy: i32,
     fips_only: i32,
@@ -576,13 +603,13 @@ pub extern "C" fn bn_rt_crypto_private_key_generate_fields(
         fips_only: fips_only != 0,
     };
     if let Err(failure) = policy.admits_key_pair(alg) {
-        return crate::crypto_abi::failed(&failure);
+        return crate::crypto_abi::failed(ctx, &failure);
     }
     let mut pub_h = 0u64;
     let mut priv_h = 0u64;
-    let rc = bn_rt_crypto_keypair_generate(alg, &raw mut pub_h, &raw mut priv_h);
+    let rc = bn_rt_crypto_keypair_generate(ctx, alg, &raw mut pub_h, &raw mut priv_h);
     if rc == 0 {
-        let _ = bn_rt_crypto_public_key_release(pub_h);
+        let _ = bn_rt_crypto_public_key_release(ctx, pub_h);
         // SAFETY: `out_priv` was checked non-null at entry.
         unsafe { *out_priv = priv_h };
     }

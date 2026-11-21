@@ -437,15 +437,16 @@ pub fn bn_decrypt_file_with_password(
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_encrypt_file(
+    ctx: *const bn_abi::bn_ctx,
     key_handle: u64,
     in_path: *const c_char,
     out_path: *const c_char,
 ) -> i32 {
     let Some(in_str) = c_str(in_path) else {
-        return failed(&CryptoFailure::FileIo("invalid inPath".into()));
+        return failed(ctx, &CryptoFailure::FileIo("invalid inPath".into()));
     };
     let Some(out_str) = c_str(out_path) else {
-        return failed(&CryptoFailure::FileIo("invalid outPath".into()));
+        return failed(ctx, &CryptoFailure::FileIo("invalid outPath".into()));
     };
 
     let key_mat = with_secret_keys(|keys| {
@@ -456,14 +457,14 @@ pub extern "C" fn bn_rt_crypto_encrypt_file(
         Some(entry.material.clone())
     });
     let Some(key_bytes) = key_mat else {
-        return failed(&CryptoFailure::Key("BNCrypto.EncryptFile"));
+        return failed(ctx, &CryptoFailure::Key("BNCrypto.EncryptFile"));
     };
 
     match crate::policy::with_fs(|fs| {
         bn_encrypt_file(fs, &key_bytes, Path::new(in_str), Path::new(out_str))
     }) {
         Ok(()) => 0,
-        Err(err) => failed(&err),
+        Err(err) => failed(ctx, &err),
     }
 }
 
@@ -471,15 +472,16 @@ pub extern "C" fn bn_rt_crypto_encrypt_file(
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_decrypt_file(
+    ctx: *const bn_abi::bn_ctx,
     key_handle: u64,
     in_path: *const c_char,
     out_path: *const c_char,
 ) -> i32 {
     let Some(in_str) = c_str(in_path) else {
-        return failed(&CryptoFailure::FileIo("invalid inPath".into()));
+        return failed(ctx, &CryptoFailure::FileIo("invalid inPath".into()));
     };
     let Some(out_str) = c_str(out_path) else {
-        return failed(&CryptoFailure::FileIo("invalid outPath".into()));
+        return failed(ctx, &CryptoFailure::FileIo("invalid outPath".into()));
     };
 
     let key_mat = with_secret_keys(|keys| {
@@ -490,14 +492,14 @@ pub extern "C" fn bn_rt_crypto_decrypt_file(
         Some(entry.material.clone())
     });
     let Some(key_bytes) = key_mat else {
-        return failed(&CryptoFailure::Key("BNCrypto.DecryptFile"));
+        return failed(ctx, &CryptoFailure::Key("BNCrypto.DecryptFile"));
     };
 
     match crate::policy::with_fs(|fs| {
         bn_decrypt_file(fs, &key_bytes, Path::new(in_str), Path::new(out_str))
     }) {
         Ok(()) => 0,
-        Err(err) => failed(&err),
+        Err(err) => failed(ctx, &err),
     }
 }
 
@@ -520,6 +522,7 @@ fn password_file_arguments<'a>(
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_encrypt_file_with_password(
+    ctx: *const bn_abi::bn_ctx,
     in_path: *const c_char,
     out_path: *const c_char,
     password: *const c_char,
@@ -533,7 +536,7 @@ pub extern "C" fn bn_rt_crypto_encrypt_file_with_password(
     );
     match result {
         Ok(()) => 0,
-        Err(err) => failed(&err),
+        Err(err) => failed(ctx, &err),
     }
 }
 
@@ -541,6 +544,7 @@ pub extern "C" fn bn_rt_crypto_encrypt_file_with_password(
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_decrypt_file_with_password(
+    ctx: *const bn_abi::bn_ctx,
     in_path: *const c_char,
     out_path: *const c_char,
     password: *const c_char,
@@ -554,6 +558,6 @@ pub extern "C" fn bn_rt_crypto_decrypt_file_with_password(
     );
     match result {
         Ok(()) => 0,
-        Err(err) => failed(&err),
+        Err(err) => failed(ctx, &err),
     }
 }
