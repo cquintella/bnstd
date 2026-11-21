@@ -53,7 +53,8 @@ fn begin_call(ctx: *const bn_ctx) {
     }
     // SAFETY: `ctx` is non-null. The caller keeps its report alive for this call.
     let report = unsafe { (*ctx).report };
-    bn_abi::bn_report_clear(report);
+    // SAFETY: `report` is null or owned by the caller for the duration of this call.
+    unsafe { bn_abi::bn_report_clear(report) };
 }
 
 fn report_text(text: &str) -> Option<std::ffi::CString> {
@@ -148,7 +149,8 @@ fn with_logger(
 /// A NUL-terminated C string; a null pointer, a text with no terminator
 /// inside the report bound, or text that is not UTF-8 reads as `""`.
 fn c_string(pointer: *const c_char) -> String {
-    bn_abi::bounded_text(pointer).unwrap_or_default()
+    // SAFETY: `pointer` is null or a NUL-terminated C string from the caller.
+    unsafe { bn_abi::bounded_text(pointer) }.unwrap_or_default()
 }
 
 /// Header pairs from `name\nvalue\n` lines. A trailing name without a value is dropped.

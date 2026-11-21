@@ -421,7 +421,8 @@ fn a_recording_host_receives_the_line_and_a_denied_file_stays_on_its_report() {
         "this call's report"
     );
     assert_eq!(other.code, bn_abi::BN_OK, "the other report");
-    bn_abi::bn_report_clear(&raw mut report);
+    // SAFETY: `report` is a valid stack-allocated `bn_report` owned by this test.
+    unsafe { bn_abi::bn_report_clear(&raw mut report) };
 }
 
 /// A previous report must not replace this call once `adopt` runs.
