@@ -610,3 +610,29 @@ max nan: nan
 ";
     assert_dual_match(source, expected);
 }
+
+/// A `UINT64` above `2^63` crosses to a typed member as its bits on both
+/// backends: `ABS`, `SIGN` and the promoted `MIN`/`MAX` keep the exact value
+/// (math.md, "Integer and general numeric functions").
+#[test]
+fn uint64_above_two_to_the_63_keeps_its_value_on_both_backends() {
+    let source = r#"IMPORT BNMath AS Math
+FUNCTION Start() AS VOID
+    LET big AS UINT64 = 18446744073709551615
+    LET mid AS UINT64 = 9223372036854775808
+    LET small AS UINT64 = 5
+    LET c AS BYTE = 200
+    PRINT Math.ABS(big), TYPEOF(Math.ABS(big))
+    PRINT Math.SIGN(big)
+    PRINT Math.MIN(big, small), Math.MAX(mid, small)
+    PRINT Math.MIN(c, big), TYPEOF(Math.MIN(c, big))
+END FUNCTION
+"#;
+    let expected = "\
+18446744073709551615 UINT64
+1
+5 9223372036854775808
+200 UINT64
+";
+    assert_dual_match(source, expected);
+}
