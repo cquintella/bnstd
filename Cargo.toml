@@ -28,7 +28,6 @@ members = [
     "libraries/bn_math",
     "libraries/bn_core_dispatch",
     "libraries/bn_dispatch",
-    "libraries/bn_lib_dispatch",
     "libraries/bn_core_ffi",
     "libraries/bn_ffi",
     "libraries/bn_lib_ffi",
@@ -108,7 +107,6 @@ bn_interpret_driver = { path = "../basicnext/crates/bn_interpret_driver" }
 bn_ir = { path = "../basicnext/crates/bn_ir" }
 bn_json = { path = "libraries/bn_json" }
 bn_lib_crypto = { path = "libraries/bn_lib_crypto" }
-bn_lib_dispatch = { path = "libraries/bn_lib_dispatch" }
 bn_lib_ffi = { path = "libraries/bn_lib_ffi" }
 bn_lib_web = { path = "libraries/bn_lib_web" }
 bn_log = { path = "libraries/bn_log" }

@@ -20,10 +20,7 @@ pub fn register(providers: &mut Providers) {
     providers.register(bn_sqlite::LIBRARY_NAME, Arc::new(sqlite_library));
     providers.register(bn_data::LIBRARY_NAME, Arc::new(data_library));
     providers.register(bn_math::LIBRARY_NAME, Arc::new(math_library));
-    providers.register(
-        bn_lib_dispatch::NAME,
-        Arc::new(|| Box::new(bn_lib_dispatch::DispatchProvider)),
-    );
+    providers.register(bn_dispatch::LIBRARY_NAME, Arc::new(dispatch_library));
     providers.register(
         bn_lib_ffi::NAME,
         Arc::new(|| {
@@ -97,6 +94,17 @@ fn sqlite_library() -> Box<dyn bn_interp::provider::Provider> {
         bn_sqlite::BINDING_TEXT,
         bn_sqlite::thunks::library_thunk,
         bn_sqlite::thunks::struct_layout,
+    )
+}
+
+/// BNDispatch, served by the thunks of its descriptor.
+fn dispatch_library() -> Box<dyn bn_interp::provider::Provider> {
+    native_library(
+        bn_dispatch::LIBRARY_NAME,
+        bn_dispatch::BINDING_PATH,
+        bn_dispatch::BINDING_TEXT,
+        bn_dispatch::thunks::library_thunk,
+        bn_dispatch::thunks::struct_layout,
     )
 }
 

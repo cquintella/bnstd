@@ -184,6 +184,7 @@ fn result_word(result: ResultConvention) -> String {
         ResultConvention::ValueOrNa(value) => format!("{}|na", value.word()),
         ResultConvention::ValueOrNaOrError(value) => format!("{}|na|error", value.word()),
         ResultConvention::ValueOrStop(value) => format!("{}{STOP_SUFFIX}", value.word()),
+        ResultConvention::ErrorOrNa => "error|na".to_owned(),
     }
 }
 

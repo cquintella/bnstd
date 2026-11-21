@@ -202,3 +202,45 @@ END FUNCTION
     let expected = "sync-ok\n";
     assert_dual_match(source, expected);
 }
+
+#[test]
+fn typed_async_await_and_ticket_error_dual_parity() {
+    let source = r#"IMPORT BNDispatch AS Dispatch
+ASYNC FUNCTION AddOne(i AS INTEGER) AS INTEGER OR Error
+    RETURN i + 1
+END FUNCTION
+ASYNC FUNCTION FailTask() AS INTEGER OR Error
+    LET bad AS Dispatch.Queue OR Error = Dispatch.Queue.Concurrent(0)
+    IF bad IS Error THEN
+        RETURN bad
+    END IF
+    RETURN 0
+END FUNCTION
+FUNCTION Start() AS VOID OR Error
+    LET queue AS Dispatch.Queue OR Error = Dispatch.Queue.Serial()
+    IF queue IS Error THEN
+        RETURN queue
+    END IF
+    LET t1 AS Dispatch.Ticket OR Error = ASYNC queue AddOne(41)
+    IF t1 IS Error THEN
+        RETURN t1
+    END IF
+    LET r1 AS INTEGER OR Error = AWAIT t1(1000)
+    IF r1 IS Error THEN
+        RETURN r1
+    END IF
+    LET e1 AS Error OR NA = t1.Error()
+    LET t2 AS Dispatch.Ticket OR Error = ASYNC queue FailTask()
+    IF t2 IS Error THEN
+        RETURN t2
+    END IF
+    LET r2 AS INTEGER OR Error = AWAIT t2(1000)
+    LET e2 AS Error OR NA = t2.Error()
+    PRINT r1, e1 IS NA, r2 IS Error, e2 IS Error
+    t1.Close()
+    t2.Close()
+    RETURN queue.Close(1000)
+END FUNCTION
+"#;
+    assert_dual_match(source, "42 TRUE TRUE TRUE\n");
+}

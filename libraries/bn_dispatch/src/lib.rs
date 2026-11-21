@@ -33,3 +33,24 @@ pub mod dispatch_sync_abi;
 
 pub use dispatch_abi::*;
 pub use dispatch_sync_abi::*;
+
+/// The library name in `IMPORT BNDispatch`.
+pub const LIBRARY_NAME: &str = "BNDispatch";
+/// Path of the binding descriptor relative to `modules/bn`.
+pub const BINDING_PATH: &str = "BNDispatch.binding";
+/// Embedded binding descriptor text.
+pub const BINDING_TEXT: &str = include_str!("../../../modules/bn/BNDispatch.binding");
+
+/// Generated thunks for `BNDispatch` plus the `AWAIT` entry point.
+pub mod thunks {
+    include!(concat!(env!("OUT_DIR"), "/dispatch_thunks.rs"));
+
+    /// Looks up a thunk by symbol, including `bn_rt_dispatch_await`.
+    #[must_use]
+    pub fn library_thunk(symbol: &str) -> Option<&'static ::bn_abi::thunk::Entry> {
+        if symbol == "bn_rt_dispatch_await" {
+            return Some(&crate::dispatch_abi::AWAIT_THUNK);
+        }
+        generated_library_thunk(symbol)
+    }
+}

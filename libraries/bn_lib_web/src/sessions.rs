@@ -16,7 +16,7 @@ impl WebProvider {
     /// `Server.UseQueue`: the server submits its handlers to the core queue
     /// behind the program's `Dispatch.Queue`.
     pub(super) fn server_use_queue(
-        core: &mut dyn CoreContext,
+        _core: &mut dyn CoreContext,
         name: &str,
         arguments: &[Value],
         state: &ServerHandle,
@@ -36,7 +36,7 @@ impl WebProvider {
                 span,
             ));
         };
-        if q_prov.as_ref() != bn_lib_dispatch::NAME || q_kind.as_ref() != "Queue" {
+        if q_prov.as_ref() != bn_dispatch::LIBRARY_NAME || q_kind.as_ref() != "Queue" {
             return Err(type_mismatch(
                 "Dispatch.Queue",
                 bn_web::catalog::text("context.queue.non_queue"),
@@ -45,17 +45,7 @@ impl WebProvider {
             ));
         }
         let queue_id = *queue_id;
-        let Some(mut provider) = core.library_take(bn_lib_dispatch::NAME) else {
-            return Ok(failed(
-                name,
-                &WebFailure::ProviderUnavailable(bn_lib_dispatch::NAME),
-            ));
-        };
-        let queue = provider
-            .as_any_mut()
-            .and_then(|any| any.downcast_mut::<bn_lib_dispatch::DispatchProvider>())
-            .and_then(|dispatch| dispatch.core_queue(queue_id));
-        core.library_insert(bn_lib_dispatch::NAME, provider);
+        let queue = bn_dispatch::core_queue(queue_id);
         let Some(queue) = queue else {
             return Err(runtime_error(
                 bn_diag::DiagId::STALE_HANDLE,

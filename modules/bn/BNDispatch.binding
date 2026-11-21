@@ -1,21 +1,22 @@
 # BNDispatch binding descriptor: how each member of BNDispatch.bn is served by the
 # native library. One record per line, fields separated by one tab.
 binding	1
+abi	0
 archive	bn_dispatch
 
-handle	Ticket	bn_rt_dispatch_ticket_retain	bn_rt_dispatch_ticket_close
+handle	Ticket	bn_rt_dispatch_ticket_retain	bn_rt_dispatch_ticket_release
 handle	Group	bn_rt_dispatch_group_retain	bn_rt_dispatch_group_close
 handle	Barrier	bn_rt_dispatch_barrier_retain	bn_rt_dispatch_barrier_close
 handle	Semaphore	bn_rt_dispatch_semaphore_retain	bn_rt_dispatch_semaphore_close
 handle	Mutex	bn_rt_dispatch_mutex_retain	bn_rt_dispatch_mutex_close
-handle	Queue	bn_rt_dispatch_queue_retain	bn_rt_dispatch_queue_close
+handle	Queue	bn_rt_dispatch_queue_retain	bn_rt_dispatch_queue_release
 
 body	Ticket.CONSTRUCTOR
 native	Ticket.Id	bn_rt_dispatch_ticket_id	self	-	i64
 native	Ticket.Status	bn_rt_dispatch_ticket_status	self	-	i32
 native	Ticket.Wait	bn_rt_dispatch_ticket_wait	self	i64	void|error
 native	Ticket.Cancel	bn_rt_dispatch_ticket_cancel	self	-	bool|error
-native	Ticket.Error	bn_rt_dispatch_ticket_error	self	-	string|error
+native	Ticket.Error	bn_rt_dispatch_ticket_error	self	-	error|na
 native	Ticket.IsDone	bn_rt_dispatch_ticket_is_done	self	-	bool
 native	Ticket.Close	bn_rt_dispatch_ticket_close	self	-	void
 

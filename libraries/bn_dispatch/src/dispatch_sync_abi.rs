@@ -13,6 +13,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use bn_abi::bn_ctx;
+
 use crate::dispatch_abi::{
     BN_DISPATCH_ERROR, BN_DISPATCH_INVALID_HANDLE, BN_DISPATCH_OK, BN_DISPATCH_POLICY_DENIED,
     BN_DISPATCH_TIMEOUT, BNDispatchHandle, BNDispatchStatus, next_handle,
@@ -32,12 +34,13 @@ static SEMAPHORES: OnceLock<Table<DispatchSemaphore>> = OnceLock::new();
 static MUTEXES: OnceLock<Table<DispatchMutex>> = OnceLock::new();
 
 /// Records `failure` of `operation` and returns its status.
-fn failed(operation: &str, failure: &DispatchFailure) -> BNDispatchStatus {
-    crate::set_error_report(
+fn failed(ctx: *const bn_ctx, operation: &str, failure: &DispatchFailure) -> BNDispatchStatus {
+    let _ = bn_abi::report_failure(
+        ctx,
         failure.code(),
         operation,
-        failure.message(),
-        failure.cause(),
+        &failure.message(),
+        &failure.cause(),
     );
     if matches!(failure, DispatchFailure::Timeout { .. }) {
         BN_DISPATCH_TIMEOUT
@@ -47,12 +50,20 @@ fn failed(operation: &str, failure: &DispatchFailure) -> BNDispatchStatus {
 }
 
 /// The status of a VOID member.
-fn status(operation: &str, outcome: Result<(), DispatchFailure>) -> BNDispatchStatus {
-    outcome.map_or_else(|failure| failed(operation, &failure), |()| BN_DISPATCH_OK)
+fn status(
+    ctx: *const bn_ctx,
+    operation: &str,
+    outcome: Result<(), DispatchFailure>,
+) -> BNDispatchStatus {
+    outcome.map_or_else(
+        |failure| failed(ctx, operation, &failure),
+        |()| BN_DISPATCH_OK,
+    )
 }
 
 /// Files `made` (or records why it failed) and writes its handle to `out`.
 fn create<T>(
+    ctx: *const bn_ctx,
     cell: &'static OnceLock<Table<T>>,
     operation: &str,
     made: Result<T, DispatchFailure>,
@@ -66,7 +77,7 @@ fn create<T>(
     }
     let value = match made {
         Ok(value) => value,
-        Err(failure) => return failed(operation, &failure),
+        Err(failure) => return failed(ctx, operation, &failure),
     };
     let handle = next_handle();
     table(cell)
@@ -123,8 +134,12 @@ fn close<T>(cell: &'static OnceLock<Table<T>>, handle: BNDispatchHandle) -> BNDi
 
 /// `Group.New()`.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_group_create(out: *mut BNDispatchHandle) -> BNDispatchStatus {
+pub extern "C" fn bn_rt_dispatch_group_create(
+    ctx: *const bn_ctx,
+    out: *mut BNDispatchHandle,
+) -> BNDispatchStatus {
     create(
+        ctx,
         &GROUPS,
         "BNDispatch.Group.New",
         Ok(DispatchGroup::new()),
@@ -134,50 +149,66 @@ pub extern "C" fn bn_rt_dispatch_group_create(out: *mut BNDispatchHandle) -> BND
 
 /// `group.Enter()`.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_group_enter(group: BNDispatchHandle) -> BNDispatchStatus {
-    with(&GROUPS, group, |group| {
+pub extern "C" fn bn_rt_dispatch_group_enter(_ctx: *const bn_ctx, group: BNDispatchHandle) {
+    let _ = with(&GROUPS, group, |group| {
         group.enter();
         BN_DISPATCH_OK
-    })
+    });
 }
 
 /// `group.Leave()`.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_group_leave(group: BNDispatchHandle) -> BNDispatchStatus {
+pub extern "C" fn bn_rt_dispatch_group_leave(
+    ctx: *const bn_ctx,
+    group: BNDispatchHandle,
+) -> BNDispatchStatus {
     with(&GROUPS, group, |group| {
-        status("BNDispatch.Group.Leave", group.leave())
+        status(ctx, "BNDispatch.Group.Leave", group.leave())
     })
 }
 
 /// `group.Wait(timeoutMs)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dispatch_group_wait(
+    ctx: *const bn_ctx,
     group: BNDispatchHandle,
     timeout_ms: i64,
 ) -> BNDispatchStatus {
     with(&GROUPS, group, |group| {
-        status("BNDispatch.Group.Wait", group.wait(i128::from(timeout_ms)))
+        status(
+            ctx,
+            "BNDispatch.Group.Wait",
+            group.wait(i128::from(timeout_ms)),
+        )
     })
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_group_retain(group: BNDispatchHandle) -> BNDispatchStatus {
+pub extern "C" fn bn_rt_dispatch_group_retain(
+    _ctx: *const bn_ctx,
+    group: BNDispatchHandle,
+) -> BNDispatchStatus {
     retain(&GROUPS, group)
 }
 
 /// Releases a group handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_group_close(group: BNDispatchHandle) -> BNDispatchStatus {
+pub extern "C" fn bn_rt_dispatch_group_close(
+    _ctx: *const bn_ctx,
+    group: BNDispatchHandle,
+) -> BNDispatchStatus {
     close(&GROUPS, group)
 }
 
 /// `Barrier.New(parties)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dispatch_barrier_create(
+    ctx: *const bn_ctx,
     parties: i64,
     out: *mut BNDispatchHandle,
 ) -> BNDispatchStatus {
     create(
+        ctx,
         &BARRIERS,
         "BNDispatch.Barrier.New",
         Barrier::new(i128::from(parties)),
@@ -189,6 +220,7 @@ pub extern "C" fn bn_rt_dispatch_barrier_create(
 /// arrive, 0 for the others.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dispatch_barrier_wait(
+    ctx: *const bn_ctx,
     barrier: BNDispatchHandle,
     timeout_ms: i64,
     out_last: *mut i32,
@@ -203,29 +235,37 @@ pub extern "C" fn bn_rt_dispatch_barrier_wait(
                 unsafe { *out_last = i32::from(last) };
                 BN_DISPATCH_OK
             }
-            Err(failure) => failed("BNDispatch.Barrier.Wait", &failure),
+            Err(failure) => failed(ctx, "BNDispatch.Barrier.Wait", &failure),
         }
     })
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_barrier_retain(barrier: BNDispatchHandle) -> BNDispatchStatus {
+pub extern "C" fn bn_rt_dispatch_barrier_retain(
+    _ctx: *const bn_ctx,
+    barrier: BNDispatchHandle,
+) -> BNDispatchStatus {
     retain(&BARRIERS, barrier)
 }
 
 /// Releases a barrier handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_barrier_close(barrier: BNDispatchHandle) -> BNDispatchStatus {
+pub extern "C" fn bn_rt_dispatch_barrier_close(
+    _ctx: *const bn_ctx,
+    barrier: BNDispatchHandle,
+) -> BNDispatchStatus {
     close(&BARRIERS, barrier)
 }
 
 /// `Semaphore.New(permits)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dispatch_semaphore_create(
+    ctx: *const bn_ctx,
     permits: i64,
     out: *mut BNDispatchHandle,
 ) -> BNDispatchStatus {
     create(
+        ctx,
         &SEMAPHORES,
         "BNDispatch.Semaphore.New",
         DispatchSemaphore::new(i128::from(permits)),
@@ -236,11 +276,13 @@ pub extern "C" fn bn_rt_dispatch_semaphore_create(
 /// `semaphore.Acquire(timeoutMs)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dispatch_semaphore_acquire(
+    ctx: *const bn_ctx,
     semaphore: BNDispatchHandle,
     timeout_ms: i64,
 ) -> BNDispatchStatus {
     with(&SEMAPHORES, semaphore, |semaphore| {
         status(
+            ctx,
             "BNDispatch.Semaphore.Acquire",
             semaphore.acquire(i128::from(timeout_ms)),
         )
@@ -250,28 +292,39 @@ pub extern "C" fn bn_rt_dispatch_semaphore_acquire(
 /// `semaphore.Release()`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dispatch_semaphore_release(
+    ctx: *const bn_ctx,
     semaphore: BNDispatchHandle,
 ) -> BNDispatchStatus {
     with(&SEMAPHORES, semaphore, |semaphore| {
-        status("BNDispatch.Semaphore.Release", semaphore.release())
+        status(ctx, "BNDispatch.Semaphore.Release", semaphore.release())
     })
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_semaphore_retain(semaphore: BNDispatchHandle) -> BNDispatchStatus {
+pub extern "C" fn bn_rt_dispatch_semaphore_retain(
+    _ctx: *const bn_ctx,
+    semaphore: BNDispatchHandle,
+) -> BNDispatchStatus {
     retain(&SEMAPHORES, semaphore)
 }
 
 /// Releases a semaphore handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_semaphore_close(semaphore: BNDispatchHandle) -> BNDispatchStatus {
+pub extern "C" fn bn_rt_dispatch_semaphore_close(
+    _ctx: *const bn_ctx,
+    semaphore: BNDispatchHandle,
+) -> BNDispatchStatus {
     close(&SEMAPHORES, semaphore)
 }
 
 /// `Mutex.New()`.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_mutex_create(out: *mut BNDispatchHandle) -> BNDispatchStatus {
+pub extern "C" fn bn_rt_dispatch_mutex_create(
+    ctx: *const bn_ctx,
+    out: *mut BNDispatchHandle,
+) -> BNDispatchStatus {
     create(
+        ctx,
         &MUTEXES,
         "BNDispatch.Mutex.New",
         Ok(DispatchMutex::new()),
@@ -282,30 +335,44 @@ pub extern "C" fn bn_rt_dispatch_mutex_create(out: *mut BNDispatchHandle) -> BND
 /// `mutex.Lock(timeoutMs)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dispatch_mutex_lock(
+    ctx: *const bn_ctx,
     mutex: BNDispatchHandle,
     timeout_ms: i64,
 ) -> BNDispatchStatus {
     with(&MUTEXES, mutex, |mutex| {
-        status("BNDispatch.Mutex.Lock", mutex.lock(i128::from(timeout_ms)))
+        status(
+            ctx,
+            "BNDispatch.Mutex.Lock",
+            mutex.lock(i128::from(timeout_ms)),
+        )
     })
 }
 
 /// `mutex.Unlock()`.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_mutex_unlock(mutex: BNDispatchHandle) -> BNDispatchStatus {
+pub extern "C" fn bn_rt_dispatch_mutex_unlock(
+    ctx: *const bn_ctx,
+    mutex: BNDispatchHandle,
+) -> BNDispatchStatus {
     with(&MUTEXES, mutex, |mutex| {
-        status("BNDispatch.Mutex.Unlock", mutex.unlock())
+        status(ctx, "BNDispatch.Mutex.Unlock", mutex.unlock())
     })
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_mutex_retain(mutex: BNDispatchHandle) -> BNDispatchStatus {
+pub extern "C" fn bn_rt_dispatch_mutex_retain(
+    _ctx: *const bn_ctx,
+    mutex: BNDispatchHandle,
+) -> BNDispatchStatus {
     retain(&MUTEXES, mutex)
 }
 
 /// Releases a mutex handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_mutex_close(mutex: BNDispatchHandle) -> BNDispatchStatus {
+pub extern "C" fn bn_rt_dispatch_mutex_close(
+    _ctx: *const bn_ctx,
+    mutex: BNDispatchHandle,
+) -> BNDispatchStatus {
     close(&MUTEXES, mutex)
 }
 
@@ -327,59 +394,73 @@ mod tests {
     /// The ABI follows `dispatch_sync` and records the failure it reports.
     #[test]
     fn synchronization_handles_follow_the_core_and_record_failures() {
+        let ctx = crate::bn_abi_program_context();
         let mut semaphore = 0;
         assert_eq!(
-            bn_rt_dispatch_semaphore_create(0, &raw mut semaphore),
+            bn_rt_dispatch_semaphore_create(ctx, 0, &raw mut semaphore),
             BN_DISPATCH_ERROR
         );
         assert_eq!(
-            bn_rt_dispatch_semaphore_create(1, &raw mut semaphore),
+            bn_rt_dispatch_semaphore_create(ctx, 1, &raw mut semaphore),
             BN_DISPATCH_OK
         );
         assert_eq!(
-            bn_rt_dispatch_semaphore_release(semaphore),
+            bn_rt_dispatch_semaphore_release(ctx, semaphore),
             BN_DISPATCH_ERROR
         );
+        crate::bn_abi_adopt_report(ctx);
         let record = crate::error_abi::bn_rt_error_take(1, std::ptr::null());
         assert_eq!(
             crate::error_abi::bn_rt_error_code(record),
             i64::from(bn_core_dispatch::codes::INVALID_STATE)
         );
         assert_eq!(
-            bn_rt_dispatch_semaphore_acquire(semaphore, 1),
+            bn_rt_dispatch_semaphore_acquire(ctx, semaphore, 1),
             BN_DISPATCH_OK
         );
         assert_eq!(
-            bn_rt_dispatch_semaphore_acquire(semaphore, 1),
+            bn_rt_dispatch_semaphore_acquire(ctx, semaphore, 1),
             BN_DISPATCH_TIMEOUT
         );
-        assert_eq!(bn_rt_dispatch_semaphore_release(semaphore), BN_DISPATCH_OK);
-        assert_eq!(bn_rt_dispatch_semaphore_close(semaphore), BN_DISPATCH_OK);
+        assert_eq!(
+            bn_rt_dispatch_semaphore_release(ctx, semaphore),
+            BN_DISPATCH_OK
+        );
+        assert_eq!(
+            bn_rt_dispatch_semaphore_close(ctx, semaphore),
+            BN_DISPATCH_OK
+        );
 
         let mut group = 0;
-        assert_eq!(bn_rt_dispatch_group_create(&raw mut group), BN_DISPATCH_OK);
-        assert_eq!(bn_rt_dispatch_group_leave(group), BN_DISPATCH_ERROR);
-        assert_eq!(bn_rt_dispatch_group_enter(group), BN_DISPATCH_OK);
-        assert_eq!(bn_rt_dispatch_group_leave(group), BN_DISPATCH_OK);
-        assert_eq!(bn_rt_dispatch_group_wait(group, 1), BN_DISPATCH_OK);
+        assert_eq!(
+            bn_rt_dispatch_group_create(ctx, &raw mut group),
+            BN_DISPATCH_OK
+        );
+        assert_eq!(bn_rt_dispatch_group_leave(ctx, group), BN_DISPATCH_ERROR);
+        bn_rt_dispatch_group_enter(ctx, group);
+        assert_eq!(bn_rt_dispatch_group_leave(ctx, group), BN_DISPATCH_OK);
+        assert_eq!(bn_rt_dispatch_group_wait(ctx, group, 1), BN_DISPATCH_OK);
 
         let mut barrier = 0;
         let mut last = -1;
         assert_eq!(
-            bn_rt_dispatch_barrier_create(1, &raw mut barrier),
+            bn_rt_dispatch_barrier_create(ctx, 1, &raw mut barrier),
             BN_DISPATCH_OK
         );
         assert_eq!(
-            bn_rt_dispatch_barrier_wait(barrier, 10, &raw mut last),
+            bn_rt_dispatch_barrier_wait(ctx, barrier, 10, &raw mut last),
             BN_DISPATCH_OK
         );
         assert_eq!(last, 1);
 
         let mut mutex = 0;
-        assert_eq!(bn_rt_dispatch_mutex_create(&raw mut mutex), BN_DISPATCH_OK);
-        assert_eq!(bn_rt_dispatch_mutex_unlock(mutex), BN_DISPATCH_ERROR);
-        assert_eq!(bn_rt_dispatch_mutex_lock(mutex, 1), BN_DISPATCH_OK);
-        assert_eq!(bn_rt_dispatch_mutex_unlock(mutex), BN_DISPATCH_OK);
-        assert_eq!(bn_rt_dispatch_mutex_close(mutex), BN_DISPATCH_OK);
+        assert_eq!(
+            bn_rt_dispatch_mutex_create(ctx, &raw mut mutex),
+            BN_DISPATCH_OK
+        );
+        assert_eq!(bn_rt_dispatch_mutex_unlock(ctx, mutex), BN_DISPATCH_ERROR);
+        assert_eq!(bn_rt_dispatch_mutex_lock(ctx, mutex, 1), BN_DISPATCH_OK);
+        assert_eq!(bn_rt_dispatch_mutex_unlock(ctx, mutex), BN_DISPATCH_OK);
+        assert_eq!(bn_rt_dispatch_mutex_close(ctx, mutex), BN_DISPATCH_OK);
     }
 }

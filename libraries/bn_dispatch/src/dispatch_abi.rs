@@ -3,20 +3,19 @@
 #![allow(clippy::too_many_lines)]
 
 use crate::dispatch_error::DispatchFailure;
+use bn_abi::bn_ctx;
+pub use bn_abi::callback::{
+    BnCallbackBytes as BNValueBytes, BnCallbackDropFn, BnCallbackError as BNDispatchError,
+    BnCallbackFn as BNDispatchTaskFn, BnCallbackPayload as BNValuePayload,
+    BnCallbackValue as BNValue, BnCallbackValueKind as BNValueKind,
+};
 use std::collections::HashMap;
-use std::ffi::{c_char, c_void};
+use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub type BNDispatchHandle = u64;
-pub(crate) type BNDispatchStatus = u32;
-pub(crate) type BNDispatchTaskFn = extern "C" fn(
-    *mut c_void,
-    *const BNValue,
-    u32,
-    *mut BNValue,
-    *mut BNDispatchError,
-) -> BNDispatchStatus;
+pub(crate) type BNDispatchStatus = i32;
 
 pub(crate) const BN_DISPATCH_OK: BNDispatchStatus = 0;
 pub(crate) const BN_DISPATCH_ERROR: BNDispatchStatus = 1;
@@ -27,109 +26,20 @@ pub(crate) const BN_DISPATCH_INVALID_HANDLE: BNDispatchStatus = 5;
 pub(crate) const BN_DISPATCH_LIMIT: BNDispatchStatus = 6;
 pub(crate) const BN_DISPATCH_POLICY_DENIED: BNDispatchStatus = 7;
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BNValueKind {
-    Null = 0,
-    Boolean = 1,
-    Integer = 2,
-    Float = 3,
-    String = 4,
-    Bytes = 5,
-    Handle = 6,
-    NotAvailable = 7,
-    EndOfFile = 8,
-}
+struct SendValue(BNValue);
+// SAFETY: `BNValue` is copied into the task before the worker runs; its pointer fields are handles owned for that task.
+unsafe impl Send for SendValue {}
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct BNValueBytes {
-    pub data: *const u8,
-    pub length: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union BNValuePayload {
-    pub integer: i64,
-    pub floating: f64,
-    pub boolean: u8,
-    pub bytes: BNValueBytes,
-    pub handle: BNDispatchHandle,
-}
-
-impl std::fmt::Debug for BNValuePayload {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("BNValuePayload").finish_non_exhaustive()
-    }
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct BNValue {
-    pub kind: BNValueKind,
-    pub flags: u32,
-    pub payload: BNValuePayload,
-}
-
-impl std::fmt::Debug for BNValue {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut d = f.debug_struct("BNValue");
-        d.field("kind", &self.kind);
-        d.field("flags", &self.flags);
-        match self.kind {
-            // SAFETY: this match arm is the active field of the C union, and the kind was range-checked before the read.
-            BNValueKind::Integer => unsafe { d.field("integer", &self.payload.integer) },
-            // SAFETY: this match arm is the active field of the C union, and the kind was range-checked before the read.
-            BNValueKind::Float => unsafe { d.field("floating", &self.payload.floating) },
-            // SAFETY: this match arm is the active field of the C union, and the kind was range-checked before the read.
-            BNValueKind::Boolean => unsafe { d.field("boolean", &self.payload.boolean) },
-            // SAFETY: this match arm is the active field of the C union, and the kind was range-checked before the read.
-            BNValueKind::Bytes => unsafe { d.field("bytes_len", &self.payload.bytes.length) },
-            // SAFETY: this match arm is the active field of the C union, and the kind was range-checked before the read.
-            BNValueKind::Handle => unsafe { d.field("handle", &self.payload.handle) },
-            _ => &mut d,
-        };
-        d.finish()
-    }
-}
-
-impl BNValue {
-    #[must_use]
-    pub(crate) const fn null() -> Self {
-        Self {
-            kind: BNValueKind::Null,
-            flags: 0,
-            payload: BNValuePayload { integer: 0 },
-        }
-    }
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct BNDispatchError {
-    pub code: u32,
-    pub message: *mut c_char,
-    pub message_length: u32,
-}
-
-// ABI values are copied into a task-owned context before crossing the worker
-// boundary. Pointer payloads are only borrowed for the duration of the task.
-// SAFETY: the value is copied into the task before the worker runs; its pointer fields are handles owned for that task, not borrows shared across threads.
-unsafe impl Send for BNValue {}
-// SAFETY: the value is copied into the task before the worker runs; its pointer fields are handles owned for that task, not borrows shared across threads.
-unsafe impl Sync for BNValue {}
-// SAFETY: the value is copied into the task before the worker runs; its pointer fields are handles owned for that task, not borrows shared across threads.
-unsafe impl Send for BNDispatchError {}
-// SAFETY: the value is copied into the task before the worker runs; its pointer fields are handles owned for that task, not borrows shared across threads.
-unsafe impl Sync for BNDispatchError {}
+struct SendError(BNDispatchError);
+// SAFETY: `BNDispatchError` message pointers are owned C-strings allocated for this task outcome.
+unsafe impl Send for SendError {}
 
 /// What a task left for `AWAIT`. Created before the task is submitted and
 /// shared with it, so a task that finishes before `submit_with` returns
 /// still records its result.
 struct Outcome {
-    result: Mutex<BNValue>,
-    error: Mutex<BNDispatchError>,
+    result: Mutex<SendValue>,
+    error: Mutex<SendError>,
 }
 
 struct Ticket {
@@ -163,14 +73,15 @@ pub(crate) fn next_handle() -> BNDispatchHandle {
     registry().next.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Records `failure` of `operation` for the emitted code and returns its
+/// Records `failure` of `operation` on `ctx`'s report and returns its
 /// status (bndispatch.md "Errors").
-fn failed(operation: &str, failure: &DispatchFailure) -> BNDispatchStatus {
-    crate::set_error_report(
+fn failed(ctx: *const bn_ctx, operation: &str, failure: &DispatchFailure) -> BNDispatchStatus {
+    let _ = bn_abi::report_failure(
+        ctx,
         failure.code(),
         operation,
-        failure.message(),
-        failure.cause(),
+        &failure.message(),
+        &failure.cause(),
     );
     match failure {
         DispatchFailure::Timeout { .. } => BN_DISPATCH_TIMEOUT,
@@ -184,35 +95,42 @@ fn failed(operation: &str, failure: &DispatchFailure) -> BNDispatchStatus {
 /// `Queue.Serial()` and `Queue.Concurrent(workers)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dispatch_queue_create(
+    ctx: *const bn_ctx,
     workers: i64,
     out_queue: *mut BNDispatchHandle,
 ) -> BNDispatchStatus {
     match crate::dispatch_sync::worker_count(i128::from(workers)) {
-        Ok(workers) => new_queue(workers, out_queue),
-        Err(failure) => failed("BNDispatch.Queue.Concurrent", &failure),
+        Ok(workers) => new_queue(ctx, workers, out_queue),
+        Err(failure) => failed(ctx, "BNDispatch.Queue.Concurrent", &failure),
     }
 }
 
 /// `Queue.Serial()`: one worker.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dispatch_queue_create_serial(
+    ctx: *const bn_ctx,
     out_queue: *mut BNDispatchHandle,
 ) -> BNDispatchStatus {
-    new_queue(1, out_queue)
+    new_queue(ctx, 1, out_queue)
 }
 
 /// `Queue.Auto()`: one worker per available processor.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dispatch_queue_create_auto(
+    ctx: *const bn_ctx,
     out_queue: *mut BNDispatchHandle,
 ) -> BNDispatchStatus {
     match crate::dispatch_sync::auto_worker_count() {
-        Ok(workers) => new_queue(workers, out_queue),
-        Err(failure) => failed("BNDispatch.Queue.Auto", &failure),
+        Ok(workers) => new_queue(ctx, workers, out_queue),
+        Err(failure) => failed(ctx, "BNDispatch.Queue.Auto", &failure),
     }
 }
 
-fn new_queue(workers: usize, out_queue: *mut BNDispatchHandle) -> BNDispatchStatus {
+fn new_queue(
+    ctx: *const bn_ctx,
+    workers: usize,
+    out_queue: *mut BNDispatchHandle,
+) -> BNDispatchStatus {
     if !crate::policy::allows(crate::policy::POLICY_DISPATCH) {
         return BN_DISPATCH_POLICY_DENIED;
     }
@@ -223,7 +141,7 @@ fn new_queue(workers: usize, out_queue: *mut BNDispatchHandle) -> BNDispatchStat
     let core_queue =
         match bn_core_dispatch::Queue::new(i128::try_from(workers).unwrap_or(1), handle) {
             Ok(queue) => queue,
-            Err(failure) => return failed("BNDispatch.Queue.Create", &failure),
+            Err(failure) => return failed(ctx, "BNDispatch.Queue.Create", &failure),
         };
     registry()
         .queues
@@ -244,19 +162,43 @@ fn new_queue(workers: usize, out_queue: *mut BNDispatchHandle) -> BNDispatchStat
     BN_DISPATCH_OK
 }
 
+struct ContextDropGuard {
+    context: *mut c_void,
+    drop_fn: BnCallbackDropFn,
+}
+
+// SAFETY: `context` and `drop_fn` are transferred to the worker closure so it owns them until drop.
+unsafe impl Send for ContextDropGuard {}
+
+impl Drop for ContextDropGuard {
+    fn drop(&mut self) {
+        if let Some(drop_fn) = self.drop_fn {
+            drop_fn(self.context);
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dispatch_submit(
+    ctx: *const bn_ctx,
     queue: BNDispatchHandle,
     task: Option<BNDispatchTaskFn>,
     context: *mut c_void,
+    drop_context: BnCallbackDropFn,
     arguments: *const BNValue,
     argument_count: u32,
     out_ticket: *mut BNDispatchHandle,
 ) -> BNDispatchStatus {
     if !crate::policy::allows(crate::policy::POLICY_DISPATCH) {
+        if let Some(drop_fn) = drop_context {
+            drop_fn(context);
+        }
         return BN_DISPATCH_POLICY_DENIED;
     }
     if out_ticket.is_null() || task.is_none() || (argument_count > 0 && arguments.is_null()) {
+        if let Some(drop_fn) = drop_context {
+            drop_fn(context);
+        }
         return BN_DISPATCH_ERROR;
     }
     let queue_ref = registry()
@@ -266,40 +208,62 @@ pub extern "C" fn bn_rt_dispatch_submit(
         .get(&queue)
         .cloned();
     let Some(queue_ref) = queue_ref else {
+        if let Some(drop_fn) = drop_context {
+            drop_fn(context);
+        }
         return BN_DISPATCH_INVALID_HANDLE;
     };
     if queue_ref.core.is_closed() {
-        return failed("BNDispatch.Queue.Async", &DispatchFailure::Closed("queue"));
+        if let Some(drop_fn) = drop_context {
+            drop_fn(context);
+        }
+        return failed(
+            ctx,
+            "BNDispatch.Queue.Async",
+            &DispatchFailure::Closed("queue"),
+        );
     }
-    let args = if argument_count == 0 {
+    let args: Vec<SendValue> = if argument_count == 0 {
         Vec::new()
     } else {
         #[allow(unsafe_code)]
         // SAFETY: the pointer and the length describe a buffer the caller allocated and keeps alive for this call.
         unsafe {
-            std::slice::from_raw_parts(arguments, argument_count as usize).to_vec()
+            std::slice::from_raw_parts(arguments, argument_count as usize)
+                .iter()
+                .copied()
+                .map(SendValue)
+                .collect()
         }
     };
     let ticket_handle = next_handle();
     let Some(task) = task else {
+        if let Some(drop_fn) = drop_context {
+            drop_fn(context);
+        }
         return BN_DISPATCH_ERROR;
     };
-    let context = context as usize;
+    let guard = ContextDropGuard {
+        context,
+        drop_fn: drop_context,
+    };
     let outcome = Arc::new(Outcome {
-        result: Mutex::new(BNValue::null()),
-        error: Mutex::new(BNDispatchError::empty()),
+        result: Mutex::new(SendValue(BNValue::null())),
+        error: Mutex::new(SendError(BNDispatchError::empty())),
     });
     let task_outcome = Arc::clone(&outcome);
     let submit_res =
         queue_ref
             .core
             .submit_with(format!("task_{ticket_handle}"), move |core_ticket| {
+                let context_guard = guard;
                 if core_ticket.status() == bn_core_dispatch::CANCELLED {
                     task_outcome
                         .error
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .code = BN_DISPATCH_CANCELLED;
+                        .0
+                        .code = BN_DISPATCH_CANCELLED.cast_unsigned();
                     return;
                 }
                 let mut result = BNValue::null();
@@ -310,8 +274,8 @@ pub extern "C" fn bn_rt_dispatch_submit(
                 let status = bn_core_copy::run(|| {
                     crate::arc_abi::run_in_fresh_core(|| {
                         task(
-                            context as *mut c_void,
-                            args.as_ptr(),
+                            context_guard.context,
+                            args.as_ptr().cast::<BNValue>(),
                             u32::try_from(args.len()).unwrap_or(u32::MAX),
                             &raw mut result,
                             &raw mut error,
@@ -323,20 +287,20 @@ pub extern "C" fn bn_rt_dispatch_submit(
                     *task_outcome
                         .result
                         .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = result;
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = SendValue(result);
                     let mut err = task_outcome
                         .error
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    *err = error;
-                    if status != BN_DISPATCH_OK && err.code == 0 {
-                        err.code = status;
+                    err.0 = error;
+                    if status != 0 && err.0.code == 0 {
+                        err.0.code = status;
                     }
                 }
             });
     let core_ticket = match submit_res {
         Ok(t) => t,
-        Err(failure) => return failed("BNDispatch.Queue.Async", &failure),
+        Err(failure) => return failed(ctx, "BNDispatch.Queue.Async", &failure),
     };
     let ticket_storage = Arc::new(Ticket {
         core: core_ticket,
@@ -365,6 +329,7 @@ pub extern "C" fn bn_rt_dispatch_submit(
 /// the recorded failure (bndispatch.md "Errors").
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dispatch_await(
+    ctx: *const bn_ctx,
     ticket: BNDispatchHandle,
     timeout_ms: i64,
     out_result: *mut BNValue,
@@ -387,7 +352,7 @@ pub extern "C" fn bn_rt_dispatch_await(
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .contains(&ticket);
         return if closed {
-            failed(OPERATION, &DispatchFailure::Closed("ticket"))
+            failed(ctx, OPERATION, &DispatchFailure::Closed("ticket"))
         } else {
             BN_DISPATCH_INVALID_HANDLE
         };
@@ -398,22 +363,24 @@ pub extern "C" fn bn_rt_dispatch_await(
             // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
             unsafe {
                 if !out_error.is_null() {
-                    (*out_error).code = BN_DISPATCH_CANCELLED;
+                    (*out_error).code = BN_DISPATCH_CANCELLED.cast_unsigned();
                 }
             }
         }
-        return failed(OPERATION, &failure);
+        return failed(ctx, OPERATION, &failure);
     }
-    let result = *ticket_ref
+    let result = ticket_ref
         .outcome
         .result
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let error = *ticket_ref
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .0;
+    let error = ticket_ref
         .outcome
         .error
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .0;
     if !out_result.is_null() {
         // SAFETY: `out_result` is non-null (just checked) and the caller's writable slot.
         #[allow(unsafe_code)]
@@ -428,19 +395,40 @@ pub extern "C" fn bn_rt_dispatch_await(
             *out_error = error;
         }
     }
-    if error.code == BN_DISPATCH_CANCELLED || error.code == BN_DISPATCH_CLOSED {
-        return failed(OPERATION, &DispatchFailure::Cancelled);
+    if error.code == BN_DISPATCH_CANCELLED.cast_unsigned()
+        || error.code == BN_DISPATCH_CLOSED.cast_unsigned()
+    {
+        return failed(ctx, OPERATION, &DispatchFailure::Cancelled);
     }
     if error.code != 0 {
         let (code, message) =
             crate::error_abi::code_and_message(error.message, i64::from(error.code));
-        return failed(OPERATION, &DispatchFailure::TaskFailed { code, message });
+        return failed(
+            ctx,
+            OPERATION,
+            &DispatchFailure::TaskFailed { code, message },
+        );
     }
     BN_DISPATCH_OK
 }
 
+/// `ticket.Wait(timeoutMs)`: completion-only compatibility wrapper.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_cancel(ticket: BNDispatchHandle) -> BNDispatchStatus {
+pub extern "C" fn bn_rt_dispatch_ticket_wait(
+    ctx: *const bn_ctx,
+    ticket: BNDispatchHandle,
+    timeout_ms: i64,
+) -> BNDispatchStatus {
+    let mut result = BNValue::null();
+    let mut error = BNDispatchError::empty();
+    bn_rt_dispatch_await(ctx, ticket, timeout_ms, &raw mut result, &raw mut error)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_dispatch_cancel(
+    ctx: *const bn_ctx,
+    ticket: BNDispatchHandle,
+) -> BNDispatchStatus {
     if !crate::policy::allows(crate::policy::POLICY_DISPATCH) {
         return BN_DISPATCH_POLICY_DENIED;
     }
@@ -463,19 +451,22 @@ pub extern "C" fn bn_rt_dispatch_cancel(ticket: BNDispatchHandle) -> BNDispatchS
                 .error
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            err.code = BN_DISPATCH_CANCELLED;
+            err.0.code = BN_DISPATCH_CANCELLED.cast_unsigned();
             BN_DISPATCH_OK
         }
         Ok(false) => {
             // Already running or completed
             BN_DISPATCH_CLOSED
         }
-        Err(failure) => failed("BNDispatch.Ticket.Cancel", &failure),
+        Err(failure) => failed(ctx, "BNDispatch.Ticket.Cancel", &failure),
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_ticket_retain(ticket: BNDispatchHandle) -> BNDispatchStatus {
+pub extern "C" fn bn_rt_dispatch_ticket_retain(
+    _ctx: *const bn_ctx,
+    ticket: BNDispatchHandle,
+) -> BNDispatchStatus {
     if ticket == 0 {
         return BN_DISPATCH_OK;
     }
@@ -491,7 +482,10 @@ pub extern "C" fn bn_rt_dispatch_ticket_retain(ticket: BNDispatchHandle) -> BNDi
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_ticket_close(ticket: BNDispatchHandle) -> BNDispatchStatus {
+pub extern "C" fn bn_rt_dispatch_ticket_release(
+    _ctx: *const bn_ctx,
+    ticket: BNDispatchHandle,
+) -> BNDispatchStatus {
     let removed = registry()
         .tickets
         .lock()
@@ -518,7 +512,13 @@ pub extern "C" fn bn_rt_dispatch_ticket_close(ticket: BNDispatchHandle) -> BNDis
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_dispatch_ticket_close(ctx: *const bn_ctx, ticket: BNDispatchHandle) {
+    let _ = bn_rt_dispatch_ticket_release(ctx, ticket);
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dispatch_ticket_cancel(
+    ctx: *const bn_ctx,
     ticket: BNDispatchHandle,
     out_cancelled: *mut i32,
 ) -> BNDispatchStatus {
@@ -539,7 +539,7 @@ pub extern "C" fn bn_rt_dispatch_ticket_cancel(
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .contains(&ticket);
         return if closed {
-            failed(OPERATION, &DispatchFailure::Closed("ticket"))
+            failed(ctx, OPERATION, &DispatchFailure::Closed("ticket"))
         } else {
             BN_DISPATCH_INVALID_HANDLE
         };
@@ -552,7 +552,7 @@ pub extern "C" fn bn_rt_dispatch_ticket_cancel(
                     .error
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                err.code = BN_DISPATCH_CANCELLED;
+                err.0.code = BN_DISPATCH_CANCELLED.cast_unsigned();
             }
             #[allow(unsafe_code)]
             // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
@@ -563,17 +563,20 @@ pub extern "C" fn bn_rt_dispatch_ticket_cancel(
             }
             BN_DISPATCH_OK
         }
-        Err(failure) => failed(OPERATION, &failure),
+        Err(failure) => failed(ctx, OPERATION, &failure),
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_ticket_id(ticket: BNDispatchHandle) -> i64 {
+pub extern "C" fn bn_rt_dispatch_ticket_id(_ctx: *const bn_ctx, ticket: BNDispatchHandle) -> i64 {
     ticket.cast_signed()
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_ticket_status(ticket: BNDispatchHandle) -> i32 {
+pub extern "C" fn bn_rt_dispatch_ticket_status(
+    _ctx: *const bn_ctx,
+    ticket: BNDispatchHandle,
+) -> i32 {
     let ticket_ref = registry()
         .tickets
         .lock()
@@ -599,7 +602,7 @@ pub extern "C" fn bn_rt_dispatch_ticket_status(ticket: BNDispatchHandle) -> i32 
             .error
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if err.code != 0 {
+        if err.0.code != 0 {
             return bn_core_dispatch::FAILED;
         }
     }
@@ -607,7 +610,10 @@ pub extern "C" fn bn_rt_dispatch_ticket_status(ticket: BNDispatchHandle) -> i32 
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_ticket_is_done(ticket: BNDispatchHandle) -> i32 {
+pub extern "C" fn bn_rt_dispatch_ticket_is_done(
+    _ctx: *const bn_ctx,
+    ticket: BNDispatchHandle,
+) -> i32 {
     let ticket_ref = registry()
         .tickets
         .lock()
@@ -627,11 +633,7 @@ pub extern "C" fn bn_rt_dispatch_ticket_is_done(ticket: BNDispatchHandle) -> i32
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_ticket_error(
-    ticket: BNDispatchHandle,
-    out_msg: *mut *const c_char,
-    out_code: *mut i64,
-) -> i32 {
+pub extern "C" fn bn_rt_dispatch_ticket_error(ctx: *const bn_ctx, ticket: BNDispatchHandle) -> i32 {
     let ticket_ref = registry()
         .tickets
         .lock()
@@ -642,66 +644,30 @@ pub extern "C" fn bn_rt_dispatch_ticket_error(
         return 0;
     };
     if ticket_ref.core.status() == bn_core_dispatch::CANCELLED {
-        crate::set_error_report(
-            DispatchFailure::Cancelled.code(),
-            "BNDispatch.Ticket.Error",
-            DispatchFailure::Cancelled.message(),
-            DispatchFailure::Cancelled.cause(),
-        );
-        let record = crate::error_abi::bn_rt_error_take(1, std::ptr::null());
-        if !out_msg.is_null() {
-            // SAFETY: `out_msg` is non-null (just checked) and the caller's writable slot.
-            #[allow(unsafe_code)]
-            unsafe {
-                *out_msg = record;
-            }
-        }
-        if !out_code.is_null() {
-            // SAFETY: `out_code` is non-null (just checked) and the caller's writable slot.
-            #[allow(unsafe_code)]
-            unsafe {
-                *out_code = crate::error_abi::bn_rt_error_code(record);
-            }
-        }
+        let _ = failed(ctx, "BNDispatch.Ticket.Error", &DispatchFailure::Cancelled);
         return 1;
     }
-    let error = *ticket_ref
+    let error = ticket_ref
         .outcome
         .error
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .0;
     if error.code != 0 {
         let (code, message) =
             crate::error_abi::code_and_message(error.message, i64::from(error.code));
         let failure = DispatchFailure::TaskFailed { code, message };
-        crate::set_error_report(
-            failure.code(),
-            "BNDispatch.Ticket.Error",
-            failure.message(),
-            failure.cause(),
-        );
-        let record = crate::error_abi::bn_rt_error_take(1, std::ptr::null());
-        if !out_msg.is_null() {
-            // SAFETY: `out_msg` is non-null (just checked) and the caller's writable slot.
-            #[allow(unsafe_code)]
-            unsafe {
-                *out_msg = record;
-            }
-        }
-        if !out_code.is_null() {
-            // SAFETY: `out_code` is non-null (just checked) and the caller's writable slot.
-            #[allow(unsafe_code)]
-            unsafe {
-                *out_code = crate::error_abi::bn_rt_error_code(record);
-            }
-        }
+        let _ = failed(ctx, "BNDispatch.Ticket.Error", &failure);
         return 1;
     }
     0
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_queue_retain(queue: BNDispatchHandle) -> BNDispatchStatus {
+pub extern "C" fn bn_rt_dispatch_queue_retain(
+    _ctx: *const bn_ctx,
+    queue: BNDispatchHandle,
+) -> BNDispatchStatus {
     if queue == 0 {
         return BN_DISPATCH_OK;
     }
@@ -720,6 +686,7 @@ pub extern "C" fn bn_rt_dispatch_queue_retain(queue: BNDispatchHandle) -> BNDisp
 /// running ones.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dispatch_queue_close(
+    ctx: *const bn_ctx,
     queue: BNDispatchHandle,
     timeout_ms: i64,
 ) -> BNDispatchStatus {
@@ -734,13 +701,28 @@ pub extern "C" fn bn_rt_dispatch_queue_close(
     };
     match queue_ref.core.close(i128::from(timeout_ms)) {
         Ok(()) => BN_DISPATCH_OK,
-        Err(failure) => failed("BNDispatch.Queue.Close", &failure),
+        Err(failure) => failed(ctx, "BNDispatch.Queue.Close", &failure),
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_dispatch_queue_release(
+    ctx: *const bn_ctx,
+    queue: BNDispatchHandle,
+) -> BNDispatchStatus {
+    let _ = bn_rt_dispatch_queue_close(ctx, queue, 0);
+    let _ = registry()
+        .queues
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&queue);
+    BN_DISPATCH_OK
 }
 
 /// `queue.Join(timeoutMs)`: waits until every ticket is done.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dispatch_queue_join(
+    ctx: *const bn_ctx,
     queue: BNDispatchHandle,
     timeout_ms: i64,
 ) -> BNDispatchStatus {
@@ -755,24 +737,94 @@ pub extern "C" fn bn_rt_dispatch_queue_join(
     };
     match queue_ref.core.join(i128::from(timeout_ms)) {
         Ok(()) => BN_DISPATCH_OK,
-        Err(failure) => failed("BNDispatch.Queue.Join", &failure),
+        Err(failure) => failed(ctx, "BNDispatch.Queue.Join", &failure),
     }
 }
 
-impl BNDispatchError {
-    #[must_use]
-    pub(crate) const fn empty() -> Self {
-        Self {
-            code: 0,
-            message: std::ptr::null_mut(),
-            message_length: 0,
-        }
+fn call_await_thunk(
+    ctx: &bn_ctx,
+    args: &[bn_abi::thunk::Argument],
+) -> Result<bn_abi::thunk::Value, bn_abi::thunk::Failure> {
+    let (
+        Some(bn_abi::thunk::Argument::Handle(ticket)),
+        Some(bn_abi::thunk::Argument::Int64(timeout)),
+    ) = (args.first().copied(), args.get(1).copied())
+    else {
+        return bn_abi::thunk::glue::rejected();
+    };
+    let mut result = BNValue::null();
+    let mut error = BNDispatchError::empty();
+    let status = bn_rt_dispatch_await(
+        std::ptr::from_ref(ctx),
+        ticket,
+        timeout,
+        &raw mut result,
+        &raw mut error,
+    );
+    if status != 0 {
+        return Err(bn_abi::thunk::Failure { status });
     }
+    let (bits, ptr) = match result.kind {
+        // SAFETY: `result.kind` selects the active `boolean` union field.
+        BNValueKind::Boolean => (
+            u64::from(unsafe { result.payload.boolean }),
+            std::ptr::null_mut(),
+        ),
+        // SAFETY: `result.kind` selects the active `integer` union field.
+        BNValueKind::Integer => (
+            unsafe { result.payload.integer }.cast_unsigned(),
+            std::ptr::null_mut(),
+        ),
+        // SAFETY: `result.kind` selects the active `floating` union field.
+        BNValueKind::Float => (
+            unsafe { result.payload.floating }.to_bits(),
+            std::ptr::null_mut(),
+        ),
+        // SAFETY: `result.kind` selects the active `handle` union field.
+        BNValueKind::Handle => (unsafe { result.payload.handle }, std::ptr::null_mut()),
+        BNValueKind::String => {
+            // SAFETY: `result.kind` selects the active `bytes` union field.
+            let bytes = unsafe { result.payload.bytes };
+            (
+                u64::from(bytes.length),
+                bytes.data.cast_mut().cast::<c_void>(),
+            )
+        }
+        _ => (0, std::ptr::null_mut()),
+    };
+    Ok(bn_abi::thunk::Value::CallbackResult {
+        kind: result.kind,
+        bits,
+        ptr,
+    })
+}
+
+static AWAIT_PARAMS: &[bn_abi::thunk::Word] =
+    &[bn_abi::thunk::Word::Handle, bn_abi::thunk::Word::Int64];
+
+pub(crate) static AWAIT_THUNK: bn_abi::thunk::Entry = bn_abi::thunk::Entry::new(
+    "bn_rt_dispatch_await",
+    true,
+    AWAIT_PARAMS,
+    bn_abi::thunk::ResultShape::CallbackValue,
+    call_await_thunk,
+);
+
+/// Returns the underlying `bn_core_dispatch::Queue` for `queue_id`, if live.
+#[must_use]
+pub fn core_queue(queue_id: u64) -> Option<bn_core_dispatch::Queue> {
+    registry()
+        .queues
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&queue_id)
+        .map(|queue| queue.core.clone())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::c_char;
     use std::time::Duration;
 
     extern "C" fn completed_task(
@@ -781,7 +833,7 @@ mod tests {
         _argument_count: u32,
         result: *mut BNValue,
         _error: *mut BNDispatchError,
-    ) -> BNDispatchStatus {
+    ) -> u32 {
         // The test callback writes only a scalar ABI value.
         #[allow(unsafe_code)]
         // SAFETY: the runtime passes a writable `BNValue` slot for the task result.
@@ -792,7 +844,7 @@ mod tests {
                 payload: BNValuePayload { integer: 42 },
             };
         }
-        BN_DISPATCH_OK
+        BN_DISPATCH_OK.cast_unsigned()
     }
 
     extern "C" fn slow_task(
@@ -801,7 +853,7 @@ mod tests {
         _argument_count: u32,
         result: *mut BNValue,
         _error: *mut BNDispatchError,
-    ) -> BNDispatchStatus {
+    ) -> u32 {
         std::thread::sleep(Duration::from_millis(20));
         #[allow(unsafe_code)]
         // SAFETY: the runtime passes a writable `BNValue` slot for the task result.
@@ -812,7 +864,7 @@ mod tests {
                 payload: BNValuePayload { integer: 7 },
             };
         }
-        BN_DISPATCH_OK
+        BN_DISPATCH_OK.cast_unsigned()
     }
 
     #[test]
@@ -831,17 +883,20 @@ mod tests {
 
     #[test]
     fn queue_submit_and_await_return_a_scalar_result() {
+        let ctx = crate::bn_abi_program_context();
         let mut queue = 0;
         assert_eq!(
-            bn_rt_dispatch_queue_create(1, &raw mut queue),
+            bn_rt_dispatch_queue_create(ctx, 1, &raw mut queue),
             BN_DISPATCH_OK
         );
         let mut ticket = 0;
         assert_eq!(
             bn_rt_dispatch_submit(
+                ctx,
                 queue,
                 Some(completed_task),
                 std::ptr::null_mut(),
+                None,
                 std::ptr::null(),
                 0,
                 &raw mut ticket
@@ -851,7 +906,7 @@ mod tests {
         let mut result = BNValue::null();
         let mut error = BNDispatchError::empty();
         assert_eq!(
-            bn_rt_dispatch_await(ticket, 1_000, &raw mut result, &raw mut error),
+            bn_rt_dispatch_await(ctx, ticket, 1_000, &raw mut result, &raw mut error),
             BN_DISPATCH_OK
         );
         assert_eq!(result.kind, BNValueKind::Integer);
@@ -860,23 +915,29 @@ mod tests {
         unsafe {
             assert_eq!(result.payload.integer, 42);
         }
-        assert_eq!(bn_rt_dispatch_ticket_close(ticket), BN_DISPATCH_OK);
-        assert_eq!(bn_rt_dispatch_queue_close(queue, 1_000), BN_DISPATCH_OK);
+        assert_eq!(bn_rt_dispatch_ticket_release(ctx, ticket), BN_DISPATCH_OK);
+        assert_eq!(
+            bn_rt_dispatch_queue_close(ctx, queue, 1_000),
+            BN_DISPATCH_OK
+        );
     }
 
     #[test]
     fn await_timeout_does_not_destroy_the_ticket() {
+        let ctx = crate::bn_abi_program_context();
         let mut queue = 0;
         assert_eq!(
-            bn_rt_dispatch_queue_create(1, &raw mut queue),
+            bn_rt_dispatch_queue_create(ctx, 1, &raw mut queue),
             BN_DISPATCH_OK
         );
         let mut ticket = 0;
         assert_eq!(
             bn_rt_dispatch_submit(
+                ctx,
                 queue,
                 Some(slow_task),
                 std::ptr::null_mut(),
+                None,
                 std::ptr::null(),
                 0,
                 &raw mut ticket
@@ -886,30 +947,36 @@ mod tests {
         let mut result = BNValue::null();
         let mut error = BNDispatchError::empty();
         assert_eq!(
-            bn_rt_dispatch_await(ticket, 1, &raw mut result, &raw mut error),
+            bn_rt_dispatch_await(ctx, ticket, 1, &raw mut result, &raw mut error),
             BN_DISPATCH_TIMEOUT
         );
         assert_eq!(
-            bn_rt_dispatch_await(ticket, 1_000, &raw mut result, &raw mut error),
+            bn_rt_dispatch_await(ctx, ticket, 1_000, &raw mut result, &raw mut error),
             BN_DISPATCH_OK
         );
-        assert_eq!(bn_rt_dispatch_ticket_close(ticket), BN_DISPATCH_OK);
-        assert_eq!(bn_rt_dispatch_queue_close(queue, 1_000), BN_DISPATCH_OK);
+        assert_eq!(bn_rt_dispatch_ticket_release(ctx, ticket), BN_DISPATCH_OK);
+        assert_eq!(
+            bn_rt_dispatch_queue_close(ctx, queue, 1_000),
+            BN_DISPATCH_OK
+        );
     }
 
     #[test]
     fn cancellation_before_start_is_reported_and_ticket_close_is_idempotent() {
+        let ctx = crate::bn_abi_program_context();
         let mut queue = 0;
         assert_eq!(
-            bn_rt_dispatch_queue_create(1, &raw mut queue),
+            bn_rt_dispatch_queue_create(ctx, 1, &raw mut queue),
             BN_DISPATCH_OK
         );
         let mut first = 0;
         assert_eq!(
             bn_rt_dispatch_submit(
+                ctx,
                 queue,
                 Some(slow_task),
                 std::ptr::null_mut(),
+                None,
                 std::ptr::null(),
                 0,
                 &raw mut first
@@ -919,33 +986,39 @@ mod tests {
         let mut second = 0;
         assert_eq!(
             bn_rt_dispatch_submit(
+                ctx,
                 queue,
                 Some(completed_task),
                 std::ptr::null_mut(),
+                None,
                 std::ptr::null(),
                 0,
                 &raw mut second
             ),
             BN_DISPATCH_OK
         );
-        assert_eq!(bn_rt_dispatch_cancel(second), BN_DISPATCH_OK);
+        assert_eq!(bn_rt_dispatch_cancel(ctx, second), BN_DISPATCH_OK);
         let mut result = BNValue::null();
         let mut error = BNDispatchError::empty();
         assert_eq!(
-            bn_rt_dispatch_await(second, 1_000, &raw mut result, &raw mut error),
+            bn_rt_dispatch_await(ctx, second, 1_000, &raw mut result, &raw mut error),
             BN_DISPATCH_CANCELLED
         );
-        assert_eq!(error.code, BN_DISPATCH_CANCELLED);
+        assert_eq!(error.code, BN_DISPATCH_CANCELLED.cast_unsigned());
+        crate::bn_abi_adopt_report(ctx);
         // The emitted code reads the recorded `Error` (bndispatch.md "Errors").
         let record = crate::error_abi::bn_rt_error_take(1, std::ptr::null());
         assert_eq!(
             crate::error_abi::bn_rt_error_code(record),
             i64::from(bn_core_dispatch::codes::CANCELLED)
         );
-        assert_eq!(bn_rt_dispatch_ticket_close(second), BN_DISPATCH_OK);
-        assert_eq!(bn_rt_dispatch_ticket_close(second), BN_DISPATCH_OK);
-        assert_eq!(bn_rt_dispatch_queue_close(queue, 1_000), BN_DISPATCH_OK);
-        assert_eq!(bn_rt_dispatch_ticket_close(first), BN_DISPATCH_OK);
+        assert_eq!(bn_rt_dispatch_ticket_release(ctx, second), BN_DISPATCH_OK);
+        assert_eq!(bn_rt_dispatch_ticket_release(ctx, second), BN_DISPATCH_OK);
+        assert_eq!(
+            bn_rt_dispatch_queue_close(ctx, queue, 1_000),
+            BN_DISPATCH_OK
+        );
+        assert_eq!(bn_rt_dispatch_ticket_release(ctx, first), BN_DISPATCH_OK);
     }
 
     #[test]
