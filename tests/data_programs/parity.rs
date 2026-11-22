@@ -3,65 +3,21 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-use super::support::{bnc, bni, workspace_root};
-use std::fs;
-use std::process::Command;
+use super::support::dual_parity;
+use crate::assert_dual_parity;
 
 fn native_matches_interpreter(relative_path: &str) {
-    let path = workspace_root().join(relative_path);
-    let output_path = std::env::temp_dir().join(format!(
-        "basicnext-parity-{}-{}",
-        std::process::id(),
-        relative_path.replace(['/', '.'], "_")
-    ));
-    let _ = fs::remove_file(&output_path);
-    let built = bnc()
-        .args([path.as_os_str(), "-o".as_ref(), output_path.as_os_str()])
-        .output()
-        .expect("run bnc");
-    assert_eq!(
-        built.status.code(),
-        Some(0),
-        "build failed: {}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let compiled = Command::new(&output_path)
-        .output()
-        .expect("run compiled artifact");
-    let interpreted = bni()
-        .args(["run".as_ref(), path.as_os_str()])
-        .output()
-        .expect("run interpreter");
-    let _ = fs::remove_file(&output_path);
-    assert_eq!(
-        compiled.status.code(),
-        interpreted.status.code(),
-        "status code"
-    );
-    assert_eq!(compiled.stdout, interpreted.stdout, "stdout");
+    dual_parity(relative_path, None);
 }
 
 fn native_and_interpreter_print(relative_path: &str, expected: &str) {
-    let path = workspace_root().join(relative_path);
-    let output = bni()
-        .args(["run".as_ref(), path.as_os_str()])
-        .output()
-        .expect("run interpreter");
-    assert_eq!(output.status.code(), Some(0));
-    assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
-    native_matches_interpreter(relative_path);
+    assert_dual_parity!(relative_path, expected);
 }
 
 #[test]
 fn data_errors_match_across_backends() {
-    let path = "tests/host/data_errors.bn";
-    let output = bni()
-        .args(["run", workspace_root().join(path).to_str().expect("path")])
-        .output()
-        .expect("run fixture");
-    assert_eq!(output.status.code(), Some(0));
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
+    assert_dual_parity!(
+        "tests/host/data_errors.bn",
         "TRUE BNData.DataFrame.AddIntegerColumn\n\
          TRUE BNData.DataFrame.SetLabel\n\
          TRUE BNData.DataFrame.Mean\n\
@@ -69,7 +25,6 @@ fn data_errors_match_across_backends() {
          TRUE BNData.WriteCSV\n\
          TRUE BNData.ReadCSV\n"
     );
-    native_matches_interpreter(path);
 }
 
 #[test]
