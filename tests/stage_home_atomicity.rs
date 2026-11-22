@@ -2,6 +2,65 @@
 
 use std::{fs, path::Path, process::Command};
 
+#[path = "web_support/mod.rs"]
+#[allow(dead_code)]
+mod support;
+
+#[test]
+fn private_tmpdir_has_zero_new_files_after_green_build_and_run() {
+    let private_tmp = support::TestDir::new("private-tmp").expect("create private tmp");
+    let work = support::TestDir::new("private-tmp-work").expect("create work dir");
+    let source = work.join("hello.bn");
+    fs::write(
+        &source,
+        "FUNCTION Start() AS VOID\nPRINT \"ok\"\nEND FUNCTION\n",
+    )
+    .expect("write");
+    let artifact = work.join(format!("hello{}", std::env::consts::EXE_SUFFIX));
+
+    let built = support::run(
+        support::bnc()
+            .current_dir(work.path())
+            .env("TMPDIR", private_tmp.path())
+            .args([source.as_os_str(), "-o".as_ref(), artifact.as_os_str()]),
+        None,
+        std::time::Duration::from_secs(30),
+    )
+    .expect("run bnc");
+    assert!(built.status.success(), "bnc failed");
+
+    let ran_bnc = support::run(
+        Command::new(&artifact)
+            .current_dir(work.path())
+            .env("TMPDIR", private_tmp.path()),
+        None,
+        std::time::Duration::from_secs(30),
+    )
+    .expect("run bnc artifact");
+    assert!(ran_bnc.status.success());
+
+    let ran_bni = support::run(
+        support::bni()
+            .current_dir(work.path())
+            .env("TMPDIR", private_tmp.path())
+            .args(["run".as_ref(), source.as_os_str()]),
+        None,
+        std::time::Duration::from_secs(30),
+    )
+    .expect("run bni");
+    assert!(ran_bni.status.success());
+
+    let leftover: Vec<_> = fs::read_dir(private_tmp.path())
+        .expect("read private tmp")
+        .filter_map(Result::ok)
+        .map(|e| e.file_name())
+        .collect();
+    assert!(
+        leftover.is_empty(),
+        "private TMPDIR must have zero leftover files after green build/run: {leftover:?}"
+    );
+}
+
 #[test]
 fn a_missing_archive_does_not_create_a_partial_home() {
     let library = Path::new(env!("CARGO_MANIFEST_DIR"));

@@ -145,7 +145,10 @@ macro_rules! integer_members {
             element: i32,
             out: *mut i64,
         ) -> i32 {
-            match integers(read_elements(ptr, len, element)).into_iter().$pick() {
+            let Some(elements) = read_elements(ptr, len, element) else {
+                return bn_abi::BN_NULL_ARGUMENT;
+            };
+            match integers(elements).into_iter().$pick() {
                 Some(value) => value_out(out, value as $ty as i64),
                 None => report_stop(ctx, INDEX_OUT_OF_BOUNDS.code()),
             }
@@ -220,7 +223,10 @@ macro_rules! float_members {
             element: i32,
             out: *mut f64,
         ) -> i32 {
-            let values = read_elements(ptr, len, element).into_floats();
+            let Some(elements) = read_elements(ptr, len, element) else {
+                return bn_abi::BN_NULL_ARGUMENT;
+            };
+            let values = elements.into_floats();
             match float_extreme(&values, bn_core_math::$pick) {
                 Some(value) => value_out(out, value),
                 None => report_stop(ctx, INDEX_OUT_OF_BOUNDS.code()),

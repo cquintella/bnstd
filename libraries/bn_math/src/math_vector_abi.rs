@@ -32,9 +32,10 @@ impl Elements {
 }
 
 /// Reads `len` elements of the element type coded `element` at `ptr`.
+/// Returns `None` when `element` is not a valid `NumericElement` code.
 #[allow(unsafe_code)]
-pub(crate) fn read_elements(ptr: *const u8, len: i32, element: i32) -> Elements {
-    let element = NumericElement::from_code(element).expect("bnc passes a numeric element code");
+pub(crate) fn read_elements(ptr: *const u8, len: i32, element: i32) -> Option<Elements> {
+    let element = NumericElement::from_code(element)?;
     let count = if ptr.is_null() {
         0
     } else {
@@ -60,7 +61,7 @@ pub(crate) fn read_elements(ptr: *const u8, len: i32, element: i32) -> Elements 
             Elements::Integers(values!($element).map(i128::from).collect())
         };
     }
-    match element {
+    Some(match element {
         NumericElement::Integer(IntegerType::Byte) => integers!(u8),
         NumericElement::Integer(IntegerType::Int8) => integers!(i8),
         NumericElement::Integer(IntegerType::Int16) => integers!(i16),
@@ -73,7 +74,7 @@ pub(crate) fn read_elements(ptr: *const u8, len: i32, element: i32) -> Elements 
             Elements::Floats(values!(f32).map(f64::from).collect())
         }
         NumericElement::Float(FloatType::Float64) => Elements::Floats(values!(f64).collect()),
-    }
+    })
 }
 
 /// `MODE` of the vector: writes the value to `out` and returns 0, or
@@ -87,7 +88,10 @@ pub extern "C" fn bn_rt_math_vector_mode(
     element: i32,
     out: *mut f64,
 ) -> i32 {
-    let values = read_elements(ptr, len, element).into_floats();
+    let Some(elements) = read_elements(ptr, len, element) else {
+        return BN_NULL_ARGUMENT;
+    };
+    let values = elements.into_floats();
     match bn_core_math::reduce_f64(Statistic::Mode, &values) {
         Reduction::Na => 1,
         Reduction::Float(value) => {
@@ -109,7 +113,10 @@ pub extern "C" fn bn_rt_math_vector_sum(
     len: i32,
     element: i32,
 ) -> f64 {
-    bn_core_math::sum(&read_elements(ptr, len, element).into_floats())
+    let Some(elements) = read_elements(ptr, len, element) else {
+        return f64::NAN;
+    };
+    bn_core_math::sum(&elements.into_floats())
 }
 
 /// `Product` of the vector (math.md, "Algebraic reductions").
@@ -121,7 +128,10 @@ pub extern "C" fn bn_rt_math_vector_product(
     len: i32,
     element: i32,
 ) -> f64 {
-    bn_core_math::product(&read_elements(ptr, len, element).into_floats())
+    let Some(elements) = read_elements(ptr, len, element) else {
+        return f64::NAN;
+    };
+    bn_core_math::product(&elements.into_floats())
 }
 
 /// `Quantile` of the vector at `p`, R type 7 (math.md); the elements are
@@ -135,7 +145,10 @@ pub extern "C" fn bn_rt_math_vector_quantile(
     element: i32,
     probability: f64,
 ) -> f64 {
-    let values = read_elements(ptr, len, element).into_floats();
+    let Some(elements) = read_elements(ptr, len, element) else {
+        return f64::NAN;
+    };
+    let values = elements.into_floats();
     bn_core_math::quantile_f64(&values, probability)
 }
 
@@ -149,7 +162,10 @@ macro_rules! vector_stat_export {
             len: i32,
             element: i32,
         ) -> f64 {
-            let values = read_elements(ptr, len, element).into_floats();
+            let Some(elements) = read_elements(ptr, len, element) else {
+                return f64::NAN;
+            };
+            let values = elements.into_floats();
             match bn_core_math::reduce_f64($stat, &values) {
                 Reduction::Float(value) => value,
                 Reduction::Na => f64::NAN,
@@ -183,8 +199,14 @@ fn association(
     y: (*const u8, i32, i32),
     out: *mut f64,
 ) -> i32 {
-    let x = read_elements(x.0, x.1, x.2).into_floats();
-    let y = read_elements(y.0, y.1, y.2).into_floats();
+    let Some(x_el) = read_elements(x.0, x.1, x.2) else {
+        return BN_NULL_ARGUMENT;
+    };
+    let Some(y_el) = read_elements(y.0, y.1, y.2) else {
+        return BN_NULL_ARGUMENT;
+    };
+    let x = x_el.into_floats();
+    let y = y_el.into_floats();
     match statistic(&x, &y) {
         Ok(_) if out.is_null() => BN_NULL_ARGUMENT,
         Ok(value) => {
