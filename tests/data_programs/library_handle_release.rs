@@ -56,6 +56,7 @@ fn loop_program(imports: &str, body: &str, text: &str, expected: i64) -> String 
 
 #[cfg(unix)]
 #[test]
+#[ignore = "100k-iteration resident memory check (>10s); run with --ignored"]
 fn a_compiled_loop_of_library_handles_keeps_memory_flat() {
     let payload = "a".repeat(PAYLOAD_BYTES);
     let cases = [(

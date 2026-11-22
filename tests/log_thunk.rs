@@ -118,13 +118,12 @@ fn thunk_registry_lists_each_bnlog_symbol_once() {
         symbols.push(native.symbol.clone());
     }
     for handle in table.handles.values() {
-        for symbol in [&handle.retain, &handle.release] {
-            let thunk = log_thunk(symbol);
-            assert!(thunk.context_first(), "{symbol}");
-            assert_eq!(thunk.parameters(), &[Word::Handle], "{symbol}");
-            assert_eq!(thunk.result(), ResultShape::Status, "{symbol}");
-            symbols.push(symbol.clone());
-        }
+        let bn_ir::binding::HandleBinding::Arc { destructor } = handle;
+        let thunk = log_thunk(destructor);
+        assert!(!thunk.context_first(), "{destructor}");
+        assert_eq!(thunk.parameters(), &[Word::Handle], "{destructor}");
+        assert_eq!(thunk.result(), ResultShape::Void, "{destructor}");
+        symbols.push(destructor.clone());
     }
     symbols.sort();
     let mut unique = symbols.clone();

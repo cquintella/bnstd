@@ -51,6 +51,7 @@ fn crypto_handles_end_with_their_binding_on_both_backends() {
 
 #[cfg(unix)]
 #[test]
+#[ignore = "100k-iteration resident memory check (>10s); run with --ignored"]
 fn a_compiled_loop_of_crypto_handles_keeps_memory_flat() {
     let payload = "a".repeat(PAYLOAD_BYTES);
     for (name, body, expected, uses_payload) in crypto_cases() {

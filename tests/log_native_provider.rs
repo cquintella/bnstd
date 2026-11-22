@@ -60,6 +60,7 @@ fn load(library: &str, path: &str, text: &str) -> Result<NativeProvider, bn_diag
 fn host(output: &mut Vec<u8>) -> CallHost<'_> {
     CallHost {
         output,
+        arc: None,
         policy: Policy::unrestricted(),
         console: true,
         filesystem: true,

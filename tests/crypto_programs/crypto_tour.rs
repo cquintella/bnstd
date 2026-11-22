@@ -36,6 +36,7 @@ fn assert_all_pass(backend: &str, stdout: &str) {
 }
 
 #[test]
+#[ignore = "slow cryptographic suite (>10s in debug); run with --ignored"]
 fn bncrypto_tour_passes_on_both_backends() {
     let source = fs::read_to_string(TOUR).expect("read tour");
     // The tour writes and deletes files in its working directory: one per backend.

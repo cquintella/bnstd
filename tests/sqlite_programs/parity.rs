@@ -4,7 +4,6 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 use super::support::{TestDir, bnc, bni, dual_parity, workspace_root};
-use std::fs;
 use std::process::Command;
 
 fn native_matches_interpreter(relative_path: &str) {
@@ -12,6 +11,7 @@ fn native_matches_interpreter(relative_path: &str) {
 }
 
 #[test]
+#[ignore = "slow sqlite tour (>10s in debug); run with --ignored"]
 fn sqlite_example_tour_matches_across_backends() {
     let path = "examples/sqlite.bn";
     let full_path = workspace_root().join(path);

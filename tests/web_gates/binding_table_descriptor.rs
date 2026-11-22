@@ -403,11 +403,11 @@ fn problems(sources: &Sources) -> Vec<String> {
     for class in &native_classes {
         match table.handle(class) {
             None => found.push(format!("{class}: native records and no handle record")),
-            Some(handle) => {
-                for hook in [&handle.retain, &handle.release] {
-                    if !sources.hooks.contains(hook) {
-                        found.push(format!("{class}: {hook} is not a counted-handle export"));
-                    }
+            Some(bn_ir::binding::HandleBinding::Arc { destructor }) => {
+                if !sources.hooks.contains(destructor)
+                    && !sources.exports.iter().any(|export| &export.name == destructor)
+                {
+                    found.push(format!("{class}: {destructor} is not an exported destructor"));
                 }
             }
         }

@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-use super::support::{TestDir, bnc, bni, compile_native, dual_parity, run, workspace_root};
+use super::support::{TestDir, bni, compile_native, dual_parity, run, workspace_root};
 use std::fs;
 use std::process::Command;
 use std::time::Duration;
