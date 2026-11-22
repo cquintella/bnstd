@@ -3,42 +3,67 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-use super::support::{TestDir, bnc, bni, workspace_root};
+use super::support::{TestDir, bnc, bni, dual_parity, run, workspace_root};
 use std::fs;
 use std::process::Command;
 
 fn native_matches_interpreter(relative_path: &str) {
-    let path = workspace_root().join(relative_path);
-    let output_path = std::env::temp_dir().join(format!(
-        "basicnext-parity-{}-{}",
-        std::process::id(),
-        relative_path.replace(['/', '.'], "_")
-    ));
-    let _ = fs::remove_file(&output_path);
-    let built = bnc()
-        .args([path.as_os_str(), "-o".as_ref(), output_path.as_os_str()])
-        .output()
-        .expect("run bnc");
-    assert_eq!(
-        built.status.code(),
-        Some(0),
-        "build failed: {}",
-        String::from_utf8_lossy(&built.stderr)
+    dual_parity(relative_path, None);
+}
+
+#[test]
+fn private_tmpdir_has_zero_new_files_after_green_build_and_run() {
+    let private_tmp = TestDir::new("private-tmp").expect("create private tmp");
+    let work = TestDir::new("private-tmp-work").expect("create work dir");
+    let source = work.join("hello.bn");
+    fs::write(
+        &source,
+        "FUNCTION Start() AS VOID\nPRINT \"ok\"\nEND FUNCTION\n",
+    )
+    .expect("write");
+    let artifact = work.join(format!("hello{}", std::env::consts::EXE_SUFFIX));
+
+    let built = run(
+        bnc()
+            .current_dir(work.path())
+            .env("TMPDIR", private_tmp.path())
+            .args([source.as_os_str(), "-o".as_ref(), artifact.as_os_str()]),
+        None,
+        std::time::Duration::from_secs(30),
+    )
+    .expect("run bnc");
+    assert!(built.status.success(), "bnc failed");
+
+    let ran_bnc = run(
+        Command::new(&artifact)
+            .current_dir(work.path())
+            .env("TMPDIR", private_tmp.path()),
+        None,
+        std::time::Duration::from_secs(30),
+    )
+    .expect("run bnc artifact");
+    assert!(ran_bnc.status.success());
+
+    let ran_bni = run(
+        bni()
+            .current_dir(work.path())
+            .env("TMPDIR", private_tmp.path())
+            .args(["run".as_ref(), source.as_os_str()]),
+        None,
+        std::time::Duration::from_secs(30),
+    )
+    .expect("run bni");
+    assert!(ran_bni.status.success());
+
+    let leftover: Vec<_> = fs::read_dir(private_tmp.path())
+        .expect("read private tmp")
+        .filter_map(Result::ok)
+        .map(|e| e.file_name())
+        .collect();
+    assert!(
+        leftover.is_empty(),
+        "private TMPDIR must have zero leftover files after green build/run: {leftover:?}"
     );
-    let compiled = Command::new(&output_path)
-        .output()
-        .expect("run compiled artifact");
-    let interpreted = bni()
-        .args(["run".as_ref(), path.as_os_str()])
-        .output()
-        .expect("run interpreter");
-    let _ = fs::remove_file(&output_path);
-    assert_eq!(
-        compiled.status.code(),
-        interpreted.status.code(),
-        "status code"
-    );
-    assert_eq!(compiled.stdout, interpreted.stdout, "stdout");
 }
 
 #[test]

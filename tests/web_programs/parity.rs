@@ -3,60 +3,12 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-use super::support::{bnc, bni, workspace_root};
+use super::support::{bnc, bni, dual_parity, workspace_root};
 use std::fs;
 use std::process::Command;
 
 fn native_and_interpreter_print(relative_path: &str, expected: &str) {
-    let path = workspace_root().join(relative_path);
-    let output_path = std::env::temp_dir().join(format!(
-        "basicnext-print-parity-{}-{}",
-        std::process::id(),
-        relative_path.replace(['/', '.'], "_")
-    ));
-    let _ = fs::remove_file(&output_path);
-    let built = bnc()
-        .args([path.as_os_str(), "-o".as_ref(), output_path.as_os_str()])
-        .output()
-        .expect("run bnc");
-    assert_eq!(
-        built.status.code(),
-        Some(0),
-        "build failed: {}",
-        String::from_utf8_lossy(&built.stderr)
-    );
-    let compiled = Command::new(&output_path)
-        .output()
-        .expect("run compiled artifact");
-    let interpreted = bni()
-        .args(["run".as_ref(), path.as_os_str()])
-        .output()
-        .expect("run interpreter");
-    let _ = fs::remove_file(&output_path);
-    assert_eq!(
-        compiled.status.code(),
-        Some(0),
-        "compiled {} failed: {}",
-        path.display(),
-        String::from_utf8_lossy(&compiled.stderr)
-    );
-    assert_eq!(
-        interpreted.status.code(),
-        Some(0),
-        "interpreted {} failed: {}",
-        path.display(),
-        String::from_utf8_lossy(&interpreted.stderr)
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&compiled.stdout),
-        expected,
-        "compiled stdout"
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&interpreted.stdout),
-        expected,
-        "interpreted stdout"
-    );
+    dual_parity(relative_path, Some(expected));
 }
 
 /// S6 parity fixtures: all six fixtures pass under `bni`

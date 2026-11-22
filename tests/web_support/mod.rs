@@ -170,8 +170,8 @@ fn retain_failure(
     stdout: &[u8],
     stderr: &[u8],
 ) -> io::Result<PathBuf> {
-    let directory =
-        env::var_os("BN_FAILURE_ARTIFACT_DIR").map_or_else(env::temp_dir, PathBuf::from);
+    let directory = env::var_os("BN_FAILURE_ARTIFACT_DIR")
+        .map_or_else(|| workspace_root().join("target/bn-diff"), PathBuf::from);
     fs::create_dir_all(&directory)?;
     let id = UNIQUE_ID.fetch_add(1, Ordering::Relaxed);
     let path = directory.join(format!("bn-diff-{}-{id}.json", std::process::id()));
@@ -240,19 +240,79 @@ fn bash_program() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("bash"))
 }
 
+fn path_stamp(path: &Path) -> String {
+    match fs::metadata(path) {
+        Ok(meta) => {
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos());
+            format!("{}:{modified}:{}", path.display(), meta.len())
+        }
+        Err(_) => format!("{}:missing", path.display()),
+    }
+}
+
+fn distribution_stamp() -> String {
+    let mut parts = vec![
+        path_stamp(&executable_path("bni")),
+        path_stamp(&executable_path("bnc")),
+    ];
+    let std_archive = if cfg!(windows) {
+        workspace_root().join("target/debug/bn_std.lib")
+    } else {
+        workspace_root().join("target/debug/libbn_std.a")
+    };
+    parts.push(path_stamp(&std_archive));
+    if let Ok(entries) = fs::read_dir(workspace_root().join("modules/bn")) {
+        let mut names: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        names.sort();
+        for p in names {
+            parts.push(path_stamp(&p));
+        }
+    }
+    parts.join("\n")
+}
+
 fn staged_home() -> &'static PathBuf {
     static HOME: OnceLock<PathBuf> = OnceLock::new();
     HOME.get_or_init(|| {
-        let directory = env::temp_dir().join(format!("bnweb-program-home-{}", std::process::id()));
+        let target_dir = workspace_root().join("target");
+        fs::create_dir_all(&target_dir).expect("create target dir");
+        let directory = target_dir.join("test-staged-home");
+        let lock_dir = target_dir.join("test-staged-home.lock");
+        while fs::create_dir(&lock_dir).is_err() {
+            thread::sleep(Duration::from_millis(25));
+        }
+        struct LockGuard(PathBuf);
+        impl Drop for LockGuard {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir(&self.0);
+            }
+        }
+        let _guard = LockGuard(lock_dir);
+
+        let stamp = distribution_stamp();
+        let stamp_file = directory.join(".stamp");
+        if directory.is_dir() && fs::read_to_string(&stamp_file).ok().as_deref() == Some(&stamp) {
+            return directory;
+        }
+
+        let staging = target_dir.join(format!("test-staged-home-staging-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&staging);
         let script = workspace_root().join("scripts/stage-home.sh");
         let core = workspace_root().join("../basicnext");
         let status = Command::new(bash_program())
             .arg(script.to_string_lossy().replace('\\', "/"))
             .arg(core.to_string_lossy().replace('\\', "/"))
-            .arg(directory.to_string_lossy().replace('\\', "/"))
+            .arg(staging.to_string_lossy().replace('\\', "/"))
             .status()
             .expect("stage distribution");
         assert!(status.success(), "staging distribution failed");
+        let _ = fs::remove_dir_all(&directory);
+        fs::rename(&staging, &directory).expect("activate staged home");
+        fs::write(&stamp_file, &stamp).expect("write staged home stamp");
         directory
     })
 }
@@ -272,7 +332,7 @@ pub fn bnc() -> Command {
 pub fn compile_native(source: impl AsRef<Path>, directory: &TestDir) -> PathBuf {
     let artifact = directory.join(format!("program{}", env::consts::EXE_SUFFIX));
     let output = run(
-        bnc().args([
+        bnc().current_dir(directory.path()).args([
             source.as_ref().as_os_str(),
             "-o".as_ref(),
             artifact.as_os_str(),
@@ -307,7 +367,9 @@ pub fn dual_parity(source: &str, expected: Option<&str>) {
         }
     };
     let interpreted = run(
-        bni().args(["run".as_ref(), source_path.as_os_str()]),
+        bni()
+            .current_dir(dir.path())
+            .args(["run".as_ref(), source_path.as_os_str()]),
         None,
         Duration::from_secs(30),
     )
@@ -319,8 +381,12 @@ pub fn dual_parity(source: &str, expected: Option<&str>) {
         String::from_utf8_lossy(&interpreted.stderr)
     );
     let artifact = compile_native(&source_path, &dir);
-    let compiled = run(&mut Command::new(&artifact), None, Duration::from_secs(30))
-        .expect("run compiled artifact");
+    let compiled = run(
+        Command::new(&artifact).current_dir(dir.path()),
+        None,
+        Duration::from_secs(30),
+    )
+    .expect("run compiled artifact");
     assert!(
         compiled.status.success(),
         "bnc failed for {source} (status {:?}):\n{}",
