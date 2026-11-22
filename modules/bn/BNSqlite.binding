@@ -4,7 +4,7 @@ binding	1
 abi	0
 archive	bn_sqlite
 
-handle	Connection	bn_rt_sqlite_retain	bn_rt_sqlite_release
+handle	Connection	bn_rt_sqlite_destroy
 
 body	Connection.CONSTRUCTOR
 native	Connection.Exec	bn_rt_sqlite_exec	self	string	void|error

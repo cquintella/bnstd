@@ -3,20 +3,16 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! C ABI handle table for `BNCompress.Bytes` and `BNCompress.ZipArchive`. A compiled
-//! program calls these exports directly and `bni` through their generated thunks, so
-//! one table serves both backends.
+//! C ABI for `BNCompress.Bytes` and `BNCompress.ZipArchive` using core ARC handles.
+//! A compiled program calls these exports directly and `bni` through their generated thunks.
 
 use bn_abi::bn_ctx;
-use std::collections::HashMap;
-use std::ffi::c_char;
+use std::ffi::{CStr, c_char, c_void};
 use std::fs::File;
 use std::io;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-use crate::counted::{Counted, Release};
 use crate::secure_fs::OpenMode;
 use crate::{c_str, c_string};
 use bn_core_compress::{
@@ -27,63 +23,137 @@ use bn_rt::FsEntryPolicy as _;
 
 pub(crate) const BN_COMPRESS_OK: i32 = 0;
 pub(crate) const BN_COMPRESS_INVALID_ARGUMENT: i32 = 1;
-pub(crate) const BN_COMPRESS_INVALID_HANDLE: i32 = 2;
 
-#[derive(Default)]
-struct Buffers(Mutex<Counted<Vec<u8>>>);
+const BYTES_ARC_CLASS: &CStr = c"BNCompress.Bytes";
+const ZIP_ARC_CLASS: &CStr = c"BNCompress.ZipArchive";
 
-#[derive(Default)]
-struct Archives(Mutex<Counted<ZipArchiveHandle>>);
-
-fn next_handle() -> u64 {
-    static NEXT: AtomicU64 = AtomicU64::new(1);
-    NEXT.fetch_add(1, Ordering::Relaxed)
+/// Destructor registered with the core ARC for `BNCompress.Bytes` payloads.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_compress_bytes_destroy(payload: *mut c_void) {
+    if !payload.is_null() {
+        // SAFETY: `payload` was allocated with `Box::into_raw(Box::new(bytes))` in `store_buffer`.
+        drop(unsafe { Box::from_raw(payload.cast::<Vec<u8>>()) });
+    }
 }
 
-fn with_buffers<T>(operation: impl FnOnce(&mut HashMap<u64, Vec<u8>>) -> T) -> T {
-    let buffers = bn_core_copy::table::<Buffers>();
-    operation(
-        &mut buffers
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .values,
-    )
+/// Destructor registered with the core ARC for `BNCompress.ZipArchive` payloads.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_zip_destroy(payload: *mut c_void) {
+    if !payload.is_null() {
+        // SAFETY: `payload` was allocated with `Box::into_raw(Box::new(Mutex::new(archive)))` in `store_archive`.
+        let boxed = unsafe { Box::from_raw(payload.cast::<Mutex<ZipArchiveHandle>>()) };
+        if let Ok(mut archive) = boxed.into_inner() {
+            let _ = archive.close();
+        }
+    }
 }
 
-fn with_archives<T>(operation: impl FnOnce(&mut HashMap<u64, ZipArchiveHandle>) -> T) -> T {
-    let archives = bn_core_copy::table::<Archives>();
-    operation(
-        &mut archives
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .values,
-    )
+#[allow(unsafe_code)]
+fn store_buffer(ctx: *const bn_ctx, bytes: Vec<u8>) -> u64 {
+    if ctx.is_null() {
+        return 0;
+    }
+    // SAFETY: `ctx` was checked non-null.
+    let host = unsafe { (*ctx).host };
+    if host.is_null() {
+        return 0;
+    }
+    let payload = Box::into_raw(Box::new(bytes)).cast::<c_void>();
+    // SAFETY: `ctx` was checked non-null.
+    let host_context = unsafe { (*ctx).host_context };
+    // SAFETY: `host` was checked non-null.
+    let arc_register = unsafe { (*host).arc_register };
+    let id = arc_register(
+        host_context,
+        BYTES_ARC_CLASS.as_ptr(),
+        payload,
+        Some(bn_rt_compress_bytes_destroy),
+    );
+    if id == 0 {
+        bn_rt_compress_bytes_destroy(payload);
+    }
+    id
 }
 
-fn store_buffer(bytes: Vec<u8>) -> u64 {
-    let handle = next_handle();
-    bn_core_copy::table::<Buffers>()
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(handle, bytes);
-    handle
+#[allow(unsafe_code)]
+fn resolve_buffer<'a>(ctx: *const bn_ctx, handle: u64) -> Option<&'a [u8]> {
+    if ctx.is_null() || handle == 0 {
+        return None;
+    }
+    // SAFETY: `ctx` was checked non-null.
+    let host = unsafe { (*ctx).host };
+    if host.is_null() {
+        return None;
+    }
+    // SAFETY: `ctx` was checked non-null.
+    let host_context = unsafe { (*ctx).host_context };
+    // SAFETY: `host` was checked non-null.
+    let arc_resolve = unsafe { (*host).arc_resolve };
+    let ptr = arc_resolve(host_context, handle, BYTES_ARC_CLASS.as_ptr());
+    if ptr.is_null() {
+        None
+    } else {
+        // SAFETY: `ptr` was registered for `Vec<u8>` under `BYTES_ARC_CLASS`.
+        Some(unsafe { &*ptr.cast::<Vec<u8>>() }.as_slice())
+    }
 }
 
-fn store_archive(archive: ZipArchiveHandle) -> u64 {
-    let handle = next_handle();
-    bn_core_copy::table::<Archives>()
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(handle, archive);
-    handle
+#[allow(unsafe_code)]
+fn store_archive(ctx: *const bn_ctx, archive: ZipArchiveHandle) -> u64 {
+    if ctx.is_null() {
+        return 0;
+    }
+    // SAFETY: `ctx` was checked non-null.
+    let host = unsafe { (*ctx).host };
+    if host.is_null() {
+        return 0;
+    }
+    let payload = Box::into_raw(Box::new(Mutex::new(archive))).cast::<c_void>();
+    // SAFETY: `ctx` was checked non-null.
+    let host_context = unsafe { (*ctx).host_context };
+    // SAFETY: `host` was checked non-null.
+    let arc_register = unsafe { (*host).arc_register };
+    let id = arc_register(
+        host_context,
+        ZIP_ARC_CLASS.as_ptr(),
+        payload,
+        Some(bn_rt_zip_destroy),
+    );
+    if id == 0 {
+        bn_rt_zip_destroy(payload);
+    }
+    id
 }
 
-fn get_buffer(handle: u64) -> Option<Vec<u8>> {
-    with_buffers(|buffers| buffers.get(&handle).cloned())
+#[allow(unsafe_code)]
+fn with_archive<T>(
+    ctx: *const bn_ctx,
+    handle: u64,
+    operation: impl FnOnce(&mut ZipArchiveHandle) -> T,
+) -> Option<T> {
+    if ctx.is_null() || handle == 0 {
+        return None;
+    }
+    // SAFETY: `ctx` was checked non-null.
+    let host = unsafe { (*ctx).host };
+    if host.is_null() {
+        return None;
+    }
+    // SAFETY: `ctx` was checked non-null.
+    let host_context = unsafe { (*ctx).host_context };
+    // SAFETY: `host` was checked non-null.
+    let arc_resolve = unsafe { (*host).arc_resolve };
+    let ptr = arc_resolve(host_context, handle, ZIP_ARC_CLASS.as_ptr());
+    if ptr.is_null() {
+        None
+    } else {
+        // SAFETY: `ptr` was registered for `Mutex<ZipArchiveHandle>` under `ZIP_ARC_CLASS`.
+        let archive = unsafe { &*ptr.cast::<Mutex<ZipArchiveHandle>>() };
+        let mut guard = archive.lock().unwrap_or_else(PoisonError::into_inner);
+        Some(operation(&mut guard))
+    }
 }
 
 /// The execution policy of the compiled program (`bn_rt`), through which
@@ -128,8 +198,9 @@ fn failed(ctx: *const bn_ctx, err: &CompressError, operation: &str) -> i32 {
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_compress_bytes_from_text(_ctx: *const bn_ctx, text: *const c_char) -> u64 {
+pub extern "C" fn bn_rt_compress_bytes_from_text(ctx: *const bn_ctx, text: *const c_char) -> u64 {
     store_buffer(
+        ctx,
         c_str(text)
             .map(|text| text.as_bytes().to_vec())
             .unwrap_or_default(),
@@ -152,7 +223,10 @@ pub extern "C" fn bn_rt_compress_bytes_from_hex(
     let Some(bytes) = decode_hex(text) else {
         return failed(ctx, &CompressError::malformed_hex(), "FromHex");
     };
-    let handle = store_buffer(bytes);
+    let handle = store_buffer(ctx, bytes);
+    if handle == 0 {
+        return failed(ctx, &CompressError::missing_buffer(), "FromHex");
+    }
     // SAFETY: caller guarantees non-null writable slot.
     unsafe { *out = handle };
     BN_COMPRESS_OK
@@ -160,20 +234,16 @@ pub extern "C" fn bn_rt_compress_bytes_from_hex(
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_compress_bytes_length(_ctx: *const bn_ctx, handle: u64) -> i64 {
-    with_buffers(|buffers| {
-        buffers
-            .get(&handle)
-            .and_then(|bytes| i64::try_from(bytes.len()).ok())
-            .unwrap_or(-1)
-    })
+pub extern "C" fn bn_rt_compress_bytes_length(ctx: *const bn_ctx, handle: u64) -> i64 {
+    resolve_buffer(ctx, handle)
+        .and_then(|bytes| i64::try_from(bytes.len()).ok())
+        .unwrap_or(-1)
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_compress_bytes_to_hex(_ctx: *const bn_ctx, handle: u64) -> *mut c_char {
-    let hex =
-        with_buffers(|buffers| buffers.get(&handle).map(|b| encode_hex(b))).unwrap_or_default();
+pub extern "C" fn bn_rt_compress_bytes_to_hex(ctx: *const bn_ctx, handle: u64) -> *mut c_char {
+    let hex = resolve_buffer(ctx, handle).map(encode_hex).unwrap_or_default();
     c_string(&hex)
 }
 
@@ -187,51 +257,16 @@ pub extern "C" fn bn_rt_compress_bytes_to_text(
     if out.is_null() {
         return BN_COMPRESS_INVALID_ARGUMENT;
     }
-    let Some(bytes) = get_buffer(handle) else {
+    let Some(bytes) = resolve_buffer(ctx, handle) else {
         return failed(ctx, &CompressError::missing_buffer(), "ToText");
     };
-    match String::from_utf8(bytes) {
+    match String::from_utf8(bytes.to_vec()) {
         Ok(s) => {
             // SAFETY: pointer was checked non-null.
             unsafe { *out = c_string(&s) };
             BN_COMPRESS_OK
         }
         Err(e) => failed(ctx, &CompressError::invalid_utf8(e.to_string()), "ToText"),
-    }
-}
-
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_compress_bytes_retain(_ctx: *const bn_ctx, handle: u64) -> i32 {
-    if handle == 0 {
-        return BN_COMPRESS_OK;
-    }
-    let held = bn_core_copy::table::<Buffers>()
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .retain(handle);
-    if held {
-        BN_COMPRESS_OK
-    } else {
-        BN_COMPRESS_INVALID_HANDLE
-    }
-}
-
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_compress_bytes_release(_ctx: *const bn_ctx, handle: u64) -> i32 {
-    if handle == 0 {
-        return BN_COMPRESS_OK;
-    }
-    let released = bn_core_copy::table::<Buffers>()
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .release(handle);
-    match released {
-        Release::Last(_) | Release::Held => BN_COMPRESS_OK,
-        Release::Unknown => BN_COMPRESS_INVALID_HANDLE,
     }
 }
 
@@ -245,13 +280,17 @@ pub extern "C" fn bn_rt_compress_deflate(ctx: *const bn_ctx, handle: u64, out: *
     if out.is_null() {
         return BN_COMPRESS_INVALID_ARGUMENT;
     }
-    let Some(data) = get_buffer(handle) else {
+    let Some(data) = resolve_buffer(ctx, handle) else {
         return failed(ctx, &CompressError::missing_buffer(), "Deflate");
     };
-    match deflate(&data) {
+    match deflate(data) {
         Ok(compressed) => {
+            let handle = store_buffer(ctx, compressed);
+            if handle == 0 {
+                return failed(ctx, &CompressError::missing_buffer(), "Deflate");
+            }
             // SAFETY: pointer checked non-null.
-            unsafe { *out = store_buffer(compressed) };
+            unsafe { *out = handle };
             BN_COMPRESS_OK
         }
         Err(e) => failed(ctx, &e, "Deflate"),
@@ -264,13 +303,17 @@ pub extern "C" fn bn_rt_compress_inflate(ctx: *const bn_ctx, handle: u64, out: *
     if out.is_null() {
         return BN_COMPRESS_INVALID_ARGUMENT;
     }
-    let Some(data) = get_buffer(handle) else {
+    let Some(data) = resolve_buffer(ctx, handle) else {
         return failed(ctx, &CompressError::missing_buffer(), "Inflate");
     };
-    match inflate(&data) {
+    match inflate(data) {
         Ok(decompressed) => {
+            let handle = store_buffer(ctx, decompressed);
+            if handle == 0 {
+                return failed(ctx, &CompressError::missing_buffer(), "Inflate");
+            }
             // SAFETY: pointer checked non-null.
-            unsafe { *out = store_buffer(decompressed) };
+            unsafe { *out = handle };
             BN_COMPRESS_OK
         }
         Err(e) => failed(ctx, &e, "Inflate"),
@@ -283,13 +326,17 @@ pub extern "C" fn bn_rt_compress_gzip(ctx: *const bn_ctx, handle: u64, out: *mut
     if out.is_null() {
         return BN_COMPRESS_INVALID_ARGUMENT;
     }
-    let Some(data) = get_buffer(handle) else {
+    let Some(data) = resolve_buffer(ctx, handle) else {
         return failed(ctx, &CompressError::missing_buffer(), "Gzip");
     };
-    match gzip(&data) {
+    match gzip(data) {
         Ok(compressed) => {
+            let handle = store_buffer(ctx, compressed);
+            if handle == 0 {
+                return failed(ctx, &CompressError::missing_buffer(), "Gzip");
+            }
             // SAFETY: pointer checked non-null.
-            unsafe { *out = store_buffer(compressed) };
+            unsafe { *out = handle };
             BN_COMPRESS_OK
         }
         Err(e) => failed(ctx, &e, "Gzip"),
@@ -302,13 +349,17 @@ pub extern "C" fn bn_rt_compress_gunzip(ctx: *const bn_ctx, handle: u64, out: *m
     if out.is_null() {
         return BN_COMPRESS_INVALID_ARGUMENT;
     }
-    let Some(data) = get_buffer(handle) else {
+    let Some(data) = resolve_buffer(ctx, handle) else {
         return failed(ctx, &CompressError::missing_buffer(), "Gunzip");
     };
-    match gunzip(&data) {
+    match gunzip(data) {
         Ok(decompressed) => {
+            let handle = store_buffer(ctx, decompressed);
+            if handle == 0 {
+                return failed(ctx, &CompressError::missing_buffer(), "Gunzip");
+            }
             // SAFETY: pointer checked non-null.
-            unsafe { *out = store_buffer(decompressed) };
+            unsafe { *out = handle };
             BN_COMPRESS_OK
         }
         Err(e) => failed(ctx, &e, "Gunzip"),
@@ -330,8 +381,12 @@ pub extern "C" fn bn_rt_compress_deflate_text(
     };
     match deflate(text.as_bytes()) {
         Ok(compressed) => {
+            let handle = store_buffer(ctx, compressed);
+            if handle == 0 {
+                return failed(ctx, &CompressError::missing_buffer(), "DeflateText");
+            }
             // SAFETY: pointer checked non-null.
-            unsafe { *out = store_buffer(compressed) };
+            unsafe { *out = handle };
             BN_COMPRESS_OK
         }
         Err(e) => failed(ctx, &e, "DeflateText"),
@@ -348,10 +403,10 @@ pub extern "C" fn bn_rt_compress_inflate_text(
     if out.is_null() {
         return BN_COMPRESS_INVALID_ARGUMENT;
     }
-    let Some(data) = get_buffer(handle) else {
+    let Some(data) = resolve_buffer(ctx, handle) else {
         return failed(ctx, &CompressError::missing_buffer(), "InflateText");
     };
-    match inflate(&data) {
+    match inflate(data) {
         Ok(decompressed) => match String::from_utf8(decompressed) {
             Ok(s) => {
                 // SAFETY: pointer checked non-null.
@@ -383,8 +438,12 @@ pub extern "C" fn bn_rt_compress_gzip_text(
     };
     match gzip(text.as_bytes()) {
         Ok(compressed) => {
+            let handle = store_buffer(ctx, compressed);
+            if handle == 0 {
+                return failed(ctx, &CompressError::missing_buffer(), "GzipText");
+            }
             // SAFETY: pointer checked non-null.
-            unsafe { *out = store_buffer(compressed) };
+            unsafe { *out = handle };
             BN_COMPRESS_OK
         }
         Err(e) => failed(ctx, &e, "GzipText"),
@@ -401,10 +460,10 @@ pub extern "C" fn bn_rt_compress_gunzip_text(
     if out.is_null() {
         return BN_COMPRESS_INVALID_ARGUMENT;
     }
-    let Some(data) = get_buffer(handle) else {
+    let Some(data) = resolve_buffer(ctx, handle) else {
         return failed(ctx, &CompressError::missing_buffer(), "GunzipText");
     };
-    match gunzip(&data) {
+    match gunzip(data) {
         Ok(decompressed) => match String::from_utf8(decompressed) {
             Ok(s) => {
                 // SAFETY: pointer checked non-null.
@@ -436,8 +495,12 @@ pub extern "C" fn bn_rt_zip_create(ctx: *const bn_ctx, path: *const c_char, out:
     };
     match ZipArchiveHandle::create(path, &CompiledPolicy) {
         Ok(archive) => {
+            let handle = store_archive(ctx, archive);
+            if handle == 0 {
+                return failed(ctx, &CompressError::missing_archive(), "ZipArchive.Create");
+            }
             // SAFETY: pointer checked non-null.
-            unsafe { *out = store_archive(archive) };
+            unsafe { *out = handle };
             BN_COMPRESS_OK
         }
         Err(e) => failed(ctx, &e, "ZipArchive.Create"),
@@ -455,8 +518,12 @@ pub extern "C" fn bn_rt_zip_open(ctx: *const bn_ctx, path: *const c_char, out: *
     };
     match ZipArchiveHandle::open(path, &CompiledPolicy) {
         Ok(archive) => {
+            let handle = store_archive(ctx, archive);
+            if handle == 0 {
+                return failed(ctx, &CompressError::missing_archive(), "ZipArchive.Open");
+            }
             // SAFETY: pointer checked non-null.
-            unsafe { *out = store_archive(archive) };
+            unsafe { *out = handle };
             BN_COMPRESS_OK
         }
         Err(e) => failed(ctx, &e, "ZipArchive.Open"),
@@ -477,15 +544,13 @@ pub extern "C" fn bn_rt_zip_add_file(
     let Some(disk_path) = c_str(disk_path) else {
         return failed(ctx, &CompressError::invalid_text(), "ZipArchive.AddFile");
     };
-    with_archives(|archives| {
-        let Some(archive) = archives.get_mut(&handle) else {
-            return failed(ctx, &CompressError::missing_archive(), "ZipArchive.AddFile");
-        };
+    with_archive(ctx, handle, |archive| {
         match archive.add_file(entry_name, disk_path, &CompiledPolicy) {
             Ok(()) => BN_COMPRESS_OK,
             Err(e) => failed(ctx, &e, "ZipArchive.AddFile"),
         }
     })
+    .unwrap_or_else(|| failed(ctx, &CompressError::missing_archive(), "ZipArchive.AddFile"))
 }
 
 #[allow(unsafe_code)]
@@ -502,15 +567,13 @@ pub extern "C" fn bn_rt_zip_add_text(
     let Some(content) = c_str(content) else {
         return failed(ctx, &CompressError::invalid_text(), "ZipArchive.AddText");
     };
-    with_archives(|archives| {
-        let Some(archive) = archives.get_mut(&handle) else {
-            return failed(ctx, &CompressError::missing_archive(), "ZipArchive.AddText");
-        };
+    with_archive(ctx, handle, |archive| {
         match archive.add_text(entry_name, content) {
             Ok(()) => BN_COMPRESS_OK,
             Err(e) => failed(ctx, &e, "ZipArchive.AddText"),
         }
     })
+    .unwrap_or_else(|| failed(ctx, &CompressError::missing_archive(), "ZipArchive.AddText"))
 }
 
 #[allow(unsafe_code)]
@@ -535,18 +598,18 @@ pub extern "C" fn bn_rt_zip_add_stored_text(
             "ZipArchive.AddStoredText",
         );
     };
-    with_archives(|archives| {
-        let Some(archive) = archives.get_mut(&handle) else {
-            return failed(
-                ctx,
-                &CompressError::missing_archive(),
-                "ZipArchive.AddStoredText",
-            );
-        };
+    with_archive(ctx, handle, |archive| {
         match archive.add_stored_text(entry_name, content) {
             Ok(()) => BN_COMPRESS_OK,
             Err(e) => failed(ctx, &e, "ZipArchive.AddStoredText"),
         }
+    })
+    .unwrap_or_else(|| {
+        failed(
+            ctx,
+            &CompressError::missing_archive(),
+            "ZipArchive.AddStoredText",
+        )
     })
 }
 
@@ -561,21 +624,21 @@ pub extern "C" fn bn_rt_zip_add_bytes(
     let Some(entry_name) = c_str(entry_name) else {
         return failed(ctx, &CompressError::invalid_text(), "ZipArchive.AddBytes");
     };
-    let Some(data) = get_buffer(bytes_handle) else {
+    let Some(data) = resolve_buffer(ctx, bytes_handle) else {
         return failed(ctx, &CompressError::missing_buffer(), "ZipArchive.AddBytes");
     };
-    with_archives(|archives| {
-        let Some(archive) = archives.get_mut(&handle) else {
-            return failed(
-                ctx,
-                &CompressError::missing_archive(),
-                "ZipArchive.AddBytes",
-            );
-        };
-        match archive.add_bytes(entry_name, &data, false) {
+    with_archive(ctx, handle, |archive| {
+        match archive.add_bytes(entry_name, data, false) {
             Ok(()) => BN_COMPRESS_OK,
             Err(e) => failed(ctx, &e, "ZipArchive.AddBytes"),
         }
+    })
+    .unwrap_or_else(|| {
+        failed(
+            ctx,
+            &CompressError::missing_archive(),
+            "ZipArchive.AddBytes",
+        )
     })
 }
 
@@ -594,25 +657,25 @@ pub extern "C" fn bn_rt_zip_add_stored_bytes(
             "ZipArchive.AddStoredBytes",
         );
     };
-    let Some(data) = get_buffer(bytes_handle) else {
+    let Some(data) = resolve_buffer(ctx, bytes_handle) else {
         return failed(
             ctx,
             &CompressError::missing_buffer(),
             "ZipArchive.AddStoredBytes",
         );
     };
-    with_archives(|archives| {
-        let Some(archive) = archives.get_mut(&handle) else {
-            return failed(
-                ctx,
-                &CompressError::missing_archive(),
-                "ZipArchive.AddStoredBytes",
-            );
-        };
-        match archive.add_stored_bytes(entry_name, &data) {
+    with_archive(ctx, handle, |archive| {
+        match archive.add_stored_bytes(entry_name, data) {
             Ok(()) => BN_COMPRESS_OK,
             Err(e) => failed(ctx, &e, "ZipArchive.AddStoredBytes"),
         }
+    })
+    .unwrap_or_else(|| {
+        failed(
+            ctx,
+            &CompressError::missing_archive(),
+            "ZipArchive.AddStoredBytes",
+        )
     })
 }
 
@@ -626,18 +689,18 @@ pub extern "C" fn bn_rt_zip_extract_all(
     let Some(destination_dir) = c_str(destination_dir) else {
         return failed(ctx, &CompressError::invalid_text(), "ZipArchive.ExtractAll");
     };
-    with_archives(|archives| {
-        let Some(archive) = archives.get_mut(&handle) else {
-            return failed(
-                ctx,
-                &CompressError::missing_archive(),
-                "ZipArchive.ExtractAll",
-            );
-        };
+    with_archive(ctx, handle, |archive| {
         match archive.extract_all(destination_dir, &CompiledPolicy) {
             Ok(()) => BN_COMPRESS_OK,
             Err(e) => failed(ctx, &e, "ZipArchive.ExtractAll"),
         }
+    })
+    .unwrap_or_else(|| {
+        failed(
+            ctx,
+            &CompressError::missing_archive(),
+            "ZipArchive.ExtractAll",
+        )
     })
 }
 
@@ -663,18 +726,18 @@ pub extern "C" fn bn_rt_zip_extract_file(
             "ZipArchive.ExtractFile",
         );
     };
-    with_archives(|archives| {
-        let Some(archive) = archives.get_mut(&handle) else {
-            return failed(
-                ctx,
-                &CompressError::missing_archive(),
-                "ZipArchive.ExtractFile",
-            );
-        };
+    with_archive(ctx, handle, |archive| {
         match archive.extract_file(entry_name, disk_path, &CompiledPolicy) {
             Ok(()) => BN_COMPRESS_OK,
             Err(e) => failed(ctx, &e, "ZipArchive.ExtractFile"),
         }
+    })
+    .unwrap_or_else(|| {
+        failed(
+            ctx,
+            &CompressError::missing_archive(),
+            "ZipArchive.ExtractFile",
+        )
     })
 }
 
@@ -696,22 +759,20 @@ pub extern "C" fn bn_rt_zip_extract_text(
             "ZipArchive.ExtractText",
         );
     };
-    with_archives(|archives| {
-        let Some(archive) = archives.get_mut(&handle) else {
-            return failed(
-                ctx,
-                &CompressError::missing_archive(),
-                "ZipArchive.ExtractText",
-            );
-        };
-        match archive.extract_text(entry_name) {
-            Ok(text) => {
-                // SAFETY: pointer checked non-null.
-                unsafe { *out = c_string(&text) };
-                BN_COMPRESS_OK
-            }
-            Err(e) => failed(ctx, &e, "ZipArchive.ExtractText"),
+    with_archive(ctx, handle, |archive| match archive.extract_text(entry_name) {
+        Ok(text) => {
+            // SAFETY: pointer checked non-null.
+            unsafe { *out = c_string(&text) };
+            BN_COMPRESS_OK
         }
+        Err(e) => failed(ctx, &e, "ZipArchive.ExtractText"),
+    })
+    .unwrap_or_else(|| {
+        failed(
+            ctx,
+            &CompressError::missing_archive(),
+            "ZipArchive.ExtractText",
+        )
     })
 }
 
@@ -733,38 +794,46 @@ pub extern "C" fn bn_rt_zip_extract_bytes(
             "ZipArchive.ExtractBytes",
         );
     };
-    with_archives(|archives| {
-        let Some(archive) = archives.get_mut(&handle) else {
-            return failed(
-                ctx,
-                &CompressError::missing_archive(),
-                "ZipArchive.ExtractBytes",
-            );
-        };
-        match archive.extract_bytes(entry_name) {
+    with_archive(
+        ctx,
+        handle,
+        |archive| match archive.extract_bytes(entry_name) {
             Ok(bytes) => {
+                let bytes_handle = store_buffer(ctx, bytes);
+                if bytes_handle == 0 {
+                    return failed(
+                        ctx,
+                        &CompressError::missing_buffer(),
+                        "ZipArchive.ExtractBytes",
+                    );
+                }
                 // SAFETY: pointer checked non-null.
-                unsafe { *out = store_buffer(bytes) };
+                unsafe { *out = bytes_handle };
                 BN_COMPRESS_OK
             }
             Err(e) => failed(ctx, &e, "ZipArchive.ExtractBytes"),
-        }
+        },
+    )
+    .unwrap_or_else(|| {
+        failed(
+            ctx,
+            &CompressError::missing_archive(),
+            "ZipArchive.ExtractBytes",
+        )
     })
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_zip_entry_count(_ctx: *const bn_ctx, handle: u64) -> i64 {
-    with_archives(|archives| {
-        let Some(archive) = archives.get_mut(&handle) else {
-            return -1;
-        };
+pub extern "C" fn bn_rt_zip_entry_count(ctx: *const bn_ctx, handle: u64) -> i64 {
+    with_archive(ctx, handle, |archive| {
         archive
             .entry_count()
             .ok()
             .and_then(|count| i64::try_from(count).ok())
             .unwrap_or(-1)
     })
+    .unwrap_or(-1)
 }
 
 #[allow(unsafe_code)]
@@ -781,76 +850,29 @@ pub extern "C" fn bn_rt_zip_entry_name(
     let Ok(index) = usize::try_from(index) else {
         return failed(ctx, &CompressError::invalid_index(), "ZipArchive.EntryName");
     };
-    with_archives(|archives| {
-        let Some(archive) = archives.get_mut(&handle) else {
-            return failed(
-                ctx,
-                &CompressError::missing_archive(),
-                "ZipArchive.EntryName",
-            );
-        };
-        match archive.entry_name(index) {
-            Ok(name) => {
-                // SAFETY: pointer checked non-null.
-                unsafe { *out = c_string(&name) };
-                BN_COMPRESS_OK
-            }
-            Err(e) => failed(ctx, &e, "ZipArchive.EntryName"),
+    with_archive(ctx, handle, |archive| match archive.entry_name(index) {
+        Ok(name) => {
+            // SAFETY: pointer checked non-null.
+            unsafe { *out = c_string(&name) };
+            BN_COMPRESS_OK
         }
+        Err(e) => failed(ctx, &e, "ZipArchive.EntryName"),
+    })
+    .unwrap_or_else(|| {
+        failed(
+            ctx,
+            &CompressError::missing_archive(),
+            "ZipArchive.EntryName",
+        )
     })
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_zip_close(ctx: *const bn_ctx, handle: u64) -> i32 {
-    with_archives(|archives| {
-        let Some(archive) = archives.get_mut(&handle) else {
-            return BN_COMPRESS_OK;
-        };
-        match archive.close() {
-            Ok(()) => BN_COMPRESS_OK,
-            Err(e) => failed(ctx, &e, "ZipArchive.Close"),
-        }
+    with_archive(ctx, handle, |archive| match archive.close() {
+        Ok(()) => BN_COMPRESS_OK,
+        Err(e) => failed(ctx, &e, "ZipArchive.Close"),
     })
-}
-
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_zip_retain(_ctx: *const bn_ctx, handle: u64) -> i32 {
-    if handle == 0 {
-        return BN_COMPRESS_OK;
-    }
-    let held = bn_core_copy::table::<Archives>()
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .retain(handle);
-    if held {
-        BN_COMPRESS_OK
-    } else {
-        BN_COMPRESS_INVALID_HANDLE
-    }
-}
-
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_zip_release(_ctx: *const bn_ctx, handle: u64) -> i32 {
-    if handle == 0 {
-        return BN_COMPRESS_OK;
-    }
-    let released = bn_core_copy::table::<Archives>()
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .release(handle);
-    // The archive is closed after the table lock is released: closing writes
-    // to disk.
-    match released {
-        Release::Last(mut archive) => {
-            let _ = archive.close();
-            BN_COMPRESS_OK
-        }
-        Release::Held => BN_COMPRESS_OK,
-        Release::Unknown => BN_COMPRESS_INVALID_HANDLE,
-    }
+    .unwrap_or(BN_COMPRESS_OK)
 }

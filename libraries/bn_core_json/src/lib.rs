@@ -29,9 +29,9 @@ mod error;
 mod parse;
 
 pub use documents::{
-    append_moved, append_value, array, clone_document, document, element, get_json, get_json_at,
+    JsonDocument, append_moved, append_value, array, clone_document, element, get_json, get_json_at,
     get_string, get_value, has, kind, length, move_into, move_into_at, number, object,
-    parse_document, release, retain, set_at, set_value, store, stringify_document,
+    parse_document, set_at, set_value, stringify_document,
 };
 pub use error::{JsonFailure, Place};
 pub use parse::parse;

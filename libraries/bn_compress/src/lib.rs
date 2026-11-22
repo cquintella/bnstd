@@ -23,8 +23,6 @@
 
 pub use bn_rt::*;
 
-pub(crate) mod counted;
-
 pub mod compress_abi;
 pub use compress_abi::*;
 

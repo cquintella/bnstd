@@ -11,7 +11,7 @@ use std::ffi::c_char;
 
 use crate::dataframe_abi::{
     BN_DATAFRAME_OK, BNDataFrameHandle, BNDataFrameStatus, StoredValue, failed, input_string,
-    store_frame, with_frames,
+    store_frame, with_frame, with_frame_mut,
 };
 use bn_core_data::DataFailure;
 use bn_core_data::{
@@ -58,12 +58,10 @@ pub extern "C" fn bn_rt_dataframe_count_na(
     if out_count.is_null() {
         return failed(ctx, COUNT_NA, &DataFailure::InvalidHandle);
     }
-    let counted = with_frames(|frames| {
-        frames
-            .get(&frame)
-            .ok_or(DataFailure::InvalidHandle)
-            .and_then(|resource| count_not_available(resource, &name, is_not_available))
-    });
+    let counted = with_frame(ctx, frame, |resource| {
+        count_not_available(resource, &name, is_not_available)
+    })
+    .unwrap_or(Err(DataFailure::InvalidHandle));
     match counted {
         Ok(count) => {
             let count = i64::try_from(count).expect("a column holds fewer than 2^63 cells");
@@ -86,15 +84,15 @@ pub extern "C" fn bn_rt_dataframe_drop_na(
     if out_frame.is_null() {
         return failed(ctx, DROP_NA, &DataFailure::InvalidHandle);
     }
-    let kept = with_frames(|frames| {
-        frames
-            .get(&frame)
-            .map(|resource| drop_not_available(resource, is_not_available))
-    });
-    let Some(kept) = kept else {
+    let Some(kept) = with_frame(ctx, frame, |resource| {
+        drop_not_available(resource, is_not_available)
+    }) else {
         return failed(ctx, DROP_NA, &DataFailure::InvalidHandle);
     };
-    let handle = store_frame(kept);
+    let handle = store_frame(ctx, kept);
+    if handle == 0 {
+        return failed(ctx, DROP_NA, &DataFailure::InvalidHandle);
+    }
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
     unsafe { out_frame.write(handle) };
     BN_DATAFRAME_OK
@@ -112,12 +110,10 @@ pub extern "C" fn bn_rt_dataframe_fill_na(
     let Some(name) = input_string(name) else {
         return failed(ctx, FILL_NA, &DataFailure::InvalidHandle);
     };
-    let filled = with_frames(|frames| {
-        frames
-            .get_mut(&frame)
-            .ok_or(DataFailure::InvalidHandle)
-            .and_then(|resource| fill_not_available(resource, &name, value, &CELLS))
-    });
+    let filled = with_frame_mut(ctx, frame, |resource| {
+        fill_not_available(resource, &name, value, &CELLS)
+    })
+    .unwrap_or(Err(DataFailure::InvalidHandle));
     filled.map_or_else(
         |failure| failed(ctx, FILL_NA, &failure),
         |()| BN_DATAFRAME_OK,

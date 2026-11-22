@@ -1,42 +1,39 @@
 use super::{
-    BN_DATAFRAME_CONTRACT_ERROR, BN_DATAFRAME_INVALID_ARGUMENT, BN_DATAFRAME_INVALID_HANDLE,
-    BN_DATAFRAME_OK, BNDataFrameColumnView, BNDataFrameHandle, BNValue, MAX_COLUMN_NAME_LENGTH,
-    bn_rt_dataframe_append_columns, bn_rt_dataframe_append_rows, bn_rt_dataframe_close,
-    bn_rt_dataframe_column_count, bn_rt_dataframe_create, bn_rt_dataframe_row_count,
-    bn_rt_dataframe_select,
+    BN_DATAFRAME_CONTRACT_ERROR, BN_DATAFRAME_INVALID_HANDLE, BN_DATAFRAME_OK,
+    BNDataFrameHandle, bn_rt_dataframe_add_integer, bn_rt_dataframe_append_columns,
+    bn_rt_dataframe_append_rows, bn_rt_dataframe_column_count, bn_rt_dataframe_new,
+    bn_rt_dataframe_row_count, bn_rt_dataframe_select,
 };
-use super::{BNValueBytes, BNValueKind, BNValuePayload};
+use bn_rt::string::{bn_rt_str_release, c_string_from_bytes};
 
 /// The context a compiled program passes.
 fn ctx() -> *const bn_abi::bn_ctx {
     bn_rt::bn_abi_program_context()
 }
 
+fn release_frame(handle: BNDataFrameHandle) {
+    let context = ctx();
+    // SAFETY: `context` is the program context returned by `bn_abi_program_context`.
+    let host = unsafe { (*context).host };
+    // SAFETY: `context` is valid.
+    let host_context = unsafe { (*context).host_context };
+    // SAFETY: `host` is valid.
+    let arc_release = unsafe { (*host).arc_release };
+    arc_release(host_context, handle);
+}
+
 #[test]
-fn structural_abi_copies_views_and_invalidates_closed_handles() {
-    let name = c"id";
-    let values = [
-        BNValue {
-            kind: BNValueKind::Integer,
-            flags: 0,
-            payload: BNValuePayload { integer: 1 },
-        },
-        BNValue {
-            kind: BNValueKind::Integer,
-            flags: 0,
-            payload: BNValuePayload { integer: 2 },
-        },
-    ];
-    let view = BNDataFrameColumnView {
-        name: name.as_ptr(),
-        values: values.as_ptr(),
-        length: u32::try_from(values.len()).expect("test values fit ABI length"),
-    };
-    let mut first: BNDataFrameHandle = 0;
+fn structural_abi_copies_and_invalidates_released_handles() {
+    let first = bn_rt_dataframe_new(ctx());
+    assert_ne!(first, 0);
+    let name = c_string_from_bytes(b"id");
+    let values = [1_i64, 2_i64];
     assert_eq!(
-        bn_rt_dataframe_create(&raw const view, 1, &raw mut first),
+        bn_rt_dataframe_add_integer(ctx(), first, name, values.as_ptr().cast(), 2, 4),
         BN_DATAFRAME_OK
     );
+    assert_eq!(bn_rt_str_release(name), 0);
+
     let mut second = 0;
     assert_eq!(
         bn_rt_dataframe_append_rows(ctx(), first, first, &raw mut second),
@@ -64,158 +61,34 @@ fn structural_abi_copies_views_and_invalidates_closed_handles() {
         bn_rt_dataframe_append_columns(ctx(), first, selected, &raw mut appended),
         BN_DATAFRAME_CONTRACT_ERROR
     );
-    assert_eq!(bn_rt_dataframe_close(ctx(), first), BN_DATAFRAME_OK);
+
+    release_frame(first);
     assert_eq!(
-        bn_rt_dataframe_close(ctx(), first),
+        bn_rt_dataframe_append_rows(ctx(), first, second, &raw mut appended),
         BN_DATAFRAME_INVALID_HANDLE
     );
-    assert_eq!(bn_rt_dataframe_close(ctx(), second), BN_DATAFRAME_OK);
-    assert_eq!(bn_rt_dataframe_close(ctx(), selected), BN_DATAFRAME_OK);
+    release_frame(second);
+    release_frame(selected);
 }
 
 #[test]
-fn empty_views_may_use_null_data_pointers() {
-    let empty_name = c"empty";
-    let empty_column = BNDataFrameColumnView {
-        name: empty_name.as_ptr(),
-        values: std::ptr::null(),
-        length: 0,
-    };
-    let empty_bytes = BNValue {
-        kind: BNValueKind::Bytes,
-        flags: 0,
-        payload: BNValuePayload {
-            bytes: BNValueBytes {
-                data: std::ptr::null(),
-                length: 0,
-            },
-        },
-    };
-    let bytes_name = c"bytes";
-    let bytes_column = BNDataFrameColumnView {
-        name: bytes_name.as_ptr(),
-        values: &raw const empty_bytes,
-        length: 1,
-    };
-    let columns = [empty_column, bytes_column];
-    let mut frame = 0;
-    assert_eq!(
-        bn_rt_dataframe_create(
-            columns.as_ptr(),
-            u32::try_from(columns.len()).expect("test columns fit ABI length"),
-            &raw mut frame,
-        ),
-        BN_DATAFRAME_OK
-    );
-    assert_eq!(bn_rt_dataframe_close(ctx(), frame), BN_DATAFRAME_OK);
-}
-
-#[test]
-fn empty_frame_counts_are_exported_and_closed_handles_are_rejected() {
-    let mut frame = 0;
-    assert_eq!(
-        bn_rt_dataframe_create(std::ptr::null(), 0, &raw mut frame),
-        BN_DATAFRAME_OK
-    );
+fn empty_frame_counts_are_exported_and_released_handles_are_rejected() {
+    let frame = bn_rt_dataframe_new(ctx());
+    assert_ne!(frame, 0);
     assert_eq!(bn_rt_dataframe_row_count(ctx(), frame), 0);
     assert_eq!(bn_rt_dataframe_column_count(ctx(), frame), 0);
-    assert_eq!(bn_rt_dataframe_close(ctx(), frame), BN_DATAFRAME_OK);
+    release_frame(frame);
     assert_eq!(bn_rt_dataframe_row_count(ctx(), frame), 0);
     assert_eq!(bn_rt_dataframe_column_count(ctx(), frame), 0);
 }
 
 #[test]
-fn hostile_column_names_are_rejected_with_invalid_argument() {
-    // 1. Null column name
-    let null_name_view = BNDataFrameColumnView {
-        name: std::ptr::null(),
-        values: std::ptr::null(),
-        length: 0,
-    };
-    let mut frame = 0;
-    assert_eq!(
-        bn_rt_dataframe_create(&raw const null_name_view, 1, &raw mut frame),
-        BN_DATAFRAME_INVALID_ARGUMENT
-    );
-
-    // 2. Invalid UTF-8 column name ([0xFF, 0x00])
-    let bad_utf8_name = [0xFFu8, 0x00u8];
-    let bad_utf8_view = BNDataFrameColumnView {
-        name: bad_utf8_name.as_ptr().cast(),
-        values: std::ptr::null(),
-        length: 0,
-    };
-    assert_eq!(
-        bn_rt_dataframe_create(&raw const bad_utf8_view, 1, &raw mut frame),
-        BN_DATAFRAME_INVALID_ARGUMENT
-    );
-    assert_eq!(
-        bn_rt_dataframe_create(&raw const null_name_view, 1, std::ptr::null_mut()),
-        BN_DATAFRAME_INVALID_ARGUMENT
-    );
-
-    // 3. Overlong column name (> 256 bytes)
-    let overlong_bytes = vec![b'a'; MAX_COLUMN_NAME_LENGTH + 10];
-    let overlong_c = std::ffi::CString::new(overlong_bytes).unwrap();
-    let overlong_view = BNDataFrameColumnView {
-        name: overlong_c.as_ptr(),
-        values: std::ptr::null(),
-        length: 0,
-    };
-    assert_eq!(
-        bn_rt_dataframe_create(&raw const overlong_view, 1, &raw mut frame),
-        BN_DATAFRAME_INVALID_ARGUMENT
-    );
-
-    // 3. Exactly MAX_COLUMN_NAME_LENGTH (256 bytes) is allowed
-    let exact_bytes = vec![b'b'; MAX_COLUMN_NAME_LENGTH];
-    let exact_c = std::ffi::CString::new(exact_bytes).unwrap();
-    let exact_view = BNDataFrameColumnView {
-        name: exact_c.as_ptr(),
-        values: std::ptr::null(),
-        length: 0,
-    };
-    assert_eq!(
-        bn_rt_dataframe_create(&raw const exact_view, 1, &raw mut frame),
-        BN_DATAFRAME_OK
-    );
-    assert_eq!(bn_rt_dataframe_close(ctx(), frame), BN_DATAFRAME_OK);
-}
-
-#[test]
-fn invalid_value_kind_is_rejected_safely() {
-    let name = c"bad_kind_col";
-    // Construct properly aligned buffer matching BNValue layout with out-of-range kind (99)
-    let mut uninit = std::mem::MaybeUninit::<BNValue>::uninit();
-    let uninit_ptr = uninit.as_mut_ptr();
-    // SAFETY: the buffer is local to this test and `size_of::<BNValue>()` bytes long.
-    unsafe {
-        uninit_ptr
-            .cast::<u8>()
-            .write_bytes(0, std::mem::size_of::<BNValue>());
-    }
-    // SAFETY: the kind tag is the first, aligned `u32` of the zeroed buffer.
-    unsafe { uninit_ptr.cast::<u32>().write(99) };
-    let bad_value_ptr = uninit.as_ptr();
-
-    let view = BNDataFrameColumnView {
-        name: name.as_ptr(),
-        values: bad_value_ptr,
-        length: 1,
-    };
-    let mut frame = 0;
-    assert_eq!(
-        bn_rt_dataframe_create(&raw const view, 1, &raw mut frame),
-        BN_DATAFRAME_INVALID_ARGUMENT
-    );
-}
-
-#[test]
-fn catch_unwind_prevents_process_abort_on_panic() {
-    // An unmapped / invalid handle returns BN_DATAFRAME_INVALID_HANDLE without unwinding
-    assert_eq!(
-        bn_rt_dataframe_close(ctx(), 999_999),
-        BN_DATAFRAME_INVALID_HANDLE
-    );
+fn unknown_handle_is_rejected_safely() {
     assert_eq!(bn_rt_dataframe_row_count(ctx(), 999_999), 0);
+    assert_eq!(bn_rt_dataframe_column_count(ctx(), 999_999), 0);
+    let mut out = 0;
+    assert_eq!(
+        bn_rt_dataframe_append_rows(ctx(), 999_999, 999_999, &raw mut out),
+        BN_DATAFRAME_INVALID_HANDLE
+    );
 }

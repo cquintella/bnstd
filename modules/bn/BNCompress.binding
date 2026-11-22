@@ -4,8 +4,8 @@ binding	1
 abi	0
 archive	bn_compress
 
-handle	Bytes	bn_rt_compress_bytes_retain	bn_rt_compress_bytes_release
-handle	ZipArchive	bn_rt_zip_retain	bn_rt_zip_release
+handle	Bytes	bn_rt_compress_bytes_destroy
+handle	ZipArchive	bn_rt_zip_destroy
 
 body	Bytes.CONSTRUCTOR
 native	Bytes.Length	bn_rt_compress_bytes_length	self	-	i64

@@ -36,8 +36,8 @@ pub(crate) mod file_id;
 pub(crate) mod types;
 
 pub use connection::{
-    begin, changes, close, commit, exec, last_insert_rowid, open_connection, query, release,
-    retain, rollback,
+    ConnectionState, begin, changes, close, commit, exec, last_insert_rowid, open_connection,
+    query, rollback,
 };
 pub use error::SqliteFailure;
 pub use types::{OpenMode, SqliteColumn, SqliteQueryResult, SqliteValue};

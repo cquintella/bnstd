@@ -7,7 +7,7 @@ use std::ffi::c_char;
 
 use crate::dataframe_abi::{
     BN_DATAFRAME_OK, BNDataFrameHandle, BNDataFrameStatus, failed, input_string, render_value,
-    store_frame, with_frames,
+    store_frame, with_frame,
 };
 
 #[unsafe(no_mangle)]
@@ -65,7 +65,10 @@ pub extern "C" fn bn_rt_dataframe_read_csv(
         Ok(frame) => frame,
         Err(failure) => return failed(ctx, "BNData.ReadCSV", &failure),
     };
-    let handle = store_frame(frame);
+    let handle = store_frame(ctx, frame);
+    if handle == 0 {
+        return failed(ctx, "BNData.ReadCSV", &DataFailure::InvalidHandle);
+    }
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
     unsafe {
         out_frame.write(handle);
@@ -103,7 +106,7 @@ pub extern "C" fn bn_rt_dataframe_write_csv(
             &DataFailure::InvalidSeparator(separator_str),
         );
     }
-    let Some(source) = with_frames(|frames| frames.get(&frame).cloned()) else {
+    let Some(source) = with_frame(ctx, frame, Clone::clone) else {
         return failed(ctx, "BNData.WriteCSV", &DataFailure::InvalidHandle);
     };
     let mut output = String::new();

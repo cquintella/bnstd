@@ -18,15 +18,12 @@ pub use thunks::*;
 use bn_rt as runtime;
 use runtime::{format_rfc3339, set_error_report, string};
 
-use std::collections::HashMap;
-use std::ffi::c_char;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::ffi::{CStr, c_char, c_void};
+use std::sync::Mutex;
 
 use bn_abi::bn_ctx;
 use bn_core_log::{
-    Apache, Event, FieldMap, Level, LogFailure, Logger, Operation, TIMEOUT_MAX_MS,
-    http_client_access,
+    Apache, Event, FieldMap, Level, LogFailure, Logger, Operation, http_client_access,
 };
 
 pub(crate) const BN_LOG_OK: i32 = 0;
@@ -92,38 +89,64 @@ fn require_sink(ctx: *const bn_ctx, operation: &str) -> Result<host::HostSink, i
     host::sink(ctx).ok_or_else(|| failed(ctx, operation, &LogFailure::InvalidHandle))
 }
 
-/// One logger and how many bindings hold it. The `Arc` is what another
-/// library on another thread writes through (`BNWeb` access log).
-type HeldLogger = (Arc<Mutex<Logger>>, usize);
+const LOGGER_ARC_CLASS: &CStr = c"BNLog.Logger";
 
-/// The loggers of the module copy that runs on this thread
-/// (`bn_core_copy`): a task's close their destinations when the task ends.
-struct Registry {
-    next: AtomicU64,
-    /// Each logger with the number of bindings that hold it.
-    loggers: Mutex<HashMap<u64, HeldLogger>>,
-}
-
-impl Default for Registry {
-    fn default() -> Self {
-        Self {
-            next: AtomicU64::new(1),
-            loggers: Mutex::new(HashMap::new()),
-        }
+/// Destructor registered with the core ARC for `BNLog.Logger` payloads.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_log_logger_destroy(payload: *mut c_void) {
+    if !payload.is_null() {
+        // SAFETY: `payload` was allocated with `Box::into_raw(Box::new(Mutex::new(logger)))` in `register_logger`.
+        drop(unsafe { Box::from_raw(payload.cast::<Mutex<Logger>>()) });
     }
 }
 
-fn registry() -> std::sync::Arc<Registry> {
-    bn_core_copy::table::<Registry>()
+fn register_logger(ctx: *const bn_ctx, logger: Logger) -> u64 {
+    if ctx.is_null() {
+        return 0;
+    }
+    // SAFETY: `ctx` was checked non-null.
+    let host = unsafe { (*ctx).host };
+    if host.is_null() {
+        return 0;
+    }
+    let payload = Box::into_raw(Box::new(Mutex::new(logger))).cast::<c_void>();
+    // SAFETY: `ctx` was checked non-null.
+    let host_context = unsafe { (*ctx).host_context };
+    // SAFETY: `host` was checked non-null.
+    let arc_register = unsafe { (*host).arc_register };
+    let id = arc_register(
+        host_context,
+        LOGGER_ARC_CLASS.as_ptr(),
+        payload,
+        Some(bn_rt_log_logger_destroy),
+    );
+    if id == 0 {
+        // SAFETY: `payload` was just allocated and not registered.
+        drop(unsafe { Box::from_raw(payload.cast::<Mutex<Logger>>()) });
+    }
+    id
 }
 
-fn with_loggers<T>(body: impl FnOnce(&mut HashMap<u64, HeldLogger>) -> T) -> T {
-    body(
-        &mut registry()
-            .loggers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
-    )
+fn resolve_logger<'a>(ctx: *const bn_ctx, handle: u64) -> Result<&'a Mutex<Logger>, LogFailure> {
+    if ctx.is_null() || handle == 0 {
+        return Err(LogFailure::InvalidHandle);
+    }
+    // SAFETY: `ctx` was checked non-null.
+    let host = unsafe { (*ctx).host };
+    if host.is_null() {
+        return Err(LogFailure::InvalidHandle);
+    }
+    // SAFETY: `ctx` was checked non-null.
+    let host_context = unsafe { (*ctx).host_context };
+    // SAFETY: `host` was checked non-null.
+    let arc_resolve = unsafe { (*host).arc_resolve };
+    let ptr = arc_resolve(host_context, handle, LOGGER_ARC_CLASS.as_ptr());
+    if ptr.is_null() {
+        Err(LogFailure::InvalidHandle)
+    } else {
+        // SAFETY: `ptr` was registered for `Mutex<Logger>` under `LOGGER_ARC_CLASS`.
+        Ok(unsafe { &*ptr.cast::<Mutex<Logger>>() })
+    }
 }
 
 /// Runs `body` on the logger behind `handle`; an unknown handle is
@@ -134,10 +157,7 @@ fn with_logger(
     operation: &str,
     body: impl FnOnce(&mut Logger) -> Result<(), LogFailure>,
 ) -> i32 {
-    let result = with_loggers(|loggers| {
-        let Some((logger, _)) = loggers.get(&handle) else {
-            return Err(LogFailure::InvalidHandle);
-        };
+    let result = resolve_logger(ctx, handle).and_then(|logger| {
         let mut guard = logger
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -252,10 +272,10 @@ pub extern "C" fn bn_rt_log_logger_new(
         );
         match opened {
             Ok(logger) => {
-                let handle = registry().next.fetch_add(1, Ordering::Relaxed);
-                with_loggers(|loggers| {
-                    loggers.insert(handle, (Arc::new(Mutex::new(logger)), 1));
-                });
+                let handle = register_logger(ctx, logger);
+                if handle == 0 {
+                    return failed(ctx, op, &LogFailure::InvalidHandle);
+                }
                 // SAFETY: `out` was checked non-null; emitted code passes a
                 // writable `i64` slot.
                 unsafe { out.write(handle) };
@@ -504,67 +524,6 @@ pub extern "C" fn bn_rt_log_logger_close(ctx: *const bn_ctx, handle: u64, timeou
             logger.close(&sink, i128::from(timeout_ms))
         })
     })
-}
-
-/// One more binding holds the logger behind `handle` (a copy). Handle 0 is
-/// the error case of `Logger OR Error`, which holds no logger.
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_log_logger_retain(ctx: *const bn_ctx, handle: u64) -> i32 {
-    guard(ctx, || {
-        if handle == 0 {
-            return BN_LOG_OK;
-        }
-        let held = with_loggers(|loggers| {
-            loggers
-                .get_mut(&handle)
-                .map(|(_, holders)| *holders += 1)
-                .is_some()
-        });
-        if held {
-            BN_LOG_OK
-        } else {
-            failed(ctx, Operation::Close.name(), &LogFailure::InvalidHandle)
-        }
-    })
-}
-
-/// One binding fewer holds the logger behind `handle`; the last one destroys
-/// it, flushing and closing its destination (records are written when
-/// received). Handle 0 holds no logger.
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_log_logger_delete(ctx: *const bn_ctx, handle: u64) -> i32 {
-    guard(ctx, || {
-        if handle == 0 {
-            return BN_LOG_OK;
-        }
-        let operation = Operation::Close.name();
-        let sink = match require_sink(ctx, operation) {
-            Ok(sink) => sink,
-            Err(status) => return status,
-        };
-        let destroyed = with_loggers(|loggers| {
-            let (_, holders) = loggers.get_mut(&handle)?;
-            *holders -= 1;
-            if *holders == 0 {
-                loggers.remove(&handle).map(|(logger, _)| logger)
-            } else {
-                None
-            }
-        });
-        if let Some(logger) = destroyed {
-            let mut locked = logger
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            drop(locked.close(&sink, TIMEOUT_MAX_MS));
-        }
-        BN_LOG_OK
-    })
-}
-
-/// The logger behind `handle` on this thread's copy, shared with the caller.
-#[must_use]
-pub fn shared_logger(handle: u64) -> Option<Arc<Mutex<Logger>>> {
-    with_loggers(|loggers| loggers.get(&handle).map(|(logger, _)| Arc::clone(logger)))
 }
 
 /// One client access record through [`bn_rt_log_client_access`].

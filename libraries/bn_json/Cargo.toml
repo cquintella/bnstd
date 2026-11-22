@@ -22,7 +22,6 @@ libc = "0.2"
 serde_json = "1.0"
 
 [dev-dependencies]
-bn_core_copy = { path = "../../../basicnext/crates/bn_core_copy" }
 bn_types = { path = "../../../basicnext/crates/bn_types" }
 
 [build-dependencies]

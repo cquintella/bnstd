@@ -17,9 +17,8 @@ fn free_bn_string(ptr: *mut c_char) {
 #[test]
 fn a_file_logger_writes_json_records_and_releases_its_handle() {
     let path = std::env::temp_dir().join(format!(
-        "bn-log-abi-{}-{}.jsonl",
+        "bn-log-abi-{}.jsonl",
         std::process::id(),
-        registry().next.fetch_add(1, Ordering::Relaxed)
     ));
     drop(std::fs::remove_file(&path));
     let path_text = bn_string(&path.to_string_lossy());
@@ -65,7 +64,7 @@ fn a_file_logger_writes_json_records_and_releases_its_handle() {
         bn_rt_log_logger_close(program_ctx(), logger, 1_000),
         BN_LOG_OK
     );
-    assert_eq!(bn_rt_log_logger_delete(program_ctx(), logger), BN_LOG_OK);
+    release_logger(program_ctx(), logger);
     let contents = std::fs::read_to_string(&path).unwrap();
     assert!(contents.contains("\"message\":\"connected\""));
     assert!(contents.contains("\"user\":\"ana\""));
@@ -197,6 +196,26 @@ fn file_transport_reports_policy_denial_after_intermediate_symlink_swap() {
 
 /// A logger lives while a binding holds it: a copy retains it, each binding's
 /// end releases one, and the last release destroys it.
+fn retain_logger(ctx: *const bn_abi::bn_ctx, handle: u64) {
+    // SAFETY: `ctx` is valid in tests.
+    let host = unsafe { (*ctx).host };
+    // SAFETY: `ctx` is valid.
+    let host_context = unsafe { (*ctx).host_context };
+    // SAFETY: `host` is valid.
+    let arc_retain = unsafe { (*host).arc_retain };
+    arc_retain(host_context, handle);
+}
+
+fn release_logger(ctx: *const bn_abi::bn_ctx, handle: u64) {
+    // SAFETY: `ctx` is valid in tests.
+    let host = unsafe { (*ctx).host };
+    // SAFETY: `ctx` is valid.
+    let host_context = unsafe { (*ctx).host_context };
+    // SAFETY: `host` is valid.
+    let arc_release = unsafe { (*host).arc_release };
+    arc_release(host_context, handle);
+}
+
 #[test]
 fn the_last_release_destroys_a_logger() {
     let label = bn_string("app");
@@ -210,17 +229,14 @@ fn the_last_release_destroys_a_logger() {
     free_bn_string(label);
     free_bn_string(json);
     free_bn_string(null_dst);
-    assert_eq!(bn_rt_log_logger_retain(program_ctx(), logger), BN_LOG_OK);
-    assert_eq!(bn_rt_log_logger_delete(program_ctx(), logger), BN_LOG_OK);
+    retain_logger(program_ctx(), logger);
+    release_logger(program_ctx(), logger);
     assert_eq!(info(logger, "still held"), BN_LOG_OK);
-    assert_eq!(bn_rt_log_logger_delete(program_ctx(), logger), BN_LOG_OK);
+    release_logger(program_ctx(), logger);
     assert_eq!(
         info(logger, "destroyed"),
         bn_core_log::codes::INVALID_ARGUMENT
     );
-    // Handle 0 is the error case of `Logger OR Error`: nothing to count.
-    assert_eq!(bn_rt_log_logger_retain(program_ctx(), 0), BN_LOG_OK);
-    assert_eq!(bn_rt_log_logger_delete(program_ctx(), 0), BN_LOG_OK);
 }
 
 /// A NUL-terminated text after 16 bytes that are no STRING header.
@@ -328,6 +344,11 @@ extern "C" fn recorded_invoke(
 }
 
 fn recorded_host() -> bn_abi::bn_host_v1 {
+    let prog_ctx = program_ctx();
+    // SAFETY: `program_ctx()` returns a valid static program context.
+    let prog_host_ptr = unsafe { (*prog_ctx).host };
+    // SAFETY: `prog_host_ptr` is non-null.
+    let prog_host = unsafe { &*prog_host_ptr };
     bn_abi::bn_host_v1::new(
         recorded_allows,
         recorded_console_write,
@@ -337,6 +358,10 @@ fn recorded_host() -> bn_abi::bn_host_v1 {
         recorded_file_close,
         recorded_timestamp,
         recorded_invoke,
+        prog_host.arc_register,
+        prog_host.arc_resolve,
+        prog_host.arc_retain,
+        prog_host.arc_release,
     )
 }
 
@@ -395,11 +420,7 @@ fn a_recording_host_receives_the_line_and_a_denied_file_stays_on_its_report() {
     drop(lines);
     let text = String::from_utf8_lossy(&owned);
     assert!(text.contains("recorded-line"), "{text}");
-    assert_eq!(
-        bn_rt_log_logger_delete(&raw const ctx, logger),
-        BN_LOG_OK,
-        "release"
-    );
+    release_logger(&raw const ctx, logger);
 
     recorded.refuse_file = true;
     let path = std::env::temp_dir().join(format!("bn-log-recording-deny-{}", std::process::id()));
@@ -520,7 +541,7 @@ fn log_panic_is_unavailable_on_the_call_report() {
     let source = include_str!("lib.rs");
     assert_eq!(
         source.matches("guard(ctx").count(),
-        12,
+        10,
         "a log export does not catch a panic"
     );
     let ctx = program_ctx();

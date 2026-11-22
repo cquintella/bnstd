@@ -5,11 +5,9 @@
 
 //! Thread-safe SQLite connection registry and synchronized operations.
 
-use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use rusqlite::ffi as libsqlite3_sys;
@@ -69,48 +67,6 @@ impl ConnectionState {
     }
 }
 
-/// The connections of the module copy that runs on this thread
-/// (`bn_core_copy`): a task's close when the task ends, rolling back a
-/// transaction it left open.
-#[derive(Debug)]
-pub(crate) struct ConnectionRegistry {
-    next: AtomicU64,
-    connections: RwLock<HashMap<u64, Arc<ConnectionState>>>,
-    holders: RwLock<HashMap<u64, usize>>,
-}
-
-impl Default for ConnectionRegistry {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl ConnectionRegistry {
-    fn new() -> Self {
-        Self {
-            next: AtomicU64::new(1),
-            connections: RwLock::new(HashMap::new()),
-            holders: RwLock::new(HashMap::new()),
-        }
-    }
-
-    fn next_handle(&self) -> u64 {
-        self.next.fetch_add(1, Ordering::Relaxed)
-    }
-
-    fn get(&self, handle: u64) -> Option<Arc<ConnectionState>> {
-        self.connections
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&handle)
-            .cloned()
-    }
-}
-
-fn registry() -> Arc<ConnectionRegistry> {
-    bn_core_copy::table::<ConnectionRegistry>()
-}
-
 fn is_trailing_sql_empty(tail: &str) -> bool {
     let mut chars = tail.trim().chars().peekable();
     while let Some(ch) = chars.next() {
@@ -144,7 +100,7 @@ pub fn open_connection<F>(
     path_str: &str,
     mode: OpenMode,
     policy_check: F,
-) -> Result<u64, SqliteFailure>
+) -> Result<ConnectionState, SqliteFailure>
 where
     F: Fn(&Path, bool) -> Result<(), String>,
 {
@@ -249,47 +205,18 @@ where
     conn.busy_timeout(SQLITE_BUSY_TIMEOUT)
         .map_err(SqliteFailure::from)?;
 
-    let handle = registry().next_handle();
-    let state = Arc::new(ConnectionState {
+    Ok(ConnectionState {
         inner: Mutex::new(ConnectionInner {
             connection: Some(conn),
         }),
         path: path_str.to_owned(),
         read_only: matches!(mode, OpenMode::ReadOnly),
-    });
-
-    registry()
-        .connections
-        .write()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(handle, state);
-
-    registry()
-        .holders
-        .write()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(handle, 1);
-
-    Ok(handle)
-}
-
-/// One more binding holds the connection behind `handle` (a copy).
-pub fn retain(handle: u64) -> bool {
-    let reg = registry();
-    let mut holders = reg.holders.write().unwrap_or_else(PoisonError::into_inner);
-    if let Some(count) = holders.get_mut(&handle) {
-        *count += 1;
-        true
-    } else {
-        false
-    }
+    })
 }
 
 /// `Close()`: closes the connection. The handle stays valid, as a closed
-/// connection whose members fail with `CLOSED`, until its last binding ends
-/// ([`release`]), as an `FS.File` does.
-pub fn close(handle: u64) -> Result<(), SqliteFailure> {
-    let state = registry().get(handle).ok_or(SqliteFailure::Closed)?;
+/// connection whose members fail with `CLOSED`, until its last ARC binding ends.
+pub fn close(state: &ConnectionState) -> Result<(), SqliteFailure> {
     let mut inner = state.lock_inner();
     if inner.connection.take().is_none() {
         return Err(SqliteFailure::Closed);
@@ -297,33 +224,7 @@ pub fn close(handle: u64) -> Result<(), SqliteFailure> {
     Ok(())
 }
 
-/// One binding of `handle` ended; the last one drops the handle and closes a
-/// connection still open.
-pub fn release(handle: u64) -> Result<(), SqliteFailure> {
-    let reg = registry();
-    let mut holders = reg.holders.write().unwrap_or_else(PoisonError::into_inner);
-    let Some(count) = holders.get_mut(&handle) else {
-        return Err(SqliteFailure::Closed);
-    };
-    *count -= 1;
-    if *count > 0 {
-        return Ok(());
-    }
-    holders.remove(&handle);
-    drop(holders);
-    let state = reg
-        .connections
-        .write()
-        .unwrap_or_else(PoisonError::into_inner)
-        .remove(&handle);
-    if let Some(state) = state {
-        drop(state.lock_inner().connection.take());
-    }
-    Ok(())
-}
-
-pub fn exec(handle: u64, sql_str: &str) -> Result<(), SqliteFailure> {
-    let state = registry().get(handle).ok_or(SqliteFailure::Closed)?;
+pub fn exec(state: &ConnectionState, sql_str: &str) -> Result<(), SqliteFailure> {
     let mut inner = state.lock_inner();
     let conn = inner.connection.as_mut().ok_or(SqliteFailure::Closed)?;
 
@@ -410,8 +311,7 @@ pub fn exec(handle: u64, sql_str: &str) -> Result<(), SqliteFailure> {
     Ok(())
 }
 
-pub fn query(handle: u64, sql_str: &str) -> Result<SqliteQueryResult, SqliteFailure> {
-    let state = registry().get(handle).ok_or(SqliteFailure::Closed)?;
+pub fn query(state: &ConnectionState, sql_str: &str) -> Result<SqliteQueryResult, SqliteFailure> {
     let mut inner = state.lock_inner();
     let conn = inner.connection.as_mut().ok_or(SqliteFailure::Closed)?;
 
@@ -579,8 +479,7 @@ pub fn query(handle: u64, sql_str: &str) -> Result<SqliteQueryResult, SqliteFail
     Ok(SqliteQueryResult { columns })
 }
 
-pub fn begin(handle: u64) -> Result<(), SqliteFailure> {
-    let state = registry().get(handle).ok_or(SqliteFailure::Closed)?;
+pub fn begin(state: &ConnectionState) -> Result<(), SqliteFailure> {
     let mut inner = state.lock_inner();
     let conn = inner.connection.as_mut().ok_or(SqliteFailure::Closed)?;
 
@@ -592,8 +491,7 @@ pub fn begin(handle: u64) -> Result<(), SqliteFailure> {
         .map_err(SqliteFailure::from)
 }
 
-pub fn commit(handle: u64) -> Result<(), SqliteFailure> {
-    let state = registry().get(handle).ok_or(SqliteFailure::Closed)?;
+pub fn commit(state: &ConnectionState) -> Result<(), SqliteFailure> {
     let mut inner = state.lock_inner();
     let conn = inner.connection.as_mut().ok_or(SqliteFailure::Closed)?;
 
@@ -604,8 +502,7 @@ pub fn commit(handle: u64) -> Result<(), SqliteFailure> {
     conn.execute_batch("COMMIT;").map_err(SqliteFailure::from)
 }
 
-pub fn rollback(handle: u64) -> Result<(), SqliteFailure> {
-    let state = registry().get(handle).ok_or(SqliteFailure::Closed)?;
+pub fn rollback(state: &ConnectionState) -> Result<(), SqliteFailure> {
     let mut inner = state.lock_inner();
     let conn = inner.connection.as_mut().ok_or(SqliteFailure::Closed)?;
 
@@ -618,8 +515,7 @@ pub fn rollback(handle: u64) -> Result<(), SqliteFailure> {
     conn.execute_batch("ROLLBACK;").map_err(SqliteFailure::from)
 }
 
-pub fn changes(handle: u64) -> Result<i64, SqliteFailure> {
-    let state = registry().get(handle).ok_or(SqliteFailure::Closed)?;
+pub fn changes(state: &ConnectionState) -> Result<i64, SqliteFailure> {
     let mut inner = state.lock_inner();
     let conn = inner.connection.as_mut().ok_or(SqliteFailure::Closed)?;
 
@@ -630,8 +526,7 @@ pub fn changes(handle: u64) -> Result<i64, SqliteFailure> {
     Ok(count)
 }
 
-pub fn last_insert_rowid(handle: u64) -> Result<i64, SqliteFailure> {
-    let state = registry().get(handle).ok_or(SqliteFailure::Closed)?;
+pub fn last_insert_rowid(state: &ConnectionState) -> Result<i64, SqliteFailure> {
     let mut inner = state.lock_inner();
     let conn = inner.connection.as_mut().ok_or(SqliteFailure::Closed)?;
 
@@ -651,48 +546,31 @@ mod tests {
         Ok(())
     }
 
-    /// A connection belongs to the module copy that opened it (`0.6.md`,
-    /// "Isolation and conformance"): another thread's copy does not see it,
-    /// and the end of a task's copy closes what it left open.
     #[test]
-    fn a_connection_belongs_to_the_copy_that_opened_it() {
-        let handle = open_connection(":memory:", OpenMode::CreateOrReadWrite, no_policy)
-            .expect("open memory db");
-        exec(handle, "CREATE TABLE items (id INTEGER PRIMARY KEY);").expect("create table");
-        let elsewhere = std::thread::spawn(move || exec(handle, "SELECT 1;"))
-            .join()
-            .expect("thread join");
-        assert_eq!(elsewhere.unwrap_err(), SqliteFailure::Closed);
-
-        close(handle).expect("close");
-        assert_eq!(
-            exec(handle, "SELECT 1;").unwrap_err(),
-            SqliteFailure::Closed
-        );
-    }
-
-    /// A task that leaves a transaction open in a connection it keeps ends
-    /// with its copy: the connection closes, the transaction rolls back, and
-    /// the database is free for the program.
-    #[test]
-    fn the_end_of_a_task_closes_its_connections() {
+    fn close_marks_connection_closed_and_drop_releases_sqlite_lock() {
         let path =
-            std::env::temp_dir().join(format!("bn-core-sqlite-task-end-{}.db", std::process::id()));
+            std::env::temp_dir().join(format!("bn-core-sqlite-drop-end-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let name = path.to_str().expect("temporary path is UTF-8").to_owned();
         let program = open_connection(&name, OpenMode::CreateOrReadWrite, no_policy)
             .expect("open in the program");
-        exec(program, "CREATE TABLE items (id INTEGER);").expect("create table");
-        bn_core_copy::run(|| {
+        exec(&program, "CREATE TABLE items (id INTEGER);").expect("create table");
+        {
             let task = open_connection(&name, OpenMode::CreateOrReadWrite, no_policy)
                 .expect("open in the task");
-            begin(task).expect("begin");
-            exec(task, "INSERT INTO items VALUES (1);").expect("insert in the task");
-        });
-        exec(program, "INSERT INTO items VALUES (2);").expect("the database is free");
-        let result = query(program, "SELECT COUNT(*) FROM items;").expect("count");
+            begin(&task).expect("begin");
+            exec(&task, "INSERT INTO items VALUES (1);").expect("insert in the task");
+            // Dropping `task` without commit rolls back the open transaction.
+        }
+        exec(&program, "INSERT INTO items VALUES (2);").expect("the database is free");
+        let result = query(&program, "SELECT COUNT(*) FROM items;").expect("count");
         assert_eq!(result.columns[0].values[0], SqliteValue::Integer(1));
-        close(program).expect("close");
+        close(&program).expect("close");
+        assert_eq!(
+            exec(&program, "SELECT 1;").unwrap_err(),
+            SqliteFailure::Closed
+        );
+        drop(program);
         let _ = std::fs::remove_file(&path);
     }
 
@@ -701,25 +579,25 @@ mod tests {
         let mut threads = Vec::new();
         for thread_idx in 0..4 {
             threads.push(std::thread::spawn(move || {
-                let handle = open_connection(":memory:", OpenMode::CreateOrReadWrite, no_policy)
+                let state = open_connection(":memory:", OpenMode::CreateOrReadWrite, no_policy)
                     .expect("open memory db");
 
                 let create_sql =
                     format!("CREATE TABLE logs_{thread_idx} (id INTEGER PRIMARY KEY, msg TEXT);");
-                exec(handle, &create_sql).expect("create table");
+                exec(&state, &create_sql).expect("create table");
 
                 for i in 0..20 {
                     let sql = format!(
                         "INSERT INTO logs_{thread_idx} (msg) VALUES ('test-{thread_idx}-{i}');"
                     );
-                    exec(handle, &sql).expect("insert");
+                    exec(&state, &sql).expect("insert");
                 }
 
                 let query_sql = format!("SELECT COUNT(*) FROM logs_{thread_idx};");
-                let result = query(handle, &query_sql).expect("select count");
+                let result = query(&state, &query_sql).expect("select count");
                 assert_eq!(result.columns[0].values[0], SqliteValue::Integer(20));
 
-                close(handle).expect("close");
+                close(&state).expect("close");
             }));
         }
 

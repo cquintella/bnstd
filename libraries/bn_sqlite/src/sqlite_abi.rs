@@ -10,20 +10,80 @@
 #![allow(clippy::must_use_candidate)]
 #![allow(clippy::borrow_as_ptr)]
 
-use std::ffi::{CString, c_char};
+use std::ffi::{CStr, c_char, c_void};
+use std::sync::Mutex;
 
 use bn_abi::bn_ctx;
-
-use bn_core_sqlite::{OpenMode, SqliteFailure, SqliteQueryResult, SqliteValue};
+use bn_core_data::{
+    DATAFRAME_ARC_CLASS, DataFrameColumn, DataFrameResource, StoredValue, destroy_dataframe,
+};
+use bn_core_sqlite::{ConnectionState, OpenMode, SqliteFailure, SqliteQueryResult, SqliteValue};
 use bn_rt::FsEntryPolicy as _;
 
 use crate::sqlite_error::SqliteReport as _;
-use bn_core_data::abi::{
-    BNDataFrameColumnView, BNDataFrameHandle, BNValue, BNValueBytes, BNValueKind, BNValuePayload,
-};
 
 /// The operation a failed query names in its error report.
 const QUERY_OPERATION: &str = "BNSqlite.Connection.Query";
+
+const SQLITE_ARC_CLASS: &CStr = c"BNSqlite.Connection";
+
+/// Destructor registered with the core ARC for `BNSqlite.Connection` payloads.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_sqlite_destroy(payload: *mut c_void) {
+    if !payload.is_null() {
+        // SAFETY: `payload` was allocated with `Box::into_raw(Box::new(state))` in `register_connection`.
+        drop(unsafe { Box::from_raw(payload.cast::<ConnectionState>()) });
+    }
+}
+
+fn register_connection(ctx: *const bn_ctx, state: ConnectionState) -> u64 {
+    if ctx.is_null() {
+        return 0;
+    }
+    // SAFETY: `ctx` was checked non-null.
+    let host = unsafe { (*ctx).host };
+    if host.is_null() {
+        return 0;
+    }
+    let payload = Box::into_raw(Box::new(state)).cast::<c_void>();
+    // SAFETY: `ctx` was checked non-null.
+    let host_context = unsafe { (*ctx).host_context };
+    // SAFETY: `host` was checked non-null.
+    let arc_register = unsafe { (*host).arc_register };
+    let id = arc_register(
+        host_context,
+        SQLITE_ARC_CLASS.as_ptr(),
+        payload,
+        Some(bn_rt_sqlite_destroy),
+    );
+    if id == 0 {
+        // SAFETY: `payload` was just allocated and not registered.
+        drop(unsafe { Box::from_raw(payload.cast::<ConnectionState>()) });
+    }
+    id
+}
+
+fn resolve_connection<'a>(ctx: *const bn_ctx, handle: u64) -> Result<&'a ConnectionState, SqliteFailure> {
+    if ctx.is_null() || handle == 0 {
+        return Err(SqliteFailure::Closed);
+    }
+    // SAFETY: `ctx` was checked non-null.
+    let host = unsafe { (*ctx).host };
+    if host.is_null() {
+        return Err(SqliteFailure::Closed);
+    }
+    // SAFETY: `ctx` was checked non-null.
+    let host_context = unsafe { (*ctx).host_context };
+    // SAFETY: `host` was checked non-null.
+    let arc_resolve = unsafe { (*host).arc_resolve };
+    let ptr = arc_resolve(host_context, handle, SQLITE_ARC_CLASS.as_ptr());
+    if ptr.is_null() {
+        Err(SqliteFailure::Closed)
+    } else {
+        // SAFETY: `ptr` was registered for `ConnectionState` under `SQLITE_ARC_CLASS`.
+        Ok(unsafe { &*ptr.cast::<ConnectionState>() })
+    }
+}
 
 fn input_string(pointer: *const c_char) -> Option<String> {
     // Path and SQL arrive as STRING values. The header length keeps an
@@ -31,7 +91,7 @@ fn input_string(pointer: *const c_char) -> Option<String> {
     bn_rt::string::string_text(pointer)
 }
 
-fn open_connection(path_str: &str, mode: OpenMode) -> Result<u64, SqliteFailure> {
+fn open_connection(path_str: &str, mode: OpenMode) -> Result<ConnectionState, SqliteFailure> {
     bn_core_sqlite::open_connection(path_str, mode, |canonical_path, write_required| {
         if bn_rt::policy::allows_path(canonical_path, write_required) {
             Ok(())
@@ -42,29 +102,43 @@ fn open_connection(path_str: &str, mode: OpenMode) -> Result<u64, SqliteFailure>
     })
 }
 
+fn open_and_register(
+    ctx: *const bn_ctx,
+    path: *const c_char,
+    out_handle: *mut u64,
+    mode: OpenMode,
+    operation: &str,
+) -> i32 {
+    let Some(path_str) = input_string(path) else {
+        return SqliteFailure::Misuse("invalid null or non-UTF8 path string".into())
+            .report(ctx, operation);
+    };
+    if out_handle.is_null() {
+        return SqliteFailure::Misuse("null out_handle pointer".into()).report(ctx, operation);
+    }
+
+    match open_connection(&path_str, mode) {
+        Ok(state) => {
+            let handle = register_connection(ctx, state);
+            if handle == 0 {
+                return SqliteFailure::Misuse("failed to register connection handle".into())
+                    .report(ctx, operation);
+            }
+            // SAFETY: out_handle pointer checked non-null above.
+            unsafe { *out_handle = handle };
+            0
+        }
+        Err(failure) => failure.report(ctx, operation),
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_sqlite_open(
     ctx: *const bn_ctx,
     path: *const c_char,
     out_handle: *mut u64,
 ) -> i32 {
-    let Some(path_str) = input_string(path) else {
-        return SqliteFailure::Misuse("invalid null or non-UTF8 path string".into())
-            .report(ctx, "BNSqlite.Open");
-    };
-    if out_handle.is_null() {
-        return SqliteFailure::Misuse("null out_handle pointer".into())
-            .report(ctx, "BNSqlite.Open");
-    }
-
-    match open_connection(&path_str, OpenMode::CreateOrReadWrite) {
-        Ok(handle) => {
-            // SAFETY: out_handle pointer checked non-null above.
-            unsafe { *out_handle = handle };
-            0
-        }
-        Err(failure) => failure.report(ctx, "BNSqlite.Open"),
-    }
+    open_and_register(ctx, path, out_handle, OpenMode::CreateOrReadWrite, "BNSqlite.Open")
 }
 
 #[unsafe(no_mangle)]
@@ -73,23 +147,7 @@ pub extern "C" fn bn_rt_sqlite_open_read_only(
     path: *const c_char,
     out_handle: *mut u64,
 ) -> i32 {
-    let Some(path_str) = input_string(path) else {
-        return SqliteFailure::Misuse("invalid null or non-UTF8 path string".into())
-            .report(ctx, "BNSqlite.OpenReadOnly");
-    };
-    if out_handle.is_null() {
-        return SqliteFailure::Misuse("null out_handle pointer".into())
-            .report(ctx, "BNSqlite.OpenReadOnly");
-    }
-
-    match open_connection(&path_str, OpenMode::ReadOnly) {
-        Ok(handle) => {
-            // SAFETY: out_handle pointer checked non-null above.
-            unsafe { *out_handle = handle };
-            0
-        }
-        Err(failure) => failure.report(ctx, "BNSqlite.OpenReadOnly"),
-    }
+    open_and_register(ctx, path, out_handle, OpenMode::ReadOnly, "BNSqlite.OpenReadOnly")
 }
 
 #[unsafe(no_mangle)]
@@ -98,38 +156,7 @@ pub extern "C" fn bn_rt_sqlite_open_existing(
     path: *const c_char,
     out_handle: *mut u64,
 ) -> i32 {
-    let Some(path_str) = input_string(path) else {
-        return SqliteFailure::Misuse("invalid null or non-UTF8 path string".into())
-            .report(ctx, "BNSqlite.OpenExisting");
-    };
-    if out_handle.is_null() {
-        return SqliteFailure::Misuse("null out_handle pointer".into())
-            .report(ctx, "BNSqlite.OpenExisting");
-    }
-
-    match open_connection(&path_str, OpenMode::ExistingReadWrite) {
-        Ok(handle) => {
-            // SAFETY: out_handle pointer checked non-null above.
-            unsafe { *out_handle = handle };
-            0
-        }
-        Err(failure) => failure.report(ctx, "BNSqlite.OpenExisting"),
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_sqlite_retain(ctx: *const bn_ctx, handle: u64) -> i32 {
-    if handle == 0 {
-        return 0;
-    }
-    if bn_core_sqlite::retain(handle) {
-        0
-    } else {
-        SqliteFailure::Closed.report(
-            ctx,
-            bn_core_sqlite::catalog::text("msg.bnsqlite_connection_retain"),
-        )
-    }
+    open_and_register(ctx, path, out_handle, OpenMode::ExistingReadWrite, "BNSqlite.OpenExisting")
 }
 
 #[unsafe(no_mangle)]
@@ -137,18 +164,10 @@ pub extern "C" fn bn_rt_sqlite_close(ctx: *const bn_ctx, handle: u64) -> i32 {
     if handle == 0 {
         return 0;
     }
-    match bn_core_sqlite::close(handle) {
+    let outcome = resolve_connection(ctx, handle).and_then(bn_core_sqlite::close);
+    match outcome {
         Ok(()) => 0,
         Err(failure) => failure.report(ctx, "BNSqlite.Connection.Close"),
-    }
-}
-
-/// The end of one binding of a connection (the handle's release hook).
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_sqlite_release(ctx: *const bn_ctx, handle: u64) -> i32 {
-    match bn_core_sqlite::release(handle) {
-        Ok(()) => 0,
-        Err(failure) => failure.report(ctx, "BNSqlite.Connection.Release"),
     }
 }
 
@@ -159,7 +178,7 @@ pub extern "C" fn bn_rt_sqlite_exec(ctx: *const bn_ctx, handle: u64, sql: *const
             .report(ctx, "BNSqlite.Connection.Exec");
     };
 
-    match bn_core_sqlite::exec(handle, &sql_str) {
+    match resolve_connection(ctx, handle).and_then(|state| bn_core_sqlite::exec(state, &sql_str)) {
         Ok(()) => 0,
         Err(failure) => failure.report(ctx, "BNSqlite.Connection.Exec"),
     }
@@ -180,8 +199,8 @@ pub extern "C" fn bn_rt_sqlite_query(
         return SqliteFailure::Misuse("null out_frame pointer".into()).report(ctx, QUERY_OPERATION);
     }
 
-    match bn_core_sqlite::query(handle, &sql_str) {
-        Ok(query_result) => match hand_to_bndata(ctx, &query_result) {
+    match resolve_connection(ctx, handle).and_then(|state| bn_core_sqlite::query(state, &sql_str)) {
+        Ok(query_result) => match register_query_frame(ctx, query_result) {
             Ok(frame_handle) => {
                 // SAFETY: out_frame checked non-null above.
                 unsafe { *out_frame = frame_handle };
@@ -193,121 +212,59 @@ pub extern "C" fn bn_rt_sqlite_query(
     }
 }
 
-unsafe extern "C" {
-    /// `BNData`'s exported constructor. A frame lives in `BNData`'s one
-    /// registry; this archive carries no copy of it, so the frame a query
-    /// returns is the frame every `BNData` member sees.
-    fn bn_rt_dataframe_create(
-        columns: *const BNDataFrameColumnView,
-        column_count: u32,
-        out_frame: *mut BNDataFrameHandle,
-    ) -> i32;
-}
-
-/// A length as the C ABI carries it.
-fn abi_length(ctx: *const bn_ctx, length: usize) -> Result<u32, i32> {
-    u32::try_from(length).map_err(|_| {
-        SqliteFailure::LimitExceeded(bn_core_sqlite::catalog::fill(
-            "msg.query_length_too_large",
-            &[("length", &length)],
-        ))
-        .report(ctx, QUERY_OPERATION)
-    })
-}
-
-/// One cell as `BNData` reads it; text and blob bytes stay borrowed from the
-/// query result.
-fn abi_value(ctx: *const bn_ctx, value: &SqliteValue) -> Result<BNValue, i32> {
-    let bytes = |data: &[u8]| -> Result<BNValuePayload, i32> {
-        Ok(BNValuePayload {
-            bytes: BNValueBytes {
-                data: data.as_ptr(),
-                length: abi_length(ctx, data.len())?,
-            },
-        })
-    };
-    let (kind, payload) = match value {
-        SqliteValue::Integer(integer) => {
-            (BNValueKind::Integer, BNValuePayload { integer: *integer })
-        }
-        SqliteValue::Float(floating) => (
-            BNValueKind::Float,
-            BNValuePayload {
-                floating: *floating,
-            },
-        ),
-        SqliteValue::Text(text) => (BNValueKind::String, bytes(text)?),
-        SqliteValue::Blob(blob) => (BNValueKind::Bytes, bytes(blob)?),
-        SqliteValue::Null => (BNValueKind::Null, BNValuePayload { integer: 0 }),
-        SqliteValue::NotAvailable => (BNValueKind::NotAvailable, BNValuePayload { integer: 0 }),
-    };
-    Ok(BNValue {
-        kind,
-        flags: 0,
-        payload,
-    })
-}
-
-/// Hands the result to `BNData`, which copies it into a new frame.
-fn hand_to_bndata(
-    ctx: *const bn_ctx,
-    result: &SqliteQueryResult,
-) -> Result<BNDataFrameHandle, i32> {
-    let names = result
-        .columns
-        .iter()
-        .map(|column| CString::new(column.name.as_str()))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|failure| {
-            SqliteFailure::Misuse(failure.to_string()).report(ctx, QUERY_OPERATION)
-        })?;
-    let cells = result
-        .columns
-        .iter()
-        .map(|column| {
-            column
-                .values
-                .iter()
-                .map(|value| abi_value(ctx, value))
-                .collect()
-        })
-        .collect::<Result<Vec<Vec<BNValue>>, i32>>()?;
-    let views = names
-        .iter()
-        .zip(&cells)
-        .map(|(name, values)| {
-            Ok(BNDataFrameColumnView {
-                name: name.as_ptr(),
-                values: values.as_ptr(),
-                length: abi_length(ctx, values.len())?,
-            })
-        })
-        .collect::<Result<Vec<_>, i32>>()?;
-    let mut frame: BNDataFrameHandle = 0;
-    // SAFETY: `views`, `names`, `cells` and the bytes of `result` they borrow
-    // outlive the call, which copies them; `frame` is a writable slot.
-    let status = unsafe {
-        bn_rt_dataframe_create(
-            views.as_ptr(),
-            abi_length(ctx, views.len())?,
-            &raw mut frame,
-        )
-    };
-    if status == 0 {
-        Ok(frame)
-    } else {
-        // `BNData` recorded the report on this thread (its C ABI between
-        // libraries carries no context); it moves to this call's context.
-        let (code, operation, message, cause) = bn_rt::take_error_report();
-        Err(bn_abi::report_failure(
-            ctx, code, &operation, &message, &cause,
-        ))
+fn stored_value(value: SqliteValue) -> StoredValue {
+    match value {
+        SqliteValue::Integer(integer) => StoredValue::Integer(integer),
+        SqliteValue::Float(floating) => StoredValue::Float(floating),
+        SqliteValue::Text(text) => StoredValue::String(text),
+        SqliteValue::Blob(blob) => StoredValue::Bytes(blob),
+        SqliteValue::Null => StoredValue::Null,
+        SqliteValue::NotAvailable => StoredValue::NotAvailable,
     }
+}
+
+/// Constructs a `BNData.DataFrame` ARC object directly from `result`.
+fn register_query_frame(ctx: *const bn_ctx, result: SqliteQueryResult) -> Result<u64, i32> {
+    if ctx.is_null() {
+        return Err(SqliteFailure::Misuse("null call context".into()).report(ctx, QUERY_OPERATION));
+    }
+    // SAFETY: `ctx` was checked non-null.
+    let host = unsafe { (*ctx).host };
+    if host.is_null() {
+        return Err(SqliteFailure::Misuse("null host table".into()).report(ctx, QUERY_OPERATION));
+    }
+    let columns = result
+        .columns
+        .into_iter()
+        .map(|column| DataFrameColumn {
+            name: column.name,
+            values: column.values.into_iter().map(stored_value).collect(),
+        })
+        .collect();
+    let payload = Box::into_raw(Box::new(Mutex::new(DataFrameResource { columns }))).cast::<c_void>();
+    // SAFETY: `ctx` was checked non-null.
+    let host_context = unsafe { (*ctx).host_context };
+    // SAFETY: `host` was checked non-null.
+    let arc_register = unsafe { (*host).arc_register };
+    let handle = arc_register(
+        host_context,
+        DATAFRAME_ARC_CLASS.as_ptr(),
+        payload,
+        Some(destroy_dataframe),
+    );
+    if handle == 0 {
+        destroy_dataframe(payload);
+        return Err(
+            SqliteFailure::Misuse("failed to register DataFrame handle".into())
+                .report(ctx, QUERY_OPERATION),
+        );
+    }
+    Ok(handle)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_sqlite_begin(ctx: *const bn_ctx, handle: u64) -> i32 {
-    match bn_core_sqlite::begin(handle) {
+    match resolve_connection(ctx, handle).and_then(bn_core_sqlite::begin) {
         Ok(()) => 0,
         Err(failure) => failure.report(ctx, "BNSqlite.Connection.Begin"),
     }
@@ -315,7 +272,7 @@ pub extern "C" fn bn_rt_sqlite_begin(ctx: *const bn_ctx, handle: u64) -> i32 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_sqlite_commit(ctx: *const bn_ctx, handle: u64) -> i32 {
-    match bn_core_sqlite::commit(handle) {
+    match resolve_connection(ctx, handle).and_then(bn_core_sqlite::commit) {
         Ok(()) => 0,
         Err(failure) => failure.report(ctx, "BNSqlite.Connection.Commit"),
     }
@@ -323,20 +280,24 @@ pub extern "C" fn bn_rt_sqlite_commit(ctx: *const bn_ctx, handle: u64) -> i32 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_sqlite_rollback(ctx: *const bn_ctx, handle: u64) -> i32 {
-    match bn_core_sqlite::rollback(handle) {
+    match resolve_connection(ctx, handle).and_then(bn_core_sqlite::rollback) {
         Ok(()) => 0,
         Err(failure) => failure.report(ctx, "BNSqlite.Connection.Rollback"),
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_sqlite_changes(_ctx: *const bn_ctx, handle: u64) -> i64 {
-    bn_core_sqlite::changes(handle).unwrap_or(0)
+pub extern "C" fn bn_rt_sqlite_changes(ctx: *const bn_ctx, handle: u64) -> i64 {
+    resolve_connection(ctx, handle)
+        .and_then(bn_core_sqlite::changes)
+        .unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_sqlite_last_insert_rowid(_ctx: *const bn_ctx, handle: u64) -> i64 {
-    bn_core_sqlite::last_insert_rowid(handle).unwrap_or(0)
+pub extern "C" fn bn_rt_sqlite_last_insert_rowid(ctx: *const bn_ctx, handle: u64) -> i64 {
+    resolve_connection(ctx, handle)
+        .and_then(bn_core_sqlite::last_insert_rowid)
+        .unwrap_or(0)
 }
 
 #[cfg(test)]

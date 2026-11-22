@@ -4,7 +4,7 @@ binding	1
 abi	0
 archive	bn_data
 
-handle	DataFrame	bn_rt_dataframe_retain	bn_rt_dataframe_close
+handle	DataFrame	bn_rt_dataframe_destroy
 
 native	DataFrame.CONSTRUCTOR	bn_rt_dataframe_new	static	-	handle
 native	DataFrame.RowCount	bn_rt_dataframe_row_count	self	-	i64

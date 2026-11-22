@@ -8,6 +8,17 @@ fn ctx() -> *const bn_abi::bn_ctx {
     bn_rt::bn_abi_program_context()
 }
 
+fn release_frame(handle: BNDataFrameHandle) {
+    let context = ctx();
+    // SAFETY: `context` is the program context returned by `bn_abi_program_context`.
+    let host = unsafe { (*context).host };
+    // SAFETY: `context` is valid.
+    let host_context = unsafe { (*context).host_context };
+    // SAFETY: `host` is valid.
+    let arc_release = unsafe { (*host).arc_release };
+    arc_release(host_context, handle);
+}
+
 #[test]
 fn headerless_and_empty_csv_preserve_existing_labels_and_dimensions() {
     let frame = frame_from_csv_rows(vec![vec!["é".into(), String::new()]], false, |s| s).unwrap();
@@ -28,9 +39,13 @@ fn headerless_and_empty_csv_preserve_existing_labels_and_dimensions() {
 #[test]
 #[allow(clippy::borrow_as_ptr)]
 fn csv_rejects_ragged_rows_and_duplicate_headers() {
-    for (index, content) in ["a,b\n1\n", "a,b\n1,2,3\n", "a,a\n1,2\n"]
-        .iter()
-        .enumerate()
+    for (index, (content, expected)) in [
+        ("a,b\n1\n", BN_DATAFRAME_INVALID_FORMAT),
+        ("a,b\n1,2,3\n", BN_DATAFRAME_INVALID_FORMAT),
+        ("a,a\n1,2\n", BN_DATAFRAME_DUPLICATE_COLUMN),
+    ]
+    .iter()
+    .enumerate()
     {
         let path = std::env::temp_dir().join(format!("bn-csv-{}-{index}", std::process::id()));
         std::fs::write(&path, content).unwrap();
@@ -43,36 +58,19 @@ fn csv_rejects_ragged_rows_and_duplicate_headers() {
         bn_rt_str_release(sep);
         assert_eq!(bn_rt_file_close(file), 0);
         std::fs::remove_file(path).unwrap();
-        assert_eq!(status, BN_DATAFRAME_INVALID_FORMAT, "{content}");
+        assert_eq!(status, *expected, "{content}");
         assert_eq!(frame, 0);
     }
 }
 
 #[test]
-fn negative_incremental_column_index_is_rejected_without_selecting_column_zero() {
-    let mut frame = 0;
-    assert_eq!(
-        bn_rt_dataframe_create(std::ptr::null(), 0, &raw mut frame),
-        BN_DATAFRAME_OK
-    );
-    assert_eq!(
-        crate::bn_rt_dataframe_set_integer_cell(frame, -1, 0, 42),
-        BN_DATAFRAME_INVALID_ARGUMENT
-    );
-    assert_eq!(bn_rt_dataframe_close(ctx(), frame), BN_DATAFRAME_OK);
-}
-
-#[test]
 fn copy_integer_rejects_64bit_overflow_with_invalid_format() {
-    let mut frame = 0;
-    assert_eq!(
-        bn_rt_dataframe_create(std::ptr::null(), 0, &raw mut frame),
-        BN_DATAFRAME_OK
-    );
+    let frame = bn_rt_dataframe_new(ctx());
+    assert_ne!(frame, 0);
     let col_name = c_string_from_bytes(b"big");
-    let col_idx = super::add_integer_column_storage(frame, "big", 1).expect("add column");
+    let values = [3_000_000_000_i64];
     assert_eq!(
-        crate::bn_rt_dataframe_set_integer_cell(frame, col_idx.cast_signed(), 0, 3_000_000_000_i64),
+        bn_rt_dataframe_add_integer(ctx(), frame, col_name, values.as_ptr().cast(), 1, 4),
         BN_DATAFRAME_OK
     );
     let mut target = [0_i32; 1];
@@ -89,5 +87,5 @@ fn copy_integer_rejects_64bit_overflow_with_invalid_format() {
     );
     assert_eq!(target[0], 0);
     assert_eq!(bn_rt_str_release(col_name), 0);
-    assert_eq!(bn_rt_dataframe_close(ctx(), frame), BN_DATAFRAME_OK);
+    release_frame(frame);
 }

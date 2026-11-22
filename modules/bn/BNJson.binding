@@ -4,7 +4,7 @@ binding	1
 abi	0
 archive	bn_json
 
-handle	Json	bn_rt_json_retain	bn_rt_json_release
+handle	Json	bn_rt_json_destroy
 
 body	Json.CONSTRUCTOR
 native	Json.Parse	bn_rt_json_parse	static	string	handle|error

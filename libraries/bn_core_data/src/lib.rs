@@ -57,3 +57,17 @@ pub enum StoredValue {
     EndOfFile,
     Handle(u64),
 }
+
+/// The ARC class name for `BNData.DataFrame` payloads.
+pub const DATAFRAME_ARC_CLASS: &std::ffi::CStr = c"BNData.DataFrame";
+
+/// The ARC payload type for `BNData.DataFrame` objects.
+pub type DataFramePayload = std::sync::Mutex<DataFrameResource<StoredValue>>;
+
+/// Destructor for `BNData.DataFrame` ARC payloads.
+pub extern "C" fn destroy_dataframe(payload: *mut std::ffi::c_void) {
+    if !payload.is_null() {
+        // SAFETY: `payload` was allocated with `Box::into_raw(Box::new(Mutex::new(frame)))`.
+        drop(unsafe { Box::from_raw(payload.cast::<DataFramePayload>()) });
+    }
+}

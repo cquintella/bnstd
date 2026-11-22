@@ -1,13 +1,10 @@
 //! Stable C ABI for the structural `BNData.DataFrame` operations.
 
 use bn_abi::bn_ctx;
-use std::collections::HashMap;
-use std::ffi::c_char;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::ffi::{c_char, c_void};
+use std::sync::PoisonError;
 
-use crate::counted::{Counted, Release};
-use bn_core_data::DataFailure;
+use bn_core_data::{DATAFRAME_ARC_CLASS, DataFailure, DataFramePayload, destroy_dataframe};
 pub use bn_core_data::{
     CellKind, ConvertedCell, DataFrameColumn, DataFrameJoin, DataFrameJoinConfig,
     DataFrameResource, DataProvider, FillCells, StandardDataProvider, StoredValue,
@@ -17,9 +14,7 @@ pub use bn_core_data::{
     set_column_label, slice_dataframe, transpose_dataframe, zscore_column,
 };
 
-pub use bn_core_data::abi::{
-    BNDataFrameColumnView, BNDataFrameHandle, BNValue, BNValueBytes, BNValueKind, BNValuePayload,
-};
+pub use bn_core_data::abi::BNDataFrameHandle;
 /// The `int32_t` status of an export: 0 is success (the version-0 ABI).
 pub(crate) type BNDataFrameStatus = i32;
 
@@ -33,23 +28,11 @@ pub const BN_DATAFRAME_IO_FAILED: BNDataFrameStatus = bn_core_data::codes::IO_FA
 pub const BN_DATAFRAME_INVALID_FORMAT: BNDataFrameStatus = bn_core_data::codes::INVALID_FORMAT;
 
 pub const BN_DATAFRAME_INVALID_HANDLE: BNDataFrameStatus = BN_DATAFRAME_INVALID_ARGUMENT;
+#[cfg(test)]
 pub(crate) const BN_DATAFRAME_CONTRACT_ERROR: BNDataFrameStatus = BN_DATAFRAME_INVALID_ARGUMENT;
 pub const BN_DATAFRAME_DUPLICATE_COLUMN: BNDataFrameStatus = BN_DATAFRAME_INVALID_ARGUMENT;
 pub const BN_DATAFRAME_COLUMN_LENGTH_MISMATCH: BNDataFrameStatus = BN_DATAFRAME_INVALID_ARGUMENT;
 pub const BN_DATAFRAME_POLICY_DENIED: BNDataFrameStatus = BN_DATAFRAME_IO_FAILED;
-
-/// Reports `failure` on this thread's runtime report: for the C ABI that one
-/// library calls in another (`bn_rt_dataframe_create`), which carries no
-/// context of its own.
-pub(crate) fn failed_on_thread(operation: &str, failure: &DataFailure) -> BNDataFrameStatus {
-    bn_rt::set_error_report(
-        failure.code(),
-        operation,
-        failure.message(),
-        failure.cause(),
-    );
-    failure.code()
-}
 
 /// Reports `failure` on the call's context and returns its status.
 pub(crate) fn failed(
@@ -66,18 +49,12 @@ pub(crate) fn failed(
     )
 }
 
-/// Maximum allowed byte length for column names passed across the C ABI.
-pub(crate) const MAX_COLUMN_NAME_LENGTH: usize = 256;
-
 type Frame = DataFrameResource<StoredValue>;
 
-pub fn register_frame_columns(columns: Vec<DataFrameColumn<StoredValue>>) -> BNDataFrameHandle {
-    store_frame(DataFrameResource { columns })
-}
-
-#[must_use]
-pub fn get_frame_columns(handle: BNDataFrameHandle) -> Option<Vec<DataFrameColumn<StoredValue>>> {
-    with_frames(|frames| frames.get(&handle).map(|f| f.columns.clone()))
+/// Destructor registered with the core ARC for `BNData.DataFrame` payloads.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_dataframe_destroy(payload: *mut c_void) {
+    destroy_dataframe(payload);
 }
 
 pub(crate) fn render_value(value: &StoredValue) -> String {
@@ -93,36 +70,94 @@ pub(crate) fn render_value(value: &StoredValue) -> String {
     }
 }
 
-/// The frames of the module copy that runs on this thread (`bn_core_copy`):
-/// a task's are freed when the task ends.
-struct Registry {
-    next: AtomicU64,
-    frames: Mutex<Counted<Frame>>,
+/// Registers `frame` in the core ARC and returns its handle.
+pub(crate) fn store_frame(ctx: *const bn_ctx, frame: Frame) -> BNDataFrameHandle {
+    if ctx.is_null() {
+        return 0;
+    }
+    // SAFETY: `ctx` was checked non-null.
+    let host = unsafe { (*ctx).host };
+    if host.is_null() {
+        return 0;
+    }
+    let payload = Box::into_raw(Box::new(DataFramePayload::new(frame))).cast::<c_void>();
+    // SAFETY: `ctx` was checked non-null.
+    let host_context = unsafe { (*ctx).host_context };
+    // SAFETY: `host` was checked non-null.
+    let arc_register = unsafe { (*host).arc_register };
+    let id = arc_register(
+        host_context,
+        DATAFRAME_ARC_CLASS.as_ptr(),
+        payload,
+        Some(bn_rt_dataframe_destroy),
+    );
+    if id == 0 {
+        destroy_dataframe(payload);
+    }
+    id
 }
 
-impl Default for Registry {
-    fn default() -> Self {
-        Self {
-            next: AtomicU64::new(1),
-            frames: Mutex::new(Counted::default()),
-        }
+pub(crate) fn resolve_frame<'a>(
+    ctx: *const bn_ctx,
+    handle: BNDataFrameHandle,
+) -> Option<&'a DataFramePayload> {
+    if ctx.is_null() || handle == 0 {
+        return None;
+    }
+    // SAFETY: `ctx` was checked non-null.
+    let host = unsafe { (*ctx).host };
+    if host.is_null() {
+        return None;
+    }
+    // SAFETY: `ctx` was checked non-null.
+    let host_context = unsafe { (*ctx).host_context };
+    // SAFETY: `host` was checked non-null.
+    let arc_resolve = unsafe { (*host).arc_resolve };
+    let ptr = arc_resolve(host_context, handle, DATAFRAME_ARC_CLASS.as_ptr());
+    if ptr.is_null() {
+        None
+    } else {
+        // SAFETY: `ptr` was registered for `DataFramePayload` under `DATAFRAME_ARC_CLASS`.
+        Some(unsafe { &*ptr.cast::<DataFramePayload>() })
     }
 }
 
-fn registry() -> std::sync::Arc<Registry> {
-    bn_core_copy::table::<Registry>()
+pub(crate) fn with_frame<T>(
+    ctx: *const bn_ctx,
+    handle: BNDataFrameHandle,
+    operation: impl FnOnce(&Frame) -> T,
+) -> Option<T> {
+    let payload = resolve_frame(ctx, handle)?;
+    let guard = payload.lock().unwrap_or_else(PoisonError::into_inner);
+    Some(operation(&guard))
 }
 
-/// Stores `frame` under a new handle with one holder, count and frame in one
-/// step.
-pub(crate) fn store_frame(frame: Frame) -> BNDataFrameHandle {
-    let reg = registry();
-    let handle = reg.next.fetch_add(1, Ordering::Relaxed);
-    reg.frames
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(handle, frame);
-    handle
+pub(crate) fn with_frame_mut<T>(
+    ctx: *const bn_ctx,
+    handle: BNDataFrameHandle,
+    operation: impl FnOnce(&mut Frame) -> T,
+) -> Option<T> {
+    let payload = resolve_frame(ctx, handle)?;
+    let mut guard = payload.lock().unwrap_or_else(PoisonError::into_inner);
+    Some(operation(&mut guard))
+}
+
+pub(crate) fn with_two_frames<T>(
+    ctx: *const bn_ctx,
+    left: BNDataFrameHandle,
+    right: BNDataFrameHandle,
+    operation: impl FnOnce(&Frame, &Frame) -> T,
+) -> Option<T> {
+    let left_payload = resolve_frame(ctx, left)?;
+    let right_payload = resolve_frame(ctx, right)?;
+    if std::ptr::eq(left_payload, right_payload) {
+        let guard = left_payload.lock().unwrap_or_else(PoisonError::into_inner);
+        Some(operation(&guard, &guard))
+    } else {
+        let left_guard = left_payload.lock().unwrap_or_else(PoisonError::into_inner);
+        let right_guard = right_payload.lock().unwrap_or_else(PoisonError::into_inner);
+        Some(operation(&left_guard, &right_guard))
+    }
 }
 
 pub(crate) fn input_string(pointer: *const c_char) -> Option<String> {
@@ -142,15 +177,13 @@ fn add_column(
     let Some(name) = input_string(name) else {
         return failed(ctx, op_name, &DataFailure::InvalidHandle);
     };
-    with_frames(|frames| {
-        let Some(frame) = frames.get_mut(&frame) else {
-            return failed(ctx, op_name, &DataFailure::InvalidHandle);
-        };
+    with_frame_mut(ctx, frame, |frame| {
         add_dataframe_column(frame, name, values).map_or_else(
             |failure| failed(ctx, op_name, &failure),
             |()| BN_DATAFRAME_OK,
         )
     })
+    .unwrap_or_else(|| failed(ctx, op_name, &DataFailure::InvalidHandle))
 }
 
 pub(crate) unsafe fn read_integer_vector(ptr: *const u8, len: i32, elem_code: i32) -> Vec<i64> {
@@ -226,10 +259,13 @@ unsafe fn read_string_vector(ptr: *const u8, len: i32) -> Vec<String> {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dataframe_new(_ctx: *const bn_ctx) -> u64 {
-    store_frame(DataFrameResource {
-        columns: Vec::new(),
-    })
+pub extern "C" fn bn_rt_dataframe_new(ctx: *const bn_ctx) -> u64 {
+    store_frame(
+        ctx,
+        DataFrameResource {
+            columns: Vec::new(),
+        },
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -351,22 +387,23 @@ pub extern "C" fn bn_rt_dataframe_set_label(
             &DataFailure::InvalidHandle,
         );
     };
-    with_frames(|frames| {
-        let Some(frame) = frames.get_mut(&frame) else {
-            return failed(
-                ctx,
-                "BNData.DataFrame.SetLabel",
-                &DataFailure::InvalidHandle,
-            );
-        };
+    with_frame_mut(ctx, frame, |frame| {
         set_column_label(frame, &old_label, &new_label).map_or_else(
             |failure| failed(ctx, "BNData.DataFrame.SetLabel", &failure),
             |()| BN_DATAFRAME_OK,
         )
     })
+    .unwrap_or_else(|| {
+        failed(
+            ctx,
+            "BNData.DataFrame.SetLabel",
+            &DataFailure::InvalidHandle,
+        )
+    })
 }
 
 fn cell(
+    ctx: *const bn_ctx,
     frame: BNDataFrameHandle,
     row: i64,
     name: *const c_char,
@@ -377,10 +414,8 @@ fn cell(
     let Ok(row_idx) = usize::try_from(row) else {
         return Err(DataFailure::RowIndexOutOfRange { row, count: 0 });
     };
-    with_frames(|frames| {
-        let frame = frames.get(&frame).ok_or(DataFailure::InvalidHandle)?;
-        get_dataframe_cell(frame, &name, row_idx).cloned()
-    })
+    with_frame(ctx, frame, |frame| get_dataframe_cell(frame, &name, row_idx).cloned())
+        .unwrap_or(Err(DataFailure::InvalidHandle))
 }
 
 macro_rules! get_scalar {
@@ -401,7 +436,7 @@ macro_rules! get_scalar {
                     &DataFailure::InvalidHandle,
                 );
             }
-            match cell(frame, row, name) {
+            match cell(ctx, frame, row, name) {
                 // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
                 Ok(StoredValue::$variant(value)) => unsafe {
                     out.write(value as $output);
@@ -455,7 +490,7 @@ pub extern "C" fn bn_rt_dataframe_get_boolean(
             &DataFailure::InvalidHandle,
         );
     }
-    match cell(frame, row, name) {
+    match cell(ctx, frame, row, name) {
         Ok(StoredValue::Boolean(val)) => unsafe {
             out.write(if val { 1 } else { 0 });
             out_na.write(0);
@@ -496,7 +531,7 @@ pub extern "C" fn bn_rt_dataframe_get_string(
             &DataFailure::InvalidHandle,
         );
     }
-    match cell(frame, row, name) {
+    match cell(ctx, frame, row, name) {
         Ok(StoredValue::String(value) | StoredValue::Bytes(value)) => {
             let value = bn_rt::text_abi::owned_c_string(&value);
             if value.is_null() {
@@ -566,8 +601,7 @@ pub extern "C" fn bn_rt_dataframe_reduce(
     let Some(name) = input_string(name) else {
         return failed(ctx, &op_name, &DataFailure::InvalidHandle);
     };
-    let result = with_frames(|frames| {
-        let frame = frames.get(&frame).ok_or(DataFailure::InvalidHandle)?;
+    let result = with_frame(ctx, frame, |frame| {
         dataframe_reduce_column(frame, &name, method, |value| match value {
             #[allow(clippy::cast_precision_loss)]
             StoredValue::Integer(value) => Ok(Some(*value as f64)),
@@ -575,7 +609,8 @@ pub extern "C" fn bn_rt_dataframe_reduce(
             StoredValue::NotAvailable => Ok(None),
             _ => Err(DataFailure::NonNumericColumn(name.clone())),
         })
-    });
+    })
+    .unwrap_or(Err(DataFailure::InvalidHandle));
     match result {
         Ok(bn_core_math::Reduction::Float(value)) => {
             // SAFETY: `out` and `out_na` were checked non-null and point at writable caller slots.
@@ -653,17 +688,15 @@ pub extern "C" fn bn_rt_dataframe_column_name(
             },
         );
     };
-    let result = with_frames(|frames| {
-        let Some(source) = frames.get(&frame) else {
-            return Err(DataFailure::InvalidHandle);
-        };
+    let result = with_frame(ctx, frame, |source| {
         bn_core_data::column_name(source, idx)
             .map(str::to_owned)
             .map_err(|_| DataFailure::ColumnIndexOutOfRange {
                 column: index,
                 count: source.columns.len(),
             })
-    });
+    })
+    .unwrap_or(Err(DataFailure::InvalidHandle));
     match result {
         Ok(name) => {
             let c_str = bn_rt::text_abi::owned_c_string(name.as_bytes());
@@ -683,237 +716,6 @@ pub extern "C" fn bn_rt_dataframe_column_name(
     }
 }
 
-pub(crate) fn with_frames<T>(
-    operation: impl FnOnce(&mut HashMap<BNDataFrameHandle, Frame>) -> T,
-) -> T {
-    operation(
-        &mut registry()
-            .frames
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .values,
-    )
-}
-
-pub(crate) fn add_integer_column_storage(
-    frame: BNDataFrameHandle,
-    name: &str,
-    length: u32,
-) -> Result<u32, BNDataFrameStatus> {
-    with_frames(|frames| {
-        let Some(resource) = frames.get_mut(&frame) else {
-            return Err(failed_on_thread(
-                "BNData.DataFrame.AddIntegerColumn",
-                &DataFailure::InvalidHandle,
-            ));
-        };
-        let index = u32::try_from(resource.columns.len()).map_err(|_| {
-            failed_on_thread(
-                "BNData.DataFrame.AddIntegerColumn",
-                &DataFailure::InvalidFormat("column count overflow".into()),
-            )
-        })?;
-        add_dataframe_column(
-            resource,
-            name.to_owned(),
-            vec![StoredValue::Integer(0); usize::try_from(length).unwrap_or(0)],
-        )
-        .map_err(|failure| failed_on_thread("BNData.DataFrame.AddIntegerColumn", &failure))?;
-        Ok(index)
-    })
-}
-
-pub(crate) fn set_integer_cell_storage(
-    frame: BNDataFrameHandle,
-    column: u32,
-    row: u32,
-    value: i64,
-) -> BNDataFrameStatus {
-    with_frames(|frames| {
-        let Some(resource) = frames.get_mut(&frame) else {
-            return failed_on_thread(
-                "BNData.DataFrame.SetIntegerCell",
-                &DataFailure::InvalidHandle,
-            );
-        };
-        let Some(cell) = resource
-            .columns
-            .get_mut(usize::try_from(column).unwrap_or(usize::MAX))
-            .and_then(|column| {
-                column
-                    .values
-                    .get_mut(usize::try_from(row).unwrap_or(usize::MAX))
-            })
-        else {
-            return failed_on_thread(
-                "BNData.DataFrame.SetIntegerCell",
-                &DataFailure::RowIndexOutOfRange {
-                    row: i64::from(row),
-                    count: resource.columns.first().map_or(0, |c| c.values.len()),
-                },
-            );
-        };
-        *cell = StoredValue::Integer(value);
-        BN_DATAFRAME_OK
-    })
-}
-
-pub(crate) fn column_name_storage(
-    frame: BNDataFrameHandle,
-    index: u32,
-) -> Result<String, BNDataFrameStatus> {
-    with_frames(|frames| {
-        let Some(resource) = frames.get(&frame) else {
-            return Err(failed_on_thread(
-                "BNData.DataFrame.ColumnName",
-                &DataFailure::InvalidHandle,
-            ));
-        };
-        bn_core_data::column_name(resource, usize::try_from(index).unwrap_or(usize::MAX))
-            .map(str::to_owned)
-            .map_err(|_| {
-                failed_on_thread(
-                    "BNData.DataFrame.ColumnName",
-                    &DataFailure::ColumnIndexOutOfRange {
-                        column: i64::from(index),
-                        count: resource.columns.len(),
-                    },
-                )
-            })
-    })
-}
-
-#[allow(unsafe_code)]
-// SAFETY: the caller meets the precondition on this function; an AVX2 kernel runs only after the runtime feature check.
-unsafe fn copy_value(value: &BNValue) -> Option<StoredValue> {
-    // Validate value.kind range before inspecting union payload to avoid UB on hostile/uninitialized FFI values.
-    // We read the raw 4-byte discriminant at value's address.
-    // SAFETY: this match arm is the active field of the C union, and the kind was range-checked before the read.
-    let raw_kind = unsafe { *std::ptr::from_ref::<BNValue>(value).cast::<u32>() };
-    if raw_kind > (BNValueKind::EndOfFile as u32) {
-        return None;
-    }
-    match value.kind {
-        BNValueKind::Boolean => {
-            // SAFETY: this match arm is the active field of the C union, and the kind was range-checked before the read.
-            Some(StoredValue::Boolean(unsafe { value.payload.boolean != 0 }))
-        }
-        BNValueKind::Integer => {
-            // SAFETY: this match arm is the active field of the C union, and the kind was range-checked before the read.
-            Some(StoredValue::Integer(unsafe { value.payload.integer }))
-        }
-        BNValueKind::Float => {
-            // SAFETY: this match arm is the active field of the C union, and the kind was range-checked before the read.
-            Some(StoredValue::Float(unsafe { value.payload.floating }))
-        }
-        BNValueKind::String | BNValueKind::Bytes => {
-            // SAFETY: this match arm is the active field of the C union, and the kind was range-checked before the read.
-            let bytes = unsafe { value.payload.bytes };
-            if bytes.length > 0 && bytes.data.is_null() {
-                return None;
-            }
-            let copied = if bytes.length == 0 {
-                Vec::new()
-            } else {
-                // SAFETY: the pointer and the length describe a buffer the caller allocated and keeps alive for this call.
-                unsafe {
-                    std::slice::from_raw_parts(bytes.data, usize::try_from(bytes.length).ok()?)
-                }
-                .to_vec()
-            };
-            if value.kind == BNValueKind::String {
-                Some(StoredValue::String(copied))
-            } else {
-                Some(StoredValue::Bytes(copied))
-            }
-        }
-        BNValueKind::Null => Some(StoredValue::Null),
-        BNValueKind::NotAvailable => Some(StoredValue::NotAvailable),
-        BNValueKind::EndOfFile => Some(StoredValue::EndOfFile),
-        BNValueKind::Handle => {
-            // SAFETY: the caller meets the precondition on this function; an AVX2 kernel runs only after the runtime feature check.
-            Some(StoredValue::Handle(unsafe { value.payload.handle }))
-        }
-    }
-}
-
-#[allow(unsafe_code)]
-// SAFETY: the caller meets the precondition on this function; an AVX2 kernel runs only after the runtime feature check.
-unsafe fn copy_column(view: &BNDataFrameColumnView) -> Option<DataFrameColumn<StoredValue>> {
-    if view.name.is_null() || (view.length > 0 && view.values.is_null()) {
-        return None;
-    }
-    // The name is a NUL-terminated C string of unknown allocation size: read
-    // it one byte at a time and stop at its terminator, never past it. A
-    // slice of the whole bound would read beyond a short name's allocation.
-    let start = view.name.cast::<u8>();
-    let name_bytes = (0..=MAX_COLUMN_NAME_LENGTH)
-        .map(|offset| {
-            let byte = start.wrapping_add(offset);
-            // SAFETY: every byte up to and including the terminator belongs to
-            // the caller's string; the scan stops at the first NUL.
-            unsafe { byte.read() }
-        })
-        .take_while(|&byte| byte != 0)
-        .collect::<Vec<u8>>();
-    if name_bytes.len() > MAX_COLUMN_NAME_LENGTH {
-        return None;
-    }
-    let name = String::from_utf8(name_bytes).ok()?;
-    let values = if view.length == 0 {
-        Vec::new()
-    } else {
-        // SAFETY: the pointer and the length describe a buffer the caller allocated and keeps alive for this call.
-        unsafe { std::slice::from_raw_parts(view.values, usize::try_from(view.length).ok()?) }
-            .iter()
-            // SAFETY: the callee checks the kind and the pointers before it reads them.
-            .map(|value| unsafe { copy_value(value) })
-            .collect::<Option<Vec<_>>>()?
-    };
-    Some(DataFrameColumn { name, values })
-}
-
-/// Creates a frame by copying borrowed column views into the runtime registry.
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dataframe_create(
-    columns: *const BNDataFrameColumnView,
-    column_count: u32,
-    out_frame: *mut BNDataFrameHandle,
-) -> BNDataFrameStatus {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if out_frame.is_null() || (column_count > 0 && columns.is_null()) {
-            return failed_on_thread("BNData.DataFrame.Create", &DataFailure::InvalidHandle);
-        }
-        let views = if column_count == 0 {
-            &[]
-        } else {
-            // SAFETY: the pointer and the length describe a buffer the caller allocated and keeps alive for this call.
-            unsafe {
-                std::slice::from_raw_parts(columns, usize::try_from(column_count).unwrap_or(0))
-            }
-        };
-        let Some(columns) = views
-            .iter()
-            // SAFETY: the callee checks the kind and the pointers before it reads them.
-            .map(|view| unsafe { copy_column(view) })
-            .collect::<Option<Vec<_>>>()
-        else {
-            return failed_on_thread(
-                "BNData.DataFrame.Create",
-                &DataFailure::InvalidArgument("invalid column view".into()),
-            );
-        };
-        let handle = store_frame(DataFrameResource { columns });
-        // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-        unsafe {
-            *out_frame = handle;
-        }
-        BN_DATAFRAME_OK
-    }))
-    .unwrap_or_else(|_| failed_on_thread("BNData.DataFrame.Create", &DataFailure::InvalidHandle))
-}
-
 pub use crate::dataframe_csv::{bn_rt_dataframe_read_csv, bn_rt_dataframe_write_csv};
 pub use crate::dataframe_ops::{
     bn_rt_dataframe_append_columns, bn_rt_dataframe_append_rows, bn_rt_dataframe_column_count,
@@ -923,56 +725,6 @@ pub use crate::dataframe_ops::{
     bn_rt_dataframe_select, bn_rt_dataframe_slice, bn_rt_dataframe_transpose,
     bn_rt_dataframe_zscore,
 };
-
-/// One more binding holds the frame behind `frame` (a copy). Handle 0 is
-/// the error case of `DataFrame OR Error`, which holds no frame.
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dataframe_retain(
-    ctx: *const bn_ctx,
-    frame: BNDataFrameHandle,
-) -> BNDataFrameStatus {
-    if frame == 0 {
-        return BN_DATAFRAME_OK;
-    }
-    let held = registry()
-        .frames
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .retain(frame);
-    if held {
-        BN_DATAFRAME_OK
-    } else {
-        failed(
-            ctx,
-            bn_core_data::catalog::text("msg.bndata_dataframe_retain"),
-            &DataFailure::InvalidHandle,
-        )
-    }
-}
-
-/// Closes a frame handle. Decrements reference count, freeing the frame when
-/// reaching 0. Handle 0 is the error case of `DataFrame OR Error`.
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dataframe_close(
-    ctx: *const bn_ctx,
-    frame: BNDataFrameHandle,
-) -> BNDataFrameStatus {
-    if frame == 0 {
-        return BN_DATAFRAME_OK;
-    }
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let released = registry()
-            .frames
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .release(frame);
-        if matches!(released, Release::Unknown) {
-            return failed(ctx, "BNData.DataFrame.Close", &DataFailure::InvalidHandle);
-        }
-        BN_DATAFRAME_OK
-    }))
-    .unwrap_or_else(|_| failed(ctx, "BNData.DataFrame.Close", &DataFailure::InvalidHandle))
-}
 
 #[cfg(test)]
 #[path = "dataframe_csv_tests.rs"]
