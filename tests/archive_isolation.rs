@@ -157,3 +157,56 @@ fn no_library_archive_carries_another_librarys_code() {
         "a library archive defines another library's symbols (separate handle tables): {embedded:#?}"
     );
 }
+
+#[test]
+fn no_library_keeps_a_handle_table() {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let libraries_dir = manifest_dir.join("libraries");
+    let mut offenders = Vec::new();
+    for entry in std::fs::read_dir(&libraries_dir).expect("read libraries dir") {
+        let entry = entry.expect("dir entry");
+        if !entry.path().is_dir() {
+            continue;
+        }
+        let src_dir = entry.path().join("src");
+        if src_dir.is_dir() {
+            let mut stack = vec![src_dir];
+            while let Some(dir) = stack.pop() {
+                for item in std::fs::read_dir(&dir).expect("read src dir") {
+                    let item = item.expect("src item");
+                    let path = item.path();
+                    if path.is_dir() {
+                        stack.push(path);
+                    } else if path.extension().is_some_and(|e| e == "rs") {
+                        let text = std::fs::read_to_string(&path).expect("read rust source");
+                        if text.contains("bn_core_copy::table") {
+                            offenders.push(format!("{} calls bn_core_copy::table", path.display()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let bindings_dir = manifest_dir.join("modules/bn");
+    for entry in std::fs::read_dir(&bindings_dir).expect("read modules/bn dir") {
+        let path = entry.expect("binding entry").path();
+        if path.extension().is_some_and(|e| e == "binding") {
+            let text = std::fs::read_to_string(&path).expect("read binding");
+            for (idx, line) in text.lines().enumerate() {
+                let fields: Vec<&str> = line.split('\t').collect();
+                if fields.first() == Some(&"handle") && fields.len() != 3 {
+                    offenders.push(format!(
+                        "{}:{} uses non-ARC handle record ({} fields)",
+                        path.display(),
+                        idx + 1,
+                        fields.len()
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "library crates must not keep handle tables: {offenders:#?}"
+    );
+}

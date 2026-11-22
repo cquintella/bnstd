@@ -9,59 +9,45 @@ mod tests {
 
     #[test]
     fn test_record_lifecycle() {
-        let h = allocate_record(TYPE_INT32, CValuePayload::Int32(42));
-        let rec = get_record(h).expect("get record");
-        assert_eq!(rec.type_code, TYPE_INT32);
-        match rec.payload {
+        let rec = Record::shared(TYPE_INT32, CValuePayload::Int32(42));
+        let guard = rec.lock().unwrap();
+        assert_eq!(guard.type_code, TYPE_INT32);
+        match guard.payload {
             CValuePayload::Int32(val) => assert_eq!(val, 42),
             _ => panic!("unexpected payload"),
         }
-        release_record(h);
-        assert!(get_record(h).is_none());
     }
 
     #[test]
     fn test_libc_strlen_and_labs() {
         let libc_name = system_c_library_name();
 
-        let arg_h = allocate_record(TYPE_STRING, CValuePayload::String("hello world".into()));
-        let res_h = allocate_record(TYPE_SIZE_T, CValuePayload::SizeT(0));
+        let arg_rec = Record::shared(TYPE_STRING, CValuePayload::String("hello world".into()));
+        let res_rec = Record::shared(TYPE_SIZE_T, CValuePayload::SizeT(0));
 
-        let call_res = call_c_function(libc_name, "strlen", &[], &[arg_h], res_h);
+        let call_res = call_c_function_records(libc_name, "strlen", &[], &[arg_rec], &res_rec);
         assert!(call_res.is_ok(), "strlen call failed: {:?}", call_res.err());
 
-        let res_rec = get_record(res_h).expect("read result");
-        match res_rec.payload {
+        let guard = res_rec.lock().unwrap();
+        match guard.payload {
             CValuePayload::SizeT(len) => assert_eq!(len, 11),
             _ => panic!("unexpected payload for strlen"),
         }
-
-        release_record(arg_h);
-        release_record(res_h);
     }
 
     #[test]
     fn test_handle_result_reuses_and_frees_child_handle() {
-        let hr = allocate_record(
+        let hr = Record::shared(
             TYPE_HANDLE_RESULT,
             CValuePayload::HandleResult(Some(std::ptr::without_provenance_mut(0x1234))),
         );
-        let child1 = handle_result_child_handle(hr).expect("first child handle");
-        let child2 = handle_result_child_handle(hr).expect("second child handle");
-        assert_eq!(
-            child1, child2,
-            "HandleResult.Value() must reuse child handle"
-        );
-        assert!(get_record(hr).is_some());
-        assert!(get_record(child1).is_some());
-        assert_ne!(hr, child1);
-
-        release_record(hr);
-        assert!(get_record(hr).is_none());
+        let child1 = handle_result_child_record(&hr).expect("first child record");
+        let child2 = handle_result_child_record(&hr).expect("second child record");
         assert!(
-            get_record(child1).is_none(),
-            "releasing HandleResult must release its child Handle"
+            std::sync::Arc::ptr_eq(&child1, &child2),
+            "HandleResult.Value() must reuse child record"
         );
+        assert!(!std::sync::Arc::ptr_eq(&hr, &child1));
     }
 
     #[test]
@@ -70,7 +56,7 @@ mod tests {
         let dummy_ptr = std::ptr::without_provenance_mut(0x1000);
         for elem_size in [2usize, 4, 8] {
             for bad_count in [usize::MAX, (usize::MAX / elem_size) + 1] {
-                let arr = allocate_record(
+                let arr = Record::new(
                     TYPE_ARRAY,
                     CValuePayload::Array {
                         data: backing.as_mut_ptr(),
@@ -80,14 +66,13 @@ mod tests {
                     },
                 );
                 assert!(
-                    array_read_from(arr, dummy_ptr).is_err(),
+                    array_read_from_record(&arr, dummy_ptr).is_err(),
                     "overflowing count * element_size ({elem_size} * {bad_count}) must fail"
                 );
                 assert!(
-                    array_write_to(arr, dummy_ptr).is_err(),
+                    array_write_to_record(&arr, dummy_ptr).is_err(),
                     "overflowing count * element_size ({elem_size} * {bad_count}) must fail"
                 );
-                release_record(arr);
             }
         }
     }
@@ -113,10 +98,8 @@ mod tests {
                         .expect("resolve strlen");
                     assert_ne!(sym, 0);
 
-                    let rec = allocate_record(TYPE_INT32, CValuePayload::Int32(i));
-                    assert!(get_record(rec).is_some());
-                    release_record(rec);
-                    assert!(get_record(rec).is_none());
+                    let rec = Record::shared(TYPE_INT32, CValuePayload::Int32(i));
+                    assert_eq!(rec.lock().unwrap().type_code, TYPE_INT32);
                 });
             }
         });
@@ -181,19 +164,17 @@ mod tests {
         assert_eq!(system_c_library_name_for_os("linux"), "libc.so.6");
 
         let libc_name = system_c_library_name();
-        let res_h = allocate_record(TYPE_LONG, CValuePayload::Long(0));
+        let res_rec = Record::shared(TYPE_LONG, CValuePayload::Long(0));
         for val in [i64::from(i32::MAX) + 1, i64::from(i32::MIN) - 1] {
-            let arg_h = allocate_record(TYPE_LONG, CValuePayload::Long(val));
-            let res = call_c_function(libc_name, "labs", &[], &[arg_h], res_h);
+            let arg_rec = Record::shared(TYPE_LONG, CValuePayload::Long(val));
+            let res = call_c_function_records(libc_name, "labs", &[], &[arg_rec], &res_rec);
             let expected_ok =
                 validate_c_long_for_width(val, std::mem::size_of::<libc::c_long>()).is_ok();
             assert_eq!(res.is_ok(), expected_ok);
             if let Err(err) = res {
                 assert_eq!(err.code, ERROR_VALUE_OUT_OF_RANGE);
             }
-            release_record(arg_h);
         }
-        release_record(res_h);
     }
 
     #[test]

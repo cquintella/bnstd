@@ -6,44 +6,179 @@
 //! C ABI exports for `BNFfi` standard module native calls.
 
 #![allow(unsafe_code)]
-#![allow(clippy::missing_safety_doc)]
-#![allow(clippy::match_same_arms)]
-#![allow(clippy::manual_let_else)]
-#![allow(clippy::cast_possible_truncation)]
+#![allow(
+    clippy::missing_safety_doc,
+    clippy::match_same_arms,
+    clippy::manual_let_else,
+    clippy::cast_possible_truncation,
+    clippy::allow_attributes_without_reason,
+    reason = "C ABI exports for libffi record payloads"
+)]
 
-use std::ffi::{c_char, c_void};
+use std::ffi::{CStr, c_char, c_void};
 
 use bn_core_ffi::ffi::{
-    CValuePayload, ERROR_INVALID_ARGUMENT, TYPE_ARGS, allocate_record, args_add, args_count,
-    array_read_from, array_write_to, call_c_function_with_args, get_handle_ptr, get_record,
-    handle_result_child_handle, read_c_string, release_record, update_record_payload,
+    CValuePayload, ERROR_INVALID_ARGUMENT, Record, SharedRecord, TYPE_ARGS, TYPE_BOOL,
+    TYPE_BYTE_ARRAY, TYPE_DOUBLE, TYPE_DOUBLE_ARRAY, TYPE_FLOAT, TYPE_FLOAT_ARRAY, TYPE_HANDLE,
+    TYPE_HANDLE_RESULT, TYPE_INT, TYPE_INT8, TYPE_INT8_ARRAY, TYPE_INT16, TYPE_INT16_ARRAY,
+    TYPE_INT32, TYPE_INT32_ARRAY, TYPE_INT64, TYPE_INT64_ARRAY, TYPE_LONG, TYPE_SIZE_T,
+    TYPE_STRING, TYPE_UINT, TYPE_UINT8, TYPE_UINT16, TYPE_UINT16_ARRAY, TYPE_UINT32,
+    TYPE_UINT32_ARRAY, TYPE_UINT64, TYPE_UINT64_ARRAY, TYPE_ULONG, TYPE_VOID, args_add_record,
+    args_count_record, array_read_from_record, array_write_to_record,
+    call_c_function_with_args_record, handle_result_child_record, read_c_string, record_handle_ptr,
 };
 
+const FFI_ARC_CLASSES: &[&CStr] = &[
+    c"BNFfi.Int8",
+    c"BNFfi.UInt8",
+    c"BNFfi.Int16",
+    c"BNFfi.UInt16",
+    c"BNFfi.Int32",
+    c"BNFfi.UInt32",
+    c"BNFfi.Int64",
+    c"BNFfi.UInt64",
+    c"BNFfi.Int",
+    c"BNFfi.UInt",
+    c"BNFfi.Long",
+    c"BNFfi.ULong",
+    c"BNFfi.SizeT",
+    c"BNFfi.Float",
+    c"BNFfi.Double",
+    c"BNFfi.Bool",
+    c"BNFfi.String",
+    c"BNFfi.Void",
+    c"BNFfi.Handle",
+    c"BNFfi.HandleResult",
+    c"BNFfi.ByteArray",
+    c"BNFfi.Int8Array",
+    c"BNFfi.Int16Array",
+    c"BNFfi.Int32Array",
+    c"BNFfi.Int64Array",
+    c"BNFfi.UInt16Array",
+    c"BNFfi.UInt32Array",
+    c"BNFfi.UInt64Array",
+    c"BNFfi.FloatArray",
+    c"BNFfi.DoubleArray",
+    c"BNFfi.Args",
+];
+
+fn class_for_type_code(type_code: u32) -> &'static CStr {
+    match type_code {
+        TYPE_INT8 => c"BNFfi.Int8",
+        TYPE_UINT8 => c"BNFfi.UInt8",
+        TYPE_INT16 => c"BNFfi.Int16",
+        TYPE_UINT16 => c"BNFfi.UInt16",
+        TYPE_INT32 => c"BNFfi.Int32",
+        TYPE_UINT32 => c"BNFfi.UInt32",
+        TYPE_INT64 => c"BNFfi.Int64",
+        TYPE_UINT64 => c"BNFfi.UInt64",
+        TYPE_INT => c"BNFfi.Int",
+        TYPE_UINT => c"BNFfi.UInt",
+        TYPE_LONG => c"BNFfi.Long",
+        TYPE_ULONG => c"BNFfi.ULong",
+        TYPE_SIZE_T => c"BNFfi.SizeT",
+        TYPE_FLOAT => c"BNFfi.Float",
+        TYPE_DOUBLE => c"BNFfi.Double",
+        TYPE_BOOL => c"BNFfi.Bool",
+        TYPE_STRING => c"BNFfi.String",
+        TYPE_HANDLE => c"BNFfi.Handle",
+        TYPE_HANDLE_RESULT => c"BNFfi.HandleResult",
+        TYPE_BYTE_ARRAY => c"BNFfi.ByteArray",
+        TYPE_INT8_ARRAY => c"BNFfi.Int8Array",
+        TYPE_INT16_ARRAY => c"BNFfi.Int16Array",
+        TYPE_INT32_ARRAY => c"BNFfi.Int32Array",
+        TYPE_INT64_ARRAY => c"BNFfi.Int64Array",
+        TYPE_UINT16_ARRAY => c"BNFfi.UInt16Array",
+        TYPE_UINT32_ARRAY => c"BNFfi.UInt32Array",
+        TYPE_UINT64_ARRAY => c"BNFfi.UInt64Array",
+        TYPE_FLOAT_ARRAY => c"BNFfi.FloatArray",
+        TYPE_DOUBLE_ARRAY => c"BNFfi.DoubleArray",
+        TYPE_ARGS => c"BNFfi.Args",
+        _ => c"BNFfi.Void",
+    }
+}
+
+fn effective_ctx(ctx: *const bn_abi::bn_ctx) -> *const bn_abi::bn_ctx {
+    if ctx.is_null() {
+        bn_rt::bn_abi_program_context()
+    } else {
+        ctx
+    }
+}
+
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_new_record(type_code: u32) -> u64 {
-    let payload = match type_code {
-        bn_core_ffi::ffi::TYPE_INT8 => CValuePayload::Int8(0),
-        bn_core_ffi::ffi::TYPE_UINT8 => CValuePayload::UInt8(0),
-        bn_core_ffi::ffi::TYPE_INT16 => CValuePayload::Int16(0),
-        bn_core_ffi::ffi::TYPE_UINT16 => CValuePayload::UInt16(0),
-        bn_core_ffi::ffi::TYPE_INT32 | bn_core_ffi::ffi::TYPE_INT => CValuePayload::Int32(0),
-        bn_core_ffi::ffi::TYPE_UINT32 | bn_core_ffi::ffi::TYPE_UINT => CValuePayload::UInt32(0),
-        bn_core_ffi::ffi::TYPE_INT64 => CValuePayload::Int64(0),
-        bn_core_ffi::ffi::TYPE_UINT64 => CValuePayload::UInt64(0),
-        bn_core_ffi::ffi::TYPE_LONG => CValuePayload::Long(0),
-        bn_core_ffi::ffi::TYPE_ULONG => CValuePayload::ULong(0),
-        bn_core_ffi::ffi::TYPE_SIZE_T => CValuePayload::SizeT(0),
-        bn_core_ffi::ffi::TYPE_FLOAT => CValuePayload::Float(0.0),
-        bn_core_ffi::ffi::TYPE_DOUBLE => CValuePayload::Double(0.0),
-        bn_core_ffi::ffi::TYPE_BOOL => CValuePayload::Bool(false),
-        bn_core_ffi::ffi::TYPE_STRING => CValuePayload::String(String::new()),
-        bn_core_ffi::ffi::TYPE_VOID => CValuePayload::Void,
-        bn_core_ffi::ffi::TYPE_HANDLE => CValuePayload::Handle(std::ptr::null_mut()),
-        bn_core_ffi::ffi::TYPE_HANDLE_RESULT => CValuePayload::HandleResult(None),
-        TYPE_ARGS => CValuePayload::Args(Vec::new()),
-        _ => CValuePayload::Void,
-    };
-    allocate_record(type_code, payload)
+pub extern "C" fn bn_rt_ffi_destroy(payload: *mut c_void) {
+    if payload.is_null() {
+        return;
+    }
+    // SAFETY: `payload` was allocated with `Box::into_raw(Box::new(SharedRecord))`.
+    drop(unsafe { Box::from_raw(payload.cast::<SharedRecord>()) });
+}
+
+fn register_shared_record(
+    ctx: *const bn_abi::bn_ctx,
+    class: &CStr,
+    record: SharedRecord,
+) -> u64 {
+    let ctx = effective_ctx(ctx);
+    if ctx.is_null() {
+        return 0;
+    }
+    // SAFETY: `ctx` is non-null and valid for the active call.
+    let host = unsafe { (*ctx).host };
+    // SAFETY: `ctx` is valid.
+    let host_context = unsafe { (*ctx).host_context };
+    if host.is_null() {
+        return 0;
+    }
+    // SAFETY: `host` is a live `bn_host_v1`.
+    let arc_register = unsafe { (*host).arc_register };
+    let payload = Box::into_raw(Box::new(record)).cast::<c_void>();
+    arc_register(host_context, class.as_ptr(), payload, Some(bn_rt_ffi_destroy))
+}
+
+fn allocate_record(
+    ctx: *const bn_abi::bn_ctx,
+    type_code: u32,
+    payload: CValuePayload,
+) -> u64 {
+    register_shared_record(
+        ctx,
+        class_for_type_code(type_code),
+        Record::shared(type_code, payload),
+    )
+}
+
+fn resolve_record(
+    ctx: *const bn_abi::bn_ctx,
+    handle: u64,
+    class: &CStr,
+) -> Option<SharedRecord> {
+    let ctx = effective_ctx(ctx);
+    if ctx.is_null() || handle == 0 {
+        return None;
+    }
+    // SAFETY: `ctx` is non-null and valid for the active call.
+    let host = unsafe { (*ctx).host };
+    // SAFETY: `ctx` is valid.
+    let host_context = unsafe { (*ctx).host_context };
+    if host.is_null() {
+        return None;
+    }
+    // SAFETY: `host` is a live `bn_host_v1`.
+    let arc_resolve = unsafe { (*host).arc_resolve };
+    let ptr = arc_resolve(host_context, handle, class.as_ptr());
+    if ptr.is_null() {
+        return None;
+    }
+    // SAFETY: `ptr` points at a live `SharedRecord` registered under `class`.
+    Some(std::sync::Arc::clone(unsafe { &*ptr.cast::<SharedRecord>() }))
+}
+
+fn resolve_any_record(ctx: *const bn_abi::bn_ctx, handle: u64) -> Option<SharedRecord> {
+    FFI_ARC_CLASSES
+        .iter()
+        .find_map(|class| resolve_record(ctx, handle, class))
 }
 
 fn failed(
@@ -62,138 +197,99 @@ fn failed(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_retain(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
-    bn_core_ffi::ffi::retain_record(handle);
-    0
+pub extern "C" fn bn_rt_ffi_int8_new(ctx: *const bn_abi::bn_ctx, val: i32) -> u64 {
+    allocate_record(ctx, TYPE_INT8, CValuePayload::Int8(val as i8))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_release(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
-    release_record(handle);
-    0
+pub extern "C" fn bn_rt_ffi_uint8_new(ctx: *const bn_abi::bn_ctx, val: i32) -> u64 {
+    allocate_record(ctx, TYPE_UINT8, CValuePayload::UInt8(val as u8))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_int8_new(_ctx: *const bn_abi::bn_ctx, val: i32) -> u64 {
-    allocate_record(bn_core_ffi::ffi::TYPE_INT8, CValuePayload::Int8(val as i8))
+pub extern "C" fn bn_rt_ffi_int16_new(ctx: *const bn_abi::bn_ctx, val: i32) -> u64 {
+    allocate_record(ctx, TYPE_INT16, CValuePayload::Int16(val as i16))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_uint8_new(_ctx: *const bn_abi::bn_ctx, val: i32) -> u64 {
-    allocate_record(
-        bn_core_ffi::ffi::TYPE_UINT8,
-        CValuePayload::UInt8(val as u8),
-    )
+pub extern "C" fn bn_rt_ffi_uint16_new(ctx: *const bn_abi::bn_ctx, val: i32) -> u64 {
+    allocate_record(ctx, TYPE_UINT16, CValuePayload::UInt16(val as u16))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_int16_new(_ctx: *const bn_abi::bn_ctx, val: i32) -> u64 {
-    allocate_record(
-        bn_core_ffi::ffi::TYPE_INT16,
-        CValuePayload::Int16(val as i16),
-    )
+pub extern "C" fn bn_rt_ffi_int32_new(ctx: *const bn_abi::bn_ctx, val: i32) -> u64 {
+    allocate_record(ctx, TYPE_INT32, CValuePayload::Int32(val))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_uint16_new(_ctx: *const bn_abi::bn_ctx, val: i32) -> u64 {
-    allocate_record(
-        bn_core_ffi::ffi::TYPE_UINT16,
-        CValuePayload::UInt16(val as u16),
-    )
+pub extern "C" fn bn_rt_ffi_uint32_new(ctx: *const bn_abi::bn_ctx, val: i32) -> u64 {
+    allocate_record(ctx, TYPE_UINT32, CValuePayload::UInt32(val as u32))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_int32_new(_ctx: *const bn_abi::bn_ctx, val: i32) -> u64 {
-    allocate_record(bn_core_ffi::ffi::TYPE_INT32, CValuePayload::Int32(val))
+pub extern "C" fn bn_rt_ffi_int64_new(ctx: *const bn_abi::bn_ctx, val: i64) -> u64 {
+    allocate_record(ctx, TYPE_INT64, CValuePayload::Int64(val))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_uint32_new(_ctx: *const bn_abi::bn_ctx, val: i32) -> u64 {
-    allocate_record(
-        bn_core_ffi::ffi::TYPE_UINT32,
-        CValuePayload::UInt32(val as u32),
-    )
+pub extern "C" fn bn_rt_ffi_uint64_new(ctx: *const bn_abi::bn_ctx, val: i64) -> u64 {
+    allocate_record(ctx, TYPE_UINT64, CValuePayload::UInt64(val as u64))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_int64_new(_ctx: *const bn_abi::bn_ctx, val: i64) -> u64 {
-    allocate_record(bn_core_ffi::ffi::TYPE_INT64, CValuePayload::Int64(val))
+pub extern "C" fn bn_rt_ffi_int_new(ctx: *const bn_abi::bn_ctx, val: i32) -> u64 {
+    allocate_record(ctx, TYPE_INT, CValuePayload::Int(val))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_uint64_new(_ctx: *const bn_abi::bn_ctx, val: i64) -> u64 {
-    allocate_record(
-        bn_core_ffi::ffi::TYPE_UINT64,
-        CValuePayload::UInt64(val as u64),
-    )
+pub extern "C" fn bn_rt_ffi_uint_new(ctx: *const bn_abi::bn_ctx, val: i32) -> u64 {
+    allocate_record(ctx, TYPE_UINT, CValuePayload::UInt(val as u32))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_int_new(_ctx: *const bn_abi::bn_ctx, val: i32) -> u64 {
-    allocate_record(bn_core_ffi::ffi::TYPE_INT, CValuePayload::Int(val))
+pub extern "C" fn bn_rt_ffi_long_new(ctx: *const bn_abi::bn_ctx, val: i64) -> u64 {
+    allocate_record(ctx, TYPE_LONG, CValuePayload::Long(val))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_uint_new(_ctx: *const bn_abi::bn_ctx, val: i32) -> u64 {
-    allocate_record(bn_core_ffi::ffi::TYPE_UINT, CValuePayload::UInt(val as u32))
+pub extern "C" fn bn_rt_ffi_ulong_new(ctx: *const bn_abi::bn_ctx, val: i64) -> u64 {
+    allocate_record(ctx, TYPE_ULONG, CValuePayload::ULong(val as u64))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_long_new(_ctx: *const bn_abi::bn_ctx, val: i64) -> u64 {
-    allocate_record(bn_core_ffi::ffi::TYPE_LONG, CValuePayload::Long(val))
+pub extern "C" fn bn_rt_ffi_sizet_new(ctx: *const bn_abi::bn_ctx, val: i64) -> u64 {
+    allocate_record(ctx, TYPE_SIZE_T, CValuePayload::SizeT(val as u64))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_ulong_new(_ctx: *const bn_abi::bn_ctx, val: i64) -> u64 {
-    allocate_record(
-        bn_core_ffi::ffi::TYPE_ULONG,
-        CValuePayload::ULong(val as u64),
-    )
+pub extern "C" fn bn_rt_ffi_float_new(ctx: *const bn_abi::bn_ctx, val: f64) -> u64 {
+    allocate_record(ctx, TYPE_FLOAT, CValuePayload::Float(val as f32))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_sizet_new(_ctx: *const bn_abi::bn_ctx, val: i64) -> u64 {
-    allocate_record(
-        bn_core_ffi::ffi::TYPE_SIZE_T,
-        CValuePayload::SizeT(val as u64),
-    )
+pub extern "C" fn bn_rt_ffi_double_new(ctx: *const bn_abi::bn_ctx, val: f64) -> u64 {
+    allocate_record(ctx, TYPE_DOUBLE, CValuePayload::Double(val))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_float_new(_ctx: *const bn_abi::bn_ctx, val: f64) -> u64 {
-    allocate_record(
-        bn_core_ffi::ffi::TYPE_FLOAT,
-        CValuePayload::Float(val as f32),
-    )
+pub extern "C" fn bn_rt_ffi_bool_new(ctx: *const bn_abi::bn_ctx, val: i32) -> u64 {
+    allocate_record(ctx, TYPE_BOOL, CValuePayload::Bool(val != 0))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_double_new(_ctx: *const bn_abi::bn_ctx, val: f64) -> u64 {
-    allocate_record(bn_core_ffi::ffi::TYPE_DOUBLE, CValuePayload::Double(val))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_bool_new(_ctx: *const bn_abi::bn_ctx, val: i32) -> u64 {
-    allocate_record(bn_core_ffi::ffi::TYPE_BOOL, CValuePayload::Bool(val != 0))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_string_new(_ctx: *const bn_abi::bn_ctx, text: *const c_char) -> u64 {
+pub extern "C" fn bn_rt_ffi_string_new(ctx: *const bn_abi::bn_ctx, text: *const c_char) -> u64 {
     let s = bn_rt::string::string_text(text).unwrap_or_default();
-    allocate_record(bn_core_ffi::ffi::TYPE_STRING, CValuePayload::String(s))
+    allocate_record(ctx, TYPE_STRING, CValuePayload::String(s))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_void_new(_ctx: *const bn_abi::bn_ctx) -> u64 {
-    allocate_record(bn_core_ffi::ffi::TYPE_VOID, CValuePayload::Void)
+pub extern "C" fn bn_rt_ffi_void_new(ctx: *const bn_abi::bn_ctx) -> u64 {
+    allocate_record(ctx, TYPE_VOID, CValuePayload::Void)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_handle_result_new(_ctx: *const bn_abi::bn_ctx) -> u64 {
-    allocate_record(
-        bn_core_ffi::ffi::TYPE_HANDLE_RESULT,
-        CValuePayload::HandleResult(None),
-    )
+pub extern "C" fn bn_rt_ffi_handle_result_new(ctx: *const bn_abi::bn_ctx) -> u64 {
+    allocate_record(ctx, TYPE_HANDLE_RESULT, CValuePayload::HandleResult(None))
 }
 
 fn new_array_record(
@@ -203,186 +299,18 @@ fn new_array_record(
     element_size: usize,
     count: i32,
 ) -> u64 {
-    let handle = allocate_record(type_code, CValuePayload::Void);
-    bn_rt_ffi_set_array(ctx, handle, data_ptr, element_size, count.max(0) as usize);
-    handle
+    let payload = build_array_payload(ctx, data_ptr, element_size, count.max(0) as usize);
+    allocate_record(ctx, type_code, payload)
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_byte_array_new(
+fn build_array_payload(
     ctx: *const bn_abi::bn_ctx,
-    data_ptr: *mut u8,
-    count: i32,
-    _elem: i32,
-) -> u64 {
-    new_array_record(ctx, bn_core_ffi::ffi::TYPE_BYTE_ARRAY, data_ptr, 1, count)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_int8_array_new(
-    ctx: *const bn_abi::bn_ctx,
-    data_ptr: *mut u8,
-    count: i32,
-    _elem: i32,
-) -> u64 {
-    new_array_record(ctx, bn_core_ffi::ffi::TYPE_INT8_ARRAY, data_ptr, 1, count)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_int16_array_new(
-    ctx: *const bn_abi::bn_ctx,
-    data_ptr: *mut u8,
-    count: i32,
-    _elem: i32,
-) -> u64 {
-    new_array_record(ctx, bn_core_ffi::ffi::TYPE_INT16_ARRAY, data_ptr, 2, count)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_int32_array_new(
-    ctx: *const bn_abi::bn_ctx,
-    data_ptr: *mut u8,
-    count: i32,
-    _elem: i32,
-) -> u64 {
-    new_array_record(ctx, bn_core_ffi::ffi::TYPE_INT32_ARRAY, data_ptr, 4, count)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_int64_array_new(
-    ctx: *const bn_abi::bn_ctx,
-    data_ptr: *mut u8,
-    count: i32,
-    _elem: i32,
-) -> u64 {
-    new_array_record(ctx, bn_core_ffi::ffi::TYPE_INT64_ARRAY, data_ptr, 8, count)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_uint16_array_new(
-    ctx: *const bn_abi::bn_ctx,
-    data_ptr: *mut u8,
-    count: i32,
-    _elem: i32,
-) -> u64 {
-    new_array_record(ctx, bn_core_ffi::ffi::TYPE_UINT16_ARRAY, data_ptr, 2, count)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_uint32_array_new(
-    ctx: *const bn_abi::bn_ctx,
-    data_ptr: *mut u8,
-    count: i32,
-    _elem: i32,
-) -> u64 {
-    new_array_record(ctx, bn_core_ffi::ffi::TYPE_UINT32_ARRAY, data_ptr, 4, count)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_uint64_array_new(
-    ctx: *const bn_abi::bn_ctx,
-    data_ptr: *mut u8,
-    count: i32,
-    _elem: i32,
-) -> u64 {
-    new_array_record(ctx, bn_core_ffi::ffi::TYPE_UINT64_ARRAY, data_ptr, 8, count)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_float_array_new(
-    ctx: *const bn_abi::bn_ctx,
-    data_ptr: *mut u8,
-    count: i32,
-    _elem: i32,
-) -> u64 {
-    new_array_record(ctx, bn_core_ffi::ffi::TYPE_FLOAT_ARRAY, data_ptr, 4, count)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_double_array_new(
-    ctx: *const bn_abi::bn_ctx,
-    data_ptr: *mut u8,
-    count: i32,
-    _elem: i32,
-) -> u64 {
-    new_array_record(ctx, bn_core_ffi::ffi::TYPE_DOUBLE_ARRAY, data_ptr, 8, count)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_set_int8(handle: u64, val: i8) {
-    update_record_payload(handle, CValuePayload::Int8(val));
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_set_uint8(handle: u64, val: u8) {
-    update_record_payload(handle, CValuePayload::UInt8(val));
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_set_int16(handle: u64, val: i16) {
-    update_record_payload(handle, CValuePayload::Int16(val));
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_set_uint16(handle: u64, val: u16) {
-    update_record_payload(handle, CValuePayload::UInt16(val));
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_set_int32(handle: u64, val: i32) {
-    update_record_payload(handle, CValuePayload::Int32(val));
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_set_uint32(handle: u64, val: u32) {
-    update_record_payload(handle, CValuePayload::UInt32(val));
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_set_int64(handle: u64, val: i64) {
-    update_record_payload(handle, CValuePayload::Int64(val));
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_set_uint64(handle: u64, val: u64) {
-    update_record_payload(handle, CValuePayload::UInt64(val));
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_set_float(handle: u64, val: f32) {
-    update_record_payload(handle, CValuePayload::Float(val));
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_set_double(handle: u64, val: f64) {
-    update_record_payload(handle, CValuePayload::Double(val));
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_set_bool(handle: u64, val: i32) {
-    update_record_payload(handle, CValuePayload::Bool(val != 0));
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_set_string(handle: u64, text: *const c_char) {
-    if let Some(text_str) = bn_rt::string::string_text(text) {
-        update_record_payload(handle, CValuePayload::String(text_str));
-    } else {
-        update_record_payload(handle, CValuePayload::Void);
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_set_array(
-    ctx: *const bn_abi::bn_ctx,
-    handle: u64,
     data_ptr: *mut u8,
     element_size: usize,
     count: usize,
-) {
+) -> CValuePayload {
     if element_size.checked_mul(count).is_none() || count > isize::MAX as usize {
-        update_record_payload(handle, CValuePayload::Void);
-        return;
+        return CValuePayload::Void;
     }
     let region_arc_id = if data_ptr.is_null() || !bn_abi::has_machine_regions(ctx) {
         None
@@ -399,124 +327,281 @@ pub extern "C" fn bn_rt_ffi_set_array(
         }
         Some(arc_id)
     };
-    update_record_payload(
-        handle,
-        CValuePayload::Array {
-            data: data_ptr,
-            element_size,
-            count,
-            region_arc_id,
-        },
-    );
+    CValuePayload::Array {
+        data: data_ptr,
+        element_size,
+        count,
+        region_arc_id,
+    }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_get_int8(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
-    match get_record(handle).map(|r| r.payload) {
-        Some(CValuePayload::Int8(v)) => i32::from(v),
+pub extern "C" fn bn_rt_ffi_byte_array_new(
+    ctx: *const bn_abi::bn_ctx,
+    data_ptr: *mut u8,
+    count: i32,
+    _elem: i32,
+) -> u64 {
+    new_array_record(ctx, TYPE_BYTE_ARRAY, data_ptr, 1, count)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_int8_array_new(
+    ctx: *const bn_abi::bn_ctx,
+    data_ptr: *mut u8,
+    count: i32,
+    _elem: i32,
+) -> u64 {
+    new_array_record(ctx, TYPE_INT8_ARRAY, data_ptr, 1, count)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_int16_array_new(
+    ctx: *const bn_abi::bn_ctx,
+    data_ptr: *mut u8,
+    count: i32,
+    _elem: i32,
+) -> u64 {
+    new_array_record(ctx, TYPE_INT16_ARRAY, data_ptr, 2, count)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_int32_array_new(
+    ctx: *const bn_abi::bn_ctx,
+    data_ptr: *mut u8,
+    count: i32,
+    _elem: i32,
+) -> u64 {
+    new_array_record(ctx, TYPE_INT32_ARRAY, data_ptr, 4, count)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_int64_array_new(
+    ctx: *const bn_abi::bn_ctx,
+    data_ptr: *mut u8,
+    count: i32,
+    _elem: i32,
+) -> u64 {
+    new_array_record(ctx, TYPE_INT64_ARRAY, data_ptr, 8, count)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_uint16_array_new(
+    ctx: *const bn_abi::bn_ctx,
+    data_ptr: *mut u8,
+    count: i32,
+    _elem: i32,
+) -> u64 {
+    new_array_record(ctx, TYPE_UINT16_ARRAY, data_ptr, 2, count)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_uint32_array_new(
+    ctx: *const bn_abi::bn_ctx,
+    data_ptr: *mut u8,
+    count: i32,
+    _elem: i32,
+) -> u64 {
+    new_array_record(ctx, TYPE_UINT32_ARRAY, data_ptr, 4, count)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_uint64_array_new(
+    ctx: *const bn_abi::bn_ctx,
+    data_ptr: *mut u8,
+    count: i32,
+    _elem: i32,
+) -> u64 {
+    new_array_record(ctx, TYPE_UINT64_ARRAY, data_ptr, 8, count)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_float_array_new(
+    ctx: *const bn_abi::bn_ctx,
+    data_ptr: *mut u8,
+    count: i32,
+    _elem: i32,
+) -> u64 {
+    new_array_record(ctx, TYPE_FLOAT_ARRAY, data_ptr, 4, count)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_double_array_new(
+    ctx: *const bn_abi::bn_ctx,
+    data_ptr: *mut u8,
+    count: i32,
+    _elem: i32,
+) -> u64 {
+    new_array_record(ctx, TYPE_DOUBLE_ARRAY, data_ptr, 8, count)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_ffi_get_int8(ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
+    let Some(rec) = resolve_record(ctx, handle, c"BNFfi.Int8") else {
+        return 0;
+    };
+    let guard = rec.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match guard.payload {
+        CValuePayload::Int8(v) => i32::from(v),
         _ => 0,
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_get_uint8(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
-    match get_record(handle).map(|r| r.payload) {
-        Some(CValuePayload::UInt8(v)) => i32::from(v),
+pub extern "C" fn bn_rt_ffi_get_uint8(ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
+    let Some(rec) = resolve_record(ctx, handle, c"BNFfi.UInt8") else {
+        return 0;
+    };
+    let guard = rec.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match guard.payload {
+        CValuePayload::UInt8(v) => i32::from(v),
         _ => 0,
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_get_int16(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
-    match get_record(handle).map(|r| r.payload) {
-        Some(CValuePayload::Int16(v)) => i32::from(v),
+pub extern "C" fn bn_rt_ffi_get_int16(ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
+    let Some(rec) = resolve_record(ctx, handle, c"BNFfi.Int16") else {
+        return 0;
+    };
+    let guard = rec.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match guard.payload {
+        CValuePayload::Int16(v) => i32::from(v),
         _ => 0,
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_get_uint16(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
-    match get_record(handle).map(|r| r.payload) {
-        Some(CValuePayload::UInt16(v)) => i32::from(v),
+pub extern "C" fn bn_rt_ffi_get_uint16(ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
+    let Some(rec) = resolve_record(ctx, handle, c"BNFfi.UInt16") else {
+        return 0;
+    };
+    let guard = rec.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match guard.payload {
+        CValuePayload::UInt16(v) => i32::from(v),
         _ => 0,
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_get_int32(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
-    match get_record(handle).map(|r| r.payload) {
-        Some(CValuePayload::Int32(v) | CValuePayload::Int(v)) => v,
+pub extern "C" fn bn_rt_ffi_get_int32(ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
+    let Some(rec) = resolve_record(ctx, handle, c"BNFfi.Int32")
+        .or_else(|| resolve_record(ctx, handle, c"BNFfi.Int"))
+    else {
+        return 0;
+    };
+    let guard = rec.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match guard.payload {
+        CValuePayload::Int32(v) | CValuePayload::Int(v) => v,
         _ => 0,
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_get_uint32(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
-    match get_record(handle).map(|r| r.payload) {
-        Some(CValuePayload::UInt32(v) | CValuePayload::UInt(v)) => v as i32,
+pub extern "C" fn bn_rt_ffi_get_uint32(ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
+    let Some(rec) = resolve_record(ctx, handle, c"BNFfi.UInt32")
+        .or_else(|| resolve_record(ctx, handle, c"BNFfi.UInt"))
+    else {
+        return 0;
+    };
+    let guard = rec.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match guard.payload {
+        CValuePayload::UInt32(v) | CValuePayload::UInt(v) => v as i32,
         _ => 0,
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_get_int64(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i64 {
-    match get_record(handle).map(|r| r.payload) {
-        Some(CValuePayload::Int64(v) | CValuePayload::Long(v)) => v,
+pub extern "C" fn bn_rt_ffi_get_int64(ctx: *const bn_abi::bn_ctx, handle: u64) -> i64 {
+    let Some(rec) = resolve_record(ctx, handle, c"BNFfi.Int64")
+        .or_else(|| resolve_record(ctx, handle, c"BNFfi.Long"))
+    else {
+        return 0;
+    };
+    let guard = rec.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match guard.payload {
+        CValuePayload::Int64(v) | CValuePayload::Long(v) => v,
         _ => 0,
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_get_uint64(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i64 {
-    match get_record(handle).map(|r| r.payload) {
-        Some(CValuePayload::UInt64(v) | CValuePayload::ULong(v) | CValuePayload::SizeT(v)) => {
-            v as i64
-        }
+pub extern "C" fn bn_rt_ffi_get_uint64(ctx: *const bn_abi::bn_ctx, handle: u64) -> i64 {
+    let Some(rec) = resolve_record(ctx, handle, c"BNFfi.UInt64")
+        .or_else(|| resolve_record(ctx, handle, c"BNFfi.ULong"))
+        .or_else(|| resolve_record(ctx, handle, c"BNFfi.SizeT"))
+    else {
+        return 0;
+    };
+    let guard = rec.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match guard.payload {
+        CValuePayload::UInt64(v) | CValuePayload::ULong(v) | CValuePayload::SizeT(v) => v as i64,
         _ => 0,
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_get_float(_ctx: *const bn_abi::bn_ctx, handle: u64) -> f64 {
-    match get_record(handle).map(|r| r.payload) {
-        Some(CValuePayload::Float(v)) => f64::from(v),
+pub extern "C" fn bn_rt_ffi_get_float(ctx: *const bn_abi::bn_ctx, handle: u64) -> f64 {
+    let Some(rec) = resolve_record(ctx, handle, c"BNFfi.Float") else {
+        return 0.0;
+    };
+    let guard = rec.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match guard.payload {
+        CValuePayload::Float(v) => f64::from(v),
         _ => 0.0,
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_get_double(_ctx: *const bn_abi::bn_ctx, handle: u64) -> f64 {
-    match get_record(handle).map(|r| r.payload) {
-        Some(CValuePayload::Double(v)) => v,
+pub extern "C" fn bn_rt_ffi_get_double(ctx: *const bn_abi::bn_ctx, handle: u64) -> f64 {
+    let Some(rec) = resolve_record(ctx, handle, c"BNFfi.Double") else {
+        return 0.0;
+    };
+    let guard = rec.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match guard.payload {
+        CValuePayload::Double(v) => v,
         _ => 0.0,
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_get_bool(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
-    match get_record(handle).map(|r| r.payload) {
-        Some(CValuePayload::Bool(v)) => i32::from(v),
+pub extern "C" fn bn_rt_ffi_get_bool(ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
+    let Some(rec) = resolve_record(ctx, handle, c"BNFfi.Bool") else {
+        return 0;
+    };
+    let guard = rec.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match guard.payload {
+        CValuePayload::Bool(v) => i32::from(v),
         _ => 0,
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_args_new(_ctx: *const bn_abi::bn_ctx) -> u64 {
-    allocate_record(TYPE_ARGS, CValuePayload::Args(Vec::new()))
+pub extern "C" fn bn_rt_ffi_args_new(ctx: *const bn_abi::bn_ctx) -> u64 {
+    allocate_record(ctx, TYPE_ARGS, CValuePayload::Args(Vec::new()))
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_ffi_args_add(
-    _ctx: *const bn_abi::bn_ctx,
+    ctx: *const bn_abi::bn_ctx,
     args_handle: u64,
     item_handle: u64,
 ) {
-    args_add(args_handle, item_handle);
+    let Some(args_rec) = resolve_record(ctx, args_handle, c"BNFfi.Args") else {
+        return;
+    };
+    let Some(item_rec) = resolve_any_record(ctx, item_handle) else {
+        return;
+    };
+    args_add_record(&args_rec, item_rec);
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_args_count(_ctx: *const bn_abi::bn_ctx, args_handle: u64) -> i32 {
-    i32::try_from(args_count(args_handle)).unwrap_or(i32::MAX)
+pub extern "C" fn bn_rt_ffi_args_count(ctx: *const bn_abi::bn_ctx, args_handle: u64) -> i32 {
+    let Some(args_rec) = resolve_record(ctx, args_handle, c"BNFfi.Args") else {
+        return 0;
+    };
+    i32::try_from(args_count_record(&args_rec)).unwrap_or(i32::MAX)
 }
 
 #[unsafe(no_mangle)]
@@ -551,9 +636,21 @@ pub extern "C" fn bn_rt_ffi_call(
             );
         }
     };
+    let Some(args_rec) = resolve_record(ctx, args_handle, c"BNFfi.Args") else {
+        return failed(ctx, ERROR_INVALID_ARGUMENT, "Call", "invalid args handle", "");
+    };
+    let Some(result_rec) = resolve_any_record(ctx, result_handle) else {
+        return failed(
+            ctx,
+            ERROR_INVALID_ARGUMENT,
+            "Call",
+            "invalid result handle",
+            "",
+        );
+    };
 
     let paths = crate::search_paths();
-    match call_c_function_with_args(&lib_str, &sym_str, &paths, args_handle, result_handle) {
+    match call_c_function_with_args_record(&lib_str, &sym_str, &paths, &args_rec, &result_rec) {
         Ok(()) => 0,
         Err(err) => failed(
             ctx,
@@ -566,8 +663,14 @@ pub extern "C" fn bn_rt_ffi_call(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_ffi_handle_result_value(_ctx: *const bn_abi::bn_ctx, handle: u64) -> u64 {
-    handle_result_child_handle(handle).unwrap_or(0)
+pub extern "C" fn bn_rt_ffi_handle_result_value(ctx: *const bn_abi::bn_ctx, handle: u64) -> u64 {
+    let Some(res_rec) = resolve_record(ctx, handle, c"BNFfi.HandleResult") else {
+        return 0;
+    };
+    let Some(child) = handle_result_child_record(&res_rec) else {
+        return 0;
+    };
+    register_shared_record(ctx, c"BNFfi.Handle", child)
 }
 
 #[unsafe(no_mangle)]
@@ -582,7 +685,19 @@ pub extern "C" fn bn_rt_ffi_handle_read_string(
     // SAFETY: out_ptr verified non-null.
     unsafe { *out_ptr = std::ptr::null_mut() };
 
-    let ptr = match get_handle_ptr(handle) {
+    let Some(rec) = resolve_record(ctx, handle, c"BNFfi.Handle")
+        .or_else(|| resolve_record(ctx, handle, c"BNFfi.HandleResult"))
+    else {
+        return failed(
+            ctx,
+            ERROR_INVALID_ARGUMENT,
+            "ReadString",
+            "invalid handle record",
+            "",
+        );
+    };
+    let guard = rec.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let ptr = match record_handle_ptr(&guard) {
         Ok(p) => p,
         Err(e) => {
             return failed(
@@ -594,6 +709,7 @@ pub extern "C" fn bn_rt_ffi_handle_read_string(
             );
         }
     };
+    drop(guard);
 
     match read_c_string(ptr) {
         Ok(s) => {
@@ -615,26 +731,58 @@ pub extern "C" fn bn_rt_ffi_handle_read_string(
     }
 }
 
+fn resolve_handle_ptr(
+    ctx: *const bn_abi::bn_ctx,
+    handle_h: u64,
+    operation: &str,
+) -> Result<*mut c_void, i32> {
+    let Some(rec) = resolve_record(ctx, handle_h, c"BNFfi.Handle")
+        .or_else(|| resolve_record(ctx, handle_h, c"BNFfi.HandleResult"))
+    else {
+        return Err(failed(
+            ctx,
+            ERROR_INVALID_ARGUMENT,
+            operation,
+            "invalid handle record",
+            "",
+        ));
+    };
+    let guard = rec.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match record_handle_ptr(&guard) {
+        Ok(p) => Ok(p as *mut c_void),
+        Err(e) => Err(failed(
+            ctx,
+            e.code,
+            operation,
+            &e.message,
+            e.cause.as_deref().unwrap_or(""),
+        )),
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_ffi_array_read_from(
     ctx: *const bn_abi::bn_ctx,
     array_handle: u64,
     handle_h: u64,
 ) -> i32 {
-    let ptr = match get_handle_ptr(handle_h) {
-        Ok(p) => p as *mut c_void,
-        Err(e) => {
-            return failed(
-                ctx,
-                e.code,
-                "ReadFrom",
-                &e.message,
-                e.cause.as_deref().unwrap_or(""),
-            );
-        }
+    let ptr = match resolve_handle_ptr(ctx, handle_h, "ReadFrom") {
+        Ok(p) => p,
+        Err(code) => return code,
     };
-
-    match array_read_from(array_handle, ptr) {
+    let Some(array_rec) = resolve_any_record(ctx, array_handle) else {
+        return failed(
+            ctx,
+            ERROR_INVALID_ARGUMENT,
+            "ReadFrom",
+            "invalid array handle",
+            "",
+        );
+    };
+    let guard = array_rec
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match array_read_from_record(&guard, ptr) {
         Ok(()) => 0,
         Err(e) => failed(
             ctx,
@@ -652,20 +800,23 @@ pub extern "C" fn bn_rt_ffi_array_write_to(
     array_handle: u64,
     handle_h: u64,
 ) -> i32 {
-    let ptr = match get_handle_ptr(handle_h) {
-        Ok(p) => p as *mut c_void,
-        Err(e) => {
-            return failed(
-                ctx,
-                e.code,
-                "WriteTo",
-                &e.message,
-                e.cause.as_deref().unwrap_or(""),
-            );
-        }
+    let ptr = match resolve_handle_ptr(ctx, handle_h, "WriteTo") {
+        Ok(p) => p,
+        Err(code) => return code,
     };
-
-    match array_write_to(array_handle, ptr) {
+    let Some(array_rec) = resolve_any_record(ctx, array_handle) else {
+        return failed(
+            ctx,
+            ERROR_INVALID_ARGUMENT,
+            "WriteTo",
+            "invalid array handle",
+            "",
+        );
+    };
+    let guard = array_rec
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match array_write_to_record(&guard, ptr) {
         Ok(()) => 0,
         Err(e) => failed(
             ctx,
@@ -682,21 +833,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_set_array_overflow_transitions_to_void() {
+    fn test_array_overflow_transitions_to_void() {
         let dummy_ptr = std::ptr::without_provenance_mut(0x1000);
-        let h = allocate_record(bn_core_ffi::ffi::TYPE_INT32_ARRAY, CValuePayload::Void);
-        bn_rt_ffi_set_array(
+        let payload = build_array_payload(
             std::ptr::null(),
-            h,
             std::ptr::null_mut(),
             4,
             (-1isize).cast_unsigned(),
         );
-        assert!(matches!(
-            get_record(h).expect("record").payload,
-            CValuePayload::Void
-        ));
-        assert!(array_read_from(h, dummy_ptr).is_err());
-        release_record(h);
+        let rec = Record::new(TYPE_INT32_ARRAY, payload);
+        assert!(matches!(rec.payload, CValuePayload::Void));
+        assert!(array_read_from_record(&rec, dummy_ptr).is_err());
     }
 }

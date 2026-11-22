@@ -21,13 +21,9 @@
 //! compiled native binaries (`bn_rt::ffi_abi`) share this implementation.
 
 use std::{
-    collections::HashMap,
     ffi::{CStr, CString, c_char, c_void},
     path::PathBuf,
-    sync::{
-        Mutex, OnceLock, PoisonError,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex, PoisonError},
 };
 
 use libffi::middle::{Arg, Cif, CodePtr, Type};
@@ -131,7 +127,7 @@ pub enum CValuePayload {
     Void,
     Handle(*mut c_void),
     HandleResult(Option<*mut c_void>),
-    Args(Vec<u64>),
+    Args(Vec<SharedRecord>),
     Array {
         data: *mut u8,
         element_size: usize,
@@ -149,91 +145,32 @@ unsafe impl Send for CValuePayload {}
 #[allow(unsafe_code)]
 unsafe impl Sync for CValuePayload {}
 
+pub type SharedRecord = Arc<Mutex<Record>>;
+
 #[derive(Debug, Clone)]
 pub struct Record {
     pub type_code: u32,
     pub payload: CValuePayload,
-    pub child_handle: Option<u64>,
-    pub ref_count: usize,
+    pub child_record: Option<SharedRecord>,
 }
 
-static NEXT_HANDLE: AtomicU64 = AtomicU64::new(1);
-static RECORDS: OnceLock<Mutex<HashMap<u64, Record>>> = OnceLock::new();
-
-fn records_map() -> &'static Mutex<HashMap<u64, Record>> {
-    RECORDS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-pub fn allocate_record(type_code: u32, payload: CValuePayload) -> u64 {
-    let handle = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
-    let mut map = records_map().lock().unwrap_or_else(PoisonError::into_inner);
-    map.insert(
-        handle,
-        Record {
+impl Record {
+    #[must_use]
+    pub fn new(type_code: u32, payload: CValuePayload) -> Self {
+        Self {
             type_code,
             payload,
-            child_handle: None,
-            ref_count: 1,
-        },
-    );
-    handle
-}
-
-pub fn retain_record(handle: u64) {
-    if handle == 0 {
-        return;
-    }
-    let mut map = records_map().lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(rec) = map.get_mut(&handle) {
-        rec.ref_count = rec.ref_count.saturating_add(1);
-    }
-}
-
-pub fn release_record(handle: u64) {
-    if handle == 0 {
-        return;
-    }
-    let mut to_release = vec![handle];
-    while let Some(h) = to_release.pop() {
-        if h == 0 {
-            continue;
-        }
-        let mut map = records_map().lock().unwrap_or_else(PoisonError::into_inner);
-        let should_remove = if let Some(rec) = map.get_mut(&h) {
-            rec.ref_count = rec.ref_count.saturating_sub(1);
-            rec.ref_count == 0
-        } else {
-            false
-        };
-        if should_remove {
-            if let Some(removed) = map.remove(&h) {
-                if let Some(child_id) = removed.child_handle {
-                    to_release.push(child_id);
-                }
-                if let CValuePayload::Args(list) = removed.payload {
-                    to_release.extend(list);
-                }
-            }
+            child_record: None,
         }
     }
-}
 
-pub fn get_record(handle: u64) -> Option<Record> {
-    let map = records_map().lock().unwrap_or_else(PoisonError::into_inner);
-    map.get(&handle).cloned()
-}
+    #[must_use]
+    pub fn shared(type_code: u32, payload: CValuePayload) -> SharedRecord {
+        Arc::new(Mutex::new(Self::new(type_code, payload)))
+    }
 
-pub fn active_record_count() -> usize {
-    records_map()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .len()
-}
-
-pub fn update_record_payload(handle: u64, payload: CValuePayload) -> bool {
-    let mut map = records_map().lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(rec) = map.get_mut(&handle) {
-        rec.payload = match (rec.type_code, payload) {
+    pub fn update_payload(&mut self, payload: CValuePayload) {
+        self.payload = match (self.type_code, payload) {
             (TYPE_SIZE_T, CValuePayload::UInt64(v)) => CValuePayload::SizeT(v),
             (TYPE_LONG, CValuePayload::Int64(v)) => CValuePayload::Long(v),
             (TYPE_ULONG, CValuePayload::UInt64(v)) => CValuePayload::ULong(v),
@@ -241,9 +178,6 @@ pub fn update_record_payload(handle: u64, payload: CValuePayload) -> bool {
             (TYPE_UINT, CValuePayload::UInt32(v)) => CValuePayload::UInt(v),
             (_, p) => p,
         };
-        true
-    } else {
-        false
     }
 }
 
@@ -251,38 +185,20 @@ pub fn update_record_payload(handle: u64, payload: CValuePayload) -> bool {
 /// `HandleResult` record when its pointer is non-null. Reusing the child
 /// record prevents memory leaks when `hr.Value()` is called repeatedly or when
 /// the returned `C.Handle OR NULL` leaves scope (`ISS-04`).
-pub fn handle_result_child_handle(handle: u64) -> Option<u64> {
-    let mut map = records_map().lock().unwrap_or_else(PoisonError::into_inner);
-    let (ptr, existing_child) = match map.get(&handle) {
-        Some(Record {
-            payload: CValuePayload::HandleResult(Some(ptr)),
-            child_handle,
-            ..
-        }) => (*ptr, *child_handle),
+pub fn handle_result_child_record(result: &SharedRecord) -> Option<SharedRecord> {
+    let mut guard = result.lock().unwrap_or_else(PoisonError::into_inner);
+    let ptr = match guard.payload {
+        CValuePayload::HandleResult(Some(ptr)) => ptr,
         _ => return None,
     };
-
-    if let Some(child_id) = existing_child {
-        if let Some(child_rec) = map.get_mut(&child_id) {
-            child_rec.payload = CValuePayload::Handle(ptr);
-            return Some(child_id);
-        }
+    if let Some(ref existing_child) = guard.child_record {
+        let mut child_guard = existing_child.lock().unwrap_or_else(PoisonError::into_inner);
+        child_guard.payload = CValuePayload::Handle(ptr);
+        return Some(Arc::clone(existing_child));
     }
-
-    let child_id = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
-    if let Some(parent) = map.get_mut(&handle) {
-        parent.child_handle = Some(child_id);
-    }
-    map.insert(
-        child_id,
-        Record {
-            type_code: TYPE_HANDLE,
-            payload: CValuePayload::Handle(ptr),
-            child_handle: None,
-            ref_count: 1,
-        },
-    );
-    Some(child_id)
+    let child = Record::shared(TYPE_HANDLE, CValuePayload::Handle(ptr));
+    guard.child_record = Some(Arc::clone(&child));
+    Some(child)
 }
 
 fn type_code_to_libffi_type(code: u32) -> Result<Type, FfiError> {
@@ -657,24 +573,19 @@ fn invoke_cif(
 /// Executes a native C call using libffi.
 ///
 /// Crucial invariant: No mutex lock is held while executing the foreign call.
-pub fn call_c_function(
+pub fn call_c_function_records(
     library_name: &str,
     symbol_name: &str,
     ffi_paths: &[PathBuf],
-    arg_handles: &[u64],
-    result_handle: u64,
+    args: &[SharedRecord],
+    result: &SharedRecord,
 ) -> Result<(), FfiError> {
     let library = resolve_library(library_name, ffi_paths)?;
     let sym_ptr = resolve_symbol(library_name, symbol_name, &library)?;
 
-    let mut arg_records = Vec::with_capacity(arg_handles.len());
-    for &h in arg_handles {
-        let rec = get_record(h).ok_or_else(|| {
-            FfiError::new(
-                ERROR_INVALID_ARGUMENT,
-                format!("invalid argument handle: {h}"),
-            )
-        })?;
+    let mut arg_records = Vec::with_capacity(args.len());
+    for arg in args {
+        let rec = arg.lock().unwrap_or_else(PoisonError::into_inner).clone();
         if rec.type_code == TYPE_VOID || rec.type_code == TYPE_HANDLE_RESULT {
             return Err(FfiError::new(
                 ERROR_INVALID_SIGNATURE,
@@ -687,23 +598,18 @@ pub fn call_c_function(
         arg_records.push(rec);
     }
 
-    let result_rec = get_record(result_handle).ok_or_else(|| {
-        FfiError::new(
-            ERROR_INVALID_ARGUMENT,
-            format!("invalid result handle: {result_handle}"),
-        )
-    })?;
+    let result_type_code = result
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .type_code;
 
-    if result_rec.type_code == TYPE_STRING
-        || result_rec.type_code == TYPE_HANDLE
-        || (result_rec.type_code >= TYPE_BYTE_ARRAY && result_rec.type_code <= TYPE_DOUBLE_ARRAY)
+    if result_type_code == TYPE_STRING
+        || result_type_code == TYPE_HANDLE
+        || (result_type_code >= TYPE_BYTE_ARRAY && result_type_code <= TYPE_DOUBLE_ARRAY)
     {
         return Err(FfiError::new(
             ERROR_INVALID_SIGNATURE,
-            format!(
-                "type code {} cannot be used as a return type",
-                result_rec.type_code
-            ),
+            format!("type code {result_type_code} cannot be used as a return type"),
         ));
     }
 
@@ -711,7 +617,7 @@ pub fn call_c_function(
     for rec in &arg_records {
         arg_types.push(type_code_to_libffi_type(rec.type_code)?);
     }
-    let ret_type = type_code_to_libffi_type(result_rec.type_code)?;
+    let ret_type = type_code_to_libffi_type(result_type_code)?;
     let cif = Cif::new(arg_types, ret_type);
 
     let prepared_args: Vec<PreparedArg> = arg_records
@@ -724,9 +630,10 @@ pub fn call_c_function(
         .collect();
 
     let code_ptr = CodePtr::from_ptr(sym_ptr as *mut c_void);
-    let updated_payload = invoke_cif(&cif, code_ptr, &libffi_args, result_rec.type_code)?;
+    let updated_payload = invoke_cif(&cif, code_ptr, &libffi_args, result_type_code)?;
 
-    update_record_payload(result_handle, updated_payload);
+    let mut res_guard = result.lock().unwrap_or_else(PoisonError::into_inner);
+    res_guard.update_payload(updated_payload);
     Ok(())
 }
 
@@ -753,15 +660,13 @@ pub fn read_c_string(ptr: usize) -> Result<String, FfiError> {
 
 /// Copies elements from a C pointer into a Basic Next array buffer.
 #[allow(unsafe_code)]
-pub fn array_read_from(array_handle: u64, source_ptr: *mut c_void) -> Result<(), FfiError> {
+pub fn array_read_from_record(rec: &Record, source_ptr: *mut c_void) -> Result<(), FfiError> {
     if source_ptr.is_null() {
         return Err(FfiError::new(
             ERROR_INVALID_ARGUMENT,
             "cannot read from null handle pointer",
         ));
     }
-    let rec = get_record(array_handle)
-        .ok_or_else(|| FfiError::new(ERROR_INVALID_ARGUMENT, "invalid array handle"))?;
     match rec.payload {
         CValuePayload::Array {
             data,
@@ -799,15 +704,13 @@ pub fn array_read_from(array_handle: u64, source_ptr: *mut c_void) -> Result<(),
 
 /// Copies elements from a Basic Next array buffer into a C pointer.
 #[allow(unsafe_code)]
-pub fn array_write_to(array_handle: u64, dest_ptr: *mut c_void) -> Result<(), FfiError> {
+pub fn array_write_to_record(rec: &Record, dest_ptr: *mut c_void) -> Result<(), FfiError> {
     if dest_ptr.is_null() {
         return Err(FfiError::new(
             ERROR_INVALID_ARGUMENT,
             "cannot write to null handle pointer",
         ));
     }
-    let rec = get_record(array_handle)
-        .ok_or_else(|| FfiError::new(ERROR_INVALID_ARGUMENT, "invalid array handle"))?;
     match rec.payload {
         CValuePayload::Array {
             data,
@@ -844,9 +747,7 @@ pub fn array_write_to(array_handle: u64, dest_ptr: *mut c_void) -> Result<(), Ff
 }
 
 /// Retrieves the raw pointer value of a Handle record.
-pub fn get_handle_ptr(handle_record_id: u64) -> Result<usize, FfiError> {
-    let rec = get_record(handle_record_id)
-        .ok_or_else(|| FfiError::new(ERROR_INVALID_ARGUMENT, "invalid handle record"))?;
+pub fn record_handle_ptr(rec: &Record) -> Result<usize, FfiError> {
     match rec.payload {
         CValuePayload::Handle(ptr) => Ok(ptr as usize),
         CValuePayload::HandleResult(Some(ptr)) => Ok(ptr as usize),
@@ -890,46 +791,36 @@ pub fn write_bytes_to_ptr(ptr: usize, buf: &[u8]) -> Result<(), FfiError> {
     Ok(())
 }
 
-/// Appends an argument handle to an Args record.
-pub fn args_add(args_handle: u64, item_handle: u64) -> bool {
-    let mut map = records_map().lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(rec) = map.get_mut(&args_handle) {
-        if let CValuePayload::Args(ref mut list) = rec.payload {
-            list.push(item_handle);
-            if let Some(item_rec) = map.get_mut(&item_handle) {
-                item_rec.ref_count = item_rec.ref_count.saturating_add(1);
-            }
-            return true;
-        }
+/// Appends an argument record to an Args record.
+pub fn args_add_record(args: &SharedRecord, item: SharedRecord) -> bool {
+    let mut guard = args.lock().unwrap_or_else(PoisonError::into_inner);
+    if let CValuePayload::Args(ref mut list) = guard.payload {
+        list.push(item);
+        return true;
     }
     false
 }
 
-/// Returns the number of argument handles in an Args record.
-pub fn args_count(args_handle: u64) -> usize {
-    let map = records_map().lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(rec) = map.get(&args_handle) {
-        if let CValuePayload::Args(ref list) = rec.payload {
-            return list.len();
-        }
+/// Returns the number of argument records in an Args record.
+pub fn args_count_record(args: &SharedRecord) -> usize {
+    let guard = args.lock().unwrap_or_else(PoisonError::into_inner);
+    if let CValuePayload::Args(ref list) = guard.payload {
+        return list.len();
     }
     0
 }
 
-/// Executes a native C call with arguments supplied via an Args record handle.
-pub fn call_c_function_with_args(
+/// Executes a native C call with arguments supplied via an Args record.
+pub fn call_c_function_with_args_record(
     library_name: &str,
     symbol_name: &str,
     ffi_paths: &[PathBuf],
-    args_handle: u64,
-    result_handle: u64,
+    args: &SharedRecord,
+    result: &SharedRecord,
 ) -> Result<(), FfiError> {
-    let arg_handles = {
-        let map = records_map().lock().unwrap_or_else(PoisonError::into_inner);
-        let rec = map
-            .get(&args_handle)
-            .ok_or_else(|| FfiError::new(ERROR_INVALID_ARGUMENT, "invalid args handle"))?;
-        match &rec.payload {
+    let arg_records = {
+        let guard = args.lock().unwrap_or_else(PoisonError::into_inner);
+        match &guard.payload {
             CValuePayload::Args(list) => list.clone(),
             _ => {
                 return Err(FfiError::new(
@@ -939,11 +830,5 @@ pub fn call_c_function_with_args(
             }
         }
     };
-    call_c_function(
-        library_name,
-        symbol_name,
-        ffi_paths,
-        &arg_handles,
-        result_handle,
-    )
+    call_c_function_records(library_name, symbol_name, ffi_paths, &arg_records, result)
 }
