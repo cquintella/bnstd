@@ -3,103 +3,71 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! The one store of `BNCrypto.Bytes`: every byte value of both backends and of
-//! every library (`BNCrypto`, `BNWeb`) lives here, so a handle names the same
-//! bytes whichever library made it. The C ABI of `crypto_abi` and the
-//! interpreter providers read and write through these functions only.
+//! `BNCrypto.Bytes` ARC payload and accessors. Every `BNCrypto.Bytes` of both
+//! backends and of `BNWeb` lives in the core ARC under `"BNCrypto.Bytes"` with
+//! `Mutex<Vec<u8>>` payload.
 
-use std::collections::HashMap;
+use bn_abi::bn_ctx;
+use std::ffi::{CStr, c_void};
 use std::sync::{Mutex, PoisonError};
 use zeroize::Zeroize;
 
-use crate::counted::{Counted, Release};
-use crate::crypto_abi::next_handle;
+pub const CRYPTO_BYTES_ARC_CLASS: &CStr = c"BNCrypto.Bytes";
 
-/// The byte buffers of the module copy that runs on this thread
-/// (`bn_core_copy`): a task's are freed when the task ends.
-#[derive(Default)]
-struct Buffers(Mutex<Counted<zeroize::Zeroizing<Vec<u8>>>>);
+/// Destructor registered with the core ARC for `BNCrypto.Bytes` payloads.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_crypto_bytes_destroy(payload: *mut c_void) {
+    if !payload.is_null() {
+        // SAFETY: `payload` was allocated with `Box::into_raw(Box::new(Mutex::new(bytes)))`.
+        let boxed = unsafe { Box::from_raw(payload.cast::<Mutex<Vec<u8>>>()) };
+        if let Ok(mut guard) = boxed.into_inner() {
+            guard.zeroize();
+        }
+    }
+}
 
-pub fn with_buffers<T>(
-    operation: impl FnOnce(&mut HashMap<u64, zeroize::Zeroizing<Vec<u8>>>) -> T,
-) -> T {
-    let buffers = bn_core_copy::table::<Buffers>();
-    operation(
-        &mut buffers
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .values,
+pub fn store(ctx: *const bn_ctx, bytes: Vec<u8>) -> u64 {
+    crate::arc_register(
+        ctx,
+        CRYPTO_BYTES_ARC_CLASS,
+        bn_rt_crypto_bytes_destroy,
+        Mutex::new(bytes),
     )
 }
 
-pub fn store(bytes: Vec<u8>) -> u64 {
-    let handle = next_handle();
-    bn_core_copy::table::<Buffers>()
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(handle, zeroize::Zeroizing::new(bytes));
-    handle
+pub fn with_bytes<T>(
+    ctx: *const bn_ctx,
+    handle: u64,
+    operation: impl FnOnce(&Vec<u8>) -> T,
+) -> Option<T> {
+    let mutex = crate::arc_resolve::<Mutex<Vec<u8>>>(ctx, CRYPTO_BYTES_ARC_CLASS, handle)?;
+    let guard = mutex.lock().unwrap_or_else(PoisonError::into_inner);
+    Some(operation(&guard))
 }
 
 /// A copy of the bytes behind `handle`, or `None` when it is unknown or
-/// released. Every `BNCrypto.Bytes` of both backends lives in this one store,
-/// whichever library made it.
+/// released.
 #[must_use]
-pub fn bytes(handle: u64) -> Option<Vec<u8>> {
-    with_buffers(|buffers| buffers.get(&handle).map(|bytes| bytes.to_vec()))
+pub fn bytes(ctx: *const bn_ctx, handle: u64) -> Option<Vec<u8>> {
+    with_bytes(ctx, handle, Clone::clone)
 }
 
 /// The length of the bytes behind `handle`, or `None` when it is unknown.
 #[must_use]
-pub fn bytes_len(handle: u64) -> Option<usize> {
-    with_buffers(|buffers| buffers.get(&handle).map(|bytes| bytes.len()))
-}
-
-/// One more binding holds `handle` (a copy); `false` when it is unknown or
-/// released. Handle 0 is the error case of `Bytes OR Error`, which holds no
-/// buffer.
-#[must_use]
-pub fn retain_bytes(handle: u64) -> bool {
-    handle == 0
-        || bn_core_copy::table::<Buffers>()
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(handle)
-}
-
-/// Drops one holder of `handle`; the last one zeroizes and frees the bytes.
-/// `false` when it is unknown or already released.
-#[must_use]
-pub fn release_bytes(handle: u64) -> bool {
-    if handle == 0 {
-        return true;
-    }
-    let released = bn_core_copy::table::<Buffers>()
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .release(handle);
-    match released {
-        Release::Last(mut buf) => {
-            buf.zeroize();
-            true
-        }
-        Release::Held => true,
-        Release::Unknown => false,
-    }
+pub fn bytes_len(ctx: *const bn_ctx, handle: u64) -> Option<usize> {
+    with_bytes(ctx, handle, Vec::len)
 }
 
 /// Overwrites the bytes behind `handle` with zeros, keeping its length;
 /// `false` when it is unknown.
 #[must_use]
-pub fn zeroize_bytes(handle: u64) -> bool {
-    with_buffers(|buffers| {
-        buffers
-            .get_mut(&handle)
-            .map(|buf| buf.as_mut_slice().zeroize())
-            .is_some()
-    })
+pub fn zeroize_bytes(ctx: *const bn_ctx, handle: u64) -> bool {
+    let Some(mutex) = crate::arc_resolve::<Mutex<Vec<u8>>>(ctx, CRYPTO_BYTES_ARC_CLASS, handle)
+    else {
+        return false;
+    };
+    let mut guard = mutex.lock().unwrap_or_else(PoisonError::into_inner);
+    guard.as_mut_slice().zeroize();
+    true
 }

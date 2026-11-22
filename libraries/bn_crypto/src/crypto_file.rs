@@ -25,7 +25,7 @@ use crate::crypto_envelope::{
     ENVELOPE_ALG_XCHACHA20_POLY1305, ENVELOPE_FLAG_PASSWORD, ENVELOPE_FLAG_STREAM,
 };
 use crate::crypto_error::CryptoFailure;
-use crate::crypto_secret_abi::with_secret_keys;
+use crate::crypto_secret_abi::with_secret_key;
 
 /// Segment plaintext size: 64 KiB.
 pub const FILE_CHUNK_PLAIN_LEN: usize = 64 * 1024;
@@ -449,13 +449,10 @@ pub extern "C" fn bn_rt_crypto_encrypt_file(
         return failed(ctx, &CryptoFailure::FileIo("invalid outPath".into()));
     };
 
-    let key_mat = with_secret_keys(|keys| {
-        let entry = keys.get(&key_handle)?;
-        if entry.zeroized {
-            return None;
-        }
-        Some(entry.material.clone())
-    });
+    let key_mat = with_secret_key(ctx, key_handle, |entry| {
+        (!entry.zeroized).then(|| entry.material.clone())
+    })
+    .flatten();
     let Some(key_bytes) = key_mat else {
         return failed(ctx, &CryptoFailure::Key("BNCrypto.EncryptFile"));
     };
@@ -484,13 +481,10 @@ pub extern "C" fn bn_rt_crypto_decrypt_file(
         return failed(ctx, &CryptoFailure::FileIo("invalid outPath".into()));
     };
 
-    let key_mat = with_secret_keys(|keys| {
-        let entry = keys.get(&key_handle)?;
-        if entry.zeroized {
-            return None;
-        }
-        Some(entry.material.clone())
-    });
+    let key_mat = with_secret_key(ctx, key_handle, |entry| {
+        (!entry.zeroized).then(|| entry.material.clone())
+    })
+    .flatten();
     let Some(key_bytes) = key_mat else {
         return failed(ctx, &CryptoFailure::Key("BNCrypto.DecryptFile"));
     };

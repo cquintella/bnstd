@@ -5,7 +5,10 @@
 
 //! The C ABI of the `BNWeb.Client` verbs that send a body: `Post*`, `Put*` and `Patch*`.
 
-use super::{WebFailure, bn_ctx, c_char, record_failure, string_text, table};
+use super::{
+    FIELDS_ARC_CLASS, FORM_ARC_CLASS, WebFailure, bn_ctx, c_char, read_crypto_bytes,
+    record_failure, string_text, with_arc,
+};
 
 use super::client_transfer::do_client_transfer;
 
@@ -91,9 +94,7 @@ pub extern "C" fn bn_web_client_post_bytes(
             &WebFailure::InvalidArgument("invalid_url".into()),
         );
     };
-    let bytes =
-        bn_crypto::crypto_abi::with_buffers(|b| b.get(&body_handle).map(|buf| buf.to_vec()))
-            .unwrap_or_default();
+    let bytes = read_crypto_bytes(ctx, body_handle).unwrap_or_default();
     let ct = string_text(content_type);
     do_client_transfer(
         ctx,
@@ -127,9 +128,7 @@ pub extern "C" fn bn_web_client_post_bytes_with_headers(
             &WebFailure::InvalidArgument("invalid_url".into()),
         );
     };
-    let bytes =
-        bn_crypto::crypto_abi::with_buffers(|b| b.get(&body_handle).map(|buf| buf.to_vec()))
-            .unwrap_or_default();
+    let bytes = read_crypto_bytes(ctx, body_handle).unwrap_or_default();
     let ct = string_text(content_type);
     do_client_transfer(
         ctx,
@@ -161,15 +160,8 @@ pub extern "C" fn bn_web_client_post_fields(
             &WebFailure::InvalidArgument("invalid_url".into()),
         );
     };
-    let enc = {
-        let wrapper = table();
-        let guard = wrapper.lock_table();
-        guard
-            .fields
-            .get(&fields)
-            .map(crate::web::Fields::encode)
-            .unwrap_or_default()
-    };
+    let enc = with_arc::<crate::web::Fields, _>(ctx, fields, FIELDS_ARC_CLASS, |f| f.encode())
+        .unwrap_or_default();
     do_client_transfer(
         ctx,
         "Client.PostFields",
@@ -201,15 +193,8 @@ pub extern "C" fn bn_web_client_post_fields_with_headers(
             &WebFailure::InvalidArgument("invalid_url".into()),
         );
     };
-    let enc = {
-        let wrapper = table();
-        let guard = wrapper.lock_table();
-        guard
-            .fields
-            .get(&fields)
-            .map(crate::web::Fields::encode)
-            .unwrap_or_default()
-    };
+    let enc = with_arc::<crate::web::Fields, _>(ctx, fields, FIELDS_ARC_CLASS, |f| f.encode())
+        .unwrap_or_default();
     do_client_transfer(
         ctx,
         "Client.PostFieldsWithHeaders",
@@ -285,16 +270,10 @@ fn client_post_form(
             &WebFailure::InvalidArgument("invalid_url".into()),
         );
     };
-    let (body, content_type) = {
-        let wrapper = table();
-        let guard = wrapper.lock_table();
-        guard
-            .forms
-            .get(&form)
-            .cloned()
+    let (body, content_type) =
+        with_arc::<crate::web::Form, _>(ctx, form, FORM_ARC_CLASS, |f| f.clone())
             .unwrap_or_default()
-            .multipart()
-    };
+            .multipart();
     do_client_transfer(
         ctx,
         operation,
@@ -452,9 +431,7 @@ pub extern "C" fn bn_web_client_put_bytes(
             &WebFailure::InvalidArgument("invalid_url".into()),
         );
     };
-    let bytes =
-        bn_crypto::crypto_abi::with_buffers(|b| b.get(&body_handle).map(|buf| buf.to_vec()))
-            .unwrap_or_default();
+    let bytes = read_crypto_bytes(ctx, body_handle).unwrap_or_default();
     let ct = string_text(content_type);
     do_client_transfer(
         ctx,
@@ -488,9 +465,7 @@ pub extern "C" fn bn_web_client_put_bytes_with_headers(
             &WebFailure::InvalidArgument("invalid_url".into()),
         );
     };
-    let bytes =
-        bn_crypto::crypto_abi::with_buffers(|b| b.get(&body_handle).map(|buf| buf.to_vec()))
-            .unwrap_or_default();
+    let bytes = read_crypto_bytes(ctx, body_handle).unwrap_or_default();
     let ct = string_text(content_type);
     do_client_transfer(
         ctx,
@@ -588,9 +563,7 @@ pub extern "C" fn bn_web_client_patch_bytes(
             &WebFailure::InvalidArgument("invalid_url".into()),
         );
     };
-    let bytes =
-        bn_crypto::crypto_abi::with_buffers(|b| b.get(&body_handle).map(|buf| buf.to_vec()))
-            .unwrap_or_default();
+    let bytes = read_crypto_bytes(ctx, body_handle).unwrap_or_default();
     let ct = string_text(content_type);
     do_client_transfer(
         ctx,
@@ -624,9 +597,7 @@ pub extern "C" fn bn_web_client_patch_bytes_with_headers(
             &WebFailure::InvalidArgument("invalid_url".into()),
         );
     };
-    let bytes =
-        bn_crypto::crypto_abi::with_buffers(|b| b.get(&body_handle).map(|buf| buf.to_vec()))
-            .unwrap_or_default();
+    let bytes = read_crypto_bytes(ctx, body_handle).unwrap_or_default();
     let ct = string_text(content_type);
     do_client_transfer(
         ctx,

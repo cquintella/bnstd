@@ -9,10 +9,9 @@ pub use bn_abi::callback::{
     BnCallbackFn as BNDispatchTaskFn, BnCallbackPayload as BNValuePayload,
     BnCallbackValue as BNValue, BnCallbackValueKind as BNValueKind,
 };
-use std::collections::HashMap;
-use std::ffi::c_void;
+use std::ffi::{CStr, c_void};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 pub type BNDispatchHandle = u64;
 pub(crate) type BNDispatchStatus = i32;
@@ -42,6 +41,9 @@ struct Outcome {
     error: Mutex<SendError>,
 }
 
+const QUEUE_ARC_CLASS: &CStr = c"BNDispatch.Queue";
+const TICKET_ARC_CLASS: &CStr = c"BNDispatch.Ticket";
+
 struct Ticket {
     core: bn_core_dispatch::Ticket,
     outcome: Arc<Outcome>,
@@ -49,28 +51,79 @@ struct Ticket {
 
 struct Queue {
     core: bn_core_dispatch::Queue,
-    tickets: Mutex<Vec<BNDispatchHandle>>,
-}
-
-struct Registry {
-    next: AtomicU64,
-    queues: Mutex<HashMap<BNDispatchHandle, Arc<Queue>>>,
-    tickets: Mutex<HashMap<BNDispatchHandle, Arc<Ticket>>>,
-    closed_tickets: Mutex<std::collections::HashSet<BNDispatchHandle>>,
-}
-
-fn registry() -> &'static Registry {
-    static REGISTRY: OnceLock<Registry> = OnceLock::new();
-    REGISTRY.get_or_init(|| Registry {
-        next: AtomicU64::new(1),
-        queues: Mutex::new(HashMap::new()),
-        tickets: Mutex::new(HashMap::new()),
-        closed_tickets: Mutex::new(std::collections::HashSet::new()),
-    })
 }
 
 pub(crate) fn next_handle() -> BNDispatchHandle {
-    registry().next.fetch_add(1, Ordering::Relaxed)
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Destructor registered with the core ARC for `BNDispatch.Queue` payloads.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_dispatch_queue_destroy(payload: *mut c_void) {
+    if !payload.is_null() {
+        // SAFETY: `payload` was allocated with `Box::into_raw(Box::new(Arc::new(queue)))`.
+        let boxed = unsafe { Box::from_raw(payload.cast::<Arc<Queue>>()) };
+        let _ = boxed.core.close(0);
+    }
+}
+
+/// Destructor registered with the core ARC for `BNDispatch.Ticket` payloads.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_dispatch_ticket_destroy(payload: *mut c_void) {
+    if !payload.is_null() {
+        // SAFETY: `payload` was allocated with `Box::into_raw(Box::new(Arc::new(ticket)))`.
+        let boxed = unsafe { Box::from_raw(payload.cast::<Arc<Ticket>>()) };
+        boxed.core.close();
+    }
+}
+
+fn register_arc<T>(
+    ctx: *const bn_ctx,
+    class: &CStr,
+    destructor: extern "C" fn(*mut c_void),
+    value: Arc<T>,
+) -> BNDispatchHandle {
+    if ctx.is_null() {
+        return 0;
+    }
+    // SAFETY: `ctx` was checked non-null.
+    let host = unsafe { (*ctx).host };
+    if host.is_null() {
+        return 0;
+    }
+    let payload = Box::into_raw(Box::new(value)).cast::<c_void>();
+    // SAFETY: `ctx` was checked non-null.
+    let host_context = unsafe { (*ctx).host_context };
+    // SAFETY: `host` was checked non-null.
+    let arc_register = unsafe { (*host).arc_register };
+    let id = arc_register(host_context, class.as_ptr(), payload, Some(destructor));
+    if id == 0 {
+        destructor(payload);
+    }
+    id
+}
+
+fn resolve_arc<T>(ctx: *const bn_ctx, class: &CStr, handle: BNDispatchHandle) -> Option<Arc<T>> {
+    if ctx.is_null() || handle == 0 {
+        return None;
+    }
+    // SAFETY: `ctx` was checked non-null.
+    let host = unsafe { (*ctx).host };
+    if host.is_null() {
+        return None;
+    }
+    // SAFETY: `ctx` was checked non-null.
+    let host_context = unsafe { (*ctx).host_context };
+    // SAFETY: `host` was checked non-null.
+    let arc_resolve = unsafe { (*host).arc_resolve };
+    let ptr = arc_resolve(host_context, handle, class.as_ptr());
+    if ptr.is_null() {
+        None
+    } else {
+        // SAFETY: `ptr` was registered for `Arc<T>` under `class`.
+        Some(Arc::clone(unsafe { &*ptr.cast::<Arc<T>>() }))
+    }
 }
 
 /// Records `failure` of `operation` on `ctx`'s report and returns its
@@ -137,23 +190,21 @@ fn new_queue(
     if out_queue.is_null() {
         return BN_DISPATCH_ERROR;
     }
-    let handle = next_handle();
+    let queue_id = next_handle();
     let core_queue =
-        match bn_core_dispatch::Queue::new(i128::try_from(workers).unwrap_or(1), handle) {
+        match bn_core_dispatch::Queue::new(i128::try_from(workers).unwrap_or(1), queue_id) {
             Ok(queue) => queue,
             Err(failure) => return failed(ctx, "BNDispatch.Queue.Create", &failure),
         };
-    registry()
-        .queues
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(
-            handle,
-            Arc::new(Queue {
-                core: core_queue,
-                tickets: Mutex::new(Vec::new()),
-            }),
-        );
+    let handle = register_arc(
+        ctx,
+        QUEUE_ARC_CLASS,
+        bn_rt_dispatch_queue_destroy,
+        Arc::new(Queue { core: core_queue }),
+    );
+    if handle == 0 {
+        return BN_DISPATCH_ERROR;
+    }
     #[allow(unsafe_code)]
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
     unsafe {
@@ -201,13 +252,7 @@ pub extern "C" fn bn_rt_dispatch_submit(
         }
         return BN_DISPATCH_ERROR;
     }
-    let queue_ref = registry()
-        .queues
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(&queue)
-        .cloned();
-    let Some(queue_ref) = queue_ref else {
+    let Some(queue_ref) = resolve_arc::<Queue>(ctx, QUEUE_ARC_CLASS, queue) else {
         if let Some(drop_fn) = drop_context {
             drop_fn(context);
         }
@@ -306,16 +351,15 @@ pub extern "C" fn bn_rt_dispatch_submit(
         core: core_ticket,
         outcome,
     });
-    registry()
-        .tickets
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(ticket_handle, ticket_storage);
-    queue_ref
-        .tickets
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .push(ticket_handle);
+    let ticket_handle = register_arc(
+        ctx,
+        TICKET_ARC_CLASS,
+        bn_rt_dispatch_ticket_destroy,
+        ticket_storage,
+    );
+    if ticket_handle == 0 {
+        return BN_DISPATCH_ERROR;
+    }
 
     #[allow(unsafe_code)]
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
@@ -339,23 +383,8 @@ pub extern "C" fn bn_rt_dispatch_await(
     if !crate::policy::allows(crate::policy::POLICY_DISPATCH) {
         return BN_DISPATCH_POLICY_DENIED;
     }
-    let ticket_ref = registry()
-        .tickets
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(&ticket)
-        .cloned();
-    let Some(ticket_ref) = ticket_ref else {
-        let closed = registry()
-            .closed_tickets
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(&ticket);
-        return if closed {
-            failed(ctx, OPERATION, &DispatchFailure::Closed("ticket"))
-        } else {
-            BN_DISPATCH_INVALID_HANDLE
-        };
+    let Some(ticket_ref) = resolve_arc::<Ticket>(ctx, TICKET_ARC_CLASS, ticket) else {
+        return BN_DISPATCH_INVALID_HANDLE;
     };
     if let Err(failure) = ticket_ref.core.wait(i128::from(timeout_ms)) {
         if matches!(failure, DispatchFailure::Cancelled) {
@@ -432,13 +461,7 @@ pub extern "C" fn bn_rt_dispatch_cancel(
     if !crate::policy::allows(crate::policy::POLICY_DISPATCH) {
         return BN_DISPATCH_POLICY_DENIED;
     }
-    let ticket_ref = registry()
-        .tickets
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(&ticket)
-        .cloned();
-    let Some(ticket_ref) = ticket_ref else {
+    let Some(ticket_ref) = resolve_arc::<Ticket>(ctx, TICKET_ARC_CLASS, ticket) else {
         return BN_DISPATCH_INVALID_HANDLE;
     };
     if ticket_ref.core.is_done() {
@@ -463,57 +486,10 @@ pub extern "C" fn bn_rt_dispatch_cancel(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_ticket_retain(
-    _ctx: *const bn_ctx,
-    ticket: BNDispatchHandle,
-) -> BNDispatchStatus {
-    if ticket == 0 {
-        return BN_DISPATCH_OK;
-    }
-    let tickets = registry()
-        .tickets
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if tickets.contains_key(&ticket) {
-        BN_DISPATCH_OK
-    } else {
-        BN_DISPATCH_INVALID_HANDLE
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_ticket_release(
-    _ctx: *const bn_ctx,
-    ticket: BNDispatchHandle,
-) -> BNDispatchStatus {
-    let removed = registry()
-        .tickets
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(&ticket);
-    if let Some(t) = removed {
-        t.core.close();
-        registry()
-            .closed_tickets
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(ticket);
-        BN_DISPATCH_OK
-    } else if registry()
-        .closed_tickets
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .contains(&ticket)
-    {
-        BN_DISPATCH_OK
-    } else {
-        BN_DISPATCH_INVALID_HANDLE
-    }
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dispatch_ticket_close(ctx: *const bn_ctx, ticket: BNDispatchHandle) {
-    let _ = bn_rt_dispatch_ticket_release(ctx, ticket);
+    if let Some(ticket_ref) = resolve_arc::<Ticket>(ctx, TICKET_ARC_CLASS, ticket) {
+        ticket_ref.core.close();
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -526,23 +502,8 @@ pub extern "C" fn bn_rt_dispatch_ticket_cancel(
     if !crate::policy::allows(crate::policy::POLICY_DISPATCH) {
         return BN_DISPATCH_POLICY_DENIED;
     }
-    let ticket_ref = registry()
-        .tickets
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(&ticket)
-        .cloned();
-    let Some(ticket_ref) = ticket_ref else {
-        let closed = registry()
-            .closed_tickets
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(&ticket);
-        return if closed {
-            failed(ctx, OPERATION, &DispatchFailure::Closed("ticket"))
-        } else {
-            BN_DISPATCH_INVALID_HANDLE
-        };
+    let Some(ticket_ref) = resolve_arc::<Ticket>(ctx, TICKET_ARC_CLASS, ticket) else {
+        return BN_DISPATCH_INVALID_HANDLE;
     };
     match ticket_ref.core.cancel() {
         Ok(cancelled) => {
@@ -574,26 +535,11 @@ pub extern "C" fn bn_rt_dispatch_ticket_id(_ctx: *const bn_ctx, ticket: BNDispat
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dispatch_ticket_status(
-    _ctx: *const bn_ctx,
+    ctx: *const bn_ctx,
     ticket: BNDispatchHandle,
 ) -> i32 {
-    let ticket_ref = registry()
-        .tickets
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(&ticket)
-        .cloned();
-    let Some(ticket_ref) = ticket_ref else {
-        return if registry()
-            .closed_tickets
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(&ticket)
-        {
-            bn_core_dispatch::COMPLETED
-        } else {
-            bn_core_dispatch::PENDING
-        };
+    let Some(ticket_ref) = resolve_arc::<Ticket>(ctx, TICKET_ARC_CLASS, ticket) else {
+        return bn_core_dispatch::PENDING;
     };
     let status = ticket_ref.core.status();
     if status == bn_core_dispatch::COMPLETED {
@@ -611,36 +557,18 @@ pub extern "C" fn bn_rt_dispatch_ticket_status(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dispatch_ticket_is_done(
-    _ctx: *const bn_ctx,
+    ctx: *const bn_ctx,
     ticket: BNDispatchHandle,
 ) -> i32 {
-    let ticket_ref = registry()
-        .tickets
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(&ticket)
-        .cloned();
-    let Some(ticket_ref) = ticket_ref else {
-        return i32::from(
-            registry()
-                .closed_tickets
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .contains(&ticket),
-        );
+    let Some(ticket_ref) = resolve_arc::<Ticket>(ctx, TICKET_ARC_CLASS, ticket) else {
+        return 0;
     };
     i32::from(ticket_ref.core.is_done())
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_dispatch_ticket_error(ctx: *const bn_ctx, ticket: BNDispatchHandle) -> i32 {
-    let ticket_ref = registry()
-        .tickets
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(&ticket)
-        .cloned();
-    let Some(ticket_ref) = ticket_ref else {
+    let Some(ticket_ref) = resolve_arc::<Ticket>(ctx, TICKET_ARC_CLASS, ticket) else {
         return 0;
     };
     if ticket_ref.core.status() == bn_core_dispatch::CANCELLED {
@@ -663,25 +591,6 @@ pub extern "C" fn bn_rt_dispatch_ticket_error(ctx: *const bn_ctx, ticket: BNDisp
     0
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_queue_retain(
-    _ctx: *const bn_ctx,
-    queue: BNDispatchHandle,
-) -> BNDispatchStatus {
-    if queue == 0 {
-        return BN_DISPATCH_OK;
-    }
-    let queues = registry()
-        .queues
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if queues.contains_key(&queue) {
-        BN_DISPATCH_OK
-    } else {
-        BN_DISPATCH_INVALID_HANDLE
-    }
-}
-
 /// `queue.Close(timeoutMs)`: cancels pending tickets, then waits for the
 /// running ones.
 #[unsafe(no_mangle)]
@@ -690,33 +599,13 @@ pub extern "C" fn bn_rt_dispatch_queue_close(
     queue: BNDispatchHandle,
     timeout_ms: i64,
 ) -> BNDispatchStatus {
-    let queue_ref = registry()
-        .queues
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(&queue)
-        .cloned();
-    let Some(queue_ref) = queue_ref else {
+    let Some(queue_ref) = resolve_arc::<Queue>(ctx, QUEUE_ARC_CLASS, queue) else {
         return BN_DISPATCH_INVALID_HANDLE;
     };
     match queue_ref.core.close(i128::from(timeout_ms)) {
         Ok(()) => BN_DISPATCH_OK,
         Err(failure) => failed(ctx, "BNDispatch.Queue.Close", &failure),
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_queue_release(
-    ctx: *const bn_ctx,
-    queue: BNDispatchHandle,
-) -> BNDispatchStatus {
-    let _ = bn_rt_dispatch_queue_close(ctx, queue, 0);
-    let _ = registry()
-        .queues
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(&queue);
-    BN_DISPATCH_OK
 }
 
 /// `queue.Join(timeoutMs)`: waits until every ticket is done.
@@ -726,13 +615,7 @@ pub extern "C" fn bn_rt_dispatch_queue_join(
     queue: BNDispatchHandle,
     timeout_ms: i64,
 ) -> BNDispatchStatus {
-    let queue_ref = registry()
-        .queues
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(&queue)
-        .cloned();
-    let Some(queue_ref) = queue_ref else {
+    let Some(queue_ref) = resolve_arc::<Queue>(ctx, QUEUE_ARC_CLASS, queue) else {
         return BN_DISPATCH_INVALID_HANDLE;
     };
     match queue_ref.core.join(i128::from(timeout_ms)) {
@@ -810,17 +693,6 @@ pub(crate) static AWAIT_THUNK: bn_abi::thunk::Entry = bn_abi::thunk::Entry::new(
     call_await_thunk,
 );
 
-/// Returns the underlying `bn_core_dispatch::Queue` for `queue_id`, if live.
-#[must_use]
-pub fn core_queue(queue_id: u64) -> Option<bn_core_dispatch::Queue> {
-    registry()
-        .queues
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(&queue_id)
-        .map(|queue| queue.core.clone())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -881,6 +753,16 @@ mod tests {
         assert_eq!(value.flags, 0);
     }
 
+    fn release_handle(ctx: *const bn_ctx, handle: BNDispatchHandle) {
+        // SAFETY: `ctx` is valid in tests.
+        let host = unsafe { (*ctx).host };
+        // SAFETY: `ctx` is valid.
+        let host_context = unsafe { (*ctx).host_context };
+        // SAFETY: `host` is valid.
+        let arc_release = unsafe { (*host).arc_release };
+        arc_release(host_context, handle);
+    }
+
     #[test]
     fn queue_submit_and_await_return_a_scalar_result() {
         let ctx = crate::bn_abi_program_context();
@@ -915,11 +797,12 @@ mod tests {
         unsafe {
             assert_eq!(result.payload.integer, 42);
         }
-        assert_eq!(bn_rt_dispatch_ticket_release(ctx, ticket), BN_DISPATCH_OK);
+        release_handle(ctx, ticket);
         assert_eq!(
             bn_rt_dispatch_queue_close(ctx, queue, 1_000),
             BN_DISPATCH_OK
         );
+        release_handle(ctx, queue);
     }
 
     #[test]
@@ -954,11 +837,12 @@ mod tests {
             bn_rt_dispatch_await(ctx, ticket, 1_000, &raw mut result, &raw mut error),
             BN_DISPATCH_OK
         );
-        assert_eq!(bn_rt_dispatch_ticket_release(ctx, ticket), BN_DISPATCH_OK);
+        release_handle(ctx, ticket);
         assert_eq!(
             bn_rt_dispatch_queue_close(ctx, queue, 1_000),
             BN_DISPATCH_OK
         );
+        release_handle(ctx, queue);
     }
 
     #[test]
@@ -1012,13 +896,13 @@ mod tests {
             crate::error_abi::bn_rt_error_code(record),
             i64::from(bn_core_dispatch::codes::CANCELLED)
         );
-        assert_eq!(bn_rt_dispatch_ticket_release(ctx, second), BN_DISPATCH_OK);
-        assert_eq!(bn_rt_dispatch_ticket_release(ctx, second), BN_DISPATCH_OK);
+        release_handle(ctx, second);
         assert_eq!(
             bn_rt_dispatch_queue_close(ctx, queue, 1_000),
             BN_DISPATCH_OK
         );
-        assert_eq!(bn_rt_dispatch_ticket_release(ctx, first), BN_DISPATCH_OK);
+        release_handle(ctx, first);
+        release_handle(ctx, queue);
     }
 
     #[test]

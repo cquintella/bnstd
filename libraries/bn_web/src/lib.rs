@@ -23,15 +23,12 @@
 // The C ABI calls `bn_rt_*` symbols. The staticlib leaves them for the
 // final link with `libbn_rt.a` / `libbn_stdlib.a`; the Rust test harness has to link the crates.
 #[cfg(test)]
-use bn_crypto as _;
-#[cfg(test)]
 use bn_rt as _;
 
 pub mod catalog;
 pub mod codes {
     include!(concat!(env!("OUT_DIR"), "/module_constants.rs"));
 }
-pub(crate) mod counted;
 pub mod http;
 #[cfg(test)]
 mod test_support;

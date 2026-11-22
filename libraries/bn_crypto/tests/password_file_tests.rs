@@ -17,6 +17,8 @@
     reason = "integration tests and test helpers"
 )]
 
+mod common;
+
 use bn_crypto::FsPolicy;
 use bn_crypto::crypto::{bn_decrypt_file, bn_encrypt_file};
 use bn_crypto::crypto_error::CryptoFailure;

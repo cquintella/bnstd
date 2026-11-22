@@ -16,6 +16,8 @@
     reason = "integration tests and test helpers"
 )]
 
+mod common;
+
 use bn_crypto::crypto::{bn_decrypt_envelope, bn_encrypt_envelope};
 use bn_crypto::crypto_envelope::{
     ENVELOPE_FLAG_KEYID, ENVELOPE_FLAG_PASSWORD, ENVELOPE_FLAG_STREAM, EnvelopeOptions,

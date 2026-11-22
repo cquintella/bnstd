@@ -7,8 +7,9 @@
 
 use super::client_values::write_u64;
 use super::{
-    BN_WEB_OK, WebFailure, alloc_handle, bn_ctx, c_char, log_client_access, record_failure,
-    string_text, table,
+    BN_WEB_OK, CLIENT_ARC_CLASS, CLIENT_REPLY_ARC_CLASS, HEADERS_ARC_CLASS, QUERY_ARC_CLASS,
+    WebFailure, arc_register, bn_ctx, bn_rt_web_client_reply_destroy, c_char, log_client_access,
+    record_failure, string_text, with_arc,
 };
 
 // ---- Client Transfer C ABI -----------------------------------------------
@@ -25,17 +26,11 @@ pub(crate) fn do_client_transfer(
     maximum: i64,
     out_reply: *mut u64,
 ) -> i32 {
-    let wrapper = table();
-    let (logger, headers) = {
-        let guard = wrapper.lock_table();
-        let logger = guard.clients.get(&client_handle).copied().unwrap_or(0);
-        let headers = guard
-            .headers
-            .get(&headers_handle)
-            .map(|headers| headers.entries.clone())
-            .unwrap_or_default();
-        (logger, headers)
-    };
+    let logger = with_arc::<u64, _>(ctx, client_handle, CLIENT_ARC_CLASS, |id| *id).unwrap_or(0);
+    let headers = with_arc::<crate::web::Headers, _>(ctx, headers_handle, HEADERS_ARC_CLASS, |h| {
+        h.entries.clone()
+    })
+    .unwrap_or_default();
     let outcome = crate::web::Transfer {
         method,
         url,
@@ -47,15 +42,16 @@ pub(crate) fn do_client_transfer(
     }
     .run();
     if let Some(access) = &outcome.access {
-        log_client_access(logger, method, url, access);
+        log_client_access(ctx, logger, method, url, access);
     }
     match outcome.result {
         Ok(reply) => {
-            let reply_handle = alloc_handle();
-            wrapper
-                .lock_table()
-                .client_replies
-                .insert(reply_handle, reply);
+            let reply_handle = arc_register(
+                ctx,
+                CLIENT_REPLY_ARC_CLASS,
+                reply,
+                bn_rt_web_client_reply_destroy,
+            );
             write_u64(out_reply, reply_handle);
             BN_WEB_OK
         }
@@ -191,15 +187,8 @@ pub extern "C" fn bn_web_client_get_query(
             &WebFailure::InvalidArgument("invalid_url".into()),
         );
     };
-    let q_enc = {
-        let wrapper = table();
-        let guard = wrapper.lock_table();
-        guard
-            .queries
-            .get(&query)
-            .map(crate::web::Query::encode)
-            .unwrap_or_default()
-    };
+    let q_enc = with_arc::<crate::web::Query, _>(ctx, query, QUERY_ARC_CLASS, |q| q.encode())
+        .unwrap_or_default();
     let full_url = append_query(&url_str, &q_enc);
     do_client_transfer(
         ctx,
@@ -232,15 +221,8 @@ pub extern "C" fn bn_web_client_get_query_with_headers(
             &WebFailure::InvalidArgument("invalid_url".into()),
         );
     };
-    let q_enc = {
-        let wrapper = table();
-        let guard = wrapper.lock_table();
-        guard
-            .queries
-            .get(&query)
-            .map(crate::web::Query::encode)
-            .unwrap_or_default()
-    };
+    let q_enc = with_arc::<crate::web::Query, _>(ctx, query, QUERY_ARC_CLASS, |q| q.encode())
+        .unwrap_or_default();
     let full_url = append_query(&url_str, &q_enc);
     do_client_transfer(
         ctx,

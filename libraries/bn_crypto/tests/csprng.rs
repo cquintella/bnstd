@@ -16,6 +16,8 @@
     reason = "integration tests and test helpers"
 )]
 
+mod common;
+
 use std::collections::HashSet;
 
 use bn_crypto::crypto::{

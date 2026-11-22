@@ -17,9 +17,10 @@
     reason = "integration tests and test helpers"
 )]
 
+mod common;
+
 use bn_crypto::crypto_abi::{
-    bn_rt_crypto_bytes_from_hex, bn_rt_crypto_bytes_length, bn_rt_crypto_bytes_release,
-    bn_rt_crypto_bytes_to_hex,
+    bn_rt_crypto_bytes_from_hex, bn_rt_crypto_bytes_length, bn_rt_crypto_bytes_to_hex,
 };
 use bn_crypto::string::{bn_rt_str_release, c_string_from_bytes};
 use std::ffi::{CStr, c_char};
@@ -48,8 +49,7 @@ use bn_crypto::crypto_secret_abi::{
     bn_rt_crypto_secret_key_algorithm, bn_rt_crypto_secret_key_bits,
     bn_rt_crypto_secret_key_export, bn_rt_crypto_secret_key_from_bytes,
     bn_rt_crypto_secret_key_generate, bn_rt_crypto_secret_key_id, bn_rt_crypto_secret_key_length,
-    bn_rt_crypto_secret_key_purpose, bn_rt_crypto_secret_key_release,
-    bn_rt_crypto_secret_key_retain, bn_rt_crypto_secret_key_unwrap, bn_rt_crypto_secret_key_wrap,
+    bn_rt_crypto_secret_key_purpose, bn_rt_crypto_secret_key_unwrap, bn_rt_crypto_secret_key_wrap,
     bn_rt_crypto_secret_key_zeroize,
 };
 
@@ -58,13 +58,12 @@ fn test_secret_key_lifecycle_and_wrap_abi() {
     let purpose = BnString::new(b"AEAD");
     let alg = BnString::new(b"AES256");
 
-    let k1 =
-        bn_rt_crypto_secret_key_generate(std::ptr::null(), 256, purpose.as_ptr(), alg.as_ptr());
+    let k1 = bn_rt_crypto_secret_key_generate(common::ctx(), 256, purpose.as_ptr(), alg.as_ptr());
     assert_ne!(k1, 0, "secret key handle valid");
-    assert_eq!(bn_rt_crypto_secret_key_bits(std::ptr::null(), k1), 256);
-    assert_eq!(bn_rt_crypto_secret_key_length(std::ptr::null(), k1), 32);
+    assert_eq!(bn_rt_crypto_secret_key_bits(common::ctx(), k1), 256);
+    assert_eq!(bn_rt_crypto_secret_key_length(common::ctx(), k1), 32);
 
-    let id_ptr = bn_rt_crypto_secret_key_id(std::ptr::null(), k1);
+    let id_ptr = bn_rt_crypto_secret_key_id(common::ctx(), k1);
     assert!(!id_ptr.is_null());
     // SAFETY: the runtime returned this NUL-terminated STRING; it lives until the release below.
     let id_str = unsafe { CStr::from_ptr(id_ptr) }
@@ -74,7 +73,7 @@ fn test_secret_key_lifecycle_and_wrap_abi() {
     assert_eq!(id_str.len(), 64);
     bn_rt_str_release(id_ptr);
 
-    let purpose_ptr = bn_rt_crypto_secret_key_purpose(std::ptr::null(), k1);
+    let purpose_ptr = bn_rt_crypto_secret_key_purpose(common::ctx(), k1);
     assert_eq!(
         // SAFETY: the runtime returned this NUL-terminated STRING; it lives until the release below.
         unsafe { CStr::from_ptr(purpose_ptr) }.to_str().unwrap(),
@@ -82,7 +81,7 @@ fn test_secret_key_lifecycle_and_wrap_abi() {
     );
     bn_rt_str_release(purpose_ptr);
 
-    let alg_ptr = bn_rt_crypto_secret_key_algorithm(std::ptr::null(), k1);
+    let alg_ptr = bn_rt_crypto_secret_key_algorithm(common::ctx(), k1);
     assert_eq!(
         // SAFETY: the runtime returned this NUL-terminated STRING; it lives until the release below.
         unsafe { CStr::from_ptr(alg_ptr) }.to_str().unwrap(),
@@ -90,38 +89,37 @@ fn test_secret_key_lifecycle_and_wrap_abi() {
     );
     bn_rt_str_release(alg_ptr);
 
-    assert_eq!(bn_rt_crypto_secret_key_retain(std::ptr::null(), k1), 0);
-    assert_eq!(bn_rt_crypto_secret_key_release(std::ptr::null(), k1), 0);
+    common::retain_handle(k1);
+    common::release_handle(k1);
 
     let format = BnString::new(b"RAW");
-    let raw_bytes = bn_rt_crypto_secret_key_export(std::ptr::null(), k1, format.as_ptr());
+    let raw_bytes = bn_rt_crypto_secret_key_export(common::ctx(), k1, format.as_ptr());
     assert_ne!(raw_bytes, 0);
-    assert_eq!(bn_rt_crypto_bytes_length(std::ptr::null(), raw_bytes), 32);
+    assert_eq!(bn_rt_crypto_bytes_length(common::ctx(), raw_bytes), 32);
 
     // Reconstruct key from raw bytes
     let k1_imported = bn_rt_crypto_secret_key_from_bytes(
-        std::ptr::null(),
+        common::ctx(),
         raw_bytes,
         purpose.as_ptr(),
         alg.as_ptr(),
     );
     assert_ne!(k1_imported, 0);
-    let id2_ptr = bn_rt_crypto_secret_key_id(std::ptr::null(), k1_imported);
+    let id2_ptr = bn_rt_crypto_secret_key_id(common::ctx(), k1_imported);
     // SAFETY: the runtime returned this NUL-terminated STRING; it lives until the release below.
     assert_eq!(unsafe { CStr::from_ptr(id2_ptr) }.to_str().unwrap(), id_str);
     bn_rt_str_release(id2_ptr);
 
     // KEK generation and wrapping
-    let kek =
-        bn_rt_crypto_secret_key_generate(std::ptr::null(), 256, purpose.as_ptr(), alg.as_ptr());
+    let kek = bn_rt_crypto_secret_key_generate(common::ctx(), 256, purpose.as_ptr(), alg.as_ptr());
     assert_ne!(kek, 0);
 
-    let wrapped = bn_rt_crypto_secret_key_wrap(std::ptr::null(), kek, k1);
+    let wrapped = bn_rt_crypto_secret_key_wrap(common::ctx(), kek, k1);
     assert_ne!(wrapped, 0, "wrapped bytes valid");
-    assert_eq!(bn_rt_crypto_bytes_length(std::ptr::null(), wrapped), 40);
+    assert_eq!(bn_rt_crypto_bytes_length(common::ctx(), wrapped), 40);
 
     let unwrapped = bn_rt_crypto_secret_key_unwrap(
-        std::ptr::null(),
+        common::ctx(),
         kek,
         wrapped,
         256,
@@ -129,7 +127,7 @@ fn test_secret_key_lifecycle_and_wrap_abi() {
         alg.as_ptr(),
     );
     assert_ne!(unwrapped, 0, "unwrapped handle valid");
-    let id_unwrapped_ptr = bn_rt_crypto_secret_key_id(std::ptr::null(), unwrapped);
+    let id_unwrapped_ptr = bn_rt_crypto_secret_key_id(common::ctx(), unwrapped);
     assert_eq!(
         // SAFETY: the runtime returned this NUL-terminated STRING; it lives until the release below.
         unsafe { CStr::from_ptr(id_unwrapped_ptr) }
@@ -140,15 +138,15 @@ fn test_secret_key_lifecycle_and_wrap_abi() {
     bn_rt_str_release(id_unwrapped_ptr);
 
     // Zeroize key
-    assert_eq!(bn_rt_crypto_secret_key_zeroize(std::ptr::null(), k1), 0);
-    assert_eq!(bn_rt_crypto_secret_key_bits(std::ptr::null(), k1), 0);
+    assert_eq!(bn_rt_crypto_secret_key_zeroize(common::ctx(), k1), 0);
+    assert_eq!(bn_rt_crypto_secret_key_bits(common::ctx(), k1), 0);
 
-    bn_rt_crypto_bytes_release(std::ptr::null(), raw_bytes);
-    bn_rt_crypto_bytes_release(std::ptr::null(), wrapped);
-    bn_rt_crypto_secret_key_release(std::ptr::null(), k1);
-    bn_rt_crypto_secret_key_release(std::ptr::null(), k1_imported);
-    bn_rt_crypto_secret_key_release(std::ptr::null(), kek);
-    bn_rt_crypto_secret_key_release(std::ptr::null(), unwrapped);
+    common::release_handle(raw_bytes);
+    common::release_handle(wrapped);
+    common::release_handle(k1);
+    common::release_handle(k1_imported);
+    common::release_handle(kek);
+    common::release_handle(unwrapped);
 }
 
 #[test]
@@ -162,22 +160,22 @@ fn test_rfc3394_vectors() {
     let mut b_kek = 0u64;
     let mut b_key = 0u64;
     assert_eq!(
-        bn_rt_crypto_bytes_from_hex(std::ptr::null(), hex_kek.as_ptr(), &mut b_kek),
+        bn_rt_crypto_bytes_from_hex(common::ctx(), hex_kek.as_ptr(), &mut b_kek),
         0
     );
     assert_eq!(
-        bn_rt_crypto_bytes_from_hex(std::ptr::null(), hex_key.as_ptr(), &mut b_key),
+        bn_rt_crypto_bytes_from_hex(common::ctx(), hex_key.as_ptr(), &mut b_key),
         0
     );
 
     let k_kek =
-        bn_rt_crypto_secret_key_from_bytes(std::ptr::null(), b_kek, purpose.as_ptr(), alg.as_ptr());
+        bn_rt_crypto_secret_key_from_bytes(common::ctx(), b_kek, purpose.as_ptr(), alg.as_ptr());
     let k_key =
-        bn_rt_crypto_secret_key_from_bytes(std::ptr::null(), b_key, purpose.as_ptr(), alg.as_ptr());
+        bn_rt_crypto_secret_key_from_bytes(common::ctx(), b_key, purpose.as_ptr(), alg.as_ptr());
 
-    let wrapped = bn_rt_crypto_secret_key_wrap(std::ptr::null(), k_kek, k_key);
+    let wrapped = bn_rt_crypto_secret_key_wrap(common::ctx(), k_kek, k_key);
     assert_ne!(wrapped, 0);
-    let hex_ptr = bn_rt_crypto_bytes_to_hex(std::ptr::null(), wrapped);
+    let hex_ptr = bn_rt_crypto_bytes_to_hex(common::ctx(), wrapped);
     // SAFETY: the runtime returned this NUL-terminated STRING; it lives until the release below.
     let hex_str = unsafe { CStr::from_ptr(hex_ptr) }
         .to_str()
@@ -187,7 +185,7 @@ fn test_rfc3394_vectors() {
     bn_rt_str_release(hex_ptr);
 
     let unwrapped = bn_rt_crypto_secret_key_unwrap(
-        std::ptr::null(),
+        common::ctx(),
         k_kek,
         wrapped,
         128,
@@ -195,15 +193,12 @@ fn test_rfc3394_vectors() {
         alg.as_ptr(),
     );
     assert_ne!(unwrapped, 0);
-    assert_eq!(
-        bn_rt_crypto_secret_key_bits(std::ptr::null(), unwrapped),
-        128
-    );
+    assert_eq!(bn_rt_crypto_secret_key_bits(common::ctx(), unwrapped), 128);
 
-    bn_rt_crypto_bytes_release(std::ptr::null(), b_kek);
-    bn_rt_crypto_bytes_release(std::ptr::null(), b_key);
-    bn_rt_crypto_bytes_release(std::ptr::null(), wrapped);
-    bn_rt_crypto_secret_key_release(std::ptr::null(), k_kek);
-    bn_rt_crypto_secret_key_release(std::ptr::null(), k_key);
-    bn_rt_crypto_secret_key_release(std::ptr::null(), unwrapped);
+    common::release_handle(b_kek);
+    common::release_handle(b_key);
+    common::release_handle(wrapped);
+    common::release_handle(k_kek);
+    common::release_handle(k_key);
+    common::release_handle(unwrapped);
 }

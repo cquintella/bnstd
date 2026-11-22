@@ -23,9 +23,6 @@
 
 pub use bn_rt::*;
 
-pub mod counted;
-pub use counted::{Counted, Release};
-
 pub mod dispatch_abi;
 pub mod dispatch_error;
 pub mod dispatch_sync;

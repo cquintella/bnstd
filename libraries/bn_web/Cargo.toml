@@ -18,13 +18,10 @@ workspace = true
 bn_abi = { path = "../../../basicnext/crates/bn_abi" }
 bn_catalog = { path = "../../../basicnext/crates/bn_catalog" }
 bn_core_compress = { path = "../bn_core_compress" }
-bn_core_copy = { path = "../../../basicnext/crates/bn_core_copy" }
 bn_core_dispatch = { path = "../bn_core_dispatch" }
 bn_core_log = { path = "../bn_core_log" }
 bn_core_net = { path = "../../../basicnext/crates/bn_core_net" }
-bn_crypto = { path = "../bn_crypto" }
 bn_limits = { path = "../../../basicnext/crates/bn_limits" }
-bn_log = { path = "../bn_log" }
 bn_rt = { path = "../../../basicnext/crates/bn_rt" }
 bn_types = { path = "../../../basicnext/crates/bn_types" }
 http-body-util = "0.1.5"
@@ -49,7 +46,6 @@ openssl-probe = "0.2.2"
 rustls-native-certs = "0.8.5"
 
 [dev-dependencies]
-bn_crypto = { path = "../bn_crypto" }
 bn_rt = { path = "../../../basicnext/crates/bn_rt" }
 
 [build-dependencies]

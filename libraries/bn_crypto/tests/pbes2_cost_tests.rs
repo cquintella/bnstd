@@ -18,6 +18,8 @@
     reason = "integration tests and test helpers"
 )]
 
+mod common;
+
 use bn_crypto::codes::PARSE_ERROR;
 use bn_crypto::crypto::bn_load_private_pem;
 use pkcs8::der::Encode as _;

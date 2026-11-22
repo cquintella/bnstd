@@ -18,8 +18,10 @@
     reason = "integration tests and test helpers"
 )]
 
+mod common;
+
 use bn_crypto::crypto::{
-    PEM_FORMAT_PKCS8, bn_ed25519_keypair_generate, bn_export_private_pem,
+    KEY_ALG_ED25519, PEM_FORMAT_PKCS8, bn_export_private_pem,
     bn_export_private_pem_unencrypted, bn_export_public_pem, bn_keypair_generate_internal,
     bn_load_private_pem, bn_load_public_pem, bn_private_key_algorithm, bn_private_key_id,
     bn_private_key_public_key, bn_private_key_zeroize, bn_public_key_algorithm, bn_public_key_id,
@@ -27,9 +29,8 @@ use bn_crypto::crypto::{
 };
 use bn_crypto::crypto_abi::{
     bn_rt_crypto_keypair_generate, bn_rt_crypto_private_key_algorithm, bn_rt_crypto_private_key_id,
-    bn_rt_crypto_private_key_public_key, bn_rt_crypto_private_key_release,
-    bn_rt_crypto_private_key_zeroize, bn_rt_crypto_public_key_algorithm,
-    bn_rt_crypto_public_key_id, bn_rt_crypto_public_key_release,
+    bn_rt_crypto_private_key_public_key, bn_rt_crypto_private_key_zeroize,
+    bn_rt_crypto_public_key_algorithm, bn_rt_crypto_public_key_id,
 };
 use bn_crypto::string::bn_rt_str_release;
 use std::ffi::CStr;
@@ -37,107 +38,95 @@ use std::ffi::CStr;
 #[test]
 fn test_ed25519_keypair_and_key_ids() {
     let (pub_handle, priv_handle) =
-        bn_ed25519_keypair_generate().expect("generate ed25519 keypair");
+        bn_keypair_generate_internal(common::ctx(), KEY_ALG_ED25519)
+            .expect("generate ed25519 keypair");
     assert_ne!(pub_handle, 0);
     assert_ne!(priv_handle, 0);
 
-    let pub_id = bn_public_key_id(pub_handle).expect("public key id");
-    let priv_id = bn_private_key_id(priv_handle).expect("private key id");
+    let pub_id = bn_public_key_id(common::ctx(), pub_handle).expect("public key id");
+    let priv_id = bn_private_key_id(common::ctx(), priv_handle).expect("private key id");
     assert_eq!(pub_id.len(), 64);
     assert_eq!(pub_id, priv_id);
 
-    let pub_alg = bn_public_key_algorithm(pub_handle).expect("public key alg");
-    let priv_alg = bn_private_key_algorithm(priv_handle).expect("private key alg");
+    let pub_alg = bn_public_key_algorithm(common::ctx(), pub_handle).expect("public key alg");
+    let priv_alg = bn_private_key_algorithm(common::ctx(), priv_handle).expect("private key alg");
     assert_eq!(pub_alg, 30); // Alg.ED25519 = 30
     assert_eq!(priv_alg, 30);
 
-    let derived_pub =
-        bn_private_key_public_key(priv_handle).expect("derive public key from private");
-    let derived_id = bn_public_key_id(derived_pub).expect("derived public key id");
+    let derived_pub = bn_private_key_public_key(common::ctx(), priv_handle)
+        .expect("derive public key from private");
+    let derived_id = bn_public_key_id(common::ctx(), derived_pub).expect("derived public key id");
     assert_eq!(derived_id, pub_id);
 
-    assert!(bn_private_key_zeroize(priv_handle));
+    assert!(bn_private_key_zeroize(common::ctx(), priv_handle));
+    common::release_handle(pub_handle);
+    common::release_handle(priv_handle);
+    common::release_handle(derived_pub);
 }
 
 #[test]
 fn test_asymmetric_key_c_abi() {
     let mut pub_handle = 0u64;
     let mut priv_handle = 0u64;
-    let rc = bn_rt_crypto_keypair_generate(
-        std::ptr::null(),
-        30,
-        &raw mut pub_handle,
-        &raw mut priv_handle,
-    );
+    let rc =
+        bn_rt_crypto_keypair_generate(common::ctx(), 30, &raw mut pub_handle, &raw mut priv_handle);
     assert_eq!(rc, 0);
     assert_ne!(pub_handle, 0);
     assert_ne!(priv_handle, 0);
 
-    let pub_id_ptr = bn_rt_crypto_public_key_id(std::ptr::null(), pub_handle);
+    let pub_id_ptr = bn_rt_crypto_public_key_id(common::ctx(), pub_handle);
     assert!(!pub_id_ptr.is_null());
     // SAFETY: the runtime returned this NUL-terminated STRING, alive until it is released.
     let pub_id = unsafe { CStr::from_ptr(pub_id_ptr) }.to_str().unwrap();
     assert_eq!(pub_id.len(), 64);
 
-    let priv_id_ptr = bn_rt_crypto_private_key_id(std::ptr::null(), priv_handle);
+    let priv_id_ptr = bn_rt_crypto_private_key_id(common::ctx(), priv_handle);
     assert!(!priv_id_ptr.is_null());
     // SAFETY: the runtime returned this NUL-terminated STRING, alive until it is released.
     let priv_id = unsafe { CStr::from_ptr(priv_id_ptr) }.to_str().unwrap();
     assert_eq!(priv_id, pub_id);
 
     assert_eq!(
-        bn_rt_crypto_public_key_algorithm(std::ptr::null(), pub_handle),
+        bn_rt_crypto_public_key_algorithm(common::ctx(), pub_handle),
         30
     );
     assert_eq!(
-        bn_rt_crypto_private_key_algorithm(std::ptr::null(), priv_handle),
+        bn_rt_crypto_private_key_algorithm(common::ctx(), priv_handle),
         30
     );
 
-    let derived_pub = bn_rt_crypto_private_key_public_key(std::ptr::null(), priv_handle);
+    let derived_pub = bn_rt_crypto_private_key_public_key(common::ctx(), priv_handle);
     assert_ne!(derived_pub, 0);
-    let derived_id_ptr = bn_rt_crypto_public_key_id(std::ptr::null(), derived_pub);
+    let derived_id_ptr = bn_rt_crypto_public_key_id(common::ctx(), derived_pub);
     assert!(!derived_id_ptr.is_null());
     // SAFETY: the runtime returned this NUL-terminated STRING, alive until it is released.
     let derived_id = unsafe { CStr::from_ptr(derived_id_ptr) }.to_str().unwrap();
     assert_eq!(derived_id, pub_id);
 
     assert_eq!(
-        bn_rt_crypto_private_key_zeroize(std::ptr::null(), priv_handle),
+        bn_rt_crypto_private_key_zeroize(common::ctx(), priv_handle),
         0
     );
     // The public half holds no secret: it stays derivable after zeroize.
     assert_eq!(
-        bn_rt_crypto_private_key_algorithm(std::ptr::null(), priv_handle),
+        bn_rt_crypto_private_key_algorithm(common::ctx(), priv_handle),
         30
     );
-    let after_zeroize = bn_rt_crypto_private_key_public_key(std::ptr::null(), priv_handle);
+    let after_zeroize = bn_rt_crypto_private_key_public_key(common::ctx(), priv_handle);
     assert_ne!(after_zeroize, 0);
-    assert_eq!(
-        bn_rt_crypto_public_key_release(std::ptr::null(), after_zeroize),
-        0
-    );
+    common::release_handle(after_zeroize);
 
     bn_rt_str_release(pub_id_ptr);
     bn_rt_str_release(priv_id_ptr);
     bn_rt_str_release(derived_id_ptr);
 
-    assert_eq!(
-        bn_rt_crypto_public_key_release(std::ptr::null(), pub_handle),
-        0
-    );
-    assert_eq!(
-        bn_rt_crypto_private_key_release(std::ptr::null(), priv_handle),
-        0
-    );
-    assert_eq!(
-        bn_rt_crypto_public_key_release(std::ptr::null(), derived_pub),
-        0
-    );
+    common::release_handle(pub_handle);
+    common::release_handle(priv_handle);
+    common::release_handle(derived_pub);
 
     // An unsupported selector reports its own code natively, as in bni.
     let rc = bn_rt_crypto_keypair_generate(
-        std::ptr::null(),
+        common::ctx(),
         999,
         &raw mut pub_handle,
         &raw mut priv_handle,
@@ -148,61 +137,68 @@ fn test_asymmetric_key_c_abi() {
 #[test]
 fn test_x25519_keypair_generation() {
     let (pub_handle, priv_handle) =
-        bn_keypair_generate_internal(31).expect("generate x25519 keypair");
+        bn_keypair_generate_internal(common::ctx(), 31).expect("generate x25519 keypair");
     assert_ne!(pub_handle, 0);
     assert_ne!(priv_handle, 0);
 
-    let pub_id = bn_public_key_id(pub_handle).expect("public key id");
-    let priv_id = bn_private_key_id(priv_handle).expect("private key id");
+    let pub_id = bn_public_key_id(common::ctx(), pub_handle).expect("public key id");
+    let priv_id = bn_private_key_id(common::ctx(), priv_handle).expect("private key id");
     assert_eq!(pub_id.len(), 64);
     assert_eq!(pub_id, priv_id);
 
-    let pub_alg = bn_public_key_algorithm(pub_handle).expect("public key alg");
-    let priv_alg = bn_private_key_algorithm(priv_handle).expect("private key alg");
+    let pub_alg = bn_public_key_algorithm(common::ctx(), pub_handle).expect("public key alg");
+    let priv_alg = bn_private_key_algorithm(common::ctx(), priv_handle).expect("private key alg");
     assert_eq!(pub_alg, 31);
     assert_eq!(priv_alg, 31);
 
-    let derived_pub =
-        bn_private_key_public_key(priv_handle).expect("derive public key from private");
-    let derived_id = bn_public_key_id(derived_pub).expect("derived public key id");
+    let derived_pub = bn_private_key_public_key(common::ctx(), priv_handle)
+        .expect("derive public key from private");
+    let derived_id = bn_public_key_id(common::ctx(), derived_pub).expect("derived public key id");
     assert_eq!(derived_id, pub_id);
 
-    assert!(bn_private_key_zeroize(priv_handle));
+    assert!(bn_private_key_zeroize(common::ctx(), priv_handle));
+    common::release_handle(pub_handle);
+    common::release_handle(priv_handle);
+    common::release_handle(derived_pub);
 }
 
 #[test]
 fn test_p256_keypair_generation() {
     let (pub_handle, priv_handle) =
-        bn_keypair_generate_internal(32).expect("generate p256 keypair");
+        bn_keypair_generate_internal(common::ctx(), 32).expect("generate p256 keypair");
     assert_ne!(pub_handle, 0);
     assert_ne!(priv_handle, 0);
 
-    let pub_id = bn_public_key_id(pub_handle).expect("public key id");
-    let priv_id = bn_private_key_id(priv_handle).expect("private key id");
+    let pub_id = bn_public_key_id(common::ctx(), pub_handle).expect("public key id");
+    let priv_id = bn_private_key_id(common::ctx(), priv_handle).expect("private key id");
     assert_eq!(pub_id.len(), 64);
     assert_eq!(pub_id, priv_id);
 
-    let pub_alg = bn_public_key_algorithm(pub_handle).expect("public key alg");
-    let priv_alg = bn_private_key_algorithm(priv_handle).expect("private key alg");
+    let pub_alg = bn_public_key_algorithm(common::ctx(), pub_handle).expect("public key alg");
+    let priv_alg = bn_private_key_algorithm(common::ctx(), priv_handle).expect("private key alg");
     assert_eq!(pub_alg, 32);
     assert_eq!(priv_alg, 32);
 
-    let derived_pub =
-        bn_private_key_public_key(priv_handle).expect("derive public key from private");
-    let derived_id = bn_public_key_id(derived_pub).expect("derived public key id");
+    let derived_pub = bn_private_key_public_key(common::ctx(), priv_handle)
+        .expect("derive public key from private");
+    let derived_id = bn_public_key_id(common::ctx(), derived_pub).expect("derived public key id");
     assert_eq!(derived_id, pub_id);
 
-    assert!(bn_private_key_zeroize(priv_handle));
+    assert!(bn_private_key_zeroize(common::ctx(), priv_handle));
+    common::release_handle(pub_handle);
+    common::release_handle(priv_handle);
+    common::release_handle(derived_pub);
 }
 
 #[test]
 fn test_unsupported_algorithm_keypair_generation() {
-    let err = bn_keypair_generate_internal(999).expect_err("unknown algorithm");
+    let err = bn_keypair_generate_internal(common::ctx(), 999).expect_err("unknown algorithm");
     assert_eq!(err.code(), 4);
     // The symmetric and legacy ALG_* ids (1 AES-GCM, 4 and 5 the legacy
     // Ed25519 and P-256 keys) are not key-pair selectors.
     for algorithm in [1, 4, 5] {
-        let err = bn_keypair_generate_internal(algorithm).expect_err("not a key-pair selector");
+        let err = bn_keypair_generate_internal(common::ctx(), algorithm)
+            .expect_err("not a key-pair selector");
         assert_eq!(err.code(), bn_crypto::codes::UNSUPPORTED_ALGORITHM);
     }
 }
@@ -436,13 +432,16 @@ fn test_fingerprint_abi_refuses_unknown_handle_and_null_slot() {
     use bn_crypto::crypto_sign::bn_rt_crypto_public_fingerprint;
     let mut out: *mut std::ffi::c_char = std::ptr::null_mut();
     assert_ne!(
-        bn_rt_crypto_public_fingerprint(std::ptr::null(), u64::MAX, 1, std::ptr::addr_of_mut!(out)),
+        bn_rt_crypto_public_fingerprint(common::ctx(), u64::MAX, 1, std::ptr::addr_of_mut!(out)),
         0
     );
     assert!(out.is_null());
-    let (pub_handle, _) = bn_ed25519_keypair_generate().expect("generate ed25519 keypair");
+    let (pub_handle, priv_handle) =
+        bn_keypair_generate_internal(common::ctx(), KEY_ALG_ED25519).expect("generate ed25519 keypair");
     assert_ne!(
-        bn_rt_crypto_public_fingerprint(std::ptr::null(), pub_handle, 1, std::ptr::null_mut()),
+        bn_rt_crypto_public_fingerprint(common::ctx(), pub_handle, 1, std::ptr::null_mut()),
         0
     );
+    common::release_handle(pub_handle);
+    common::release_handle(priv_handle);
 }

@@ -326,7 +326,7 @@ pub extern "C" fn bn_rt_crypto_random_bytes(
         Ok(b) => b,
         Err(err) => return failed(ctx, &err),
     };
-    let handle = store(bytes);
+    let handle = store(ctx, bytes);
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
     unsafe { *out = handle };
     BN_CRYPTO_OK

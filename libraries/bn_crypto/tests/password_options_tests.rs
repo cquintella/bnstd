@@ -16,6 +16,8 @@
     reason = "integration tests and test helpers"
 )]
 
+mod common;
+
 use bn_crypto::crypto_error::CryptoFailure;
 use bn_crypto::crypto_password::{
     PasswordCost, bn_derive_key, bn_derive_subkey, bn_hash_password, bn_hash_password_with,

@@ -10,10 +10,10 @@ use std::ffi::c_char;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 
-use crate::crypto_abi::{failed, store, with_buffers};
+use crate::crypto_abi::{bytes, failed, store};
 use crate::crypto_csprng::{decode_base64url, encode_base64url_unpadded};
 use crate::crypto_error::CryptoFailure;
-use crate::crypto_secret_abi::with_secret_keys;
+use crate::crypto_secret_abi::with_secret_key;
 use crate::{c_str, c_string};
 
 /// Envelope algorithm constant for XChaCha20-Poly1305.
@@ -195,20 +195,27 @@ pub const AEAD_ALG_XCHACHA20_POLY1305: i32 = 22;
 /// The material of the `SecretKey` `handle`: a zeroized key is
 /// `ZeroizedKey`, a handle with no key is a key failure of `operation`.
 fn secret_material(
+    ctx: *const bn_abi::bn_ctx,
     handle: u64,
     operation: &'static str,
 ) -> Result<zeroize::Zeroizing<Vec<u8>>, CryptoFailure> {
-    with_secret_keys(|keys| match keys.get(&handle) {
-        Some(entry) if entry.zeroized => Err(CryptoFailure::ZeroizedKey),
-        Some(entry) => Ok(entry.material.clone()),
-        None => Err(CryptoFailure::Key(operation)),
+    with_secret_key(ctx, handle, |entry| {
+        if entry.zeroized {
+            Err(CryptoFailure::ZeroizedKey)
+        } else {
+            Ok(entry.material.clone())
+        }
     })
+    .unwrap_or(Err(CryptoFailure::Key(operation)))
 }
 
 /// The bytes of the `Bytes` `handle`, or a key failure of `operation`.
-fn buffer(handle: u64, operation: &'static str) -> Result<Vec<u8>, CryptoFailure> {
-    with_buffers(|buffers| buffers.get(&handle).map(|bytes| bytes.to_vec()))
-        .ok_or(CryptoFailure::Key(operation))
+fn buffer(
+    ctx: *const bn_abi::bn_ctx,
+    handle: u64,
+    operation: &'static str,
+) -> Result<Vec<u8>, CryptoFailure> {
+    bytes(ctx, handle).ok_or(CryptoFailure::Key(operation))
 }
 
 /// `AeadOptions.alg`: XChaCha20-Poly1305, or `UNSUPPORTED_ALGORITHM`.
@@ -232,7 +239,7 @@ fn handle_status(
     }
     match result {
         Ok(bytes) => {
-            let handle = store(bytes);
+            let handle = store(ctx, bytes);
             // SAFETY: `out` was checked non-null; it is the caller's slot.
             unsafe { *out = handle };
             crate::crypto_abi::BN_CRYPTO_OK
@@ -271,8 +278,8 @@ pub extern "C" fn bn_rt_crypto_encrypt_status(
     out: *mut u64,
 ) -> i32 {
     let operation = crate::catalog::text("op.encrypt");
-    let result = secret_material(key, operation)
-        .and_then(|material| bn_encrypt_envelope(&material, &buffer(plaintext, operation)?));
+    let result = secret_material(ctx, key, operation)
+        .and_then(|material| bn_encrypt_envelope(&material, &buffer(ctx, plaintext, operation)?));
     handle_status(ctx, out, result)
 }
 
@@ -286,8 +293,8 @@ pub extern "C" fn bn_rt_crypto_decrypt_status(
     out: *mut u64,
 ) -> i32 {
     let operation = crate::catalog::text("op.decrypt");
-    let result = secret_material(key, operation)
-        .and_then(|material| bn_decrypt_envelope(&material, &buffer(sealed, operation)?));
+    let result = secret_material(ctx, key, operation)
+        .and_then(|material| bn_decrypt_envelope(&material, &buffer(ctx, sealed, operation)?));
     handle_status(ctx, out, result)
 }
 
@@ -306,14 +313,14 @@ pub extern "C" fn bn_rt_crypto_encrypt_with(
 ) -> i32 {
     let operation = crate::catalog::text("op.encrypt_with");
     // The key first, then the options, in the order the interpreter checks them.
-    let result = secret_material(key, operation).and_then(|material| {
+    let result = secret_material(ctx, key, operation).and_then(|material| {
         admit_aead(alg, operation)?;
-        let aad = buffer(aad, operation)?;
+        let aad = buffer(ctx, aad, operation)?;
         let options = EnvelopeOptions {
             aad: &aad,
             include_key_id: include_key_id != 0,
         };
-        bn_encrypt_envelope_with(&material, &buffer(plaintext, operation)?, &options)
+        bn_encrypt_envelope_with(&material, &buffer(ctx, plaintext, operation)?, &options)
     });
     handle_status(ctx, out, result)
 }
@@ -332,10 +339,10 @@ pub extern "C" fn bn_rt_crypto_decrypt_with(
 ) -> i32 {
     let operation = crate::catalog::text("op.decrypt_with");
     // The key first, then the options, in the order the interpreter checks them.
-    let result = secret_material(key, operation).and_then(|material| {
+    let result = secret_material(ctx, key, operation).and_then(|material| {
         admit_aead(alg, operation)?;
-        let aad = buffer(aad, operation)?;
-        bn_decrypt_envelope_with(&material, &buffer(sealed, operation)?, &aad)
+        let aad = buffer(ctx, aad, operation)?;
+        bn_decrypt_envelope_with(&material, &buffer(ctx, sealed, operation)?, &aad)
     });
     handle_status(ctx, out, result)
 }
@@ -393,7 +400,7 @@ pub extern "C" fn bn_rt_crypto_encrypt_text_status(
     out: *mut *mut c_char,
 ) -> i32 {
     let operation = crate::catalog::text("op.encrypt");
-    let result = secret_material(key, operation).and_then(|material| {
+    let result = secret_material(ctx, key, operation).and_then(|material| {
         let plain = c_str(text).ok_or(CryptoFailure::Utf8)?;
         bn_encrypt_envelope(&material, plain.as_bytes())
             .map(|sealed| encode_base64url_unpadded(&sealed))
@@ -412,7 +419,7 @@ pub extern "C" fn bn_rt_crypto_decrypt_text_status(
     out: *mut *mut c_char,
 ) -> i32 {
     let operation = crate::catalog::text("op.decrypt");
-    let result = secret_material(key, operation).and_then(|material| {
+    let result = secret_material(ctx, key, operation).and_then(|material| {
         let sealed = c_str(token)
             .and_then(decode_base64url)
             .ok_or(CryptoFailure::EnvelopeFormat)?;

@@ -21,13 +21,67 @@
     reason = "DEC-55: native"
 )]
 
+pub use bn_abi;
 pub use bn_rt::*;
 
 pub mod catalog;
 pub mod codes {
     include!(concat!(env!("OUT_DIR"), "/module_constants.rs"));
 }
-pub(crate) mod counted;
+
+#[allow(unsafe_code)]
+pub(crate) fn arc_register<T>(
+    ctx: *const bn_abi::bn_ctx,
+    class: &std::ffi::CStr,
+    destructor: extern "C" fn(*mut std::ffi::c_void),
+    value: T,
+) -> u64 {
+    if ctx.is_null() {
+        return 0;
+    }
+    // SAFETY: `ctx` was checked non-null.
+    let host = unsafe { (*ctx).host };
+    if host.is_null() {
+        return 0;
+    }
+    let payload = Box::into_raw(Box::new(value)).cast::<std::ffi::c_void>();
+    // SAFETY: `ctx` was checked non-null.
+    let host_context = unsafe { (*ctx).host_context };
+    // SAFETY: `host` was checked non-null.
+    let arc_register = unsafe { (*host).arc_register };
+    let id = arc_register(host_context, class.as_ptr(), payload, Some(destructor));
+    if id == 0 {
+        destructor(payload);
+    }
+    id
+}
+
+#[allow(unsafe_code)]
+pub(crate) fn arc_resolve<'a, T>(
+    ctx: *const bn_abi::bn_ctx,
+    class: &std::ffi::CStr,
+    handle: u64,
+) -> Option<&'a T> {
+    if ctx.is_null() || handle == 0 {
+        return None;
+    }
+    // SAFETY: `ctx` was checked non-null.
+    let host = unsafe { (*ctx).host };
+    if host.is_null() {
+        return None;
+    }
+    // SAFETY: `ctx` was checked non-null.
+    let host_context = unsafe { (*ctx).host_context };
+    // SAFETY: `host` was checked non-null.
+    let arc_resolve = unsafe { (*host).arc_resolve };
+    let ptr = arc_resolve(host_context, handle, class.as_ptr());
+    if ptr.is_null() {
+        None
+    } else {
+        // SAFETY: `ptr` was registered for `T` under `class`.
+        Some(unsafe { &*ptr.cast::<T>() })
+    }
+}
 
 pub mod crypto;
 pub mod crypto_abi;

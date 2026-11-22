@@ -17,6 +17,8 @@
     reason = "integration tests and test helpers"
 )]
 
+mod common;
+
 use bn_crypto::crypto::{ALG_ECDSA_P256, generate_key_material, is_p256_scalar, p256_sign};
 
 /// The P-256 group order n, big-endian (SEC 2, section 2.4.2).

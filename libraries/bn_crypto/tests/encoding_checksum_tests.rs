@@ -13,6 +13,8 @@
     reason = "integration tests and test helpers"
 )]
 
+mod common;
+
 use bn_crypto::crypto::{
     bn_adler32, bn_base64_decode, bn_base64_encode, bn_base64url_decode, bn_base64url_encode,
     bn_bytes_concat, bn_bytes_to_text, bn_crc32, bn_crc32c, bn_pem_decode, bn_pem_encode,
@@ -20,9 +22,9 @@ use bn_crypto::crypto::{
 };
 use bn_crypto::crypto_abi::{
     bn_rt_crypto_adler32, bn_rt_crypto_bytes_concat, bn_rt_crypto_bytes_from_base64,
-    bn_rt_crypto_bytes_from_base64url, bn_rt_crypto_bytes_length, bn_rt_crypto_bytes_release,
-    bn_rt_crypto_bytes_to_base64, bn_rt_crypto_bytes_to_base64url, bn_rt_crypto_bytes_to_text,
-    bn_rt_crypto_crc32, bn_rt_crypto_crc32c, bn_rt_crypto_from_pem, bn_rt_crypto_to_pem,
+    bn_rt_crypto_bytes_from_base64url, bn_rt_crypto_bytes_length, bn_rt_crypto_bytes_to_base64,
+    bn_rt_crypto_bytes_to_base64url, bn_rt_crypto_bytes_to_text, bn_rt_crypto_crc32,
+    bn_rt_crypto_crc32c, bn_rt_crypto_from_pem, bn_rt_crypto_to_pem,
     bn_rt_crypto_verify_file_checksum, bn_rt_crypto_xxhash64,
 };
 use bn_crypto::string::{bn_rt_str_release, c_string_from_bytes};
@@ -55,7 +57,7 @@ fn buffer(bytes: &[u8]) -> u64 {
         bn_crypto::string::c_string_from_bytes(bn_crypto::crypto::encode_hex(bytes).as_bytes());
     let mut handle = 0_u64;
     let rc =
-        bn_crypto::crypto_abi::bn_rt_crypto_bytes_from_hex(std::ptr::null(), hex, &raw mut handle);
+        bn_crypto::crypto_abi::bn_rt_crypto_bytes_from_hex(common::ctx(), hex, &raw mut handle);
     bn_crypto::string::bn_rt_str_release(hex);
     assert_eq!(rc, 0, "the call succeeds");
     handle
@@ -192,7 +194,7 @@ fn test_c_abi_encoding_and_checksums() {
     assert_ne!(handle, 0);
 
     // ToBase64
-    let b64_ptr = bn_rt_crypto_bytes_to_base64(std::ptr::null(), handle);
+    let b64_ptr = bn_rt_crypto_bytes_to_base64(common::ctx(), handle);
     assert!(!b64_ptr.is_null());
     // SAFETY: the runtime returned this NUL-terminated STRING, alive until it is released.
     let b64_str = unsafe { CStr::from_ptr(b64_ptr) }
@@ -202,17 +204,16 @@ fn test_c_abi_encoding_and_checksums() {
 
     // FromBase64
     let mut dec_handle = 0u64;
-    let rc_from_b64 =
-        bn_rt_crypto_bytes_from_base64(std::ptr::null(), b64_ptr, &raw mut dec_handle);
+    let rc_from_b64 = bn_rt_crypto_bytes_from_base64(common::ctx(), b64_ptr, &raw mut dec_handle);
     assert_eq!(rc_from_b64, 0);
     assert_ne!(dec_handle, 0);
     assert_eq!(
-        bn_rt_crypto_bytes_length(std::ptr::null(), dec_handle),
+        bn_rt_crypto_bytes_length(common::ctx(), dec_handle),
         i64::try_from(raw.len()).unwrap()
     );
 
     // ToBase64Url
-    let b64url_ptr = bn_rt_crypto_bytes_to_base64url(std::ptr::null(), handle);
+    let b64url_ptr = bn_rt_crypto_bytes_to_base64url(common::ctx(), handle);
     assert!(!b64url_ptr.is_null());
     // SAFETY: the runtime returned this NUL-terminated STRING, alive until it is released.
     let b64url_str = unsafe { CStr::from_ptr(b64url_ptr) }
@@ -223,13 +224,13 @@ fn test_c_abi_encoding_and_checksums() {
     // FromBase64Url
     let mut dec_url_handle = 0u64;
     let rc_from_url =
-        bn_rt_crypto_bytes_from_base64url(std::ptr::null(), b64url_ptr, &raw mut dec_url_handle);
+        bn_rt_crypto_bytes_from_base64url(common::ctx(), b64url_ptr, &raw mut dec_url_handle);
     assert_eq!(rc_from_url, 0);
     assert_ne!(dec_url_handle, 0);
 
     // ToText
     let mut text_out_ptr: *mut c_char = std::ptr::null_mut();
-    let rc_to_text = bn_rt_crypto_bytes_to_text(std::ptr::null(), handle, &raw mut text_out_ptr);
+    let rc_to_text = bn_rt_crypto_bytes_to_text(common::ctx(), handle, &raw mut text_out_ptr);
     assert_eq!(rc_to_text, 0);
     assert!(!text_out_ptr.is_null());
     // SAFETY: the runtime returned this NUL-terminated STRING, alive until it is released.
@@ -240,54 +241,54 @@ fn test_c_abi_encoding_and_checksums() {
     bn_rt_str_release(text_out_ptr);
 
     // Concat
-    let concat_handle = bn_rt_crypto_bytes_concat(std::ptr::null(), handle, handle);
+    let concat_handle = bn_rt_crypto_bytes_concat(common::ctx(), handle, handle);
     assert_ne!(concat_handle, 0);
     assert_eq!(
-        bn_rt_crypto_bytes_length(std::ptr::null(), concat_handle),
+        bn_rt_crypto_bytes_length(common::ctx(), concat_handle),
         i64::try_from(raw.len() * 2).unwrap()
     );
 
     // ToPem and FromPem
     let label = BnString::new(b"TEST MESSAGE");
-    let pem_ptr = bn_rt_crypto_to_pem(std::ptr::null(), label.as_ptr(), handle);
+    let pem_ptr = bn_rt_crypto_to_pem(common::ctx(), label.as_ptr(), handle);
     assert!(!pem_ptr.is_null());
     let mut pem_dec_handle = 0u64;
-    let rc_from_pem = bn_rt_crypto_from_pem(std::ptr::null(), pem_ptr, &raw mut pem_dec_handle);
+    let rc_from_pem = bn_rt_crypto_from_pem(common::ctx(), pem_ptr, &raw mut pem_dec_handle);
     assert_eq!(rc_from_pem, 0);
     assert_eq!(
-        bn_rt_crypto_bytes_length(std::ptr::null(), pem_dec_handle),
+        bn_rt_crypto_bytes_length(common::ctx(), pem_dec_handle),
         i64::try_from(raw.len()).unwrap()
     );
 
     // Checksums C ABI
-    let crc = bn_rt_crypto_crc32(std::ptr::null(), handle);
+    let crc = bn_rt_crypto_crc32(common::ctx(), handle);
     assert_ne!(crc, 0);
 
-    let crc_c = bn_rt_crypto_crc32c(std::ptr::null(), handle);
+    let crc_c = bn_rt_crypto_crc32c(common::ctx(), handle);
     assert_ne!(crc_c, 0);
 
-    let adler = bn_rt_crypto_adler32(std::ptr::null(), handle);
+    let adler = bn_rt_crypto_adler32(common::ctx(), handle);
     assert_ne!(adler, 0);
 
-    let xx64 = bn_rt_crypto_xxhash64(std::ptr::null(), handle);
+    let xx64 = bn_rt_crypto_xxhash64(common::ctx(), handle);
     assert_ne!(xx64, 0);
 
     // VerifyFileChecksum C ABI
     let path = BnString::new(b"test_c_abi_checksum.tmp");
     fs::write("test_c_abi_checksum.tmp", b"Hello ABI Encoding!").expect("write tmp file");
     let spec = BnString::new(format!("crc32:{crc:08x}").as_bytes());
-    let v_rc = bn_rt_crypto_verify_file_checksum(std::ptr::null(), path.as_ptr(), spec.as_ptr());
+    let v_rc = bn_rt_crypto_verify_file_checksum(common::ctx(), path.as_ptr(), spec.as_ptr());
     assert_eq!(v_rc, 1);
     let _ = fs::remove_file("test_c_abi_checksum.tmp");
 
     bn_rt_str_release(b64_ptr);
     bn_rt_str_release(b64url_ptr);
     bn_rt_str_release(pem_ptr);
-    let _ = bn_rt_crypto_bytes_release(std::ptr::null(), handle);
-    let _ = bn_rt_crypto_bytes_release(std::ptr::null(), dec_handle);
-    let _ = bn_rt_crypto_bytes_release(std::ptr::null(), dec_url_handle);
-    let _ = bn_rt_crypto_bytes_release(std::ptr::null(), concat_handle);
-    let _ = bn_rt_crypto_bytes_release(std::ptr::null(), pem_dec_handle);
+    common::release_handle(handle);
+    common::release_handle(dec_handle);
+    common::release_handle(dec_url_handle);
+    common::release_handle(concat_handle);
+    common::release_handle(pem_dec_handle);
 }
 
 /// A decode error names the rule, never the input: the text may be a secret.

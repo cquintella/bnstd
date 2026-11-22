@@ -5,16 +5,14 @@
 
 //! Asymmetric key operations (`PublicKey`, `PrivateKey`, `KeyPair`) for `BNCrypto`.
 
-use std::collections::HashMap;
-use std::ffi::c_char;
+use std::ffi::{CStr, c_char, c_void};
 use std::sync::{Mutex, PoisonError};
 
+use bn_abi::bn_ctx;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroize;
 
 use crate::c_string;
-use crate::counted::{Counted, Release};
-use crate::crypto_abi::{BN_CRYPTO_INVALID_HANDLE, BN_CRYPTO_OK, next_handle};
 use crate::crypto_error::CryptoFailure;
 use crate::crypto_hash::{
     HASH_BLAKE2B, HASH_BLAKE3, HASH_MD5, HASH_SHA1, HASH_SHA3_256, HASH_SHA3_512, HASH_SHA256,
@@ -85,55 +83,71 @@ impl PrivateKeyEntry {
     }
 }
 
-#[derive(Default)]
-struct PublicKeys(Mutex<Counted<PublicKeyEntry>>);
+const PUBLIC_KEY_ARC_CLASS: &CStr = c"BNCrypto.PublicKey";
+const PRIVATE_KEY_ARC_CLASS: &CStr = c"BNCrypto.PrivateKey";
 
-#[derive(Default)]
-struct PrivateKeys(Mutex<Counted<PrivateKeyEntry>>);
+/// Destructor registered with the core ARC for `BNCrypto.PublicKey` payloads.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_crypto_public_key_destroy(payload: *mut c_void) {
+    if !payload.is_null() {
+        // SAFETY: `payload` was allocated with `Box::into_raw(Box::new(entry))`.
+        drop(unsafe { Box::from_raw(payload.cast::<PublicKeyEntry>()) });
+    }
+}
 
-pub fn with_public_keys<T>(operation: impl FnOnce(&mut HashMap<u64, PublicKeyEntry>) -> T) -> T {
-    let table = bn_core_copy::table::<PublicKeys>();
-    operation(
-        &mut table
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .values,
+/// Destructor registered with the core ARC for `BNCrypto.PrivateKey` payloads.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_crypto_private_key_destroy(payload: *mut c_void) {
+    if !payload.is_null() {
+        // SAFETY: `payload` was allocated with `Box::into_raw(Box::new(Mutex::new(entry)))`.
+        let boxed = unsafe { Box::from_raw(payload.cast::<Mutex<PrivateKeyEntry>>()) };
+        if let Ok(mut entry) = boxed.into_inner() {
+            entry.seed.as_mut_slice().zeroize();
+        }
+    }
+}
+
+pub fn with_public_key<T>(
+    ctx: *const bn_ctx,
+    handle: u64,
+    operation: impl FnOnce(&PublicKeyEntry) -> T,
+) -> Option<T> {
+    let entry = crate::arc_resolve::<PublicKeyEntry>(ctx, PUBLIC_KEY_ARC_CLASS, handle)?;
+    Some(operation(entry))
+}
+
+pub fn with_private_key<T>(
+    ctx: *const bn_ctx,
+    handle: u64,
+    operation: impl FnOnce(&mut PrivateKeyEntry) -> T,
+) -> Option<T> {
+    let mutex = crate::arc_resolve::<Mutex<PrivateKeyEntry>>(ctx, PRIVATE_KEY_ARC_CLASS, handle)?;
+    let mut guard = mutex.lock().unwrap_or_else(PoisonError::into_inner);
+    Some(operation(&mut guard))
+}
+
+pub fn store_public_key(ctx: *const bn_ctx, entry: PublicKeyEntry) -> u64 {
+    crate::arc_register(
+        ctx,
+        PUBLIC_KEY_ARC_CLASS,
+        bn_rt_crypto_public_key_destroy,
+        entry,
     )
 }
 
-pub fn with_private_keys<T>(operation: impl FnOnce(&mut HashMap<u64, PrivateKeyEntry>) -> T) -> T {
-    let table = bn_core_copy::table::<PrivateKeys>();
-    operation(
-        &mut table
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .values,
+pub fn store_private_key(ctx: *const bn_ctx, entry: PrivateKeyEntry) -> u64 {
+    crate::arc_register(
+        ctx,
+        PRIVATE_KEY_ARC_CLASS,
+        bn_rt_crypto_private_key_destroy,
+        Mutex::new(entry),
     )
-}
-
-pub fn store_public_key(entry: PublicKeyEntry) -> u64 {
-    let handle = next_handle();
-    bn_core_copy::table::<PublicKeys>()
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(handle, entry);
-    handle
-}
-
-pub fn store_private_key(entry: PrivateKeyEntry) -> u64 {
-    let handle = next_handle();
-    bn_core_copy::table::<PrivateKeys>()
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(handle, entry);
-    handle
 }
 
 fn store_keypair(
+    ctx: *const bn_ctx,
     seed: Vec<u8>,
     spki: Vec<u8>,
     raw_pub: Vec<u8>,
@@ -154,7 +168,10 @@ fn store_keypair(
         key_id,
         zeroized: false,
     };
-    (store_public_key(pub_entry), store_private_key(priv_entry))
+    (
+        store_public_key(ctx, pub_entry),
+        store_private_key(ctx, priv_entry),
+    )
 }
 
 /// `Alg` selectors of the key-pair types (`modules/bn/BNCrypto.bn`, class `Alg`).
@@ -163,13 +180,11 @@ pub const KEY_ALG_ED25519: i32 = 30;
 pub const KEY_ALG_X25519: i32 = 31;
 pub const KEY_ALG_ECDSA_P256: i32 = 32;
 
-/// Generates an Ed25519 keypair and registers both handles.
-pub fn bn_ed25519_keypair_generate() -> Result<(u64, u64), CryptoFailure> {
-    bn_keypair_generate_internal(KEY_ALG_ED25519)
-}
-
 /// Generates a keypair for the given algorithm ID.
-pub fn bn_keypair_generate_internal(algorithm: i32) -> Result<(u64, u64), CryptoFailure> {
+pub fn bn_keypair_generate_internal(
+    ctx: *const bn_ctx,
+    algorithm: i32,
+) -> Result<(u64, u64), CryptoFailure> {
     match algorithm {
         KEY_ALG_ED25519 => {
             let mut seed = zeroize::Zeroizing::new([0u8; 32]);
@@ -184,7 +199,8 @@ pub fn bn_keypair_generate_internal(algorithm: i32) -> Result<(u64, u64), Crypto
             spki.extend_from_slice(&raw_pub);
 
             let key_id = compute_spki_key_id(&spki);
-            let (pub_h, priv_h) = store_keypair(seed.to_vec(), spki, raw_pub, algorithm, key_id);
+            let (pub_h, priv_h) =
+                store_keypair(ctx, seed.to_vec(), spki, raw_pub, algorithm, key_id);
             Ok((pub_h, priv_h))
         }
         KEY_ALG_X25519 => {
@@ -200,7 +216,8 @@ pub fn bn_keypair_generate_internal(algorithm: i32) -> Result<(u64, u64), Crypto
             spki.extend_from_slice(&raw_pub);
 
             let key_id = compute_spki_key_id(&spki);
-            let (pub_h, priv_h) = store_keypair(seed.to_vec(), spki, raw_pub, algorithm, key_id);
+            let (pub_h, priv_h) =
+                store_keypair(ctx, seed.to_vec(), spki, raw_pub, algorithm, key_id);
             Ok((pub_h, priv_h))
         }
         KEY_ALG_ECDSA_P256 => {
@@ -224,7 +241,8 @@ pub fn bn_keypair_generate_internal(algorithm: i32) -> Result<(u64, u64), Crypto
             spki.extend_from_slice(&raw_pub);
 
             let key_id = compute_spki_key_id(&spki);
-            let (pub_h, priv_h) = store_keypair(seed.to_vec(), spki, raw_pub, algorithm, key_id);
+            let (pub_h, priv_h) =
+                store_keypair(ctx, seed.to_vec(), spki, raw_pub, algorithm, key_id);
             Ok((pub_h, priv_h))
         }
         _ => Err(CryptoFailure::UnsupportedAlgorithm {
@@ -323,8 +341,8 @@ fn spki_from_seed(seed: &[u8], algorithm: i32) -> Result<(Vec<u8>, Vec<u8>), Cry
     Ok((spki, raw))
 }
 
-pub fn bn_public_key_id(handle: u64) -> Option<String> {
-    with_public_keys(|keys| keys.get(&handle).map(|e| e.key_id.clone()))
+pub fn bn_public_key_id(ctx: *const bn_ctx, handle: u64) -> Option<String> {
+    with_public_key(ctx, handle, |e| e.key_id.clone())
 }
 
 /// Operation named by every `PublicKey.Fingerprint` failure.
@@ -367,37 +385,29 @@ pub fn bn_spki_fingerprint(spki: &[u8], alg: i32) -> Result<String, CryptoFailur
     Ok(format!("{label}:{}", encoded.trim_end_matches('=')))
 }
 
-pub fn bn_public_key_algorithm(handle: u64) -> Option<i32> {
-    with_public_keys(|keys| keys.get(&handle).map(|e| e.algorithm))
+pub fn bn_public_key_algorithm(ctx: *const bn_ctx, handle: u64) -> Option<i32> {
+    with_public_key(ctx, handle, |e| e.algorithm)
 }
 
-pub fn bn_private_key_id(handle: u64) -> Option<String> {
-    with_private_keys(|keys| keys.get(&handle).map(|e| e.key_id.clone()))
+pub fn bn_private_key_id(ctx: *const bn_ctx, handle: u64) -> Option<String> {
+    with_private_key(ctx, handle, |e| e.key_id.clone())
 }
 
-pub fn bn_private_key_algorithm(handle: u64) -> Option<i32> {
-    with_private_keys(|keys| keys.get(&handle).map(|e| e.algorithm))
+pub fn bn_private_key_algorithm(ctx: *const bn_ctx, handle: u64) -> Option<i32> {
+    with_private_key(ctx, handle, |e| e.algorithm)
 }
 
-pub fn bn_private_key_public_key(handle: u64) -> Option<u64> {
-    with_private_keys(|keys| {
-        // Zeroize wipes the seed only; the public key holds no secret and stays
-        // derivable (bncrypto.md, `Crypto.PrivateKey`).
-        let pub_entry = keys.get(&handle)?.to_public_entry();
-        Some(store_public_key(pub_entry))
+pub fn bn_private_key_public_key(ctx: *const bn_ctx, handle: u64) -> Option<u64> {
+    let pub_entry = with_private_key(ctx, handle, |e| e.to_public_entry())?;
+    Some(store_public_key(ctx, pub_entry))
+}
+
+pub fn bn_private_key_zeroize(ctx: *const bn_ctx, handle: u64) -> bool {
+    with_private_key(ctx, handle, |entry| {
+        entry.seed.as_mut_slice().zeroize();
+        entry.zeroized = true;
     })
-}
-
-pub fn bn_private_key_zeroize(handle: u64) -> bool {
-    with_private_keys(|keys| {
-        if let Some(entry) = keys.get_mut(&handle) {
-            entry.seed.as_mut_slice().zeroize();
-            entry.zeroized = true;
-            true
-        } else {
-            false
-        }
-    })
+    .is_some()
 }
 
 // C ABI exports
@@ -413,7 +423,7 @@ pub extern "C" fn bn_rt_crypto_keypair_generate(
     if out_pub.is_null() || out_priv.is_null() {
         return -1;
     }
-    match bn_keypair_generate_internal(alg) {
+    match bn_keypair_generate_internal(ctx, alg) {
         Ok((pub_h, priv_h)) => {
             // SAFETY: both out pointers were checked non-null above; the caller
             // (emitted code) passes slots of a live `KeyPair` record.
@@ -428,124 +438,41 @@ pub extern "C" fn bn_rt_crypto_keypair_generate(
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_public_key_id(
-    _ctx: *const bn_abi::bn_ctx,
-    handle: u64,
-) -> *mut c_char {
-    bn_public_key_id(handle).map_or(std::ptr::null_mut(), |id| c_string(&id))
+pub extern "C" fn bn_rt_crypto_public_key_id(ctx: *const bn_ctx, handle: u64) -> *mut c_char {
+    bn_public_key_id(ctx, handle).map_or(std::ptr::null_mut(), |id| c_string(&id))
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_public_key_algorithm(
-    _ctx: *const bn_abi::bn_ctx,
-    handle: u64,
-) -> i32 {
-    bn_public_key_algorithm(handle).unwrap_or(0)
+pub extern "C" fn bn_rt_crypto_public_key_algorithm(ctx: *const bn_ctx, handle: u64) -> i32 {
+    bn_public_key_algorithm(ctx, handle).unwrap_or(0)
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_public_key_retain(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
-    let held = bn_core_copy::table::<PublicKeys>()
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .retain(handle);
-    if held {
-        BN_CRYPTO_OK
-    } else {
-        BN_CRYPTO_INVALID_HANDLE
-    }
+pub extern "C" fn bn_rt_crypto_private_key_id(ctx: *const bn_ctx, handle: u64) -> *mut c_char {
+    bn_private_key_id(ctx, handle).map_or(std::ptr::null_mut(), |id| c_string(&id))
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_public_key_release(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
-    let released = bn_core_copy::table::<PublicKeys>()
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .release(handle);
-    match released {
-        Release::Last(_) | Release::Held => BN_CRYPTO_OK,
-        Release::Unknown => BN_CRYPTO_INVALID_HANDLE,
-    }
+pub extern "C" fn bn_rt_crypto_private_key_algorithm(ctx: *const bn_ctx, handle: u64) -> i32 {
+    bn_private_key_algorithm(ctx, handle).unwrap_or(0)
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_private_key_id(
-    _ctx: *const bn_abi::bn_ctx,
-    handle: u64,
-) -> *mut c_char {
-    bn_private_key_id(handle).map_or(std::ptr::null_mut(), |id| c_string(&id))
+pub extern "C" fn bn_rt_crypto_private_key_public_key(ctx: *const bn_ctx, handle: u64) -> u64 {
+    bn_private_key_public_key(ctx, handle).unwrap_or(0)
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_private_key_algorithm(
-    _ctx: *const bn_abi::bn_ctx,
-    handle: u64,
-) -> i32 {
-    bn_private_key_algorithm(handle).unwrap_or(0)
-}
-
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_private_key_public_key(
-    _ctx: *const bn_abi::bn_ctx,
-    handle: u64,
-) -> u64 {
-    bn_private_key_public_key(handle).unwrap_or(0)
-}
-
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_private_key_zeroize(
-    _ctx: *const bn_abi::bn_ctx,
-    handle: u64,
-) -> i32 {
-    if bn_private_key_zeroize(handle) {
+pub extern "C" fn bn_rt_crypto_private_key_zeroize(ctx: *const bn_ctx, handle: u64) -> i32 {
+    if bn_private_key_zeroize(ctx, handle) {
         0
     } else {
         -1
-    }
-}
-
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_private_key_retain(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
-    let held = bn_core_copy::table::<PrivateKeys>()
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .retain(handle);
-    if held {
-        BN_CRYPTO_OK
-    } else {
-        BN_CRYPTO_INVALID_HANDLE
-    }
-}
-
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_private_key_release(
-    _ctx: *const bn_abi::bn_ctx,
-    handle: u64,
-) -> i32 {
-    let released = bn_core_copy::table::<PrivateKeys>()
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .release(handle);
-    match released {
-        Release::Last(mut entry) => {
-            entry.seed.as_mut_slice().zeroize();
-            BN_CRYPTO_OK
-        }
-        Release::Held => BN_CRYPTO_OK,
-        Release::Unknown => BN_CRYPTO_INVALID_HANDLE,
     }
 }
 
@@ -609,7 +536,17 @@ pub extern "C" fn bn_rt_crypto_private_key_generate_fields(
     let mut priv_h = 0u64;
     let rc = bn_rt_crypto_keypair_generate(ctx, alg, &raw mut pub_h, &raw mut priv_h);
     if rc == 0 {
-        let _ = bn_rt_crypto_public_key_release(ctx, pub_h);
+        if !ctx.is_null() {
+            // SAFETY: `ctx` was checked non-null.
+            let host = unsafe { (*ctx).host };
+            if !host.is_null() {
+                // SAFETY: `ctx` was checked non-null.
+                let host_context = unsafe { (*ctx).host_context };
+                // SAFETY: `host` was checked non-null.
+                let arc_release = unsafe { (*host).arc_release };
+                arc_release(host_context, pub_h);
+            }
+        }
         // SAFETY: `out_priv` was checked non-null at entry.
         unsafe { *out_priv = priv_h };
     }

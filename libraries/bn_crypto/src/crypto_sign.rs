@@ -14,11 +14,10 @@ use pkcs8::EncodePrivateKey;
 use pkcs8::der::{Decode, Encode};
 
 use crate::crypto::{ed25519_sign, ed25519_verify, p256_sign, p256_verify};
-use crate::crypto_abi::{failed, store, with_buffers};
+use crate::crypto_abi::{bytes, failed, store};
 use crate::crypto_asymmetric::{
     KEY_ALG_ECDSA_P256, KEY_ALG_ED25519, KEY_ALG_X25519, private_entry_from_seed,
-    public_entry_from_spki, store_private_key, store_public_key, with_private_keys,
-    with_public_keys,
+    public_entry_from_spki, store_private_key, store_public_key, with_private_key, with_public_key,
 };
 use crate::crypto_encoding::bn_pem_encode;
 use crate::crypto_error::CryptoFailure;
@@ -46,11 +45,12 @@ fn parse(operation: &'static str) -> CryptoFailure {
     CryptoFailure::Parse { operation }
 }
 
-fn private_material(handle: u64, operation: &'static str) -> Result<KeyMaterial, CryptoFailure> {
-    with_private_keys(|keys| {
-        let Some(entry) = keys.get(&handle) else {
-            return Err(CryptoFailure::Key(operation));
-        };
+fn private_material(
+    ctx: *const bn_abi::bn_ctx,
+    handle: u64,
+    operation: &'static str,
+) -> Result<KeyMaterial, CryptoFailure> {
+    with_private_key(ctx, handle, |entry| {
         if entry.zeroized {
             return Err(CryptoFailure::ZeroizedKey);
         }
@@ -59,13 +59,11 @@ fn private_material(handle: u64, operation: &'static str) -> Result<KeyMaterial,
             algorithm: entry.algorithm,
         })
     })
+    .unwrap_or(Err(CryptoFailure::Key(operation)))
 }
 
-fn public_material(handle: u64) -> Option<(Vec<u8>, i32)> {
-    with_public_keys(|keys| {
-        keys.get(&handle)
-            .map(|entry| (entry.raw.clone(), entry.algorithm))
-    })
+fn public_material(ctx: *const bn_abi::bn_ctx, handle: u64) -> Option<(Vec<u8>, i32)> {
+    with_public_key(ctx, handle, |entry| (entry.raw.clone(), entry.algorithm))
 }
 
 /// Detached signature. Ed25519 is RFC 8032; ECDSA P-256 is RFC 6979 raw `r || s`.
@@ -377,9 +375,8 @@ pub fn bn_load_public_pem(
     public_entry_from_spki(&der)
 }
 
-fn buffer(handle: u64) -> Result<Vec<u8>, CryptoFailure> {
-    with_buffers(|buffers| buffers.get(&handle).map(|bytes| bytes.to_vec()))
-        .ok_or(CryptoFailure::Key(SIGN))
+fn buffer(ctx: *const bn_abi::bn_ctx, handle: u64) -> Result<Vec<u8>, CryptoFailure> {
+    bytes(ctx, handle).ok_or(CryptoFailure::Key(SIGN))
 }
 
 #[allow(unsafe_code)]
@@ -410,16 +407,16 @@ pub extern "C" fn bn_rt_crypto_private_sign(
     message: u64,
     out: *mut u64,
 ) -> i32 {
-    let material = match private_material(key, SIGN) {
+    let material = match private_material(ctx, key, SIGN) {
         Ok(material) => material,
         Err(failure) => return failed(ctx, &failure),
     };
-    let message = match buffer(message) {
+    let message = match buffer(ctx, message) {
         Ok(message) => message,
         Err(failure) => return failed(ctx, &failure),
     };
     match bn_sign(&material.seed, material.algorithm, &message) {
-        Ok(signature) => write_handle(out, store(signature)),
+        Ok(signature) => write_handle(out, store(ctx, signature)),
         Err(failure) => failed(ctx, &failure),
     }
 }
@@ -427,15 +424,15 @@ pub extern "C" fn bn_rt_crypto_private_sign(
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_public_verify(
-    _ctx: *const bn_abi::bn_ctx,
+    ctx: *const bn_abi::bn_ctx,
     key: u64,
     message: u64,
     signature: u64,
 ) -> i32 {
-    let Some((raw, algorithm)) = public_material(key) else {
+    let Some((raw, algorithm)) = public_material(ctx, key) else {
         return 0;
     };
-    let (Ok(message), Ok(signature)) = (buffer(message), buffer(signature)) else {
+    let (Ok(message), Ok(signature)) = (buffer(ctx, message), buffer(ctx, signature)) else {
         return 0;
     };
     i32::from(bn_verify(&raw, algorithm, &message, &signature))
@@ -457,12 +454,12 @@ pub extern "C" fn bn_rt_crypto_sign_file(
             },
         );
     };
-    let material = match private_material(key, SIGN_FILE) {
+    let material = match private_material(ctx, key, SIGN_FILE) {
         Ok(material) => material,
         Err(failure) => return failed(ctx, &failure),
     };
     match crate::policy::with_fs(|fs| bn_sign_file(fs, &material.seed, material.algorithm, path)) {
-        Ok(signature) => write_handle(out, store(signature)),
+        Ok(signature) => write_handle(out, store(ctx, signature)),
         Err(failure) => failed(ctx, &failure),
     }
 }
@@ -470,14 +467,16 @@ pub extern "C" fn bn_rt_crypto_sign_file(
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_verify_file(
-    _ctx: *const bn_abi::bn_ctx,
+    ctx: *const bn_abi::bn_ctx,
     key: u64,
     path: *const c_char,
     signature: u64,
 ) -> i32 {
-    let (Some((raw, algorithm)), Some(path), Ok(signature)) =
-        (public_material(key), c_str(path), buffer(signature))
-    else {
+    let (Some((raw, algorithm)), Some(path), Ok(signature)) = (
+        public_material(ctx, key),
+        c_str(path),
+        buffer(ctx, signature),
+    ) else {
         return 0;
     };
     i32::from(crate::policy::with_fs(|fs| {
@@ -497,7 +496,7 @@ pub extern "C" fn bn_rt_crypto_private_export_pem(
     let Some(password) = c_str(password) else {
         return failed(ctx, &CryptoFailure::Format { operation: EXPORT });
     };
-    let material = match private_material(key, EXPORT) {
+    let material = match private_material(ctx, key, EXPORT) {
         Ok(material) => material,
         Err(failure) => return failed(ctx, &failure),
     };
@@ -515,7 +514,7 @@ pub extern "C" fn bn_rt_crypto_private_export_pem_plain(
     format: i32,
     out: *mut *mut c_char,
 ) -> i32 {
-    let material = match private_material(key, EXPORT_PLAIN) {
+    let material = match private_material(ctx, key, EXPORT_PLAIN) {
         Ok(material) => material,
         Err(failure) => return failed(ctx, &failure),
     };
@@ -532,7 +531,7 @@ pub extern "C" fn bn_rt_crypto_public_export_pem(
     key: u64,
     out: *mut *mut c_char,
 ) -> i32 {
-    let Some(spki) = with_public_keys(|keys| keys.get(&key).map(|entry| entry.spki.clone())) else {
+    let Some(spki) = with_public_key(ctx, key, |entry| entry.spki.clone()) else {
         return failed(ctx, &CryptoFailure::Key("BNCrypto.PublicKey.ExportPem"));
     };
     write_string(out, &bn_export_public_pem(&spki))
@@ -546,7 +545,7 @@ pub extern "C" fn bn_rt_crypto_public_fingerprint(
     alg: i64,
     out: *mut *mut c_char,
 ) -> i32 {
-    let Some(spki) = with_public_keys(|keys| keys.get(&key).map(|entry| entry.spki.clone())) else {
+    let Some(spki) = with_public_key(ctx, key, |entry| entry.spki.clone()) else {
         return failed(
             ctx,
             &CryptoFailure::Key(crate::crypto_asymmetric::fingerprint_operation()),
@@ -579,7 +578,7 @@ pub extern "C" fn bn_rt_crypto_load_private_key(
     };
     let password = c_str(password);
     match bn_load_private_pem(pem, password) {
-        Ok(entry) => write_handle(out, store_private_key(entry)),
+        Ok(entry) => write_handle(out, store_private_key(ctx, entry)),
         Err(failure) => failed(ctx, &failure),
     }
 }
@@ -595,7 +594,7 @@ pub extern "C" fn bn_rt_crypto_load_public_key(
         return failed(ctx, &parse(LOAD_PUBLIC));
     };
     match bn_load_public_pem(pem) {
-        Ok(entry) => write_handle(out, store_public_key(entry)),
+        Ok(entry) => write_handle(out, store_public_key(ctx, entry)),
         Err(failure) => failed(ctx, &failure),
     }
 }

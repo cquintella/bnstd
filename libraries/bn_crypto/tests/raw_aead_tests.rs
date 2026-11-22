@@ -11,6 +11,8 @@
     reason = "integration tests and test helpers"
 )]
 
+mod common;
+
 use bn_crypto::crypto::{Aead, generate_key_material, open, required_key_length, seal};
 
 #[test]

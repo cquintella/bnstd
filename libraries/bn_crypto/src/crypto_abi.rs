@@ -8,9 +8,7 @@
 //! `u64` handles and neither observes the other. Digest and hex logic is not
 //! duplicated here — it comes from [`crate::crypto`].
 
-use std::collections::HashMap;
-use std::ffi::c_char;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::ffi::{CStr, c_char, c_void};
 use std::sync::{Mutex, PoisonError};
 use zeroize::Zeroize;
 
@@ -28,28 +26,45 @@ pub(crate) const BN_CRYPTO_OK: i32 = 0;
 pub(crate) const BN_CRYPTO_INVALID_ARGUMENT: i32 = 1;
 pub(crate) const BN_CRYPTO_INVALID_HANDLE: i32 = 2;
 
-use crate::counted::{Counted, Release};
 use crate::crypto::KeyEntry;
-pub use crate::crypto_bytes::{
-    bytes, bytes_len, release_bytes, retain_bytes, store, with_buffers, zeroize_bytes,
-};
+pub use crate::crypto_bytes::{bytes, bytes_len, store, with_bytes, zeroize_bytes};
 
-#[derive(Default)]
-struct Keys(Mutex<Counted<KeyEntry>>);
+const KEY_ARC_CLASS: &CStr = c"BNCrypto.Key";
 
-fn with_keys<T>(operation: impl FnOnce(&mut HashMap<u64, KeyEntry>) -> T) -> T {
-    let keys = bn_core_copy::table::<Keys>();
-    operation(&mut keys.0.lock().unwrap_or_else(PoisonError::into_inner).values)
+/// Destructor registered with the core ARC for `BNCrypto.Key` payloads.
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_crypto_key_destroy(payload: *mut c_void) {
+    if !payload.is_null() {
+        // SAFETY: `payload` was allocated with `Box::into_raw(Box::new(Mutex::new(entry)))`.
+        let boxed = unsafe { Box::from_raw(payload.cast::<Mutex<KeyEntry>>()) };
+        if let Ok(mut entry) = boxed.into_inner() {
+            entry.material.zeroize();
+        }
+    }
 }
 
-fn store_key(algorithm: i32, material: zeroize::Zeroizing<Vec<u8>>) -> u64 {
-    let handle = next_handle();
-    bn_core_copy::table::<Keys>()
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(handle, KeyEntry::new(algorithm, material));
-    handle
+fn with_key<T>(
+    ctx: *const bn_abi::bn_ctx,
+    handle: u64,
+    operation: impl FnOnce(&mut KeyEntry) -> T,
+) -> Option<T> {
+    let mutex = crate::arc_resolve::<Mutex<KeyEntry>>(ctx, KEY_ARC_CLASS, handle)?;
+    let mut guard = mutex.lock().unwrap_or_else(PoisonError::into_inner);
+    Some(operation(&mut guard))
+}
+
+fn store_key(
+    ctx: *const bn_abi::bn_ctx,
+    algorithm: i32,
+    material: zeroize::Zeroizing<Vec<u8>>,
+) -> u64 {
+    crate::arc_register(
+        ctx,
+        KEY_ARC_CLASS,
+        bn_rt_crypto_key_destroy,
+        Mutex::new(KeyEntry::new(algorithm, material)),
+    )
 }
 
 /// The material of the `Key` `handle`: `Err(BN_CRYPTO_INVALID_HANDLE)` for an
@@ -59,9 +74,8 @@ pub(crate) fn get_key_material(
     ctx: *const bn_abi::bn_ctx,
     handle: u64,
 ) -> Result<zeroize::Zeroizing<Vec<u8>>, i32> {
-    let material = with_keys(|keys| {
-        keys.get(&handle)
-            .map(|entry| (!entry.zeroized).then(|| entry.material.clone()))
+    let material = with_key(ctx, handle, |entry| {
+        (!entry.zeroized).then(|| entry.material.clone())
     });
     match material {
         Some(Some(material)) => Ok(material),
@@ -73,24 +87,19 @@ pub(crate) fn get_key_material(
     }
 }
 
-pub(crate) fn next_handle() -> u64 {
-    static NEXT: AtomicU64 = AtomicU64::new(1);
-    NEXT.fetch_add(1, Ordering::Relaxed)
-}
-
 /// Stores the UTF-8 bytes of `text` and returns the handle. A null pointer or
 /// an argument that is not a BN STRING is refused and returns no
 /// handle (0), so a later use of it is `USE_AFTER_RELEASE`.
 #[allow(unsafe_code)] // C ABI: STRING in, opaque handle out.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_bytes_from_text(
-    _ctx: *const bn_abi::bn_ctx,
+    ctx: *const bn_abi::bn_ctx,
     text: *const c_char,
 ) -> u64 {
     // Not a BN STRING: refused, no handle. An empty buffer here would become
     // an empty key or MAC key downstream.
     match c_str(text) {
-        Some(text) => store(text.as_bytes().to_vec()),
+        Some(text) => store(ctx, text.as_bytes().to_vec()),
         // No error record: `FromText` returns `Bytes`, not `OR Error`, so nothing
         // would read it, and a stale record could reach a later failure.
         None => 0,
@@ -119,7 +128,10 @@ pub extern "C" fn bn_rt_crypto_bytes_from_hex(
             &crate::crypto_error::CryptoFailure::Hex(text.to_owned()),
         );
     };
-    let handle = store(bytes);
+    let handle = store(ctx, bytes);
+    if handle == 0 {
+        return BN_CRYPTO_INVALID_ARGUMENT;
+    }
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
     unsafe { *out = handle };
     BN_CRYPTO_OK
@@ -128,13 +140,10 @@ pub extern "C" fn bn_rt_crypto_bytes_from_hex(
 /// Byte length of `handle`, or `-1` when the handle is unknown.
 #[allow(unsafe_code)] // C ABI: opaque handle in, length out.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_bytes_length(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i64 {
-    with_buffers(|buffers| {
-        buffers
-            .get(&handle)
-            .and_then(|bytes| i64::try_from(bytes.len()).ok())
-            .unwrap_or(-1)
-    })
+pub extern "C" fn bn_rt_crypto_bytes_length(ctx: *const bn_abi::bn_ctx, handle: u64) -> i64 {
+    bytes_len(ctx, handle)
+        .and_then(|len| i64::try_from(len).ok())
+        .unwrap_or(-1)
 }
 
 /// Lowercase hex of `handle` as a freshly allocated NUL-terminated string,
@@ -142,43 +151,18 @@ pub extern "C" fn bn_rt_crypto_bytes_length(_ctx: *const bn_abi::bn_ctx, handle:
 #[allow(unsafe_code)] // C ABI: owned UTF-8 STRING.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_bytes_to_hex(
-    _ctx: *const bn_abi::bn_ctx,
+    ctx: *const bn_abi::bn_ctx,
     handle: u64,
 ) -> *mut c_char {
-    let hex = with_buffers(|buffers| buffers.get(&handle).map(|bytes| encode_hex(bytes)));
+    let hex = with_bytes(ctx, handle, |bytes| encode_hex(bytes));
     c_string(&hex.unwrap_or_default())
-}
-
-/// One more binding holds `handle` (a copy). Handle 0 is the error case
-/// of `Bytes OR Error`, which holds no buffer.
-#[allow(unsafe_code)] // C ABI: opaque handle in, status out.
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_bytes_retain(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
-    if retain_bytes(handle) {
-        BN_CRYPTO_OK
-    } else {
-        BN_CRYPTO_INVALID_HANDLE
-    }
-}
-
-/// Drops one reference to `handle`. When the count reaches zero, the buffer
-/// is freed. Returns [`BN_CRYPTO_INVALID_HANDLE`] when it was already released.
-/// Handle 0 is the error case of `Bytes OR Error`.
-#[allow(unsafe_code)] // C ABI: opaque handle in, status out.
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_bytes_release(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
-    if release_bytes(handle) {
-        BN_CRYPTO_OK
-    } else {
-        BN_CRYPTO_INVALID_HANDLE
-    }
 }
 
 /// Explicitly zeroizes the buffer memory in `handle`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_bytes_zeroize(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
-    if zeroize_bytes(handle) {
+pub extern "C" fn bn_rt_crypto_bytes_zeroize(ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
+    if zeroize_bytes(ctx, handle) {
         BN_CRYPTO_OK
     } else {
         BN_CRYPTO_INVALID_HANDLE
@@ -189,12 +173,12 @@ pub extern "C" fn bn_rt_crypto_bytes_zeroize(_ctx: *const bn_abi::bn_ctx, handle
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_bytes_constant_time_equals(
-    _ctx: *const bn_abi::bn_ctx,
+    ctx: *const bn_abi::bn_ctx,
     a: u64,
     b: u64,
 ) -> i32 {
-    let a_bytes = with_buffers(|buffers| buffers.get(&a).cloned());
-    let b_bytes = with_buffers(|buffers| buffers.get(&b).cloned());
+    let a_bytes = bytes(ctx, a);
+    let b_bytes = bytes(ctx, b);
     match (a_bytes, b_bytes) {
         (Some(a_buf), Some(b_buf)) => {
             i32::from(crate::crypto::constant_time_equals(&a_buf, &b_buf))
@@ -257,15 +241,15 @@ fn borrow_aead(
     d: u64,
 ) -> Result<AeadOperands, i32> {
     let key = get_key_material(ctx, key_handle)?;
-    let (nonce, msg, aad) = with_buffers(|buffers| {
-        Some((
-            zeroize::Zeroizing::new(buffers.get(&b)?.to_vec()),
-            zeroize::Zeroizing::new(buffers.get(&c)?.to_vec()),
-            buffers.get(&d)?.to_vec(),
-        ))
-    })
-    .ok_or(BN_CRYPTO_INVALID_HANDLE)?;
-    Ok((key, nonce, msg, aad))
+    let (Some(nonce), Some(msg), Some(aad)) = (bytes(ctx, b), bytes(ctx, c), bytes(ctx, d)) else {
+        return Err(BN_CRYPTO_INVALID_HANDLE);
+    };
+    Ok((
+        key,
+        zeroize::Zeroizing::new(nonce),
+        zeroize::Zeroizing::new(msg),
+        aad,
+    ))
 }
 
 /// Seals `plaintext` under `key`/`nonce` with `aad`, storing the ciphertext and
@@ -294,7 +278,7 @@ pub extern "C" fn bn_rt_crypto_seal(
     let Some(sealed) = seal(algorithm, &key, &nonce, &plaintext, &aad) else {
         return failed(ctx, &crate::crypto_error::CryptoFailure::Seal(algorithm));
     };
-    let handle = store(sealed);
+    let handle = store(ctx, sealed);
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
     unsafe { *out = handle };
     BN_CRYPTO_OK
@@ -327,7 +311,7 @@ pub extern "C" fn bn_rt_crypto_open(
     let Some(plain) = open(algorithm, &key, &nonce, &ciphertext, &aad) else {
         return failed(ctx, &crate::crypto_error::CryptoFailure::Open(algorithm));
     };
-    let handle = store(plain);
+    let handle = store(ctx, plain);
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
     unsafe { *out = handle };
     BN_CRYPTO_OK
@@ -405,14 +389,10 @@ pub extern "C" fn bn_rt_crypto_hmac(
         Ok(material) => material,
         Err(status) => return status,
     };
-    let Some(data) = with_buffers(|buffers| {
-        buffers
-            .get(&data)
-            .map(|b| zeroize::Zeroizing::new(b.to_vec()))
-    }) else {
+    let Some(data) = bytes(ctx, data).map(zeroize::Zeroizing::new) else {
         return BN_CRYPTO_INVALID_HANDLE;
     };
-    let handle = store(hmac_sha256(&key, &data));
+    let handle = store(ctx, hmac_sha256(&key, &data));
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
     unsafe { *out = handle };
     BN_CRYPTO_OK
@@ -441,12 +421,10 @@ pub extern "C" fn bn_rt_crypto_hmac_verify(
         Ok(material) => material,
         Err(status) => return status,
     };
-    let Some((data, tag)) = with_buffers(|buffers| {
-        Some((
-            zeroize::Zeroizing::new(buffers.get(&data)?.to_vec()),
-            buffers.get(&tag)?.to_vec(),
-        ))
-    }) else {
+    let (Some(data), Some(tag)) = (
+        bytes(ctx, data).map(zeroize::Zeroizing::new),
+        bytes(ctx, tag),
+    ) else {
         return BN_CRYPTO_INVALID_HANDLE;
     };
     i32::from(hmac_verify(&key, &data, &tag))
@@ -476,12 +454,10 @@ pub extern "C" fn bn_rt_crypto_argon2id(
     ) else {
         return failed(ctx, &crate::crypto_error::CryptoFailure::Argon2id);
     };
-    let Some((password, salt)) = with_buffers(|buffers| {
-        Some((
-            zeroize::Zeroizing::new(buffers.get(&password)?.to_vec()),
-            buffers.get(&salt)?.to_vec(),
-        ))
-    }) else {
+    let (Some(password), Some(salt)) = (
+        bytes(ctx, password).map(zeroize::Zeroizing::new),
+        bytes(ctx, salt),
+    ) else {
         return BN_CRYPTO_INVALID_HANDLE;
     };
     let Some(tag) = argon2id(
@@ -498,7 +474,7 @@ pub extern "C" fn bn_rt_crypto_argon2id(
     ) else {
         return failed(ctx, &crate::crypto_error::CryptoFailure::Argon2id);
     };
-    let handle = store(tag);
+    let handle = store(ctx, tag);
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
     unsafe { *out = handle };
     BN_CRYPTO_OK
@@ -547,7 +523,7 @@ pub extern "C" fn bn_rt_crypto_public_key(
             }),
         );
     };
-    let handle = store(public_key);
+    let handle = store(ctx, public_key);
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
     unsafe { *out = handle };
     BN_CRYPTO_OK
@@ -573,7 +549,7 @@ pub extern "C" fn bn_rt_crypto_sign(
         Ok(material) => material,
         Err(status) => return status,
     };
-    let Some(message) = with_buffers(|buffers| buffers.get(&message).cloned()) else {
+    let Some(message) = bytes(ctx, message) else {
         return BN_CRYPTO_INVALID_HANDLE;
     };
     let signed = if ed25519 {
@@ -591,7 +567,7 @@ pub extern "C" fn bn_rt_crypto_sign(
             }),
         );
     };
-    let handle = store(signature);
+    let handle = store(ctx, signature);
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
     unsafe { *out = handle };
     BN_CRYPTO_OK
@@ -602,7 +578,7 @@ pub extern "C" fn bn_rt_crypto_sign(
 #[allow(unsafe_code)] // C ABI: opaque handles in, boolean out.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_verify(
-    _ctx: *const bn_abi::bn_ctx,
+    ctx: *const bn_abi::bn_ctx,
     selector: i32,
     public_key: u64,
     message: u64,
@@ -611,13 +587,11 @@ pub extern "C" fn bn_rt_crypto_verify(
     let Some(ed25519) = scheme(selector) else {
         return 0;
     };
-    let Some((public_key, message, signature)) = with_buffers(|buffers| {
-        Some((
-            buffers.get(&public_key)?.clone(),
-            buffers.get(&message)?.clone(),
-            buffers.get(&signature)?.clone(),
-        ))
-    }) else {
+    let (Some(public_key), Some(message), Some(signature)) = (
+        bytes(ctx, public_key),
+        bytes(ctx, message),
+        bytes(ctx, signature),
+    ) else {
         return 0;
     };
     i32::from(if ed25519 {
@@ -719,7 +693,7 @@ pub extern "C" fn bn_rt_crypto_kem_keypair(
         );
     };
     public_key.extend_from_slice(&private_key);
-    let handle = store(public_key);
+    let handle = store(ctx, public_key);
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
     unsafe { *out = handle };
     BN_CRYPTO_OK
@@ -736,14 +710,14 @@ pub extern "C" fn bn_rt_crypto_kem_encapsulate(
     if out.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
-    let Some(public_key) = with_buffers(|buffers| buffers.get(&public_key).cloned()) else {
+    let Some(public_key) = bytes(ctx, public_key) else {
         return BN_CRYPTO_INVALID_HANDLE;
     };
     let Some((mut ciphertext, secret)) = ml_kem_encapsulate(&public_key) else {
         return failed(ctx, &crate::crypto_error::CryptoFailure::EncapsulationKey);
     };
     ciphertext.extend_from_slice(&secret);
-    let handle = store(ciphertext);
+    let handle = store(ctx, ciphertext);
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
     unsafe { *out = handle };
     BN_CRYPTO_OK
@@ -765,13 +739,13 @@ pub extern "C" fn bn_rt_crypto_kem_decapsulate(
         Ok(material) => material,
         Err(status) => return status,
     };
-    let Some(ciphertext) = with_buffers(|buffers| buffers.get(&ciphertext).cloned()) else {
+    let Some(ciphertext) = bytes(ctx, ciphertext) else {
         return BN_CRYPTO_INVALID_HANDLE;
     };
     let Some(secret) = ml_kem_decapsulate(&private_key, &ciphertext) else {
         return failed(ctx, &crate::crypto_error::CryptoFailure::Decapsulate);
     };
-    let handle = store(secret);
+    let handle = store(ctx, secret);
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
     unsafe { *out = handle };
     BN_CRYPTO_OK
@@ -799,7 +773,7 @@ pub extern "C" fn bn_rt_crypto_dsa_keypair(
         );
     };
     public_key.extend_from_slice(&private_key);
-    let handle = store(public_key);
+    let handle = store(ctx, public_key);
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
     unsafe { *out = handle };
     BN_CRYPTO_OK
@@ -821,13 +795,13 @@ pub extern "C" fn bn_rt_crypto_dsa_sign(
         Ok(material) => material,
         Err(status) => return status,
     };
-    let Some(message) = with_buffers(|buffers| buffers.get(&message).cloned()) else {
+    let Some(message) = bytes(ctx, message) else {
         return BN_CRYPTO_INVALID_HANDLE;
     };
     let Some(signature) = ml_dsa_sign(&private_key, &message) else {
         return failed(ctx, &crate::crypto_error::CryptoFailure::SigningKey);
     };
-    let handle = store(signature);
+    let handle = store(ctx, signature);
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
     unsafe { *out = handle };
     BN_CRYPTO_OK
@@ -837,18 +811,16 @@ pub extern "C" fn bn_rt_crypto_dsa_sign(
 #[allow(unsafe_code)] // C ABI: opaque handles in, boolean out.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_dsa_verify(
-    _ctx: *const bn_abi::bn_ctx,
+    ctx: *const bn_abi::bn_ctx,
     public_key: u64,
     message: u64,
     signature: u64,
 ) -> i32 {
-    let Some((public_key, message, signature)) = with_buffers(|buffers| {
-        Some((
-            buffers.get(&public_key)?.clone(),
-            buffers.get(&message)?.clone(),
-            buffers.get(&signature)?.clone(),
-        ))
-    }) else {
+    let (Some(public_key), Some(message), Some(signature)) = (
+        bytes(ctx, public_key),
+        bytes(ctx, message),
+        bytes(ctx, signature),
+    ) else {
         return 0;
     };
     i32::from(ml_dsa_verify(&public_key, &message, &signature))
@@ -868,7 +840,7 @@ pub extern "C" fn bn_rt_crypto_slice(
     if out.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
-    let Some(data) = with_buffers(|buffers| buffers.get(&data).cloned()) else {
+    let Some(data) = bytes(ctx, data) else {
         return BN_CRYPTO_INVALID_HANDLE;
     };
     let range = usize::try_from(start)
@@ -886,7 +858,7 @@ pub extern "C" fn bn_rt_crypto_slice(
             },
         );
     };
-    let handle = store(data[start..end].to_vec());
+    let handle = store(ctx, data[start..end].to_vec());
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
     unsafe { *out = handle };
     BN_CRYPTO_OK
@@ -910,7 +882,7 @@ pub extern "C" fn bn_rt_crypto_generate_nonce(
         Ok(n) => n,
         Err(err) => return failed(ctx, &err),
     };
-    let handle = store(nonce);
+    let handle = store(ctx, nonce);
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
     unsafe { *out = handle };
     BN_CRYPTO_OK
@@ -934,7 +906,10 @@ pub extern "C" fn bn_rt_crypto_generate_key(
         Ok(m) => m,
         Err(err) => return failed(ctx, &err),
     };
-    let handle = store_key(algorithm, material);
+    let handle = store_key(ctx, algorithm, material);
+    if handle == 0 {
+        return BN_CRYPTO_INVALID_HANDLE;
+    }
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
     unsafe { *out = handle };
     BN_CRYPTO_OK
@@ -961,7 +936,7 @@ pub extern "C" fn bn_rt_crypto_import_key(
             &crate::crypto_error::CryptoFailure::Algorithm(algorithm),
         );
     };
-    let Some(raw_bytes) = with_buffers(|b| b.get(&material_handle).cloned()) else {
+    let Some(raw_bytes) = bytes(ctx, material_handle) else {
         return BN_CRYPTO_INVALID_HANDLE;
     };
     if raw_bytes.len() != expected_len {
@@ -973,7 +948,10 @@ pub extern "C" fn bn_rt_crypto_import_key(
             },
         );
     }
-    let handle = store_key(algorithm, raw_bytes);
+    let handle = store_key(ctx, algorithm, zeroize::Zeroizing::new(raw_bytes));
+    if handle == 0 {
+        return BN_CRYPTO_INVALID_HANDLE;
+    }
     // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
     unsafe { *out = handle };
     BN_CRYPTO_OK
@@ -983,15 +961,13 @@ pub extern "C" fn bn_rt_crypto_import_key(
 /// handle is `USE_AFTER_RELEASE`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_key_length(_ctx: *const bn_abi::bn_ctx, key_handle: u64) -> i64 {
-    with_keys(|keys| {
-        keys.get(&key_handle).map(|entry| {
-            if entry.zeroized {
-                0
-            } else {
-                i64::try_from(entry.material.len()).unwrap_or(i64::MAX)
-            }
-        })
+pub extern "C" fn bn_rt_crypto_key_length(ctx: *const bn_abi::bn_ctx, key_handle: u64) -> i64 {
+    with_key(ctx, key_handle, |entry| {
+        if entry.zeroized {
+            0
+        } else {
+            i64::try_from(entry.material.len()).unwrap_or(i64::MAX)
+        }
     })
     .unwrap_or_else(|| crate::arc_abi::abort_use_after_release())
 }
@@ -999,69 +975,22 @@ pub extern "C" fn bn_rt_crypto_key_length(_ctx: *const bn_abi::bn_ctx, key_handl
 /// The algorithm constant of `key_handle`. A released handle is `USE_AFTER_RELEASE`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_key_algorithm(_ctx: *const bn_abi::bn_ctx, key_handle: u64) -> i64 {
+pub extern "C" fn bn_rt_crypto_key_algorithm(ctx: *const bn_abi::bn_ctx, key_handle: u64) -> i64 {
     // The algorithm is not secret: it survives Zeroize (as `bni`).
-    with_keys(|keys| {
-        keys.get(&key_handle)
-            .map(|entry| i64::from(entry.algorithm))
-    })
-    .unwrap_or_else(|| crate::arc_abi::abort_use_after_release())
+    with_key(ctx, key_handle, |entry| i64::from(entry.algorithm))
+        .unwrap_or_else(|| crate::arc_abi::abort_use_after_release())
 }
 
 /// Explicitly zeroizes the key material in `key_handle`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_key_zeroize(_ctx: *const bn_abi::bn_ctx, key_handle: u64) -> i32 {
-    with_keys(|keys| {
-        if let Some(entry) = keys.get_mut(&key_handle) {
-            entry.material.zeroize();
-            entry.zeroized = true;
-            BN_CRYPTO_OK
-        } else {
-            BN_CRYPTO_INVALID_HANDLE
-        }
-    })
-}
-
-/// Retains a reference to `key_handle`.
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_key_retain(_ctx: *const bn_abi::bn_ctx, key_handle: u64) -> i32 {
-    if key_handle == 0 {
-        return BN_CRYPTO_OK;
-    }
-    let held = bn_core_copy::table::<Keys>()
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .retain(key_handle);
-    if held {
+pub extern "C" fn bn_rt_crypto_key_zeroize(ctx: *const bn_abi::bn_ctx, key_handle: u64) -> i32 {
+    with_key(ctx, key_handle, |entry| {
+        entry.material.zeroize();
+        entry.zeroized = true;
         BN_CRYPTO_OK
-    } else {
-        BN_CRYPTO_INVALID_HANDLE
-    }
-}
-
-/// Releases a reference to `key_handle`. When refcount drops to 0, zeroizes and frees the key.
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_key_release(_ctx: *const bn_abi::bn_ctx, key_handle: u64) -> i32 {
-    if key_handle == 0 {
-        return BN_CRYPTO_OK;
-    }
-    let released = bn_core_copy::table::<Keys>()
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .release(key_handle);
-    match released {
-        Release::Last(mut entry) => {
-            entry.material.zeroize();
-            BN_CRYPTO_OK
-        }
-        Release::Held => BN_CRYPTO_OK,
-        Release::Unknown => BN_CRYPTO_INVALID_HANDLE,
-    }
+    })
+    .unwrap_or(BN_CRYPTO_INVALID_HANDLE)
 }
 
 /// The key material of `handle` for a MAC or a derivation: a `SecretKey`, a
@@ -1069,25 +998,26 @@ pub extern "C" fn bn_rt_crypto_key_release(_ctx: *const bn_abi::bn_ctx, key_hand
 /// (`INVALID_ARGUMENT`); a handle that is none of them is a key failure of
 /// `operation`. One rule for every caller, so each records its failure.
 pub(crate) fn any_key_material(
+    ctx: *const bn_abi::bn_ctx,
     handle: u64,
     operation: &'static str,
 ) -> Result<zeroize::Zeroizing<Vec<u8>>, crate::crypto_error::CryptoFailure> {
     use crate::crypto_error::CryptoFailure;
-    let secret = crate::crypto_secret_abi::with_secret_keys(|keys| {
-        keys.get(&handle)
-            .map(|entry| (!entry.zeroized).then(|| entry.material.clone()))
+    let secret = crate::crypto_secret_abi::with_secret_key(ctx, handle, |entry| {
+        (!entry.zeroized).then(|| entry.material.clone())
     });
     if let Some(found) = secret {
         return found.ok_or(CryptoFailure::ZeroizedKey);
     }
-    let raw = with_keys(|keys| {
-        keys.get(&handle)
-            .map(|entry| (!entry.zeroized).then(|| entry.material.clone()))
+    let raw = with_key(ctx, handle, |entry| {
+        (!entry.zeroized).then(|| entry.material.clone())
     });
     if let Some(found) = raw {
         return found.ok_or(CryptoFailure::ZeroizedKey);
     }
-    with_buffers(|buffers| buffers.get(&handle).cloned()).ok_or(CryptoFailure::Key(operation))
+    bytes(ctx, handle)
+        .map(zeroize::Zeroizing::new)
+        .ok_or(CryptoFailure::Key(operation))
 }
 
 #[cfg(test)]

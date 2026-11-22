@@ -14,10 +14,11 @@
     reason = "integration tests and test helpers"
 )]
 
+mod common;
+
 use bn_crypto::crypto::{bn_decrypt_envelope, bn_encrypt_envelope};
 use bn_crypto::crypto_abi::{
-    bn_rt_crypto_bytes_from_text, bn_rt_crypto_bytes_length, bn_rt_crypto_bytes_release,
-    bn_rt_crypto_secret_key_generate, bn_rt_crypto_secret_key_release,
+    bn_rt_crypto_bytes_from_text, bn_rt_crypto_bytes_length, bn_rt_crypto_secret_key_generate,
 };
 use bn_crypto::crypto_envelope::{
     bn_rt_crypto_decrypt_status, bn_rt_crypto_decrypt_text_status, bn_rt_crypto_encrypt_status,
@@ -87,17 +88,17 @@ fn test_envelope_roundtrip_and_tamper() {
 #[test]
 fn test_envelope_c_abi() {
     let key_handle =
-        bn_rt_crypto_secret_key_generate(std::ptr::null(), 256, std::ptr::null(), std::ptr::null());
+        bn_rt_crypto_secret_key_generate(common::ctx(), 256, std::ptr::null(), std::ptr::null());
     assert!(key_handle > 0);
 
     let text = BnString::new(b"Sensitive payload data");
-    let text_handle = bn_rt_crypto_bytes_from_text(std::ptr::null(), text.as_ptr());
+    let text_handle = bn_rt_crypto_bytes_from_text(common::ctx(), text.as_ptr());
     assert!(text_handle > 0);
 
     let mut sealed_handle = 0u64;
     assert_eq!(
         bn_rt_crypto_encrypt_status(
-            std::ptr::null(),
+            common::ctx(),
             key_handle,
             text_handle,
             &raw mut sealed_handle
@@ -105,13 +106,13 @@ fn test_envelope_c_abi() {
         0
     );
     assert!(sealed_handle > 0);
-    let sealed_len = bn_rt_crypto_bytes_length(std::ptr::null(), sealed_handle);
+    let sealed_len = bn_rt_crypto_bytes_length(common::ctx(), sealed_handle);
     assert_eq!(sealed_len, 31 + 22 + 16);
 
     let mut decrypted_handle = 0u64;
     assert_eq!(
         bn_rt_crypto_decrypt_status(
-            std::ptr::null(),
+            common::ctx(),
             key_handle,
             sealed_handle,
             &raw mut decrypted_handle
@@ -119,16 +120,16 @@ fn test_envelope_c_abi() {
         0
     );
     assert_eq!(
-        bn_rt_crypto_bytes_length(std::ptr::null(), decrypted_handle),
+        bn_rt_crypto_bytes_length(common::ctx(), decrypted_handle),
         22
     );
 
     // A wrong key is a failure the status reports, never a handle.
     let other_key =
-        bn_rt_crypto_secret_key_generate(std::ptr::null(), 256, std::ptr::null(), std::ptr::null());
+        bn_rt_crypto_secret_key_generate(common::ctx(), 256, std::ptr::null(), std::ptr::null());
     let mut refused = 0u64;
     assert_ne!(
-        bn_rt_crypto_decrypt_status(std::ptr::null(), other_key, sealed_handle, &raw mut refused),
+        bn_rt_crypto_decrypt_status(common::ctx(), other_key, sealed_handle, &raw mut refused),
         0
     );
     assert_eq!(refused, 0);
@@ -137,7 +138,7 @@ fn test_envelope_c_abi() {
     let mut token_ptr: *mut c_char = std::ptr::null_mut();
     assert_eq!(
         bn_rt_crypto_encrypt_text_status(
-            std::ptr::null(),
+            common::ctx(),
             key_handle,
             text.as_ptr(),
             &raw mut token_ptr
@@ -149,7 +150,7 @@ fn test_envelope_c_abi() {
     let mut recovered_ptr: *mut c_char = std::ptr::null_mut();
     assert_eq!(
         bn_rt_crypto_decrypt_text_status(
-            std::ptr::null(),
+            common::ctx(),
             key_handle,
             token_ptr,
             &raw mut recovered_ptr
@@ -163,9 +164,9 @@ fn test_envelope_c_abi() {
     // Clean up
     bn_rt_str_release(token_ptr);
     bn_rt_str_release(recovered_ptr);
-    bn_rt_crypto_bytes_release(std::ptr::null(), text_handle);
-    bn_rt_crypto_bytes_release(std::ptr::null(), sealed_handle);
-    bn_rt_crypto_bytes_release(std::ptr::null(), decrypted_handle);
-    bn_rt_crypto_secret_key_release(std::ptr::null(), key_handle);
-    bn_rt_crypto_secret_key_release(std::ptr::null(), other_key);
+    common::release_handle(text_handle);
+    common::release_handle(sealed_handle);
+    common::release_handle(decrypted_handle);
+    common::release_handle(key_handle);
+    common::release_handle(other_key);
 }

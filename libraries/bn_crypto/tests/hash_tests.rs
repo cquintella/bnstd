@@ -12,13 +12,15 @@
     reason = "integration tests and test helpers"
 )]
 
+mod common;
+
 use bn_crypto::crypto::{
     Alg, HASH_BLAKE2B, HASH_BLAKE3, HASH_MD5, HASH_SHA1, HASH_SHA3_256, HASH_SHA3_512, HASH_SHA256,
     HASH_SHA384, HASH_SHA512, HASH_SHA512_256, Hasher, bn_hash, bn_hash_file,
 };
 use bn_crypto::crypto_abi::{
     bn_rt_crypto_hash_file, bn_rt_crypto_hash_handle, bn_rt_crypto_hasher_finish,
-    bn_rt_crypto_hasher_new, bn_rt_crypto_hasher_release, bn_rt_crypto_hasher_update_handle,
+    bn_rt_crypto_hasher_new, bn_rt_crypto_hasher_update_handle,
 };
 use bn_crypto::string::{bn_rt_str_release, c_string_from_bytes};
 use std::ffi::c_char;
@@ -50,7 +52,7 @@ fn buffer(bytes: &[u8]) -> u64 {
         bn_crypto::string::c_string_from_bytes(bn_crypto::crypto::encode_hex(bytes).as_bytes());
     let mut handle = 0_u64;
     let rc =
-        bn_crypto::crypto_abi::bn_rt_crypto_bytes_from_hex(std::ptr::null(), hex, &raw mut handle);
+        bn_crypto::crypto_abi::bn_rt_crypto_bytes_from_hex(common::ctx(), hex, &raw mut handle);
     bn_crypto::string::bn_rt_str_release(hex);
     assert_eq!(rc, 0, "the call succeeds");
     handle
@@ -160,33 +162,39 @@ fn test_hash_file_streaming() {
 #[test]
 fn test_c_abi_hasher() {
     let mut handle = 0u64;
-    let rc = bn_rt_crypto_hasher_new(std::ptr::null(), i64::from(HASH_SHA256), &raw mut handle);
+    let rc = bn_rt_crypto_hasher_new(common::ctx(), i64::from(HASH_SHA256), &raw mut handle);
     assert_eq!(rc, 0);
     assert_ne!(handle, 0);
 
     let data = b"c abi hash streaming test";
     let data_handle = buffer(data);
-    let rc_up = bn_rt_crypto_hasher_update_handle(std::ptr::null(), handle, data_handle);
+    let rc_up = bn_rt_crypto_hasher_update_handle(common::ctx(), handle, data_handle);
     assert_eq!(rc_up, 0);
 
     let mut out_handle = 0u64;
     let rc_fin =
-        bn_rt_crypto_hasher_finish(std::ptr::null(), handle.cast_signed(), &raw mut out_handle);
+        bn_rt_crypto_hasher_finish(common::ctx(), handle, &raw mut out_handle);
     assert_eq!(rc_fin, 0);
     assert_ne!(out_handle, 0);
 
-    let _ = bn_rt_crypto_hasher_release(std::ptr::null(), handle);
+    common::release_handle(handle);
+    common::release_handle(out_handle);
 
     let digest_handle =
-        bn_rt_crypto_hash_handle(std::ptr::null(), data_handle.cast_signed(), HASH_SHA256);
+        bn_rt_crypto_hash_handle(common::ctx(), data_handle.cast_signed(), HASH_SHA256);
     assert_ne!(digest_handle, 0);
 
     let bn_str = BnString::new(b"test_hash_input.tmp");
     let mut file_digest_handle = 0u64;
     let _ = bn_rt_crypto_hash_file(
-        std::ptr::null(),
+        common::ctx(),
         bn_str.as_ptr(),
         HASH_SHA256,
         &raw mut file_digest_handle,
     );
+    common::release_handle(data_handle);
+    common::release_handle(digest_handle.cast_unsigned());
+    if file_digest_handle != 0 {
+        common::release_handle(file_digest_handle);
+    }
 }

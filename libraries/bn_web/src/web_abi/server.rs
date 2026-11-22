@@ -1,19 +1,17 @@
 // ---- Server C ABI --------------------------------------------------------
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_server_create(_ctx: *const bn_ctx) -> u64 {
-    let handle = alloc_handle();
-    let wrapper = table();
-    let mut guard = wrapper.lock_table();
-    guard.servers.insert(
-        handle,
+pub extern "C" fn bn_web_server_create(ctx: *const bn_ctx) -> u64 {
+    arc_register(
+        ctx,
+        SERVER_ARC_CLASS,
         ServerEntry {
             state: Arc::new(Mutex::new(crate::web::ServerState::new())),
             filters: Vec::new(),
             routes: Vec::new(),
         },
-    );
-    handle
+        bn_rt_web_server_destroy,
+    )
 }
 
 fn add_filter_impl(
@@ -21,20 +19,23 @@ fn add_filter_impl(
     handle: u64,
     handler: CallbackHandler,
 ) -> i32 {
-    let wrapper = table();
-    let mut guard = wrapper.lock_table();
-    let Some(entry) = guard.servers.get_mut(&handle) else {
+    let Some(res) = with_arc::<ServerEntry, _>(ctx, handle, SERVER_ARC_CLASS, |entry| {
+        if entry.filters.len() >= 64 {
+            return Err(WebFailure::FilterLimitExceeded);
+        }
+        entry.filters.push(handler);
+        Ok(())
+    }) else {
         return record_failure(
-           ctx,
+            ctx,
             "Server.AddFilter",
             &WebFailure::Closed("server closed".into()),
         );
     };
-    if entry.filters.len() >= 64 {
-        return record_failure(ctx, "Server.AddFilter", &WebFailure::FilterLimitExceeded);
+    match res {
+        Ok(()) => BN_WEB_OK,
+        Err(err) => record_failure(ctx, "Server.AddFilter", &err),
     }
-    entry.filters.push(handler);
-    BN_WEB_OK
 }
 
 pub(crate) fn add_filter_callback(
@@ -72,24 +73,27 @@ fn route_impl(
             &WebFailure::InvalidArgument("invalid method or pattern".into()),
         );
     };
-    let wrapper = table();
-    let mut guard = wrapper.lock_table();
-    let Some(entry) = guard.servers.get_mut(&handle) else {
+    let Some(res) = with_arc::<ServerEntry, _>(ctx, handle, SERVER_ARC_CLASS, |entry| {
+        let mut state = entry
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match state.add_route(method_str.clone(), pattern_str.clone()) {
+            Ok(()) => {
+                entry.routes.push((method_str, pattern_str, handler));
+                Ok(())
+            }
+            Err(err) => Err(err),
+        }
+    }) else {
         return record_failure(
-           ctx,
+            ctx,
             "Server.Route",
             &WebFailure::Closed("server closed".into()),
         );
     };
-    let mut state = entry
-        .state
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    match state.add_route(method_str.clone(), pattern_str.clone()) {
-        Ok(()) => {
-            entry.routes.push((method_str, pattern_str, handler));
-            BN_WEB_OK
-        }
+    match res {
+        Ok(()) => BN_WEB_OK,
         Err(err) => record_failure(ctx, "Server.Route", &err),
     }
 }
@@ -135,16 +139,16 @@ pub extern "C" fn bn_web_server_static(
             &WebFailure::InvalidArgument("invalid prefix or directory".into()),
         );
     };
-    let wrapper = table();
-    let guard = wrapper.lock_table();
-    let Some(entry) = guard.servers.get(&handle) else {
+    let Some(res) = with_arc::<ServerEntry, _>(ctx, handle, SERVER_ARC_CLASS, |entry| {
+        let mut state = entry
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.add_static(&prefix_str, &dir_str)
+    }) else {
         return record_failure(ctx, "Server.Static", &WebFailure::Closed("server closed".into()));
     };
-    let mut state = entry
-        .state
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    match state.add_static(&prefix_str, &dir_str) {
+    match res {
         Ok(()) => BN_WEB_OK,
         Err(err) => record_failure(ctx, "Server.Static", &err),
     }
@@ -152,25 +156,25 @@ pub extern "C" fn bn_web_server_static(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_server_use_sessions(
-   ctx: *const bn_ctx,
+    ctx: *const bn_ctx,
     handle: u64,
     capacity: i64,
     idle_ms: i64,
 ) -> i32 {
-    let wrapper = table();
-    let guard = wrapper.lock_table();
-    let Some(entry) = guard.servers.get(&handle) else {
+    let Some(res) = with_arc::<ServerEntry, _>(ctx, handle, SERVER_ARC_CLASS, |entry| {
+        let mut state = entry
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.use_sessions(i128::from(capacity), i128::from(idle_ms))
+    }) else {
         return record_failure(
-           ctx,
+            ctx,
             "Server.UseSessions",
             &WebFailure::Closed("server closed".into()),
         );
     };
-    let mut state = entry
-        .state
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    match state.use_sessions(i128::from(capacity), i128::from(idle_ms)) {
+    match res {
         Ok(()) => BN_WEB_OK,
         Err(err) => record_failure(ctx, "Server.UseSessions", &err),
     }
@@ -186,51 +190,54 @@ fn start_server_internal(
     options_handle: Option<u64>,
     operation: &str,
 ) -> i32 {
-    let (filters, routes, state_arc, tls_config, options) = {
-        let wrapper = table();
-        let guard = wrapper.lock_table();
-        let Some(entry) = guard.servers.get(&handle) else {
-            return record_failure(ctx, operation, &WebFailure::Closed("server closed".into()));
+    let Some((filters, routes, state_arc)) =
+        with_arc::<ServerEntry, _>(ctx, handle, SERVER_ARC_CLASS, |entry| {
+            (
+                entry.filters.clone(),
+                entry.routes.clone(),
+                Arc::clone(&entry.state),
+            )
+        })
+    else {
+        return record_failure(ctx, operation, &WebFailure::Closed("server closed".into()));
+    };
+    let options = if let Some(opt_h) = options_handle {
+        let Some(opts) = with_arc::<crate::web::ServerOptions, _>(
+            ctx,
+            opt_h,
+            SERVER_OPTIONS_ARC_CLASS,
+            |opts| opts.clone(),
+        ) else {
+            return record_failure(
+                ctx,
+                operation,
+                &WebFailure::InvalidArgument(
+                    crate::catalog::text("server.options_not_live").into(),
+                ),
+            );
         };
-        let options = if let Some(opt_h) = options_handle {
-            match guard.server_options.get(&opt_h) {
-                Some(opts) => opts.clone(),
-                None => {
-                    return record_failure(
-                        ctx,
-                        operation,
-                        &WebFailure::InvalidArgument(
-                            crate::catalog::text("server.options_not_live").into(),
-                        ),
-                    );
-                }
-            }
-        } else {
-            crate::web::ServerOptions::default()
+        opts
+    } else {
+        crate::web::ServerOptions::default()
+    };
+    let tls_config = if let Some(tls_h) = tls_handle {
+        let Some(cfg) = with_arc::<Arc<rustls::ServerConfig>, _>(
+            ctx,
+            tls_h,
+            TLS_CONFIG_ARC_CLASS,
+            |cfg| Arc::clone(cfg),
+        ) else {
+            return record_failure(
+                ctx,
+                operation,
+                &WebFailure::InvalidArgument(
+                    crate::catalog::text("server.tls_config_not_live").into(),
+                ),
+            );
         };
-        let tls_config = if let Some(tls_h) = tls_handle {
-            match guard.tls_configs.get(&tls_h) {
-                Some(cfg) => Some(Arc::clone(cfg)),
-                None => {
-                    return record_failure(
-                        ctx,
-                        operation,
-                        &WebFailure::InvalidArgument(
-                            crate::catalog::text("server.tls_config_not_live").into(),
-                        ),
-                    );
-                }
-            }
-        } else {
-            None
-        };
-        (
-            entry.filters.clone(),
-            entry.routes.clone(),
-            Arc::clone(&entry.state),
-            tls_config,
-            options,
-        )
+        Some(cfg)
+    } else {
+        None
     };
 
     if let Err(message) = options.validate() {
@@ -281,40 +288,44 @@ fn start_server_internal(
 
     let handler_state = Arc::clone(&state_arc);
     let request_handler: crate::http::Handler = Arc::new(move |req, resp| {
-        let req_handle = alloc_handle();
-        let resp_handle = alloc_handle();
-        {
-            let wrapper = table();
-            let mut guard = wrapper.lock_table();
-            guard.requests.insert(req_handle, req.clone());
-            guard.responses.insert(resp_handle, resp.clone());
-        }
+        // SAFETY: the HTTP worker thread uses its thread-local program ARC core.
+        let worker_ctx = unsafe { bn_abi_program_context() };
+        let req_handle = arc_register(
+            worker_ctx,
+            REQUEST_ARC_CLASS,
+            req.clone(),
+            bn_rt_web_request_destroy,
+        );
+        let resp_handle = arc_register(
+            worker_ctx,
+            RESPONSE_ARC_CLASS,
+            resp.clone(),
+            bn_rt_web_response_destroy,
+        );
 
         for filter in &filters {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let _ = filter.call(req_handle, resp_handle);
             }));
-            let committed = {
-                let wrapper = table();
-                let guard = wrapper.lock_table();
-                guard
-                    .responses
-                    .get(&resp_handle)
-                    .is_some_and(crate::web::Response::is_committed)
-            };
+            let committed = with_arc::<crate::web::Response, _>(
+                worker_ctx,
+                resp_handle,
+                RESPONSE_ARC_CLASS,
+                |r| r.is_committed(),
+            )
+            .unwrap_or(false);
             if committed {
                 break;
             }
         }
 
-        let is_committed = {
-            let wrapper = table();
-            let guard = wrapper.lock_table();
-            guard
-                .responses
-                .get(&resp_handle)
-                .is_some_and(crate::web::Response::is_committed)
-        };
+        let is_committed = with_arc::<crate::web::Response, _>(
+            worker_ctx,
+            resp_handle,
+            RESPONSE_ARC_CLASS,
+            |r| r.is_committed(),
+        )
+        .unwrap_or(false);
 
         if !is_committed {
             let matched_pattern = {
@@ -332,30 +343,38 @@ fn start_server_internal(
                     }))
                     .unwrap_or(false);
                     if !ok {
-                        let wrapper = table();
-                        let mut guard = wrapper.lock_table();
-                        if let Some(r) = guard.responses.get_mut(&resp_handle) {
-                            let _ = r.set_status(500);
-                        }
+                        let _ = with_arc::<crate::web::Response, _>(
+                            worker_ctx,
+                            resp_handle,
+                            RESPONSE_ARC_CLASS,
+                            |r| {
+                                let _ = r.set_status(500);
+                            },
+                        );
                     }
                 } else {
-                    let wrapper = table();
-                    let mut guard = wrapper.lock_table();
-                    if let Some(r) = guard.responses.get_mut(&resp_handle) {
-                        let _ = r.set_status(404);
-                    }
+                    let _ = with_arc::<crate::web::Response, _>(
+                        worker_ctx,
+                        resp_handle,
+                        RESPONSE_ARC_CLASS,
+                        |r| {
+                            let _ = r.set_status(404);
+                        },
+                    );
                 }
             }
         }
 
-        let wrapper = table();
-        let mut guard = wrapper.lock_table();
-        if let Some(modified_resp) = guard.responses.remove(&resp_handle) {
+        if let Some(modified_resp) = with_arc::<crate::web::Response, _>(
+            worker_ctx,
+            resp_handle,
+            RESPONSE_ARC_CLASS,
+            |r| r.clone(),
+        ) {
             *resp = modified_resp;
         }
-        guard.requests.remove(&req_handle);
-        guard.values.remove(&req_handle);
-        guard.values.remove(&resp_handle);
+        arc_release_handle(worker_ctx, req_handle);
+        arc_release_handle(worker_ctx, resp_handle);
 
         Ok(())
     });
@@ -437,40 +456,99 @@ pub extern "C" fn bn_web_server_start_tls_with_options(
     )
 }
 
+fn invoke_dispatch_callback(
+    ctx: *const bn_ctx,
+    callback: &CallbackHandler,
+    req_handle: u64,
+    resp_handle: u64,
+) -> bool {
+    match callback {
+        CallbackHandler::Native(_) => callback.call(req_handle, resp_handle),
+        CallbackHandler::Interpreted(_) => {
+            let Some(req_clone) =
+                with_arc::<crate::web::Request, _>(ctx, req_handle, REQUEST_ARC_CLASS, |r| {
+                    r.clone()
+                })
+            else {
+                return false;
+            };
+            let Some(resp_clone) =
+                with_arc::<crate::web::Response, _>(ctx, resp_handle, RESPONSE_ARC_CLASS, |r| {
+                    r.clone()
+                })
+            else {
+                return false;
+            };
+            // SAFETY: `interp_web_trampoline` resolves from the thread program ARC core.
+            let prog_ctx = unsafe { bn_abi_program_context() };
+            let tmp_req = arc_register(
+                prog_ctx,
+                REQUEST_ARC_CLASS,
+                req_clone,
+                bn_rt_web_request_destroy,
+            );
+            let tmp_resp = arc_register(
+                prog_ctx,
+                RESPONSE_ARC_CLASS,
+                resp_clone,
+                bn_rt_web_response_destroy,
+            );
+            let ok = callback.call(tmp_req, tmp_resp);
+            if let Some(modified_resp) = with_arc::<crate::web::Response, _>(
+                prog_ctx,
+                tmp_resp,
+                RESPONSE_ARC_CLASS,
+                |r| r.clone(),
+            ) {
+                let _ = with_arc::<crate::web::Response, _>(
+                    ctx,
+                    resp_handle,
+                    RESPONSE_ARC_CLASS,
+                    |r| {
+                        *r = modified_resp;
+                    },
+                );
+            }
+            arc_release_handle(prog_ctx, tmp_req);
+            arc_release_handle(prog_ctx, tmp_resp);
+            ok
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_server_dispatch(
-   ctx: *const bn_ctx,
+    ctx: *const bn_ctx,
     handle: u64,
     req_handle: u64,
     resp_handle: u64,
 ) -> i32 {
-    let wrapper = table();
-    let (filters, routes, state_arc) = {
-        let guard = wrapper.lock_table();
-        let Some(entry) = guard.servers.get(&handle) else {
-            return record_failure(
-                ctx,
-                "Server.Dispatch",
-                &WebFailure::Closed("server closed".into()),
-            );
-        };
-        (
-            entry.filters.clone(),
-            entry.routes.clone(),
-            std::sync::Arc::clone(&entry.state),
-        )
+    let Some((filters, routes, state_arc)) =
+        with_arc::<ServerEntry, _>(ctx, handle, SERVER_ARC_CLASS, |entry| {
+            (
+                entry.filters.clone(),
+                entry.routes.clone(),
+                std::sync::Arc::clone(&entry.state),
+            )
+        })
+    else {
+        return record_failure(
+            ctx,
+            "Server.Dispatch",
+            &WebFailure::Closed("server closed".into()),
+        );
     };
 
-    let (method, target) = {
-        let guard = wrapper.lock_table();
-        let Some(req) = guard.requests.get(&req_handle) else {
-            return record_failure(
-                ctx,
-                "Server.Dispatch",
-                &WebFailure::Closed("request closed".into()),
-            );
-        };
-        (req.method.clone(), req.target.path.clone())
+    let Some((method, target)) =
+        with_arc::<crate::web::Request, _>(ctx, req_handle, REQUEST_ARC_CLASS, |req| {
+            (req.method.clone(), req.target.path.clone())
+        })
+    else {
+        return record_failure(
+            ctx,
+            "Server.Dispatch",
+            &WebFailure::Closed("request closed".into()),
+        );
     };
 
     // Dispatch via state to check acceptance and match route
@@ -500,27 +578,27 @@ pub extern "C" fn bn_web_server_dispatch(
         Ok((pat, p)) => (pat, p),
         Err(code) => {
             let status = if matches!(code, 404 | 405) { code } else { 500 };
-            let mut guard = wrapper.lock_table();
-            if let Some(resp) = guard.responses.get_mut(&resp_handle) {
-                let _ = resp.set_status(status);
-            }
+            let _ = with_arc::<crate::web::Response, _>(
+                ctx,
+                resp_handle,
+                RESPONSE_ARC_CLASS,
+                |resp| {
+                    let _ = resp.set_status(status);
+                },
+            );
             return BN_WEB_OK;
         }
     };
 
     // Store params on request
-    {
-        let mut guard = wrapper.lock_table();
-        if let Some(req) = guard.requests.get_mut(&req_handle) {
-            req.params = crate::web::sorted_params(&params);
-        }
-    }
+    let _ = with_arc::<crate::web::Request, _>(ctx, req_handle, REQUEST_ARC_CLASS, |req| {
+        req.params = crate::web::sorted_params(&params);
+    });
 
-    // Execute filters under bn_core_copy::run and catch_unwind
     // Execute filters under catch_unwind
     for filter in filters {
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _ = filter.call(req_handle, resp_handle);
+            let _ = invoke_dispatch_callback(ctx, &filter, req_handle, resp_handle);
         }));
     }
 
@@ -531,20 +609,28 @@ pub extern "C" fn bn_web_server_dispatch(
         .map(|(_, _, f)| f.clone());
     if let Some(handler_fn) = handler {
         let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            handler_fn.call(req_handle, resp_handle)
+            invoke_dispatch_callback(ctx, &handler_fn, req_handle, resp_handle)
         }))
         .unwrap_or(false);
         if !ok {
-            let mut guard = wrapper.lock_table();
-            if let Some(resp) = guard.responses.get_mut(&resp_handle) {
-                let _ = resp.set_status(500);
-            }
+            let _ = with_arc::<crate::web::Response, _>(
+                ctx,
+                resp_handle,
+                RESPONSE_ARC_CLASS,
+                |resp| {
+                    let _ = resp.set_status(500);
+                },
+            );
         }
     } else {
-        let mut guard = wrapper.lock_table();
-        if let Some(resp) = guard.responses.get_mut(&resp_handle) {
-            let _ = resp.set_status(404);
-        }
+        let _ = with_arc::<crate::web::Response, _>(
+            ctx,
+            resp_handle,
+            RESPONSE_ARC_CLASS,
+            |resp| {
+                let _ = resp.set_status(404);
+            },
+        );
     }
 
     BN_WEB_OK
@@ -552,17 +638,16 @@ pub extern "C" fn bn_web_server_dispatch(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_server_stop(
-   ctx: *const bn_ctx,
+    ctx: *const bn_ctx,
     handle: u64,
     timeout_ms: i64,
 ) -> i32 {
-    let wrapper = table();
-    let state_arc = {
-        let guard = wrapper.lock_table();
-        let Some(entry) = guard.servers.get(&handle) else {
-            return record_failure(ctx, "Server.Stop", &WebFailure::Closed("server closed".into()));
-        };
-        std::sync::Arc::clone(&entry.state)
+    let Some(state_arc) =
+        with_arc::<ServerEntry, _>(ctx, handle, SERVER_ARC_CLASS, |entry| {
+            std::sync::Arc::clone(&entry.state)
+        })
+    else {
+        return record_failure(ctx, "Server.Stop", &WebFailure::Closed("server closed".into()));
     };
     match crate::web::drain_server(&state_arc, i128::from(timeout_ms), false) {
         Ok(()) => BN_WEB_OK,
@@ -572,17 +657,16 @@ pub extern "C" fn bn_web_server_stop(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_server_close(
-   ctx: *const bn_ctx,
+    ctx: *const bn_ctx,
     handle: u64,
     timeout_ms: i64,
 ) -> i32 {
-    let wrapper = table();
-    let state_arc = {
-        let guard = wrapper.lock_table();
-        let Some(entry) = guard.servers.get(&handle) else {
-            return record_failure(ctx, "Server.Close", &WebFailure::Closed("server closed".into()));
-        };
-        std::sync::Arc::clone(&entry.state)
+    let Some(state_arc) =
+        with_arc::<ServerEntry, _>(ctx, handle, SERVER_ARC_CLASS, |entry| {
+            std::sync::Arc::clone(&entry.state)
+        })
+    else {
+        return record_failure(ctx, "Server.Close", &WebFailure::Closed("server closed".into()));
     };
     match crate::web::drain_server(&state_arc, i128::from(timeout_ms), true) {
         Ok(()) => BN_WEB_OK,
@@ -642,19 +726,20 @@ fn stored_server_options(
 }
 
 /// A live handle for `options`.
-fn server_options_handle(options: crate::web::ServerOptions) -> u64 {
-    let handle = alloc_handle();
-    let wrapper = table();
-    let mut guard = wrapper.lock_table();
-    guard.server_options.insert(handle, options);
-    handle
+fn server_options_handle(ctx: *const bn_ctx, options: crate::web::ServerOptions) -> u64 {
+    arc_register(
+        ctx,
+        SERVER_OPTIONS_ARC_CLASS,
+        options,
+        bn_rt_web_server_options_destroy,
+    )
 }
 
 /// `NEW ServerOptions(...)`: stores the values and cannot fail; they are
 /// checked by `ServerOptions.New` and `Server.Start*WithOptions`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_server_options_store(
-    _ctx: *const bn_ctx,
+    ctx: *const bn_ctx,
     active_connections: i64,
     backlog: i64,
     pending_work: i64,
@@ -674,33 +759,36 @@ pub extern "C" fn bn_web_server_options_store(
     rate_limit_key_capacity: i64,
     trusted_proxy: i32,
 ) -> u64 {
-    server_options_handle(stored_server_options(
-        active_connections,
-        backlog,
-        pending_work,
-        worker_count,
-        max_header_bytes,
-        max_header_fields,
-        max_target_bytes,
-        max_body_bytes,
-        tls_handshake_ms,
-        header_read_ms,
-        body_read_ms,
-        idle_keep_alive_ms,
-        connection_total_ms,
-        stop_drain_ms,
-        rate_limit_burst,
-        rate_limit_refill_per_second,
-        rate_limit_key_capacity,
-        trusted_proxy,
-    ))
+    server_options_handle(
+        ctx,
+        stored_server_options(
+            active_connections,
+            backlog,
+            pending_work,
+            worker_count,
+            max_header_bytes,
+            max_header_fields,
+            max_target_bytes,
+            max_body_bytes,
+            tls_handshake_ms,
+            header_read_ms,
+            body_read_ms,
+            idle_keep_alive_ms,
+            connection_total_ms,
+            stop_drain_ms,
+            rate_limit_burst,
+            rate_limit_refill_per_second,
+            rate_limit_key_capacity,
+            trusted_proxy,
+        ),
+    )
 }
 
 /// `ServerOptions.New(...)`: the options when every value is inside the
 /// bounds of the build, otherwise `Web.INVALID_ARGUMENT`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_server_options_new(
-   ctx: *const bn_ctx,
+    ctx: *const bn_ctx,
     active_connections: i64,
     backlog: i64,
     pending_work: i64,
@@ -744,7 +832,7 @@ pub extern "C" fn bn_web_server_options_new(
     if let Err(err) = options.validate() {
         return record_failure(ctx, "ServerOptions.New", &err);
     }
-    let handle = server_options_handle(options);
+    let handle = server_options_handle(ctx, options);
     if !out_handle.is_null() {
         // SAFETY: checked non-null; the C ABI precondition of every export is that a non-null out-parameter points at a writable slot of its type.
         unsafe { *out_handle = handle };
@@ -756,24 +844,26 @@ pub extern "C" fn bn_web_server_options_new(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_tls_from_pem(
-   ctx: *const bn_ctx,
+    ctx: *const bn_ctx,
     cert_pem: *const c_char,
     key_pem: *const c_char,
     out_handle: *mut u64,
 ) -> i32 {
     let (Some(cert), Some(key)) = (string_text(cert_pem), string_text(key_pem)) else {
         return record_failure(
-           ctx,
+            ctx,
             "TLSConfig.FromPEM",
             &WebFailure::InvalidArgument("invalid cert or key".into()),
         );
     };
     match crate::tls::server_config_from_pem(&cert, &key) {
         Ok(config) => {
-            let handle = alloc_handle();
-            let wrapper = table();
-            let mut guard = wrapper.lock_table();
-            guard.tls_configs.insert(handle, Arc::new(config));
+            let handle = arc_register(
+                ctx,
+                TLS_CONFIG_ARC_CLASS,
+                Arc::new(config),
+                bn_rt_web_tls_config_destroy,
+            );
             if !out_handle.is_null() {
                 // SAFETY: checked non-null; the C ABI precondition of every export is that a non-null out-parameter points at a writable slot of its type.
                 unsafe { *out_handle = handle };

@@ -61,6 +61,7 @@ mod server_abi_tests {
         assert!(response.contains("native ok"), "{response}");
 
         assert_eq!(bn_web_server_stop(std::ptr::null(), handle, 1000), BN_WEB_OK);
+        arc_release_handle(std::ptr::null(), handle);
     }
 
     #[test]
@@ -125,49 +126,20 @@ mod server_abi_tests {
             BN_WEB_OK
         );
         assert_eq!(bn_web_server_stop(std::ptr::null(), tls_server, 1000), BN_WEB_OK);
+        arc_release_handle(std::ptr::null(), handle);
+        arc_release_handle(std::ptr::null(), opt_handle);
+        arc_release_handle(std::ptr::null(), tls_handle);
+        arc_release_handle(std::ptr::null(), tls_server);
     }
 }
 
 #[cfg(test)]
-mod counted_hook_tests {
+mod arc_descriptor_tests {
     use super::*;
 
-    /// `bni` counts a handle through the same hook `bnc` calls: a retain
-    /// adds a holder, each release drops one, and a release past the last
-    /// is refused.
+    /// Every `handle` record of the shipped descriptor names one ARC destructor.
     #[test]
-    fn a_descriptor_hook_counts_the_handle_bnc_counts() {
-        let handle = server_options_handle(crate::web::ServerOptions::default());
-        assert_eq!(
-            counted_handle_hook("bn_rt_web_server_options_retain", handle),
-            Some(true)
-        );
-        assert_eq!(
-            counted_handle_hook("bn_rt_web_server_options_release", handle),
-            Some(true)
-        );
-        assert_eq!(
-            counted_handle_hook("bn_rt_web_server_options_release", handle),
-            Some(true)
-        );
-        assert_eq!(
-            counted_handle_hook("bn_rt_web_server_options_release", handle),
-            Some(false)
-        );
-        assert_eq!(
-            counted_handle_hook("bn_rt_web_server_options_retain", handle),
-            Some(false)
-        );
-        assert_eq!(
-            counted_handle_hook("bn_rt_web_unknown_retain", handle),
-            None
-        );
-    }
-
-    /// Every `handle` record of the shipped descriptor names two hooks of
-    /// this table.
-    #[test]
-    fn every_descriptor_handle_hook_is_served() {
+    fn every_descriptor_handle_names_arc_destructor() {
         let descriptor = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../modules/bn/BNWeb.binding"
@@ -178,14 +150,33 @@ mod counted_hook_tests {
             let fields: Vec<&str> = line.split('\t').collect();
             if fields.first() == Some(&"handle") {
                 records += 1;
-                for symbol in &fields[2..] {
-                    assert!(
-                        COUNTED_HOOKS.iter().any(|(name, _)| name == symbol),
-                        "{symbol}"
-                    );
-                }
+                assert_eq!(fields.len(), 3, "ARC handle record has 3 fields: {line}");
+                assert!(fields[2].ends_with("_destroy"), "{}", fields[2]);
             }
         }
-        assert_eq!(COUNTED_HOOKS.len(), records * 2);
+        assert_eq!(records, 16);
+    }
+
+    #[test]
+    fn server_options_arc_object_resolves_and_releases() {
+        let handle = server_options_handle(std::ptr::null(), crate::web::ServerOptions::default());
+        assert_ne!(handle, 0);
+        assert!(
+            with_arc::<crate::web::ServerOptions, _>(
+                std::ptr::null(),
+                handle,
+                SERVER_OPTIONS_ARC_CLASS,
+                |_| true
+            )
+            .unwrap_or(false)
+        );
+        arc_release_handle(std::ptr::null(), handle);
+        assert!(with_arc::<crate::web::ServerOptions, _>(
+            std::ptr::null(),
+            handle,
+            SERVER_OPTIONS_ARC_CLASS,
+            |_| true
+        )
+        .is_none());
     }
 }

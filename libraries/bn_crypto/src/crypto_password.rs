@@ -317,21 +317,20 @@ pub extern "C" fn bn_rt_crypto_hkdf(
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
     let ikm_bytes =
-        match crate::crypto_abi::any_key_material(ikm_handle, crate::catalog::text("op.hkdf")) {
+        match crate::crypto_abi::any_key_material(ctx, ikm_handle, crate::catalog::text("op.hkdf"))
+        {
             Ok(material) => material,
             Err(failure) => return failed(ctx, &failure),
         };
     let salt_bytes = if salt_handle == 0 {
         Vec::new()
     } else {
-        crate::crypto_abi::with_buffers(|bufs| bufs.get(&salt_handle).map(|b| b.to_vec()))
-            .unwrap_or_default()
+        crate::crypto_abi::bytes(ctx, salt_handle).unwrap_or_default()
     };
     let info_bytes = if info_handle == 0 {
         Vec::new()
     } else {
-        crate::crypto_abi::with_buffers(|bufs| bufs.get(&info_handle).map(|b| b.to_vec()))
-            .unwrap_or_default()
+        crate::crypto_abi::bytes(ctx, info_handle).unwrap_or_default()
     };
     let Ok(key_len) = usize::try_from(len) else {
         return failed(
@@ -344,13 +343,16 @@ pub extern "C" fn bn_rt_crypto_hkdf(
 
     match bn_hkdf_sha256(&ikm_bytes, &salt_bytes, &info_bytes, key_len) {
         Ok(okm) => {
-            let handle = store_secret_key(SecretKeyEntry {
-                material: zeroize::Zeroizing::new(okm),
-                bits: key_len * 8,
-                purpose: "DERIVED".to_string(),
-                alg: "HKDF".to_string(),
-                zeroized: false,
-            });
+            let handle = store_secret_key(
+                ctx,
+                SecretKeyEntry {
+                    material: zeroize::Zeroizing::new(okm),
+                    bits: key_len * 8,
+                    purpose: "DERIVED".to_string(),
+                    alg: "HKDF".to_string(),
+                    zeroized: false,
+                },
+            );
             // SAFETY: `out_handle` was checked non-null at entry; it is the caller's slot.
             unsafe { *out_handle = handle };
             BN_CRYPTO_OK
@@ -372,7 +374,7 @@ fn derived_key_status(
     }
     match result {
         Ok(material) => {
-            let handle = store_secret_key(derived_key_entry(material, algorithm_key));
+            let handle = store_secret_key(ctx, derived_key_entry(material, algorithm_key));
             // SAFETY: `out` was checked non-null; it is the caller's slot.
             unsafe { *out = handle };
             BN_CRYPTO_OK
@@ -500,10 +502,7 @@ pub extern "C" fn bn_rt_crypto_derive_key(
     let result = str_from_ptr(raw_pw)
         .ok_or(CryptoFailure::Utf8)
         .and_then(|password| {
-            let salt = crate::crypto_abi::with_buffers(|buffers| {
-                buffers.get(&salt).map(|bytes| bytes.to_vec())
-            })
-            .ok_or(CryptoFailure::Key(operation))?;
+            let salt = crate::crypto_abi::bytes(ctx, salt).ok_or(CryptoFailure::Key(operation))?;
             bn_derive_key(password, &salt)
         });
     derived_key_status(ctx, out, result, "key.alg.argon2id")
@@ -520,7 +519,7 @@ pub extern "C" fn bn_rt_crypto_derive_subkey(
     out: *mut u64,
 ) -> i32 {
     let result =
-        crate::crypto_abi::any_key_material(master, crate::catalog::text("op.derive_subkey"))
+        crate::crypto_abi::any_key_material(ctx, master, crate::catalog::text("op.derive_subkey"))
             .and_then(|material| {
                 let context = str_from_ptr(raw_context).ok_or(CryptoFailure::Utf8)?;
                 bn_derive_subkey(&material, context)

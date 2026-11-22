@@ -11,8 +11,8 @@
 //! C ABI for `BNWeb` compiled code (`bnc`).
 //!
 //! Provides `bn_web_*` symbols linked when native executables use `BNWeb`.
-//! Handles are thread/task isolated through `bn_core_copy`. Error reports
-//! are recorded for `bn_rt_error_take` via `bn_rt_error_set_report`.
+//! Handles are ARC objects registered in the program or interpreter core.
+//! Error reports are recorded for `bn_rt_error_take` via `bn_rt_error_set_report`.
 //!
 //! # Safety contract
 //!
@@ -23,8 +23,7 @@
 //! at function entry and initialises before the call. A failed call leaves
 //! the slot as the caller set it.
 
-use std::collections::HashMap;
-use std::ffi::{c_char, c_void};
+use std::ffi::{CStr, c_char, c_void};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 
@@ -40,17 +39,7 @@ unsafe extern "C" {
         message: *const c_char,
         cause: *const c_char,
     );
-    fn bn_abi_program_context() -> *const c_void;
-    fn bn_rt_log_client_access(
-        ctx: *const c_void,
-        handle: u64,
-        method: *const c_char,
-        url: *const c_char,
-        status: i64,
-        bytes: i64,
-        duration_ms: i64,
-        headers: *const c_char,
-    ) -> i32;
+    fn bn_abi_program_context() -> *const bn_ctx;
 }
 
 // ---- Native String Marshalling -------------------------------------------
@@ -156,14 +145,6 @@ impl CallbackHandler {
                 let Some(task) = cb.0.task else {
                     return false;
                 };
-                // `bni` releases `LibraryHandle` parameters when the callback function returns,
-                // so retain one reference for the callback's own parameter scope.
-                {
-                    let wrapper = table();
-                    let mut guard = wrapper.lock_table();
-                    let _ = guard.requests.retain(req_handle);
-                    let _ = guard.responses.retain(resp_handle);
-                }
                 let args = [
                     bn_abi::callback::BnCallbackValue {
                         kind: bn_abi::callback::BnCallbackValueKind::Handle,
@@ -193,187 +174,171 @@ pub(crate) struct ServerEntry {
     pub(crate) routes: Vec<(String, String, CallbackHandler)>,
 }
 
-#[derive(Default)]
-#[allow(dead_code)]
-pub(crate) struct WebTable {
-    pub(crate) servers: crate::counted::Counted<ServerEntry>,
-    pub(crate) server_options: crate::counted::Counted<crate::web::ServerOptions>,
-    pub(crate) tls_configs: crate::counted::Counted<Arc<rustls::ServerConfig>>,
-    pub(crate) cookie_jars: crate::counted::Counted<crate::web_state::CookieJar>,
-    pub(crate) session_stores: crate::counted::Counted<crate::web_state::SessionStore>,
-    pub(crate) scrapers: crate::counted::Counted<crate::web_state::Scraper>,
-    pub(crate) acls: crate::counted::Counted<crate::web_state::Acl>,
-    pub(crate) egress_policies: crate::counted::Counted<crate::web::EgressPolicy>,
-    pub(crate) responses: crate::counted::Counted<crate::web::Response>,
-    pub(crate) requests: crate::counted::Counted<crate::web::Request>,
-    pub(crate) values: HashMap<u64, Vec<String>>,
-    pub(crate) request_sessions: HashMap<u64, crate::web::sessions::RequestSession>,
-    /// Logger handle for each client; `0` means the client does not log.
-    pub(crate) clients: crate::counted::Counted<u64>,
-    pub(crate) client_replies: crate::counted::Counted<crate::web::ClientReply>,
-    pub(crate) headers: crate::counted::Counted<crate::web::Headers>,
-    pub(crate) queries: crate::counted::Counted<crate::web::Query>,
-    pub(crate) fields: crate::counted::Counted<crate::web::Fields>,
-    pub(crate) forms: crate::counted::Counted<crate::web::Form>,
-    pub(crate) next_id: u64,
+pub(crate) const ACL_ARC_CLASS: &CStr = c"BNWeb.ACL";
+pub(crate) const CLIENT_ARC_CLASS: &CStr = c"BNWeb.Client";
+pub(crate) const CLIENT_REPLY_ARC_CLASS: &CStr = c"BNWeb.ClientReply";
+pub(crate) const COOKIE_JAR_ARC_CLASS: &CStr = c"BNWeb.CookieJar";
+pub(crate) const EGRESS_POLICY_ARC_CLASS: &CStr = c"BNWeb.EgressPolicy";
+pub(crate) const FIELDS_ARC_CLASS: &CStr = c"BNWeb.Fields";
+pub(crate) const FORM_ARC_CLASS: &CStr = c"BNWeb.Form";
+pub(crate) const HEADERS_ARC_CLASS: &CStr = c"BNWeb.Headers";
+pub(crate) const QUERY_ARC_CLASS: &CStr = c"BNWeb.Query";
+pub(crate) const REQUEST_ARC_CLASS: &CStr = c"BNWeb.Request";
+pub(crate) const RESPONSE_ARC_CLASS: &CStr = c"BNWeb.Response";
+pub(crate) const SCRAPER_ARC_CLASS: &CStr = c"BNWeb.Scraper";
+pub(crate) const SERVER_ARC_CLASS: &CStr = c"BNWeb.Server";
+pub(crate) const SERVER_OPTIONS_ARC_CLASS: &CStr = c"BNWeb.ServerOptions";
+pub(crate) const SESSION_STORE_ARC_CLASS: &CStr = c"BNWeb.SessionStore";
+pub(crate) const TLS_CONFIG_ARC_CLASS: &CStr = c"BNWeb.TLSConfig";
+pub(crate) const CRYPTO_BYTES_ARC_CLASS: &CStr = c"BNCrypto.Bytes";
+
+pub(crate) fn effective_ctx(ctx: *const bn_ctx) -> *const bn_ctx {
+    if ctx.is_null() {
+        // SAFETY: fallback to the thread program context when tests pass null.
+        unsafe { bn_abi_program_context() }
+    } else {
+        ctx
+    }
 }
 
-macro_rules! counted_abi {
-    ($table:ident, $retain_fn:ident, $release_fn:ident) => {
-        #[unsafe(no_mangle)]
-        pub extern "C" fn $retain_fn(_ctx: *const bn_ctx, handle: u64) -> i32 {
-            if handle == 0 {
-                return BN_WEB_OK;
-            }
-            let wrapper = table();
-            let mut guard = wrapper.lock_table();
-            if guard.$table.retain(handle) {
-                BN_WEB_OK
-            } else {
-                BN_WEB_FAILED
-            }
-        }
+pub(crate) fn arc_register<T: 'static>(
+    ctx: *const bn_ctx,
+    class: &CStr,
+    value: T,
+    destructor: extern "C" fn(*mut c_void),
+) -> u64 {
+    let ctx = effective_ctx(ctx);
+    if ctx.is_null() {
+        return 0;
+    }
+    // SAFETY: `ctx` is non-null and valid for the active call.
+    let host = unsafe { (*ctx).host };
+    // SAFETY: `ctx` is valid.
+    let host_context = unsafe { (*ctx).host_context };
+    if host.is_null() {
+        return 0;
+    }
+    // SAFETY: `host` is a live `bn_host_v1`.
+    let arc_register_fn = unsafe { (*host).arc_register };
+    let payload = Box::into_raw(Box::new(Mutex::new(value))).cast::<c_void>();
+    arc_register_fn(host_context, class.as_ptr(), payload, Some(destructor))
+}
 
+fn arc_resolve_ptr(ctx: *const bn_ctx, handle: u64, class: &CStr) -> *mut c_void {
+    let ctx = effective_ctx(ctx);
+    if ctx.is_null() || handle == 0 {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: `ctx` is non-null and valid for the active call.
+    let host = unsafe { (*ctx).host };
+    // SAFETY: `ctx` is valid.
+    let host_context = unsafe { (*ctx).host_context };
+    if host.is_null() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: `host` is a live `bn_host_v1`.
+    let arc_resolve_fn = unsafe { (*host).arc_resolve };
+    arc_resolve_fn(host_context, handle, class.as_ptr())
+}
+
+pub(crate) fn with_arc<T, R>(
+    ctx: *const bn_ctx,
+    handle: u64,
+    class: &CStr,
+    f: impl FnOnce(&mut T) -> R,
+) -> Option<R> {
+    let ptr = arc_resolve_ptr(ctx, handle, class);
+    if ptr.is_null() {
+        return None;
+    }
+    // SAFETY: `ptr` was registered with `Mutex<T>` under `class` and is live during this call.
+    let mutex = unsafe { &*ptr.cast::<Mutex<T>>() };
+    let mut guard = mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    Some(f(&mut guard))
+}
+
+pub(crate) fn arc_release_handle(ctx: *const bn_ctx, handle: u64) {
+    let ctx = effective_ctx(ctx);
+    if ctx.is_null() || handle == 0 {
+        return;
+    }
+    // SAFETY: `ctx` is valid.
+    let host = unsafe { (*ctx).host };
+    // SAFETY: `ctx` is valid.
+    let host_context = unsafe { (*ctx).host_context };
+    if host.is_null() {
+        return;
+    }
+    // SAFETY: `host` is a live `bn_host_v1`.
+    let arc_release_fn = unsafe { (*host).arc_release };
+    arc_release_fn(host_context, handle);
+}
+
+extern "C" fn destroy_crypto_bytes(payload: *mut c_void) {
+    if payload.is_null() {
+        return;
+    }
+    // SAFETY: `payload` was allocated with `Box::into_raw(Box::new(Mutex::<Vec<u8>>::new(...)))`.
+    let boxed = unsafe { Box::from_raw(payload.cast::<Mutex<Vec<u8>>>()) };
+    if let Ok(mut guard) = boxed.into_inner() {
+        for byte in &mut guard {
+            // SAFETY: volatile zeroization before freeing.
+            unsafe { std::ptr::write_volatile(byte, 0) };
+        }
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+pub(crate) fn register_crypto_bytes(ctx: *const bn_ctx, bytes: Vec<u8>) -> u64 {
+    arc_register(ctx, CRYPTO_BYTES_ARC_CLASS, bytes, destroy_crypto_bytes)
+}
+
+pub(crate) fn read_crypto_bytes(ctx: *const bn_ctx, handle: u64) -> Option<Vec<u8>> {
+    with_arc::<Vec<u8>, Vec<u8>>(ctx, handle, CRYPTO_BYTES_ARC_CLASS, |buf| buf.clone())
+}
+
+macro_rules! arc_destructor {
+    ($fn_name:ident, $ty:ty) => {
         #[unsafe(no_mangle)]
-        pub extern "C" fn $release_fn(_ctx: *const bn_ctx, handle: u64) -> i32 {
-            if handle == 0 {
-                return BN_WEB_OK;
+        pub extern "C" fn $fn_name(payload: *mut c_void) {
+            if payload.is_null() {
+                return;
             }
-            let wrapper = table();
-            let mut guard = wrapper.lock_table();
-            match guard.$table.release(handle) {
-                crate::counted::Release::Unknown => BN_WEB_FAILED,
-                _ => BN_WEB_OK,
-            }
+            // SAFETY: `payload` was allocated with `Box::into_raw(Box::new(Mutex::<$ty>::new(...)))`.
+            drop(unsafe { Box::from_raw(payload.cast::<Mutex<$ty>>()) });
         }
     };
 }
 
-/// Every counted handle class: its table and the retain and release hooks
-/// the descriptor names in its `handle` record. One list gives the C ABI
-/// exports `bnc` calls and [`COUNTED_HOOKS`], which `bni` looks up by the
-/// same symbols, so both backends count through the same functions.
-macro_rules! counted_abis {
-    ($(($table:ident, $retain_fn:ident, $release_fn:ident)),+ $(,)?) => {
-        $(counted_abi!($table, $retain_fn, $release_fn);)+
-
-        /// The counted-handle hooks by descriptor symbol.
-        pub(crate) const COUNTED_HOOKS: &[(&str, extern "C" fn(*const bn_ctx, u64) -> i32)] = &[
-            $(
-                (stringify!($retain_fn), $retain_fn),
-                (stringify!($release_fn), $release_fn),
-            )+
-        ];
-    };
-}
-
-counted_abis!(
-    (servers, bn_rt_web_server_retain, bn_rt_web_server_release),
-    (
-        server_options,
-        bn_rt_web_server_options_retain,
-        bn_rt_web_server_options_release
-    ),
-    (
-        tls_configs,
-        bn_rt_web_tls_config_retain,
-        bn_rt_web_tls_config_release
-    ),
-    (
-        cookie_jars,
-        bn_rt_web_cookie_jar_retain,
-        bn_rt_web_cookie_jar_release
-    ),
-    (
-        session_stores,
-        bn_rt_web_session_store_retain,
-        bn_rt_web_session_store_release
-    ),
-    (
-        scrapers,
-        bn_rt_web_scraper_retain,
-        bn_rt_web_scraper_release
-    ),
-    (acls, bn_rt_web_acl_retain, bn_rt_web_acl_release),
-    (
-        egress_policies,
-        bn_rt_web_egress_policy_retain,
-        bn_rt_web_egress_policy_release
-    ),
-    (
-        responses,
-        bn_rt_web_response_retain,
-        bn_rt_web_response_release
-    ),
-    (
-        requests,
-        bn_rt_web_request_retain,
-        bn_rt_web_request_release
-    ),
-    (clients, bn_rt_web_client_retain, bn_rt_web_client_release),
-    (
-        client_replies,
-        bn_rt_web_client_reply_retain,
-        bn_rt_web_client_reply_release
-    ),
-    (headers, bn_rt_web_headers_retain, bn_rt_web_headers_release),
-    (queries, bn_rt_web_query_retain, bn_rt_web_query_release),
-    (fields, bn_rt_web_fields_retain, bn_rt_web_fields_release),
-    (forms, bn_rt_web_form_retain, bn_rt_web_form_release),
-);
-
-/// Runs the counted-handle hook named `symbol` in a descriptor `handle`
-/// record on `handle`: the same function `bnc` calls. `None` = no such hook;
-/// `Some(false)` = the table does not hold `handle`.
-#[must_use]
-pub fn counted_handle_hook(symbol: &str, handle: u64) -> Option<bool> {
-    COUNTED_HOOKS
-        .iter()
-        .find(|(name, _)| *name == symbol)
-        .map(|(_, hook)| hook(std::ptr::null(), handle) == BN_WEB_OK)
-}
-
-pub(crate) struct WebTableWrapper(pub(crate) Mutex<WebTable>);
-
-impl Default for WebTableWrapper {
-    fn default() -> Self {
-        Self(Mutex::new(WebTable {
-            next_id: 1,
-            ..Default::default()
-        }))
-    }
-}
-
-impl WebTableWrapper {
-    pub(crate) fn lock_table(&self) -> std::sync::MutexGuard<'_, WebTable> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-}
-
-pub(crate) fn table() -> Arc<WebTableWrapper> {
-    bn_core_copy::table::<WebTableWrapper>()
-}
-
-pub(crate) fn alloc_handle() -> u64 {
-    let wrapper = table();
-    let mut guard = wrapper.lock_table();
-    guard.next_id = guard.next_id.wrapping_add(1).max(1);
-    guard.next_id
-}
+arc_destructor!(bn_rt_web_acl_destroy, crate::web_state::Acl);
+arc_destructor!(bn_rt_web_client_destroy, u64);
+arc_destructor!(bn_rt_web_client_reply_destroy, crate::web::ClientReply);
+arc_destructor!(bn_rt_web_cookie_jar_destroy, crate::web_state::CookieJar);
+arc_destructor!(bn_rt_web_egress_policy_destroy, crate::web::EgressPolicy);
+arc_destructor!(bn_rt_web_fields_destroy, crate::web::Fields);
+arc_destructor!(bn_rt_web_form_destroy, crate::web::Form);
+arc_destructor!(bn_rt_web_headers_destroy, crate::web::Headers);
+arc_destructor!(bn_rt_web_query_destroy, crate::web::Query);
+arc_destructor!(bn_rt_web_request_destroy, crate::web::Request);
+arc_destructor!(bn_rt_web_response_destroy, crate::web::Response);
+arc_destructor!(bn_rt_web_scraper_destroy, crate::web_state::Scraper);
+arc_destructor!(bn_rt_web_server_destroy, ServerEntry);
+arc_destructor!(bn_rt_web_server_options_destroy, crate::web::ServerOptions);
+arc_destructor!(bn_rt_web_session_store_destroy, crate::web_state::SessionStore);
+arc_destructor!(bn_rt_web_tls_config_destroy, Arc<rustls::ServerConfig>);
 
 // ---- Response C ABI ------------------------------------------------------
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_response_create(_ctx: *const bn_ctx) -> u64 {
-    let handle = alloc_handle();
-    let wrapper = table();
-    let mut guard = wrapper.lock_table();
-    guard
-        .responses
-        .insert(handle, crate::web::Response::default());
-    handle
+pub extern "C" fn bn_web_response_create(ctx: *const bn_ctx) -> u64 {
+    arc_register(
+        ctx,
+        RESPONSE_ARC_CLASS,
+        crate::web::Response::default(),
+        bn_rt_web_response_destroy,
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -385,36 +350,28 @@ pub extern "C" fn bn_web_response_set_status(ctx: *const bn_ctx, handle: u64, st
             &WebFailure::InvalidArgument("status code out of range".into()),
         );
     };
-    let wrapper = table();
-    let mut guard = wrapper.lock_table();
-    let Some(response) = guard.responses.get_mut(&handle) else {
+    let Some(res) = with_arc::<crate::web::Response, _>(ctx, handle, RESPONSE_ARC_CLASS, |response| {
+        if response.is_committed() {
+            return Err(WebFailure::ResponseCommittedOrClosed);
+        }
+        response.set_status(u16_status)
+    }) else {
         return record_failure(
             ctx,
             "Response.SetStatus",
             &WebFailure::Closed("response handle closed".into()),
         );
     };
-    if response.is_committed() {
-        return record_failure(
-            ctx,
-            "Response.SetStatus",
-            &WebFailure::ResponseCommittedOrClosed,
-        );
-    }
-    match response.set_status(u16_status) {
+    match res {
         Ok(()) => BN_WEB_OK,
         Err(err) => record_failure(ctx, "Response.SetStatus", &err),
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_response_status(_ctx: *const bn_ctx, handle: u64) -> i64 {
-    let wrapper = table();
-    let guard = wrapper.lock_table();
-    guard
-        .responses
-        .get(&handle)
-        .map_or(200, |r| r.status.into())
+pub extern "C" fn bn_web_response_status(ctx: *const bn_ctx, handle: u64) -> i64 {
+    with_arc::<crate::web::Response, _>(ctx, handle, RESPONSE_ARC_CLASS, |r| r.status.into())
+        .unwrap_or(200)
 }
 
 #[unsafe(no_mangle)]
@@ -431,23 +388,19 @@ pub extern "C" fn bn_web_response_set_header(
             &WebFailure::InvalidArgument("invalid string".into()),
         );
     };
-    let wrapper = table();
-    let mut guard = wrapper.lock_table();
-    let Some(response) = guard.responses.get_mut(&handle) else {
+    let Some(res) = with_arc::<crate::web::Response, _>(ctx, handle, RESPONSE_ARC_CLASS, |response| {
+        if response.is_committed() {
+            return Err(WebFailure::ResponseCommittedOrClosed);
+        }
+        response.set_header(&name_str, &val_str)
+    }) else {
         return record_failure(
             ctx,
             "Response.SetHeader",
             &WebFailure::Closed("response handle closed".into()),
         );
     };
-    if response.is_committed() {
-        return record_failure(
-            ctx,
-            "Response.SetHeader",
-            &WebFailure::ResponseCommittedOrClosed,
-        );
-    }
-    match response.set_header(&name_str, &val_str) {
+    match res {
         Ok(()) => BN_WEB_OK,
         Err(err) => record_failure(ctx, "Response.SetHeader", &err),
     }
@@ -467,17 +420,17 @@ pub extern "C" fn bn_web_response_header(
             &WebFailure::InvalidArgument("invalid header name".into()),
         );
     };
-    let wrapper = table();
-    let guard = wrapper.lock_table();
-    let Some(response) = guard.responses.get(&handle) else {
+    let Some(val) = with_arc::<crate::web::Response, _>(ctx, handle, RESPONSE_ARC_CLASS, |response| {
+        response.header(&name_str).map(str::to_owned)
+    }) else {
         return record_failure(
             ctx,
             "Response.Header",
             &WebFailure::Closed("response closed".into()),
         );
     };
-    if let Some(val) = response.header(&name_str) {
-        write_string(out, val)
+    if let Some(val) = val {
+        write_string(out, &val)
     } else {
         record_failure(
             ctx,
@@ -579,19 +532,19 @@ fn set_response_cookie(
     };
     let domain_opt = (!domain_str.is_empty()).then_some(domain_str.as_str());
 
-    let wrapper = table();
-    let mut guard = wrapper.lock_table();
-    let Some(response) = guard.responses.get_mut(&handle) else {
+    let Some(res) = with_arc::<crate::web::Response, _>(ctx, handle, RESPONSE_ARC_CLASS, |response| {
+        if response.is_committed() {
+            return Err(WebFailure::ResponseCommittedOrClosed);
+        }
+        response.set_cookie(&name_str, &val_str, domain_opt, &path_str, max_age, options)
+    }) else {
         return record_failure(
             ctx,
             operation,
             &WebFailure::Closed("response closed".into()),
         );
     };
-    if response.is_committed() {
-        return record_failure(ctx, operation, &WebFailure::ResponseCommittedOrClosed);
-    }
-    match response.set_cookie(&name_str, &val_str, domain_opt, &path_str, max_age, options) {
+    match res {
         Ok(()) => BN_WEB_OK,
         Err(err) => record_failure(ctx, operation, &err),
     }
@@ -616,23 +569,19 @@ pub extern "C" fn bn_web_response_clear_cookie(
     let path_str = string_text(path).unwrap_or_default();
     let domain_opt = (!domain_str.is_empty()).then_some(domain_str.as_str());
 
-    let wrapper = table();
-    let mut guard = wrapper.lock_table();
-    let Some(response) = guard.responses.get_mut(&handle) else {
+    let Some(res) = with_arc::<crate::web::Response, _>(ctx, handle, RESPONSE_ARC_CLASS, |response| {
+        if response.is_committed() {
+            return Err(WebFailure::ResponseCommittedOrClosed);
+        }
+        response.clear_cookie(&name_str, domain_opt, &path_str)
+    }) else {
         return record_failure(
             ctx,
             "Response.ClearCookie",
             &WebFailure::Closed("response closed".into()),
         );
     };
-    if response.is_committed() {
-        return record_failure(
-            ctx,
-            "Response.ClearCookie",
-            &WebFailure::ResponseCommittedOrClosed,
-        );
-    }
-    match response.clear_cookie(&name_str, domain_opt, &path_str) {
+    match res {
         Ok(()) => BN_WEB_OK,
         Err(err) => record_failure(ctx, "Response.ClearCookie", &err),
     }
@@ -645,23 +594,19 @@ pub extern "C" fn bn_web_response_write(
     body: *const c_char,
 ) -> i32 {
     let body_str = string_text(body).unwrap_or_default();
-    let wrapper = table();
-    let mut guard = wrapper.lock_table();
-    let Some(response) = guard.responses.get_mut(&handle) else {
+    let Some(res) = with_arc::<crate::web::Response, _>(ctx, handle, RESPONSE_ARC_CLASS, |response| {
+        if response.is_committed() {
+            return Err(WebFailure::ResponseCommittedOrClosed);
+        }
+        response.write(&body_str)
+    }) else {
         return record_failure(
             ctx,
             "Response.Write",
             &WebFailure::Closed("response closed".into()),
         );
     };
-    if response.is_committed() {
-        return record_failure(
-            ctx,
-            "Response.Write",
-            &WebFailure::ResponseCommittedOrClosed,
-        );
-    }
-    match response.write(&body_str) {
+    match res {
         Ok(()) => BN_WEB_OK,
         Err(err) => record_failure(ctx, "Response.Write", &err),
     }
@@ -669,83 +614,66 @@ pub extern "C" fn bn_web_response_write(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_response_commit(ctx: *const bn_ctx, handle: u64) -> i32 {
-    let wrapper = table();
-    let mut guard = wrapper.lock_table();
-    let Some(response) = guard.responses.get_mut(&handle) else {
+    let Some(res) = with_arc::<crate::web::Response, _>(ctx, handle, RESPONSE_ARC_CLASS, |response| {
+        if response.is_committed() {
+            return Err(WebFailure::ResponseCommittedOrClosed);
+        }
+        response.commit()
+    }) else {
         return record_failure(
             ctx,
             "Response.Commit",
             &WebFailure::Closed("response closed".into()),
         );
     };
-    if response.is_committed() {
-        return record_failure(
-            ctx,
-            "Response.Commit",
-            &WebFailure::ResponseCommittedOrClosed,
-        );
-    }
-    match response.commit() {
+    match res {
         Ok(()) => BN_WEB_OK,
         Err(err) => record_failure(ctx, "Response.Commit", &err),
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_response_is_committed(_ctx: *const bn_ctx, handle: u64) -> i32 {
-    let wrapper = table();
-    let guard = wrapper.lock_table();
+pub extern "C" fn bn_web_response_is_committed(ctx: *const bn_ctx, handle: u64) -> i32 {
     // `i32`, not `bool`: the caller reads the full register, and a C `bool`
     // leaves the upper bits undefined on x86-64.
     i32::from(
-        guard
-            .responses
-            .get(&handle)
-            .is_some_and(super::web::Response::is_committed),
+        with_arc::<crate::web::Response, _>(ctx, handle, RESPONSE_ARC_CLASS, |r| r.is_committed())
+            .unwrap_or(false),
     )
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_response_close(_ctx: *const bn_ctx, handle: u64) -> i32 {
-    let wrapper = table();
-    let mut guard = wrapper.lock_table();
-    if let Some(response) = guard.responses.values.get_mut(&handle) {
-        let () = response.close();
-    }
+pub extern "C" fn bn_web_response_close(ctx: *const bn_ctx, handle: u64) -> i32 {
+    let _ = with_arc::<crate::web::Response, _>(ctx, handle, RESPONSE_ARC_CLASS, |response| {
+        response.close();
+    });
     BN_WEB_OK
 }
 
 // ---- Request C ABI -------------------------------------------------------
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_request_create(_ctx: *const bn_ctx) -> u64 {
-    let handle = alloc_handle();
-    let wrapper = table();
-    let mut guard = wrapper.lock_table();
-    guard
-        .requests
-        .insert(handle, crate::web::Request::default());
-    handle
+pub extern "C" fn bn_web_request_create(ctx: *const bn_ctx) -> u64 {
+    arc_register(
+        ctx,
+        REQUEST_ARC_CLASS,
+        crate::web::Request::default(),
+        bn_rt_web_request_destroy,
+    )
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_request_method(_ctx: *const bn_ctx, handle: u64) -> *mut c_char {
-    let wrapper = table();
-    let guard = wrapper.lock_table();
-    guard
-        .requests
-        .get(&handle)
-        .map_or_else(|| c_string("GET"), |r| c_string(&r.method))
+pub extern "C" fn bn_web_request_method(ctx: *const bn_ctx, handle: u64) -> *mut c_char {
+    with_arc::<crate::web::Request, _>(ctx, handle, REQUEST_ARC_CLASS, |r| c_string(&r.method))
+        .unwrap_or_else(|| c_string("GET"))
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_request_target(_ctx: *const bn_ctx, handle: u64) -> *mut c_char {
-    let wrapper = table();
-    let guard = wrapper.lock_table();
-    guard
-        .requests
-        .get(&handle)
-        .map_or_else(|| c_string("/"), |r| c_string(&r.target.path))
+pub extern "C" fn bn_web_request_target(ctx: *const bn_ctx, handle: u64) -> *mut c_char {
+    with_arc::<crate::web::Request, _>(ctx, handle, REQUEST_ARC_CLASS, |r| {
+        c_string(&r.target.path)
+    })
+    .unwrap_or_else(|| c_string("/"))
 }
 
 #[unsafe(no_mangle)]
@@ -762,17 +690,19 @@ pub extern "C" fn bn_web_request_header(
             &WebFailure::InvalidArgument("invalid header name".into()),
         );
     };
-    let wrapper = table();
-    let guard = wrapper.lock_table();
-    let Some(request) = guard.requests.get(&handle) else {
+    let Some(res) = with_arc::<crate::web::Request, _>(ctx, handle, REQUEST_ARC_CLASS, |request| {
+        request
+            .header(&name_str)
+            .map(|vals| vals.get(0).unwrap_or("").to_owned())
+    }) else {
         return record_failure(
             ctx,
             "Request.Header",
             &WebFailure::Closed("request closed".into()),
         );
     };
-    match request.header(&name_str) {
-        Ok(vals) => write_string(out, vals.get(0).unwrap_or("")),
+    match res {
+        Ok(val) => write_string(out, &val),
         Err(err) => record_failure(ctx, "Request.Header", &err),
     }
 }
@@ -791,17 +721,17 @@ pub extern "C" fn bn_web_request_param(
             &WebFailure::InvalidArgument("invalid param name".into()),
         );
     };
-    let wrapper = table();
-    let guard = wrapper.lock_table();
-    let Some(request) = guard.requests.get(&handle) else {
+    let Some(val) = with_arc::<crate::web::Request, _>(ctx, handle, REQUEST_ARC_CLASS, |request| {
+        request.param(&name_str).map(str::to_owned)
+    }) else {
         return record_failure(
             ctx,
             "Request.Param",
             &WebFailure::Closed("request closed".into()),
         );
     };
-    if let Some(val) = request.param(&name_str) {
-        write_string(out, val)
+    if let Some(val) = val {
+        write_string(out, &val)
     } else {
         record_failure(ctx, "Request.Param", &WebFailure::RouteParameterNotFound)
     }
@@ -821,17 +751,17 @@ pub extern "C" fn bn_web_request_cookie(
             &WebFailure::InvalidArgument("invalid cookie name".into()),
         );
     };
-    let wrapper = table();
-    let guard = wrapper.lock_table();
-    let Some(request) = guard.requests.get(&handle) else {
+    let Some(val) = with_arc::<crate::web::Request, _>(ctx, handle, REQUEST_ARC_CLASS, |request| {
+        request.cookie(&name_str).map(str::to_owned)
+    }) else {
         return record_failure(
             ctx,
             "Request.Cookie",
             &WebFailure::Closed("request closed".into()),
         );
     };
-    if let Some(val) = request.cookie(&name_str) {
-        write_string(out, val)
+    if let Some(val) = val {
+        write_string(out, &val)
     } else {
         record_failure(ctx, "Request.Cookie", &WebFailure::RequestCookieNotFound)
     }
@@ -844,17 +774,17 @@ pub extern "C" fn bn_web_request_body(
     max_bytes: i64,
     out: *mut *mut c_char,
 ) -> i32 {
-    let wrapper = table();
-    let guard = wrapper.lock_table();
-    let Some(request) = guard.requests.get(&handle) else {
+    let Some(res) = with_arc::<crate::web::Request, _>(ctx, handle, REQUEST_ARC_CLASS, |request| {
+        request.body(i128::from(max_bytes)).map(str::to_owned)
+    }) else {
         return record_failure(
             ctx,
             "Request.Body",
             &WebFailure::Closed("request closed".into()),
         );
     };
-    match request.body(i128::from(max_bytes)) {
-        Ok(text) => write_string(out, text),
+    match res {
+        Ok(text) => write_string(out, &text),
         Err(err) => record_failure(ctx, "Request.Body", &err),
     }
 }

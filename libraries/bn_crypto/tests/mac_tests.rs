@@ -16,15 +16,16 @@
     reason = "integration tests and test helpers"
 )]
 
+mod common;
+
 use bn_crypto::crypto::{
     Alg, MAC_BLAKE3_KEYED, MAC_HMAC_SHA256, MAC_HMAC_SHA384, MAC_HMAC_SHA512, MacStream, bn_mac,
     bn_mac_verify,
 };
 use bn_crypto::crypto_abi::{
-    bn_rt_crypto_bytes_length, bn_rt_crypto_bytes_release, bn_rt_crypto_mac_stream_finish,
-    bn_rt_crypto_mac_stream_new, bn_rt_crypto_mac_stream_new_with, bn_rt_crypto_mac_stream_release,
-    bn_rt_crypto_mac_stream_update_handle, bn_rt_crypto_mac_stream_verify,
-    bn_rt_crypto_mac_verify_handle, bn_rt_crypto_mac_with,
+    bn_rt_crypto_bytes_length, bn_rt_crypto_mac_stream_finish, bn_rt_crypto_mac_stream_new,
+    bn_rt_crypto_mac_stream_new_with, bn_rt_crypto_mac_stream_update_handle,
+    bn_rt_crypto_mac_stream_verify, bn_rt_crypto_mac_verify_handle, bn_rt_crypto_mac_with,
 };
 
 /// A live `Bytes` handle holding `bytes`, made through the reachable C ABI.
@@ -33,7 +34,7 @@ fn buffer(bytes: &[u8]) -> u64 {
         bn_crypto::string::c_string_from_bytes(bn_crypto::crypto::encode_hex(bytes).as_bytes());
     let mut handle = 0_u64;
     let rc =
-        bn_crypto::crypto_abi::bn_rt_crypto_bytes_from_hex(std::ptr::null(), hex, &raw mut handle);
+        bn_crypto::crypto_abi::bn_rt_crypto_bytes_from_hex(common::ctx(), hex, &raw mut handle);
     bn_crypto::string::bn_rt_str_release(hex);
     assert_eq!(rc, 0, "the call succeeds");
     handle
@@ -107,7 +108,7 @@ fn test_c_abi_mac_stream() {
     let data = b"C ABI MAC streaming test";
     let mut stream_handle = 0u64;
     let rc_new = bn_rt_crypto_mac_stream_new(
-        std::ptr::null(),
+        common::ctx(),
         key_handle,
         MAC_HMAC_SHA256,
         &raw mut stream_handle,
@@ -116,25 +117,25 @@ fn test_c_abi_mac_stream() {
     assert_ne!(stream_handle, 0);
 
     let data_handle = buffer(data);
-    let rc_up = bn_rt_crypto_mac_stream_update_handle(std::ptr::null(), stream_handle, data_handle);
+    let rc_up = bn_rt_crypto_mac_stream_update_handle(common::ctx(), stream_handle, data_handle);
     assert_eq!(rc_up, 0);
 
     let mut tag_handle = 0u64;
     let rc_fin = bn_rt_crypto_mac_stream_finish(
-        std::ptr::null(),
-        stream_handle.cast_signed(),
+        common::ctx(),
+        stream_handle,
         &raw mut tag_handle,
     );
     assert_eq!(rc_fin, 0);
     assert_ne!(tag_handle, 0);
 
-    assert_eq!(bn_rt_crypto_bytes_length(std::ptr::null(), tag_handle), 32);
+    assert_eq!(bn_rt_crypto_bytes_length(common::ctx(), tag_handle), 32);
 
     // One-shot MAC C ABI: `MacWith` with no options record is `Mac`.
     let mut oneshot_handle = 0u64;
     assert_eq!(
         bn_rt_crypto_mac_with(
-            std::ptr::null(),
+            common::ctx(),
             key_handle,
             data_handle,
             std::ptr::null(),
@@ -146,19 +147,19 @@ fn test_c_abi_mac_stream() {
 
     // Verify C ABI
     let match_rc =
-        bn_rt_crypto_mac_verify_handle(std::ptr::null(), key_handle, data_handle, oneshot_handle);
+        bn_rt_crypto_mac_verify_handle(common::ctx(), key_handle, data_handle, oneshot_handle);
     assert_eq!(match_rc, 1);
 
     // Stream verify C ABI
     let mut stream_v = 0u64;
     let _ = bn_rt_crypto_mac_stream_new(
-        std::ptr::null(),
+        common::ctx(),
         key_handle,
         MAC_HMAC_SHA256,
         &raw mut stream_v,
     );
-    let _ = bn_rt_crypto_mac_stream_update_handle(std::ptr::null(), stream_v, data_handle);
-    let v_match = bn_rt_crypto_mac_stream_verify(std::ptr::null(), stream_v, tag_handle);
+    let _ = bn_rt_crypto_mac_stream_update_handle(common::ctx(), stream_v, data_handle);
+    let v_match = bn_rt_crypto_mac_stream_verify(common::ctx(), stream_v, tag_handle);
     assert_eq!(v_match, 1);
 
     // MacWith and MacStream.NewWith C ABI
@@ -166,7 +167,7 @@ fn test_c_abi_mac_stream() {
     opts_buf[16..20].copy_from_slice(&MAC_HMAC_SHA256.to_le_bytes());
     let mut mac_with_handle = 0u64;
     let rc_with = bn_rt_crypto_mac_with(
-        std::ptr::null(),
+        common::ctx(),
         key_handle,
         data_handle,
         opts_buf.as_ptr(),
@@ -177,7 +178,7 @@ fn test_c_abi_mac_stream() {
 
     let mut stream_with_handle = 0u64;
     let rc_stream_with = bn_rt_crypto_mac_stream_new_with(
-        std::ptr::null(),
+        common::ctx(),
         key_handle,
         opts_buf.as_ptr(),
         &raw mut stream_with_handle,
@@ -185,12 +186,13 @@ fn test_c_abi_mac_stream() {
     assert_eq!(rc_stream_with, 0);
     assert_ne!(stream_with_handle, 0);
 
-    let _ = bn_rt_crypto_mac_stream_release(std::ptr::null(), stream_with_handle);
-    let _ = bn_rt_crypto_bytes_release(std::ptr::null(), data_handle);
-    let _ = bn_rt_crypto_bytes_release(std::ptr::null(), mac_with_handle);
+    common::release_handle(stream_with_handle);
+    common::release_handle(data_handle);
+    common::release_handle(mac_with_handle);
 
-    let _ = bn_rt_crypto_mac_stream_release(std::ptr::null(), stream_handle);
-    let _ = bn_rt_crypto_bytes_release(std::ptr::null(), key_handle);
-    let _ = bn_rt_crypto_bytes_release(std::ptr::null(), tag_handle);
-    let _ = bn_rt_crypto_bytes_release(std::ptr::null(), oneshot_handle);
+    common::release_handle(stream_handle);
+    common::release_handle(stream_v);
+    common::release_handle(key_handle);
+    common::release_handle(tag_handle);
+    common::release_handle(oneshot_handle);
 }

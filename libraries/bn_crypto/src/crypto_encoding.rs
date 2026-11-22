@@ -8,7 +8,9 @@
 
 use std::ffi::c_char;
 
-use crate::crypto_abi::{BN_CRYPTO_INVALID_ARGUMENT, BN_CRYPTO_OK, failed, store, with_buffers};
+use crate::crypto_abi::{
+    BN_CRYPTO_INVALID_ARGUMENT, BN_CRYPTO_OK, bytes, failed, store, with_bytes,
+};
 use crate::crypto_csprng::{decode_base64url, encode_base64url_unpadded};
 use crate::crypto_error::CryptoFailure;
 use crate::{c_str, c_string};
@@ -441,8 +443,8 @@ pub fn bn_verify_file_checksum(fs: &crate::FsPolicy, path: &str, expected: &str)
 /// Runs `f` on the live buffer `handle`. A released or unknown handle is a
 /// `USE_AFTER_RELEASE` failure that ends the process, as `bni` reports it;
 /// never a made-up result.
-fn on_live_buffer<T>(handle: u64, f: impl FnOnce(&[u8]) -> T) -> T {
-    with_buffers(|bufs| bufs.get(&handle).map(|bytes| f(bytes)))
+fn on_live_buffer<T>(ctx: *const bn_abi::bn_ctx, handle: u64, f: impl FnOnce(&[u8]) -> T) -> T {
+    with_bytes(ctx, handle, |bytes| f(bytes))
         .unwrap_or_else(|| crate::arc_abi::abort_use_after_release())
 }
 
@@ -450,10 +452,10 @@ fn on_live_buffer<T>(handle: u64, f: impl FnOnce(&[u8]) -> T) -> T {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_bytes_to_base64(
-    _ctx: *const bn_abi::bn_ctx,
+    ctx: *const bn_abi::bn_ctx,
     handle: u64,
 ) -> *mut c_char {
-    c_string(&on_live_buffer(handle, bn_base64_encode))
+    c_string(&on_live_buffer(ctx, handle, bn_base64_encode))
 }
 
 /// C ABI: `FromBase64(text) -> Bytes OR Error`.
@@ -472,7 +474,7 @@ pub extern "C" fn bn_rt_crypto_bytes_from_base64(
     };
     match bn_base64_decode(text_str) {
         Ok(bytes) => {
-            let h = store(bytes);
+            let h = store(ctx, bytes);
             // SAFETY: `out_handle` was checked non-null above and points to the
             // caller's result slot.
             unsafe { *out_handle = h };
@@ -486,10 +488,10 @@ pub extern "C" fn bn_rt_crypto_bytes_from_base64(
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_bytes_to_base64url(
-    _ctx: *const bn_abi::bn_ctx,
+    ctx: *const bn_abi::bn_ctx,
     handle: u64,
 ) -> *mut c_char {
-    c_string(&on_live_buffer(handle, bn_base64url_encode))
+    c_string(&on_live_buffer(ctx, handle, bn_base64url_encode))
 }
 
 /// C ABI: `FromBase64Url(text) -> Bytes OR Error`.
@@ -508,7 +510,7 @@ pub extern "C" fn bn_rt_crypto_bytes_from_base64url(
     };
     match bn_base64url_decode(text_str) {
         Ok(bytes) => {
-            let h = store(bytes);
+            let h = store(ctx, bytes);
             // SAFETY: `out_handle` was checked non-null above and points to the
             // caller's result slot.
             unsafe { *out_handle = h };
@@ -529,7 +531,7 @@ pub extern "C" fn bn_rt_crypto_bytes_to_text(
     if out_str.is_null() {
         return BN_CRYPTO_INVALID_ARGUMENT;
     }
-    let Some(bytes) = with_buffers(|bufs| bufs.get(&handle).cloned()) else {
+    let Some(bytes) = bytes(ctx, handle) else {
         return BN_CRYPTO_INVALID_ARGUMENT;
     };
     match bn_bytes_to_text(&bytes) {
@@ -547,32 +549,32 @@ pub extern "C" fn bn_rt_crypto_bytes_to_text(
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_bytes_concat(
-    _ctx: *const bn_abi::bn_ctx,
+    ctx: *const bn_abi::bn_ctx,
     a_handle: u64,
     b_handle: u64,
 ) -> u64 {
-    let Some(a) = with_buffers(|bufs| bufs.get(&a_handle).cloned()) else {
+    let Some(a) = bytes(ctx, a_handle) else {
         return 0;
     };
-    let Some(b) = with_buffers(|bufs| bufs.get(&b_handle).cloned()) else {
+    let Some(b) = bytes(ctx, b_handle) else {
         return 0;
     };
     let combined = bn_bytes_concat(&a, &b);
-    store(combined)
+    store(ctx, combined)
 }
 
 /// C ABI: `ToPem(label, handle) -> STRING`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_crypto_to_pem(
-    _ctx: *const bn_abi::bn_ctx,
+    ctx: *const bn_abi::bn_ctx,
     label: *const c_char,
     handle: u64,
 ) -> *mut c_char {
     let Some(label_str) = c_str(label) else {
         return c_string("");
     };
-    c_string(&on_live_buffer(handle, |bytes| {
+    c_string(&on_live_buffer(ctx, handle, |bytes| {
         bn_pem_encode(label_str, bytes)
     }))
 }
@@ -593,7 +595,7 @@ pub extern "C" fn bn_rt_crypto_from_pem(
     };
     match bn_pem_decode(pem_str) {
         Ok(bytes) => {
-            let h = store(bytes);
+            let h = store(ctx, bytes);
             // SAFETY: `out_handle` was checked non-null above and points to the
             // caller's result slot.
             unsafe { *out_handle = h };
@@ -606,30 +608,30 @@ pub extern "C" fn bn_rt_crypto_from_pem(
 /// C ABI: `Checksum.Crc32(handle) -> INTEGER`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_crc32(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i64 {
-    on_live_buffer(handle, |bytes| i64::from(bn_crc32(bytes)))
+pub extern "C" fn bn_rt_crypto_crc32(ctx: *const bn_abi::bn_ctx, handle: u64) -> i64 {
+    on_live_buffer(ctx, handle, |bytes| i64::from(bn_crc32(bytes)))
 }
 
 /// C ABI: `Checksum.Crc32c(handle) -> INTEGER`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_crc32c(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i64 {
-    on_live_buffer(handle, |bytes| i64::from(bn_crc32c(bytes)))
+pub extern "C" fn bn_rt_crypto_crc32c(ctx: *const bn_abi::bn_ctx, handle: u64) -> i64 {
+    on_live_buffer(ctx, handle, |bytes| i64::from(bn_crc32c(bytes)))
 }
 
 /// C ABI: `Checksum.Adler32(handle) -> INTEGER`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_adler32(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i64 {
-    on_live_buffer(handle, |bytes| i64::from(bn_adler32(bytes)))
+pub extern "C" fn bn_rt_crypto_adler32(ctx: *const bn_abi::bn_ctx, handle: u64) -> i64 {
+    on_live_buffer(ctx, handle, |bytes| i64::from(bn_adler32(bytes)))
 }
 
 /// C ABI: `Checksum.XxHash64(handle) -> INTEGER`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_xxhash64(_ctx: *const bn_abi::bn_ctx, handle: u64) -> i64 {
+pub extern "C" fn bn_rt_crypto_xxhash64(ctx: *const bn_abi::bn_ctx, handle: u64) -> i64 {
     #[allow(clippy::cast_possible_wrap)]
-    on_live_buffer(handle, |bytes| bn_xxhash64(bytes) as i64)
+    on_live_buffer(ctx, handle, |bytes| bn_xxhash64(bytes) as i64)
 }
 
 /// C ABI: `Checksum.VerifyFileChecksum(path, expected) -> 1 | 0`.

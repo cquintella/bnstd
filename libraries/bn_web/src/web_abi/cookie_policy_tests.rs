@@ -21,10 +21,13 @@ fn cookie_jar_set_stores_the_default_policy() {
         60_000,
     );
     assert_eq!(status, BN_WEB_OK);
-    let stored = table()
-        .lock_table()
-        .cookie_jars
-        .get(&jar)
-        .and_then(|stored| stored.options("sid", "example.com", "/"));
+    let stored = with_arc::<crate::web_state::CookieJar, _>(
+        std::ptr::null(),
+        jar,
+        COOKIE_JAR_ARC_CLASS,
+        |stored| stored.options("sid", "example.com", "/"),
+    )
+    .flatten();
     assert_eq!(stored, Some(CookieOptions::default()));
+    arc_release_handle(std::ptr::null(), jar);
 }

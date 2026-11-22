@@ -1,14 +1,13 @@
 // ---- CookieJar C ABI -----------------------------------------------------
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_cookie_jar_create(_ctx: *const bn_ctx) -> u64 {
-    let handle = alloc_handle();
-    let wrapper = table();
-    let mut guard = wrapper.lock_table();
-    guard
-        .cookie_jars
-        .insert(handle, crate::web_state::CookieJar::default());
-    handle
+pub extern "C" fn bn_web_cookie_jar_create(ctx: *const bn_ctx) -> u64 {
+    arc_register(
+        ctx,
+        COOKIE_JAR_ARC_CLASS,
+        crate::web_state::CookieJar::default(),
+        bn_rt_web_cookie_jar_destroy,
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -90,19 +89,24 @@ fn set_jar_cookie(
         Err(err) => return record_failure(ctx, operation, &err),
     };
 
-    let wrapper = table();
-    let mut guard = wrapper.lock_table();
-    let Some(jar) = guard.cookie_jars.get_mut(&handle) else {
+    let Some(res) = with_arc::<crate::web_state::CookieJar, _>(
+        ctx,
+        handle,
+        COOKIE_JAR_ARC_CLASS,
+        |jar| {
+            jar.set_with_options(
+                &name_str,
+                &val_str,
+                &domain_str,
+                &path_str,
+                duration,
+                options,
+            )
+        },
+    ) else {
         return record_failure(ctx, operation, &WebFailure::Closed("cookie jar closed".into()));
     };
-    match jar.set_with_options(
-        &name_str,
-        &val_str,
-        &domain_str,
-        &path_str,
-        duration,
-        options,
-    ) {
+    match res {
         Ok(()) => BN_WEB_OK,
         Err(err) => record_failure(ctx, operation, &err),
     }
@@ -126,16 +130,19 @@ pub extern "C" fn bn_web_cookie_jar_get(
             &WebFailure::InvalidArgument("invalid argument".into()),
         );
     };
-    let wrapper = table();
-    let mut guard = wrapper.lock_table();
-    let Some(jar) = guard.cookie_jars.get_mut(&handle) else {
+    let Some(val) = with_arc::<crate::web_state::CookieJar, _>(
+        ctx,
+        handle,
+        COOKIE_JAR_ARC_CLASS,
+        |jar| jar.get(&name_str, &domain_str, &path_str),
+    ) else {
         return record_failure(
             ctx,
             "CookieJar.Get",
             &WebFailure::Closed("cookie jar closed".into()),
         );
     };
-    if let Some(val) = jar.get(&name_str, &domain_str, &path_str) {
+    if let Some(val) = val {
         write_string(out, &val)
     } else {
         record_failure(ctx, "CookieJar.Get", &WebFailure::CookieNotFound)
@@ -143,13 +150,11 @@ pub extern "C" fn bn_web_cookie_jar_get(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_cookie_jar_count(_ctx: *const bn_ctx, handle: u64) -> i64 {
-    let wrapper = table();
-    let guard = wrapper.lock_table();
-    guard
-        .cookie_jars
-        .get(&handle)
-        .map_or(0, |jar| i64::try_from(jar.len()).unwrap_or(i64::MAX))
+pub extern "C" fn bn_web_cookie_jar_count(ctx: *const bn_ctx, handle: u64) -> i64 {
+    with_arc::<crate::web_state::CookieJar, _>(ctx, handle, COOKIE_JAR_ARC_CLASS, |jar| {
+        i64::try_from(jar.len()).unwrap_or(i64::MAX)
+    })
+    .unwrap_or(0)
 }
 
 // ---- SessionStore C ABI --------------------------------------------------
@@ -165,10 +170,12 @@ pub extern "C" fn bn_web_session_store_new(
         std::time::Duration::from_millis(u64::try_from(idle_ms.max(1)).unwrap_or(1));
     match crate::web_state::SessionStore::new(i128::from(capacity), idle_duration) {
         Ok(store) => {
-            let handle = alloc_handle();
-            let wrapper = table();
-            let mut guard = wrapper.lock_table();
-            guard.session_stores.insert(handle, store);
+            let handle = arc_register(
+                ctx,
+                SESSION_STORE_ARC_CLASS,
+                store,
+                bn_rt_web_session_store_destroy,
+            );
             if !out_handle.is_null() {
                 // SAFETY: checked non-null; the C ABI precondition of every export is that a non-null out-parameter points at a writable slot of its type.
                 unsafe { *out_handle = handle };
@@ -193,16 +200,19 @@ pub extern "C" fn bn_web_session_store_create(
             &WebFailure::InvalidArgument("invalid val".into()),
         );
     };
-    let wrapper = table();
-    let mut guard = wrapper.lock_table();
-    let Some(store) = guard.session_stores.get_mut(&handle) else {
+    let Some(res) = with_arc::<crate::web_state::SessionStore, _>(
+        ctx,
+        handle,
+        SESSION_STORE_ARC_CLASS,
+        |store| store.create(&val_str),
+    ) else {
         return record_failure(
             ctx,
             "SessionStore.Create",
             &WebFailure::Closed("session store closed".into()),
         );
     };
-    match store.create(&val_str) {
+    match res {
         Ok(sid) => write_string(out, &sid),
         Err(err) => record_failure(ctx, "SessionStore.Create", &err),
     }
@@ -222,16 +232,19 @@ pub extern "C" fn bn_web_session_store_get(
             &WebFailure::InvalidArgument("invalid id".into()),
         );
     };
-    let wrapper = table();
-    let mut guard = wrapper.lock_table();
-    let Some(store) = guard.session_stores.get_mut(&handle) else {
+    let Some(val) = with_arc::<crate::web_state::SessionStore, _>(
+        ctx,
+        handle,
+        SESSION_STORE_ARC_CLASS,
+        |store| store.get(&id_str),
+    ) else {
         return record_failure(
             ctx,
             "SessionStore.Get",
             &WebFailure::Closed("session store closed".into()),
         );
     };
-    if let Some(val) = store.get(&id_str) {
+    if let Some(val) = val {
         write_string(out, &val)
     } else {
         record_failure(ctx, "SessionStore.Get", &WebFailure::SessionNotFound)
@@ -241,15 +254,11 @@ pub extern "C" fn bn_web_session_store_get(
 // ---- Scraper C ABI -------------------------------------------------------
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_scraper_create(_ctx: *const bn_ctx, html: *const c_char) -> u64 {
+pub extern "C" fn bn_web_scraper_create(ctx: *const bn_ctx, html: *const c_char) -> u64 {
     let html_str = string_text(html).unwrap_or_default();
     let scraper = crate::web_state::Scraper::parse(&html_str)
         .unwrap_or_else(|_| crate::web_state::Scraper::empty());
-    let handle = alloc_handle();
-    let wrapper = table();
-    let mut guard = wrapper.lock_table();
-    guard.scrapers.insert(handle, scraper);
-    handle
+    arc_register(ctx, SCRAPER_ARC_CLASS, scraper, bn_rt_web_scraper_destroy)
 }
 
 #[unsafe(no_mangle)]
@@ -266,12 +275,15 @@ pub extern "C" fn bn_web_scraper_text(
             &WebFailure::InvalidArgument("invalid selector".into()),
         );
     };
-    let wrapper = table();
-    let guard = wrapper.lock_table();
-    let Some(scraper) = guard.scrapers.get(&handle) else {
+    let Some(res) = with_arc::<crate::web_state::Scraper, _>(
+        ctx,
+        handle,
+        SCRAPER_ARC_CLASS,
+        |scraper| scraper.text(&sel_str),
+    ) else {
         return record_failure(ctx, "Scraper.Text", &WebFailure::Closed("scraper closed".into()));
     };
-    match scraper.text(&sel_str) {
+    match res {
         Ok(text) => write_string(out, &text),
         Err(err) => record_failure(ctx, "Scraper.Text", &err),
     }
@@ -280,12 +292,13 @@ pub extern "C" fn bn_web_scraper_text(
 // ---- ACL C ABI -----------------------------------------------------------
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_acl_create(_ctx: *const bn_ctx) -> u64 {
-    let handle = alloc_handle();
-    let wrapper = table();
-    let mut guard = wrapper.lock_table();
-    guard.acls.insert(handle, crate::web_state::Acl::default());
-    handle
+pub extern "C" fn bn_web_acl_create(ctx: *const bn_ctx) -> u64 {
+    arc_register(
+        ctx,
+        ACL_ARC_CLASS,
+        crate::web_state::Acl::default(),
+        bn_rt_web_acl_destroy,
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -298,12 +311,12 @@ pub extern "C" fn bn_web_acl_allow(ctx: *const bn_ctx, handle: u64, net_str_ptr:
         );
     };
     let cidr_text = format!("{net_text}/{prefix}");
-    let wrapper = table();
-    let mut guard = wrapper.lock_table();
-    let Some(acl) = guard.acls.get_mut(&handle) else {
+    let Some(res) = with_arc::<crate::web_state::Acl, _>(ctx, handle, ACL_ARC_CLASS, |acl| {
+        acl.allow(&cidr_text)
+    }) else {
         return record_failure(ctx, "ACL.Allow", &WebFailure::Closed("ACL closed".into()));
     };
-    match acl.allow(&cidr_text) {
+    match res {
         Ok(()) => BN_WEB_OK,
         Err(err) => record_failure(ctx, "ACL.Allow", &err),
     }
@@ -319,27 +332,26 @@ pub extern "C" fn bn_web_acl_deny(ctx: *const bn_ctx, handle: u64, net_str_ptr: 
         );
     };
     let cidr_text = format!("{net_text}/{prefix}");
-    let wrapper = table();
-    let mut guard = wrapper.lock_table();
-    let Some(acl) = guard.acls.get_mut(&handle) else {
+    let Some(res) = with_arc::<crate::web_state::Acl, _>(ctx, handle, ACL_ARC_CLASS, |acl| {
+        acl.deny(&cidr_text)
+    }) else {
         return record_failure(ctx, "ACL.Deny", &WebFailure::Closed("ACL closed".into()));
     };
-    match acl.deny(&cidr_text) {
+    match res {
         Ok(()) => BN_WEB_OK,
         Err(err) => record_failure(ctx, "ACL.Deny", &err),
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_acl_check(_ctx: *const bn_ctx, handle: u64, addr_ptr: *const c_char, out: *mut i32) -> i32 {
+pub extern "C" fn bn_web_acl_check(ctx: *const bn_ctx, handle: u64, addr_ptr: *const c_char, out: *mut i32) -> i32 {
     let allowed = string_text(addr_ptr)
         .and_then(|text| text.parse::<IpAddr>().ok())
         .is_some_and(|parsed| {
-            table()
-                .lock_table()
-                .acls
-                .get(&handle)
-                .is_some_and(|acl| acl.check(parsed))
+            with_arc::<crate::web_state::Acl, _>(ctx, handle, ACL_ARC_CLASS, |acl| {
+                acl.check(parsed)
+            })
+            .unwrap_or(false)
         });
     if !out.is_null() {
         // SAFETY: checked non-null; the C ABI precondition of every export is that a non-null out-parameter points at a writable slot of its type.
@@ -382,10 +394,12 @@ pub extern "C" fn bn_web_egress_policy_new(
         deadline,
     ) {
         Ok(policy) => {
-            let handle = alloc_handle();
-            let wrapper = table();
-            let mut guard = wrapper.lock_table();
-            guard.egress_policies.insert(handle, policy);
+            let handle = arc_register(
+                ctx,
+                EGRESS_POLICY_ARC_CLASS,
+                policy,
+                bn_rt_web_egress_policy_destroy,
+            );
             if !out_handle.is_null() {
                 // SAFETY: checked non-null; the C ABI precondition of every export is that a non-null out-parameter points at a writable slot of its type.
                 unsafe { *out_handle = handle };
@@ -399,65 +413,164 @@ pub extern "C" fn bn_web_egress_policy_new(
 // ---- Client C ABI --------------------------------------------------------
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_create(_ctx: *const bn_ctx) -> u64 {
-    let handle = alloc_handle();
-    table().lock_table().clients.insert(handle, 0);
-    handle
+pub extern "C" fn bn_web_client_create(ctx: *const bn_ctx) -> u64 {
+    arc_register(ctx, CLIENT_ARC_CLASS, 0_u64, bn_rt_web_client_destroy)
 }
 
 /// `Client.New(logger)`: a client whose requests the logger records. It
 /// cannot fail; the status keeps the `T OR Error` convention.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_new(_ctx: *const bn_ctx, logger: u64, out_handle: *mut u64) -> i32 {
-    let handle = alloc_handle();
-    table().lock_table().clients.insert(handle, logger);
+pub extern "C" fn bn_web_client_new(ctx: *const bn_ctx, logger: u64, out_handle: *mut u64) -> i32 {
+    let handle = arc_register(ctx, CLIENT_ARC_CLASS, logger, bn_rt_web_client_destroy);
     client_values::write_u64(out_handle, handle);
     BN_WEB_OK
 }
 
-fn header_blob(headers: &[(String, String)]) -> String {
-    let mut blob = String::new();
-    for (name, value) in headers {
-        if name.contains(['\n', '\r', '\0']) || value.contains(['\n', '\r', '\0']) {
-            continue;
-        }
-        blob.push_str(name);
-        blob.push('\n');
-        blob.push_str(value);
-        blob.push('\n');
-    }
-    blob
+struct HostLogSink {
+    host: bn_abi::bn_host_v1,
+    host_context: *mut c_void,
 }
 
-fn log_client_access(logger: u64, method: &str, url: &str, access: &crate::web::ClientAccess) {
+struct HostLogFile {
+    host: bn_abi::bn_host_v1,
+    host_context: *mut c_void,
+    file: u64,
+}
+
+impl std::io::Write for HostLogFile {
+    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+        let Ok(length) = i64::try_from(buffer.len()) else {
+            return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+        };
+        let status = (self.host.file_write)(self.host_context, self.file, buffer.as_ptr(), length);
+        if status == bn_abi::BN_OK {
+            Ok(buffer.len())
+        } else {
+            Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Drop for HostLogFile {
+    fn drop(&mut self) {
+        let _ = (self.host.file_close)(self.host_context, self.file);
+    }
+}
+
+fn format_rfc3339(epoch_ms: i64) -> String {
+    let secs = epoch_ms.div_euclid(1000);
+    let millis = epoch_ms.rem_euclid(1000);
+    let days = secs.div_euclid(86_400);
+    let day_secs = secs.rem_euclid(86_400);
+    let hour = day_secs / 3600;
+    let minute = (day_secs % 3600) / 60;
+    let second = day_secs % 60;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
+}
+
+impl bn_core_log::LogSink for HostLogSink {
+    fn timestamp(&self) -> String {
+        format_rfc3339((self.host.timestamp_ms)(self.host_context))
+    }
+
+    fn console(&self, line: &str) -> std::io::Result<()> {
+        let bytes = line.as_bytes();
+        let Ok(len) = i64::try_from(bytes.len()) else {
+            return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+        };
+        if (self.host.console_write)(self.host_context, bytes.as_ptr(), len) != bn_abi::BN_OK {
+            return Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe));
+        }
+        let nl = b"\n";
+        if (self.host.console_write)(self.host_context, nl.as_ptr(), 1) != bn_abi::BN_OK {
+            return Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe));
+        }
+        Ok(())
+    }
+
+    fn flush_console(&self) -> std::io::Result<()> {
+        if (self.host.console_flush)(self.host_context) == bn_abi::BN_OK {
+            Ok(())
+        } else {
+            Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+        }
+    }
+
+    fn open_append(&self, path: &std::path::Path) -> std::io::Result<Box<dyn std::io::Write>> {
+        let Some(text) = path.to_str() else {
+            return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+        };
+        let Ok(path_c) = std::ffi::CString::new(text) else {
+            return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+        };
+        let mut file = 0_u64;
+        if (self.host.file_open_append)(self.host_context, path_c.as_ptr(), &raw mut file)
+            != bn_abi::BN_OK
+        {
+            return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        }
+        Ok(Box::new(HostLogFile {
+            host: self.host,
+            host_context: self.host_context,
+            file,
+        }))
+    }
+}
+
+pub(crate) fn log_client_access(
+    ctx: *const bn_ctx,
+    logger: u64,
+    method: &str,
+    url: &str,
+    access: &crate::web::ClientAccess,
+) {
     if logger == 0 {
         return;
     }
-    let Ok(method) = std::ffi::CString::new(method) else {
+    let ctx = effective_ctx(ctx);
+    if ctx.is_null() {
         return;
-    };
-    let Ok(url) = std::ffi::CString::new(url) else {
-        return;
-    };
-    let Ok(headers) = std::ffi::CString::new(header_blob(&access.headers)) else {
-        return;
-    };
-    // SAFETY: the context pointer is the program slot, valid for this call.
-    let ctx = unsafe { bn_abi_program_context() };
-    // SAFETY: the three pointers address the CString buffers above, which outlive this call.
-    // `logger` is the handle `Client.New` stored.
-    unsafe {
-        bn_rt_log_client_access(
-            ctx,
-            logger,
-            method.as_ptr(),
-            url.as_ptr(),
-            access.status,
-            access.bytes,
-            access.duration_ms,
-            headers.as_ptr(),
-        );
     }
+    // SAFETY: `ctx` is non-null and valid for the active call.
+    let host_ptr = unsafe { (*ctx).host };
+    if host_ptr.is_null() {
+        return;
+    }
+    // SAFETY: `host_ptr` points at a live `bn_host_v1`.
+    let host = unsafe { *host_ptr };
+    // SAFETY: `ctx` is non-null and valid.
+    let host_context = unsafe { (*ctx).host_context };
+    let sink = HostLogSink { host, host_context };
+    let header_refs: Vec<(&str, &str)> = access
+        .headers
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let fields = bn_core_log::http_client_access(
+        method,
+        url,
+        access.status,
+        access.bytes,
+        access.duration_ms,
+        &header_refs,
+    );
+    let _ = with_arc::<bn_core_log::Logger, _>(ctx, logger, c"BNLog.Logger", |log| {
+        let _ = log.write_access(&sink, &fields);
+    });
 }
 
 #[unsafe(no_mangle)]
@@ -523,37 +636,41 @@ fn client_request(
         );
     };
     let body_str = string_text(body).unwrap_or_default();
-    let wrapper = table();
-    let (policy, logger) = {
-        let guard = wrapper.lock_table();
-        let logger = guard.clients.get(&handle).copied().unwrap_or(0);
-        // A policy the program named but released is refused, never dropped:
-        // dropping it would connect to any destination.
-        let policy = match policy_handle {
-            0 => None,
-            handle => match guard.egress_policies.get(&handle) {
-                Some(policy) => Some(policy.clone()),
-                None => {
-                    return record_failure(
-                        ctx,
-                        operation,
-                        &WebFailure::InvalidArgument(
-                            crate::catalog::text("client.policy_not_live").into(),
-                        ),
-                    );
-                }
-            },
-        };
-        (policy, logger)
+    let logger = with_arc::<u64, _>(ctx, handle, CLIENT_ARC_CLASS, |id| *id).unwrap_or(0);
+    // A policy the program named but released is refused, never dropped:
+    // dropping it would connect to any destination.
+    let policy = match policy_handle {
+        0 => None,
+        policy_id => match with_arc::<crate::web::EgressPolicy, _>(
+            ctx,
+            policy_id,
+            EGRESS_POLICY_ARC_CLASS,
+            |p| p.clone(),
+        ) {
+            Some(policy) => Some(policy),
+            None => {
+                return record_failure(
+                    ctx,
+                    operation,
+                    &WebFailure::InvalidArgument(
+                        crate::catalog::text("client.policy_not_live").into(),
+                    ),
+                );
+            }
+        },
     };
     let outcome = crate::web::client::request(&method_str, &url_str, &body_str, policy.as_ref());
     if let Some(access) = &outcome.access {
-        log_client_access(logger, &method_str, &url_str, access);
+        log_client_access(ctx, logger, &method_str, &url_str, access);
     }
     match outcome.result {
         Ok(response) => {
-            let resp_handle = alloc_handle();
-            wrapper.lock_table().responses.insert(resp_handle, response);
+            let resp_handle = arc_register(
+                ctx,
+                RESPONSE_ARC_CLASS,
+                response,
+                bn_rt_web_response_destroy,
+            );
             if !out_resp_handle.is_null() {
                 // SAFETY: checked non-null; the C ABI precondition of every export is that a non-null out-parameter points at a writable slot of its type.
                 unsafe { *out_resp_handle = resp_handle };
@@ -565,9 +682,9 @@ fn client_request(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_close(_ctx: *const bn_ctx, handle: u64) -> i32 {
-    if let Some(logger) = table().lock_table().clients.values.get_mut(&handle) {
+pub extern "C" fn bn_web_client_close(ctx: *const bn_ctx, handle: u64) -> i32 {
+    let _ = with_arc::<u64, _>(ctx, handle, CLIENT_ARC_CLASS, |logger| {
         *logger = 0;
-    }
+    });
     BN_WEB_OK
 }

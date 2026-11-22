@@ -386,7 +386,14 @@ impl ServerState {
             return;
         };
         if let Ok(logger) = logger.lock() {
-            let _ = bn_log::server_access(&logger, sink.as_ref(), method, path, status, request_id);
+            let mut fields = bn_core_log::FieldMap::new();
+            fields.insert("http.method".to_owned(), method.to_owned());
+            fields.insert("http.path".to_owned(), path.to_owned());
+            fields.insert("http.status".to_owned(), status.to_string());
+            if let Some(request_id) = request_id {
+                fields.insert("request_id".to_owned(), request_id.to_owned());
+            }
+            let _ = logger.write_access(sink.as_ref(), &fields);
         }
     }
     /// Runs every handler as a task of `queue` (before `Start`).

@@ -24,6 +24,8 @@
     reason = "integration tests and test helpers"
 )]
 
+mod common;
+
 use bn_crypto::crypto::{
     ml_dsa_keypair, ml_dsa_sign, ml_dsa_verify, ml_kem_decapsulate, ml_kem_encapsulate,
     ml_kem_keypair,

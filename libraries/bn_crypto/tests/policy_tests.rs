@@ -16,6 +16,8 @@
     reason = "integration tests and test helpers"
 )]
 
+mod common;
+
 use bn_crypto::codes::UNSUPPORTED_ALGORITHM;
 use bn_crypto::crypto_asymmetric::{KEY_ALG_ECDSA_P256, KEY_ALG_ED25519, KEY_ALG_X25519};
 use bn_crypto::crypto_hash::{
