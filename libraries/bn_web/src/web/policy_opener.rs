@@ -7,29 +7,11 @@
 //! static reader, the one the interpreter uses too, so the process filesystem
 //! policy (`--sandbox`, `--read-root`) decides what a mount serves and a path
 //! gets the same answer on both backends.
-#![allow(unsafe_code)]
-
 use std::path::Path;
 
+use bn_rt::static_file::StaticReadError;
+
 use super::static_files::{StaticFileContent, StaticFileError, StaticFileOpener};
-
-// Statuses of `bn_rt_static_file_read` (`bn_rt::static_file`).
-const STATUS_OK: u32 = 0;
-const STATUS_NOT_FOUND: u32 = 1;
-const STATUS_FORBIDDEN: u32 = 2;
-const STATUS_TOO_LARGE: u32 = 3;
-
-// SAFETY: the foreign signature matches the export of `bn_rt::static_file`.
-unsafe extern "C" {
-    fn bn_rt_static_file_read(
-        path: *const u8,
-        path_len: usize,
-        max_bytes: u64,
-        out_data: *mut *mut u8,
-        out_len: *mut u64,
-        out_mtime: *mut u64,
-    ) -> u32;
-}
 
 /// Opener that reads through the runtime's policy-checked static reader.
 #[derive(Clone, Copy, Debug, Default)]
@@ -41,40 +23,17 @@ impl StaticFileOpener for PolicyFileOpener {
         path: &Path,
         max_bytes: usize,
     ) -> Result<StaticFileContent, StaticFileError> {
-        // A path that is not UTF-8 names no file a mount can serve.
-        let text = path.to_str().ok_or(StaticFileError::NotFound)?;
-        let mut data = std::ptr::null_mut();
-        let mut len = 0_u64;
-        let mut mtime_secs = 0_u64;
-        // SAFETY: `text` is live for the call and the out slots are writable.
-        let status = unsafe {
-            bn_rt_static_file_read(
-                text.as_ptr(),
-                text.len(),
-                u64::try_from(max_bytes).unwrap_or(u64::MAX),
-                &raw mut data,
-                &raw mut len,
-                &raw mut mtime_secs,
-            )
-        };
-        match status {
-            STATUS_OK => {}
-            STATUS_NOT_FOUND => return Err(StaticFileError::NotFound),
-            STATUS_FORBIDDEN => return Err(StaticFileError::Forbidden),
-            STATUS_TOO_LARGE => return Err(StaticFileError::TooLarge),
-            _ => return Err(StaticFileError::Io("file could not be read".into())),
-        }
-        let bytes = if data.is_null() {
-            Vec::new()
-        } else {
-            let count = usize::try_from(len).unwrap_or(0);
-            // SAFETY: on OK the runtime returned a `malloc` block of `len` bytes.
-            let bytes = unsafe { std::slice::from_raw_parts(data, count) }.to_vec();
-            // SAFETY: the block is ours to free, once.
-            unsafe { libc::free(data.cast()) };
-            bytes
-        };
-        Ok(StaticFileContent { bytes, mtime_secs })
+        let file =
+            bn_rt::static_file::read_under_policy(path, max_bytes).map_err(|err| match err {
+                StaticReadError::NotFound => StaticFileError::NotFound,
+                StaticReadError::Forbidden => StaticFileError::Forbidden,
+                StaticReadError::TooLarge => StaticFileError::TooLarge,
+                StaticReadError::Io(message) => StaticFileError::Io(message),
+            })?;
+        Ok(StaticFileContent {
+            bytes: file.bytes,
+            mtime_secs: file.mtime_secs,
+        })
     }
 }
 

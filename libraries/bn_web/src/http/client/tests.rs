@@ -9,9 +9,9 @@ use crate::web_error::{SizeLimit, WebFailure};
 
 #[test]
 fn client_rejects_oversized_request_before_transport() {
-    let body = "x".repeat(bn_limits::web_limits().max_body_bytes + 1);
+    let body = "x".repeat(crate::web_limits().max_body_bytes + 1);
     let error = super::client_request("POST", "http://127.0.0.1/", &body).unwrap_err();
-    let limit = bn_limits::web_limits().max_body_bytes;
+    let limit = crate::web_limits().max_body_bytes;
     assert_eq!(
         error,
         WebFailure::TooLarge {

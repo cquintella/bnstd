@@ -438,7 +438,7 @@ fn egress_policy_is_immutable_and_fail_closed() {
             .map(|_| ())
             .is_err()
     );
-    let too_many = std::iter::repeat_n("http", bn_limits::web_limits().egress_list_max + 1)
+    let too_many = std::iter::repeat_n("http", crate::web_limits().egress_list_max + 1)
         .collect::<Vec<_>>()
         .join(",");
     assert!(super::EgressPolicy::from_csv(&too_many, "", "", 1, 1000).is_err());
@@ -472,7 +472,7 @@ fn ssrf_policy_can_be_exercised_with_the_local_fake_resolver() {
     let addresses = resolver
         .resolve(
             "metadata.test",
-            bn_limits::web_limits().resolved_addresses_max,
+            crate::web_limits().resolved_addresses_max,
         )
         .unwrap();
     let addresses = addresses

@@ -370,7 +370,7 @@ fn server_lifecycle_bounds_queue_and_cleanup() {
 fn server_admission_bounds_connections_before_worker_spawn() {
     let mut server = ServerState::new();
     server.start().unwrap();
-    for _ in 0..bn_limits::web_limits().active_connections {
+    for _ in 0..crate::web_limits().active_connections {
         server.admit_connection().unwrap();
     }
     assert_eq!(

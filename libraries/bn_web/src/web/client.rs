@@ -114,7 +114,7 @@ impl Transfer<'_> {
 ///
 /// The failure of a `maximum` outside `0..=max_response_body_bytes`.
 pub fn body_maximum(maximum: i64) -> Result<usize, WebFailure> {
-    let limit = bn_limits::web_limits().max_response_body_bytes;
+    let limit = crate::web_limits().max_response_body_bytes;
     let maximum = usize::try_from(maximum).map_err(|_| {
         WebFailure::InvalidArgument(crate::catalog::text("client.negative_maximum").into())
     })?;

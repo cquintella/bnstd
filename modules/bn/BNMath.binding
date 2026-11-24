@@ -8,6 +8,8 @@ body	Gcd
 body	Lcm
 body	DegreeToRad
 body	RadToDegree
+body	DegreeToRad_FLOAT32
+body	RadToDegree_FLOAT32
 
 native	ABS	bn_rt_math_fabs	static	f64	f64
 native	MIN	bn_rt_math_fmin	static	f64,f64	f64

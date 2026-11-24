@@ -4,6 +4,7 @@
 binding	1
 abi	0
 archive	bn_web
+uses	FileSystem
 link	macos	framework	Security
 link	macos	framework	CoreFoundation
 link	macos	framework	SystemConfiguration

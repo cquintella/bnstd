@@ -2,7 +2,7 @@
 name = "bn_crypto"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.97"
+rust-version.workspace = true
 description = "Basic Next BNCrypto library: C ABI exports, CSPRNG, symmetric/asymmetric primitives, digests, and envelopes"
 license.workspace = true
 publish = false

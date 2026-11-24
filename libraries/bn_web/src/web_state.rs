@@ -109,10 +109,7 @@ mod tests {
     fn request_ids_are_bounded_and_entropy_backed() {
         let first = new_request_id(&SystemEntropy).unwrap();
         let second = new_request_id(&SystemEntropy).unwrap();
-        assert_eq!(
-            first.len(),
-            1 + bn_limits::web_limits().request_id_bytes * 2
-        );
+        assert_eq!(first.len(), 1 + crate::web_limits().request_id_bytes * 2);
         assert!(first.starts_with('r'));
         assert_ne!(first, second);
         assert!(new_request_id(&FailingEntropy).is_err());
@@ -657,7 +654,7 @@ pub fn cookie_max_age(milliseconds: i128) -> Result<Duration, WebFailure> {
 }
 
 pub fn new_request_id(provider: &impl EntropyProvider) -> Result<String, String> {
-    let size = bn_limits::web_limits().request_id_bytes;
+    let size = crate::web_limits().request_id_bytes;
     let mut bytes = vec![0_u8; size];
     provider
         .fill(&mut bytes)

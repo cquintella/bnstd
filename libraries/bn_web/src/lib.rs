@@ -41,10 +41,12 @@ pub mod web;
 )]
 pub(crate) mod web_abi;
 pub mod web_error;
+pub mod web_limits;
 pub mod web_state;
 pub use web::*;
 pub use web_abi::*;
 pub use web_error::{SizeLimit, WebFailure};
+pub use web_limits::{WebLimits, web_limits};
 
 /// The library name in `IMPORT BNWeb`.
 pub const LIBRARY_NAME: &str = "BNWeb";

@@ -624,7 +624,7 @@ fn dispatch_unmatched(
                     (inm, ims)
                 })
                 .unwrap_or((None, None));
-            let limits = bn_limits::web_limits();
+            let limits = crate::web_limits();
             let outcome = crate::web::serve_static_file(
                 &mount,
                 target,

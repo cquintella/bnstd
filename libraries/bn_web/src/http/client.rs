@@ -200,7 +200,7 @@ pub(super) fn client_transfer_once(
     policy: &crate::web::EgressPolicy,
     deadline: Deadline,
 ) -> Result<crate::web::ClientReply, WebFailure> {
-    let body_limit = bn_limits::web_limits().max_body_bytes;
+    let body_limit = crate::web_limits().max_body_bytes;
     if body.len() > body_limit {
         return Err(WebFailure::TooLarge {
             what: crate::web_error::SizeLimit::RequestBody,
@@ -360,7 +360,7 @@ impl Exchange<'_> {
             .await?
             .map_err(|error| WebFailure::HttpFailed(error.to_string()))?
             .to_bytes();
-        let body_limit = bn_limits::web_limits().max_response_body_bytes;
+        let body_limit = crate::web_limits().max_response_body_bytes;
         if bytes.len() > body_limit {
             return Err(WebFailure::TooLarge {
                 what: crate::web_error::SizeLimit::ResponseBody,
@@ -418,7 +418,7 @@ pub(super) fn resolve_allowed_addresses(
         .resolve(
             host,
             port,
-            bn_limits::web_limits().resolved_addresses_max,
+            crate::web_limits().resolved_addresses_max,
             timeout,
         )?
         .into_iter()

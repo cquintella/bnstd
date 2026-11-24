@@ -124,7 +124,7 @@ impl ServerStats {
 
 impl Default for ServerOptions {
     fn default() -> Self {
-        let limits = bn_limits::web_limits();
+        let limits = crate::web_limits();
         Self {
             active_connections: limits.active_connections,
             backlog: limits.backlog,
@@ -185,7 +185,7 @@ impl ServerOptions {
     }
 
     pub fn validate(&self) -> Result<(), WebFailure> {
-        let limits = bn_limits::web_limits();
+        let limits = crate::web_limits();
         if self.active_connections == 0
             || self.active_connections > limits.active_connections_max
             || self.backlog == 0

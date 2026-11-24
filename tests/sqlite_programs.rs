@@ -18,3 +18,17 @@ mod semantic;
 fn migrated_tests_match_the_ledger() {
     sqlite_ledger::check("sqlite_programs");
 }
+
+#[test]
+fn bnsqlite_works_without_bndata_import() {
+    let ok_path = support::workspace_root().join("tests/modules/bnsqlite-companion/main.bn");
+    let ok_out = support::bni()
+        .args(["run", ok_path.to_str().expect("path")])
+        .output()
+        .expect("run bni");
+    assert!(
+        ok_out.status.success(),
+        "expected success, got: {}",
+        String::from_utf8_lossy(&ok_out.stderr)
+    );
+}

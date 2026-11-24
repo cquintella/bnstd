@@ -17,7 +17,7 @@ pub struct EgressPolicy {
 
 impl Default for EgressPolicy {
     fn default() -> Self {
-        let limits = bn_limits::web_limits();
+        let limits = crate::web_limits();
         Self {
             schemes: None,
             cidrs: None,
@@ -40,7 +40,7 @@ impl EgressPolicy {
             "http" | "https" => Ok(value.to_owned()),
             _ => Err("egress policy contains an unsupported scheme"),
         })?);
-        let limits = bn_limits::web_limits();
+        let limits = crate::web_limits();
         let cidrs = Some(parse_csv(cidrs, bn_core_net::Cidr::parse)?);
         let ports = Some(parse_csv(ports, |value| {
             value
@@ -69,7 +69,7 @@ impl EgressPolicy {
         max_redirects: usize,
         total_deadline_ms: u64,
     ) -> Result<Self, &'static str> {
-        let limits = bn_limits::web_limits();
+        let limits = crate::web_limits();
         if !(0..=limits.redirects_max).contains(&max_redirects)
             || !(1..=limits.connection_total_max_ms).contains(&total_deadline_ms)
         {
@@ -211,7 +211,7 @@ impl Request {
         let target = canonical_target(raw_target)
             .map_err(|reason| WebFailure::InvalidArgument(reason.into()))?;
         validate_headers(&headers)?;
-        bounded_body(body, bn_limits::web_limits().max_body_bytes as i128)?;
+        bounded_body(body, crate::web_limits().max_body_bytes as i128)?;
         Ok(Self {
             method: method.into(),
             target,
@@ -356,11 +356,11 @@ impl Response {
             .sum::<usize>()
             + name.len()
             + value.len()
-            > bn_limits::web_limits().max_header_bytes
+            > crate::web_limits().max_header_bytes
         {
             return Err(WebFailure::TooLarge {
                 what: crate::web_error::SizeLimit::ResponseHeaders,
-                limit: bn_limits::web_limits().max_header_bytes,
+                limit: crate::web_limits().max_header_bytes,
             });
         }
         self.headers.push((name.to_ascii_lowercase(), value.into()));
@@ -409,7 +409,7 @@ impl Response {
         if self.committed || self.closed {
             return Err(WebFailure::ResponseCommittedOrClosed);
         }
-        let limit = bn_limits::web_limits().max_response_body_bytes;
+        let limit = crate::web_limits().max_response_body_bytes;
         if self.body.len() + body.len() > limit {
             return Err(WebFailure::TooLarge {
                 what: crate::web_error::SizeLimit::ResponseBody,
@@ -443,7 +443,7 @@ impl Response {
 
 pub(crate) fn canonical_target(raw: &str) -> Result<Target, &'static str> {
     if raw.is_empty()
-        || raw.len() > bn_limits::web_limits().max_target_bytes
+        || raw.len() > crate::web_limits().max_target_bytes
         || raw
             .bytes()
             .any(|byte| byte == b'\\' || byte < 0x20 || byte == 0x7f)
@@ -477,7 +477,7 @@ pub(crate) fn canonical_target(raw: &str) -> Result<Target, &'static str> {
 }
 
 pub(crate) fn query_values(query: &str, name: &str) -> Result<Vec<String>, WebFailure> {
-    let limit = bn_limits::web_limits().max_target_bytes;
+    let limit = crate::web_limits().max_target_bytes;
     if query.len() > limit {
         return Err(WebFailure::TooLarge {
             what: crate::web_error::SizeLimit::Query,
@@ -488,8 +488,8 @@ pub(crate) fn query_values(query: &str, name: &str) -> Result<Vec<String>, WebFa
     let mut field_count = 0;
     for pair in query.split('&').filter(|pair| !pair.is_empty()) {
         field_count += 1;
-        if pair.len() > bn_limits::web_limits().max_target_bytes
-            || field_count > bn_limits::web_limits().max_header_fields
+        if pair.len() > crate::web_limits().max_target_bytes
+            || field_count > crate::web_limits().max_header_fields
         {
             return Err(WebFailure::LimitExceeded(
                 "query fields exceed bounds".into(),
@@ -499,8 +499,8 @@ pub(crate) fn query_values(query: &str, name: &str) -> Result<Vec<String>, WebFa
         let key = decode_component(key).map_err(|reason| WebFailure::InvalidUrl(reason.into()))?;
         let value =
             decode_component(value).map_err(|reason| WebFailure::InvalidUrl(reason.into()))?;
-        if key.len() > bn_limits::web_limits().max_target_bytes
-            || value.len() > bn_limits::web_limits().max_target_bytes
+        if key.len() > crate::web_limits().max_target_bytes
+            || value.len() > crate::web_limits().max_target_bytes
         {
             return Err(WebFailure::LimitExceeded(
                 "query key or value exceeds bounds".into(),
@@ -550,12 +550,12 @@ pub(crate) fn header_values(
 }
 
 fn validate_headers(headers: &[(String, String)]) -> Result<(), WebFailure> {
-    if headers.len() > bn_limits::web_limits().max_header_fields
+    if headers.len() > crate::web_limits().max_header_fields
         || headers
             .iter()
             .map(|(name, value)| name.len() + value.len())
             .sum::<usize>()
-            > bn_limits::web_limits().max_header_bytes
+            > crate::web_limits().max_header_bytes
     {
         return Err(WebFailure::LimitExceeded(
             "request headers exceed bounds".into(),
@@ -597,7 +597,7 @@ pub fn validate_client_url(url: &str) -> Result<(), WebFailure> {
 }
 
 pub fn bounded_body(body: &str, maximum: i128) -> Result<&str, WebFailure> {
-    let limit = bn_limits::web_limits().max_response_body_bytes;
+    let limit = crate::web_limits().max_response_body_bytes;
     let too_large = || WebFailure::TooLarge {
         what: crate::web_error::SizeLimit::BodyMaximum,
         limit,

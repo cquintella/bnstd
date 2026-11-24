@@ -2,7 +2,7 @@
 name = "bn_json"
 version.workspace = true
 edition.workspace = true
-rust-version = "1.97"
+rust-version.workspace = true
 description = "Basic Next BNJson library: C ABI exports and document marshaling"
 license.workspace = true
 publish = false
