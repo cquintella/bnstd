@@ -8,17 +8,15 @@
 //! `u64` handles and neither observes the other. Digest and hex logic is not
 //! duplicated here — it comes from [`crate::crypto`].
 
-use std::ffi::{CStr, c_char, c_void};
+use std::ffi::{CStr, c_void};
 use std::sync::{Mutex, PoisonError};
 use zeroize::Zeroize;
 
 use crate::crypto::{
-    Aead, Argon2Params, argon2id, decode_hex, ed25519_public_key, ed25519_sign, ed25519_verify,
-    encode_hex, hmac_sha256, hmac_verify, ml_dsa_keypair, ml_dsa_sign, ml_dsa_verify,
-    ml_kem_decapsulate, ml_kem_encapsulate, ml_kem_keypair, open, p256_public_key, p256_sign,
-    p256_verify, seal,
+    Aead, Argon2Params, argon2id, ed25519_public_key, ed25519_sign, ed25519_verify, hmac_sha256,
+    hmac_verify, ml_dsa_keypair, ml_dsa_sign, ml_dsa_verify, ml_kem_decapsulate,
+    ml_kem_encapsulate, ml_kem_keypair, open, p256_public_key, p256_sign, p256_verify, seal,
 };
-use crate::{c_str, c_string};
 
 /// Returned by fallible entry points; `0` is success, mirroring the other
 /// `bn_rt` ABIs.
@@ -27,7 +25,7 @@ pub(crate) const BN_CRYPTO_INVALID_ARGUMENT: i32 = 1;
 pub(crate) const BN_CRYPTO_INVALID_HANDLE: i32 = 2;
 
 use crate::crypto::KeyEntry;
-pub use crate::crypto_bytes::{bytes, bytes_len, store, with_bytes, zeroize_bytes};
+pub use crate::crypto_bytes::*;
 
 const KEY_ARC_CLASS: &CStr = c"BNCrypto.Key";
 
@@ -84,106 +82,6 @@ pub(crate) fn get_key_material(
             &crate::crypto_error::CryptoFailure::ZeroizedKey,
         )),
         None => Err(BN_CRYPTO_INVALID_HANDLE),
-    }
-}
-
-/// Stores the UTF-8 bytes of `text` and returns the handle. A null pointer or
-/// an argument that is not a BN STRING is refused and returns no
-/// handle (0), so a later use of it is `USE_AFTER_RELEASE`.
-#[allow(unsafe_code)] // C ABI: STRING in, opaque handle out.
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_bytes_from_text(
-    ctx: *const bn_abi::bn_ctx,
-    text: *const c_char,
-) -> u64 {
-    // Not a BN STRING: refused, no handle. An empty buffer here would become
-    // an empty key or MAC key downstream.
-    match c_str(text) {
-        Some(text) => store(ctx, text.as_bytes().to_vec()),
-        // No error record: `FromText` returns `Bytes`, not `OR Error`, so nothing
-        // would read it, and a stale record could reach a later failure.
-        None => 0,
-    }
-}
-
-/// Decodes `text` as hex into a new buffer. Writes the handle through `out` and
-/// returns [`BN_CRYPTO_OK`], or leaves `out` untouched and returns
-/// [`BN_CRYPTO_INVALID_ARGUMENT`] when the string is not even-length hex.
-#[allow(unsafe_code)] // C ABI: STRING in, opaque handle out through `out`.
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_bytes_from_hex(
-    ctx: *const bn_abi::bn_ctx,
-    text: *const c_char,
-    out: *mut u64,
-) -> i32 {
-    if out.is_null() {
-        return BN_CRYPTO_INVALID_ARGUMENT;
-    }
-    let Some(text) = c_str(text) else {
-        return failed(ctx, &crate::crypto_error::CryptoFailure::Utf8);
-    };
-    let Some(bytes) = decode_hex(text) else {
-        return failed(
-            ctx,
-            &crate::crypto_error::CryptoFailure::Hex(text.to_owned()),
-        );
-    };
-    let handle = store(ctx, bytes);
-    if handle == 0 {
-        return BN_CRYPTO_INVALID_ARGUMENT;
-    }
-    // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-    unsafe { *out = handle };
-    BN_CRYPTO_OK
-}
-
-/// Byte length of `handle`, or `-1` when the handle is unknown.
-#[allow(unsafe_code)] // C ABI: opaque handle in, length out.
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_bytes_length(ctx: *const bn_abi::bn_ctx, handle: u64) -> i64 {
-    bytes_len(ctx, handle)
-        .and_then(|len| i64::try_from(len).ok())
-        .unwrap_or(-1)
-}
-
-/// Lowercase hex of `handle` as a freshly allocated NUL-terminated string,
-/// owned by the caller. An unknown handle yields `""`.
-#[allow(unsafe_code)] // C ABI: owned UTF-8 STRING.
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_bytes_to_hex(
-    ctx: *const bn_abi::bn_ctx,
-    handle: u64,
-) -> *mut c_char {
-    let hex = with_bytes(ctx, handle, |bytes| encode_hex(bytes));
-    c_string(&hex.unwrap_or_default())
-}
-
-/// Explicitly zeroizes the buffer memory in `handle`.
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_bytes_zeroize(ctx: *const bn_abi::bn_ctx, handle: u64) -> i32 {
-    if zeroize_bytes(ctx, handle) {
-        BN_CRYPTO_OK
-    } else {
-        BN_CRYPTO_INVALID_HANDLE
-    }
-}
-
-/// Compares two `Bytes` buffers in constant time without short-circuiting.
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_bytes_constant_time_equals(
-    ctx: *const bn_abi::bn_ctx,
-    a: u64,
-    b: u64,
-) -> i32 {
-    let a_bytes = bytes(ctx, a);
-    let b_bytes = bytes(ctx, b);
-    match (a_bytes, b_bytes) {
-        (Some(a_buf), Some(b_buf)) => {
-            i32::from(crate::crypto::constant_time_equals(&a_buf, &b_buf))
-        }
-        _ => 0,
     }
 }
 
@@ -824,44 +722,6 @@ pub extern "C" fn bn_rt_crypto_dsa_verify(
         return 0;
     };
     i32::from(ml_dsa_verify(&public_key, &message, &signature))
-}
-
-/// A sub-range of a buffer. Out-of-range is rejected rather than clamped, so a
-/// bad offset can never yield a short buffer that looks like a key.
-#[allow(unsafe_code)] // C ABI: opaque handle in, opaque handle out through `out`.
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_crypto_slice(
-    ctx: *const bn_abi::bn_ctx,
-    data: u64,
-    start: i64,
-    length: i64,
-    out: *mut u64,
-) -> i32 {
-    if out.is_null() {
-        return BN_CRYPTO_INVALID_ARGUMENT;
-    }
-    let Some(data) = bytes(ctx, data) else {
-        return BN_CRYPTO_INVALID_HANDLE;
-    };
-    let range = usize::try_from(start)
-        .ok()
-        .zip(usize::try_from(length).ok())
-        .and_then(|(from, count)| Some((from, from.checked_add(count)?)))
-        .filter(|(_, end)| *end <= data.len());
-    let Some((start, end)) = range else {
-        return failed(
-            ctx,
-            &crate::crypto_error::CryptoFailure::Slice {
-                start,
-                length,
-                size: data.len(),
-            },
-        );
-    };
-    let handle = store(ctx, data[start..end].to_vec());
-    // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-    unsafe { *out = handle };
-    BN_CRYPTO_OK
 }
 
 /// Generates a CSPRNG nonce suitable for `algorithm` and stores it in a new buffer.

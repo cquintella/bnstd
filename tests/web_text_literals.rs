@@ -432,6 +432,7 @@ fn is_test_file(path: &Path) -> bool {
     name == "tests.rs"
         || name == "test_support.rs"
         || name == "build.rs"
+        || name.starts_with("tests_")
         || name.ends_with("_tests.rs")
         || path.components().any(|part| part.as_os_str() == "tests")
 }

@@ -4,7 +4,6 @@ use bn_abi::bn_ctx;
 use std::ffi::{c_char, c_void};
 use std::sync::PoisonError;
 
-use bn_core_data::{DATAFRAME_ARC_CLASS, DataFailure, DataFramePayload, destroy_dataframe};
 pub use bn_core_data::{
     CellKind, ConvertedCell, DataFrameColumn, DataFrameJoin, DataFrameJoinConfig,
     DataFrameResource, DataProvider, FillCells, StandardDataProvider, StoredValue,
@@ -13,6 +12,7 @@ pub use bn_core_data::{
     fill_not_available, frame_from_csv_rows, get_dataframe_cell, join_dataframes, select_dataframe,
     set_column_label, slice_dataframe, transpose_dataframe, zscore_column,
 };
+use bn_core_data::{DATAFRAME_ARC_CLASS, DataFailure, DataFramePayload, destroy_dataframe};
 
 pub use bn_core_data::abi::BNDataFrameHandle;
 /// The `int32_t` status of an export: 0 is success (the version-0 ABI).
@@ -414,8 +414,10 @@ fn cell(
     let Ok(row_idx) = usize::try_from(row) else {
         return Err(DataFailure::RowIndexOutOfRange { row, count: 0 });
     };
-    with_frame(ctx, frame, |frame| get_dataframe_cell(frame, &name, row_idx).cloned())
-        .unwrap_or(Err(DataFailure::InvalidHandle))
+    with_frame(ctx, frame, |frame| {
+        get_dataframe_cell(frame, &name, row_idx).cloned()
+    })
+    .unwrap_or(Err(DataFailure::InvalidHandle))
 }
 
 macro_rules! get_scalar {

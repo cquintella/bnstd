@@ -9,7 +9,9 @@ use support::{Served, http_exchange};
 /// `POST /logout` ends it, and the old id is refused afterwards.
 #[test]
 fn bnweb_users_api_example_authenticates_and_serves_users() {
-    let served = Served::start("examples/bnweb/users_api.bn", &[]);
+    let Some(served) = Served::start("examples/bnweb/users_api.bn", &[]) else {
+        return;
+    };
     let port = served.port;
     let form_post = |target: &str, form: &str, cookie: &str| {
         format!(

@@ -17,7 +17,7 @@ fn ctx() -> *const bn_abi::bn_ctx {
     bn_abi_program_context()
 }
 
-fn release_handle(handle: u64) {
+fn release_handle(handle: u64) -> i32 {
     let c = ctx();
     // SAFETY: `c` is the live program context.
     let host = unsafe { (*c).host };
@@ -25,7 +25,7 @@ fn release_handle(handle: u64) {
     let host_context = unsafe { (*c).host_context };
     // SAFETY: `host` is valid.
     let arc_release = unsafe { (*host).arc_release };
-    arc_release(host_context, handle);
+    arc_release(host_context, handle)
 }
 
 #[test]
@@ -76,7 +76,7 @@ fn c_abi_handles_null_invalid_utf8_and_use_after_release_safely() {
     let h = bn_crypto::bn_rt_crypto_bytes_from_text(ctx(), text);
     bn_rt::string::bn_rt_str_release(text);
     assert_ne!(h, 0);
-    release_handle(h);
+    assert_eq!(release_handle(h), bn_abi::BN_OK);
     // Use after release must fail cleanly, not panic or crash.
     assert_eq!(bn_crypto::bn_rt_crypto_bytes_length(ctx(), h), -1);
     assert_ne!(bn_crypto::bn_rt_crypto_bytes_zeroize(ctx(), h), 0);
@@ -144,4 +144,116 @@ fn c_abi_handles_null_invalid_utf8_and_use_after_release_safely() {
         bn_ffi::bn_rt_ffi_array_read_from(ctx(), u64::MAX, u64::MAX),
         0
     );
+}
+
+struct HandleGuard(Vec<u64>);
+
+impl HandleGuard {
+    fn track(&mut self, handle: u64) -> u64 {
+        self.0.push(handle);
+        handle
+    }
+
+    fn release(&mut self, handle: u64) -> i32 {
+        if let Some(pos) = self.0.iter().position(|h| *h == handle) {
+            self.0.swap_remove(pos);
+        }
+        release_handle(handle)
+    }
+}
+
+impl Drop for HandleGuard {
+    fn drop(&mut self) {
+        for handle in self.0.drain(..) {
+            let _ = release_handle(handle);
+        }
+    }
+}
+
+#[test]
+fn c_abi_double_release_and_reentrant_callback_do_not_panic_or_crash() {
+    let mut guard = HandleGuard(Vec::new());
+
+    // 1. Explicit double-release across independent ARC handle classes.
+    let text = bn_rt::string::c_string_from_bytes(b"double-release");
+    let bytes_h = guard.track(bn_crypto::bn_rt_crypto_bytes_from_text(ctx(), text));
+    bn_rt::string::bn_rt_str_release(text);
+    assert_ne!(bytes_h, 0);
+    assert_eq!(guard.release(bytes_h), bn_abi::BN_OK);
+    assert_ne!(release_handle(bytes_h), bn_abi::BN_OK);
+    assert_eq!(bn_crypto::bn_rt_crypto_bytes_length(ctx(), bytes_h), -1);
+    assert_ne!(bn_crypto::bn_rt_crypto_bytes_zeroize(ctx(), bytes_h), 0);
+
+    let srv_released = guard.track(bn_web::bn_web_server_create(ctx()));
+    assert_ne!(srv_released, 0);
+    assert_eq!(guard.release(srv_released), bn_abi::BN_OK);
+    assert_ne!(release_handle(srv_released), bn_abi::BN_OK);
+
+    extern "C" fn reentrant_filter(req: u64, resp: u64) {
+        let method = bn_web::bn_web_request_method(ctx(), req);
+        assert!(
+            !method.is_null(),
+            "request method must resolve inside filter"
+        );
+        bn_rt::string::bn_rt_str_release(method);
+        let status = bn_web::bn_web_response_set_status(ctx(), resp, 201);
+        assert_eq!(status, 0);
+    }
+
+    extern "C" fn reentrant_route(req: u64, resp: u64) {
+        let target = bn_web::bn_web_request_target(ctx(), req);
+        assert!(
+            !target.is_null(),
+            "request target must resolve inside route"
+        );
+        bn_rt::string::bn_rt_str_release(target);
+        assert_eq!(bn_web::bn_web_response_set_status(ctx(), resp, 202), 0);
+        let body = bn_rt::string::c_string_from_bytes(b"reentrant-ok");
+        assert_eq!(bn_web::bn_web_response_write(ctx(), resp, body), 0);
+        bn_rt::string::bn_rt_str_release(body);
+    }
+
+    assert_ne!(
+        bn_web::bn_web_server_add_filter(ctx(), srv_released, reentrant_filter),
+        0
+    );
+
+    // 2. Reentrant C ABI callbacks dispatched through BNWeb Server.
+    let srv = guard.track(bn_web::bn_web_server_create(ctx()));
+    let req = guard.track(bn_web::bn_web_request_create(ctx()));
+    let resp = guard.track(bn_web::bn_web_response_create(ctx()));
+    assert_ne!(srv, 0);
+    assert_ne!(req, 0);
+    assert_ne!(resp, 0);
+
+    // Unstarted dispatch fails cleanly without invoking callbacks or crashing.
+    assert_ne!(bn_web::bn_web_server_dispatch(ctx(), srv, req, resp), 0);
+
+    assert_eq!(
+        bn_web::bn_web_server_add_filter(ctx(), srv, reentrant_filter),
+        0
+    );
+    let get = bn_rt::string::c_string_from_bytes(b"GET");
+    let route = bn_rt::string::c_string_from_bytes(b"/");
+    assert_eq!(
+        bn_web::bn_web_server_route(ctx(), srv, get, route, reentrant_route),
+        0
+    );
+    bn_rt::string::bn_rt_str_release(get);
+    bn_rt::string::bn_rt_str_release(route);
+
+    let loopback = bn_rt::string::c_string_from_bytes(b"127.0.0.1");
+    let started = bn_web::bn_web_server_start(ctx(), srv, loopback, 0);
+    bn_rt::string::bn_rt_str_release(loopback);
+    if started == 0 {
+        assert_eq!(bn_web::bn_web_server_dispatch(ctx(), srv, req, resp), 0);
+        assert_eq!(bn_web::bn_web_response_status(ctx(), resp), 202);
+        assert_eq!(bn_web::bn_web_server_stop(ctx(), srv, 1000), 0);
+    }
+
+    // Double release all remaining live handles so ThreadCore ends with 0 live objects.
+    assert_eq!(guard.release(resp), bn_abi::BN_OK);
+    assert_ne!(release_handle(resp), bn_abi::BN_OK);
+    assert_eq!(guard.release(req), bn_abi::BN_OK);
+    assert_eq!(guard.release(srv), bn_abi::BN_OK);
 }

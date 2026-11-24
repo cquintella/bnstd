@@ -34,10 +34,6 @@ Client.UseRetry	bnc	client configuration declared in 0.6.15; no provider yet
 Client.UseRetry	bni	client configuration declared in 0.6.15; no provider yet
 Client.UseTLS	bnc	client configuration declared in 0.6.15; no provider yet
 Client.UseTLS	bni	client configuration declared in 0.6.15; no provider yet
-CookieJar.Delete	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-CookieJar.Delete	bni	not lowered by the native compiler; bnc refuses a program that calls it
-EgressPolicy.CONSTRUCTOR	bnc	not lowered by the native compiler; EgressPolicy.New is the served constructor
-EgressPolicy.CONSTRUCTOR	bni	NEW EgressPolicy stops with an internal type mismatch; EgressPolicy.New is the served constructor
 EgressPolicy.PreserveMethod	bnc	client policy or TLS option declared in 0.6.15; no provider yet
 EgressPolicy.PreserveMethod	bni	client policy or TLS option declared in 0.6.15; no provider yet
 EgressPolicy.WithConnect	bnc	client policy or TLS option declared in 0.6.15; no provider yet
@@ -46,12 +42,6 @@ EgressPolicy.WithCrossHostAuthorization	bnc	client policy or TLS option declared
 EgressPolicy.WithCrossHostAuthorization	bni	client policy or TLS option declared in 0.6.15; no provider yet
 EgressPolicy.WithStall	bnc	client policy or TLS option declared in 0.6.15; no provider yet
 EgressPolicy.WithStall	bni	client policy or TLS option declared in 0.6.15; no provider yet
-HeaderValues.CONSTRUCTOR	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-HeaderValues.CONSTRUCTOR	bni	not lowered by the native compiler; bnc refuses a program that calls it
-HeaderValues.Count	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-HeaderValues.Count	bni	not lowered by the native compiler; bnc refuses a program that calls it
-HeaderValues.Get	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-HeaderValues.Get	bni	not lowered by the native compiler; bnc refuses a program that calls it
 Proxy.CONSTRUCTOR	bnc	client policy or TLS option declared in 0.6.15; no provider yet
 Proxy.CONSTRUCTOR	bni	client policy or TLS option declared in 0.6.15; no provider yet
 Proxy.Http	bnc	client policy or TLS option declared in 0.6.15; no provider yet
@@ -64,84 +54,12 @@ Proxy.Socks5	bnc	client policy or TLS option declared in 0.6.15; no provider yet
 Proxy.Socks5	bni	client policy or TLS option declared in 0.6.15; no provider yet
 Proxy.Socks5Hostname	bnc	client policy or TLS option declared in 0.6.15; no provider yet
 Proxy.Socks5Hostname	bni	client policy or TLS option declared in 0.6.15; no provider yet
-QueryValues.CONSTRUCTOR	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-QueryValues.CONSTRUCTOR	bni	not lowered by the native compiler; bnc refuses a program that calls it
-QueryValues.Count	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-QueryValues.Count	bni	not lowered by the native compiler; bnc refuses a program that calls it
-QueryValues.Get	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-QueryValues.Get	bni	not lowered by the native compiler; bnc refuses a program that calls it
-Request.EffectiveClientAddress	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-Request.EffectiveClientAddress	bni	not lowered by the native compiler; bnc refuses a program that calls it
-Request.Headers	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-Request.Headers	bni	not lowered by the native compiler; bnc refuses a program that calls it
-Request.PeerAddress	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-Request.PeerAddress	bni	not lowered by the native compiler; bnc refuses a program that calls it
-Request.Query	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-Request.Query	bni	not lowered by the native compiler; bnc refuses a program that calls it
-Request.Session	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-Request.Session	bni	not lowered by the native compiler; bnc refuses a program that calls it
 RetryPolicy.CONSTRUCTOR	bnc	client policy or TLS option declared in 0.6.15; no provider yet
 RetryPolicy.CONSTRUCTOR	bni	client policy or TLS option declared in 0.6.15; no provider yet
 RetryPolicy.None	bnc	client policy or TLS option declared in 0.6.15; no provider yet
 RetryPolicy.None	bni	client policy or TLS option declared in 0.6.15; no provider yet
 RetryPolicy.OnTransport	bnc	client policy or TLS option declared in 0.6.15; no provider yet
 RetryPolicy.OnTransport	bni	client policy or TLS option declared in 0.6.15; no provider yet
-Scraper.Parse	bnc	not lowered by the native compiler (native scraper parse pending)
-Scraper.Parse	bni	not lowered by the native compiler (native scraper parse pending)
-Server.AcceptedRequests	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-Server.AcceptedRequests	bni	not lowered by the native compiler; bnc refuses a program that calls it
-Server.ActiveConnections	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-Server.ActiveConnections	bni	not lowered by the native compiler; bnc refuses a program that calls it
-Server.ActiveRequests	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-Server.ActiveRequests	bni	not lowered by the native compiler; bnc refuses a program that calls it
-Server.AverageRequestDurationMs	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-Server.AverageRequestDurationMs	bni	not lowered by the native compiler; bnc refuses a program that calls it
-Server.CompletedRequests	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-Server.CompletedRequests	bni	not lowered by the native compiler; bnc refuses a program that calls it
-Server.FailedRequests	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-Server.FailedRequests	bni	not lowered by the native compiler; bnc refuses a program that calls it
-Server.IsReady	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-Server.IsReady	bni	not lowered by the native compiler; bnc refuses a program that calls it
-Server.MaxRequestDurationMs	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-Server.MaxRequestDurationMs	bni	not lowered by the native compiler; bnc refuses a program that calls it
-Server.New	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-Server.New	bni	not lowered by the native compiler; bnc refuses a program that calls it
-Server.PendingRequests	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-Server.PendingRequests	bni	not lowered by the native compiler; bnc refuses a program that calls it
-Server.RateLimitedRequests	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-Server.RateLimitedRequests	bni	not lowered by the native compiler; bnc refuses a program that calls it
-Server.RejectedRequests	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-Server.RejectedRequests	bni	not lowered by the native compiler; bnc refuses a program that calls it
-Server.Status	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-Server.Status	bni	not lowered by the native compiler; bnc refuses a program that calls it
-Server.TimedOutRequests	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-Server.TimedOutRequests	bni	not lowered by the native compiler; bnc refuses a program that calls it
-Server.TotalRequestDurationMs	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-Server.TotalRequestDurationMs	bni	not lowered by the native compiler; bnc refuses a program that calls it
-Server.UseQueue	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-Server.UseQueue	bni	not lowered by the native compiler; bnc refuses a program that calls it
-Session.CONSTRUCTOR	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-Session.CONSTRUCTOR	bni	not lowered by the native compiler; bnc refuses a program that calls it
-Session.End	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-Session.End	bni	not lowered by the native compiler; bnc refuses a program that calls it
-Session.Get	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-Session.Get	bni	not lowered by the native compiler; bnc refuses a program that calls it
-Session.Id	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-Session.Id	bni	not lowered by the native compiler; bnc refuses a program that calls it
-Session.Remove	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-Session.Remove	bni	not lowered by the native compiler; bnc refuses a program that calls it
-Session.Rotate	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-Session.Rotate	bni	not lowered by the native compiler; bnc refuses a program that calls it
-Session.Set	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-Session.Set	bni	not lowered by the native compiler; bnc refuses a program that calls it
-SessionStore.CONSTRUCTOR	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-SessionStore.CONSTRUCTOR	bni	not lowered by the native compiler; bnc refuses a program that calls it
-SessionStore.Delete	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-SessionStore.Delete	bni	not lowered by the native compiler; bnc refuses a program that calls it
-SessionStore.Rotate	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-SessionStore.Rotate	bni	not lowered by the native compiler; bnc refuses a program that calls it
-SessionStore.Set	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-SessionStore.Set	bni	not lowered by the native compiler; bnc refuses a program that calls it
 TLSClientConfig.AddPin	bnc	client policy or TLS option declared in 0.6.15; no provider yet
 TLSClientConfig.AddPin	bni	client policy or TLS option declared in 0.6.15; no provider yet
 TLSClientConfig.CONSTRUCTOR	bnc	client policy or TLS option declared in 0.6.15; no provider yet
@@ -154,5 +72,3 @@ TLSClientConfig.Unverified	bnc	client policy or TLS option declared in 0.6.15; n
 TLSClientConfig.Unverified	bni	client policy or TLS option declared in 0.6.15; no provider yet
 TLSClientConfig.WithPin	bnc	client policy or TLS option declared in 0.6.15; no provider yet
 TLSClientConfig.WithPin	bni	client policy or TLS option declared in 0.6.15; no provider yet
-TLSConfig.CONSTRUCTOR	bnc	not lowered by the native compiler; bnc refuses a program that calls it
-TLSConfig.CONSTRUCTOR	bni	not lowered by the native compiler; bnc refuses a program that calls it

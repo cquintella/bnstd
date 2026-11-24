@@ -15,6 +15,7 @@ pub mod generated {
 
 /// The domain of this catalog.
 const DOMAIN: &str = "web";
+const ABI_DOMAIN: &str = "web_abi";
 
 /// The value of `key`.
 ///
@@ -25,6 +26,10 @@ const DOMAIN: &str = "web";
 pub fn text(key: &str) -> &'static str {
     let index = generated::ENTRIES
         .binary_search_by(|(domain, entry, _)| (*domain, *entry).cmp(&(DOMAIN, key)))
+        .or_else(|_| {
+            generated::ENTRIES
+                .binary_search_by(|(domain, entry, _)| (*domain, *entry).cmp(&(ABI_DOMAIN, key)))
+        })
         .unwrap_or_else(|_| panic!("{DOMAIN}:{key}"));
     generated::ENTRIES[index].2
 }

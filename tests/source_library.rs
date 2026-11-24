@@ -1,3 +1,7 @@
+#[path = "web_support/mod.rs"]
+#[allow(dead_code)]
+mod support;
+
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -14,8 +18,7 @@ fn a_source_only_library_runs_from_the_installed_home_on_both_backends() {
         !root.join("modules/bn/BNString.binding").exists(),
         "a source library needs no native descriptor"
     );
-    let scratch = std::env::temp_dir().join(format!("bn-source-library-{}", std::process::id()));
-    fs::create_dir_all(&scratch).expect("scratch directory");
+    let scratch = support::TestDir::new("source-library").expect("scratch directory");
     let home = scratch.join("home");
     let staged = Command::new("bash")
         .current_dir(root)
@@ -33,7 +36,7 @@ fn a_source_only_library_runs_from_the_installed_home_on_both_backends() {
     let source = scratch.join("main.bn");
     fs::write(&source, "IMPORT BNString AS S\nFUNCTION Start() AS VOID\n    LET text AS S.String = NEW S.String(\"ação\")\n    PRINT text.HiCaps().ToString()\nEND FUNCTION\n").expect("real source fixture");
     let interpreted = Command::new(env!("CARGO_BIN_EXE_bni-stdlib"))
-        .current_dir(&scratch)
+        .current_dir(scratch.path())
         .env("BN_HOME", &home)
         .arg("run")
         .arg(&source)
@@ -53,7 +56,7 @@ fn a_source_only_library_runs_from_the_installed_home_on_both_backends() {
         });
     let artifact = scratch.join(format!("program{}", std::env::consts::EXE_SUFFIX));
     let compiled = Command::new(compiler)
-        .current_dir(&scratch)
+        .current_dir(scratch.path())
         .env("BN_HOME", &home)
         .env(
             "BN_RT_LIB",
@@ -74,10 +77,9 @@ fn a_source_only_library_runs_from_the_installed_home_on_both_backends() {
         String::from_utf8_lossy(&compiled.stderr)
     );
     let native = Command::new(&artifact)
-        .current_dir(&scratch)
+        .current_dir(scratch.path())
         .output()
         .expect("run native artifact");
     assert!(native.status.success());
     assert_eq!(native.stdout, interpreted.stdout);
-    fs::remove_dir_all(&scratch).expect("remove scratch directory");
 }

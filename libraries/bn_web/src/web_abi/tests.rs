@@ -154,12 +154,15 @@ mod arc_descriptor_tests {
                 assert!(fields[2].ends_with("_destroy"), "{}", fields[2]);
             }
         }
-        assert_eq!(records, 16);
+        assert_eq!(records, 19);
     }
 
     #[test]
     fn server_options_arc_object_resolves_and_releases() {
-        let handle = server_options_handle(std::ptr::null(), crate::web::ServerOptions::default());
+        let handle = super::sessions_abi::server_options_handle(
+            std::ptr::null(),
+            crate::web::ServerOptions::default(),
+        );
         assert_ne!(handle, 0);
         assert!(
             with_arc::<crate::web::ServerOptions, _>(

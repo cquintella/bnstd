@@ -355,7 +355,8 @@ pub extern "C" fn bn_rt_dispatch_mutex_unlock(
 /// Unlocks any mutex currently held by the calling thread (e.g. when an ASYNC task ends).
 pub fn unlock_held_mutexes_for_current_thread() {
     let thread_id = std::thread::current().id();
-    let held: Vec<Weak<DispatchMutex>> = HELD_MUTEXES.with(|held| held.borrow_mut().drain(..).collect());
+    let held: Vec<Weak<DispatchMutex>> =
+        HELD_MUTEXES.with(|held| held.borrow_mut().drain(..).collect());
     for weak in held {
         if let Some(mutex) = weak.upgrade() {
             mutex.unlock_if_held_by(thread_id);

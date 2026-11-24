@@ -41,10 +41,7 @@ pub extern "C" fn bn_web_client_reply_status(ctx: *const bn_ctx, handle: u64) ->
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_reply_http_version(
-    ctx: *const bn_ctx,
-    handle: u64,
-) -> *mut c_char {
+pub extern "C" fn bn_web_client_reply_http_version(ctx: *const bn_ctx, handle: u64) -> *mut c_char {
     with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |r| {
         c_string(r.http_version())
     })
@@ -85,12 +82,11 @@ pub extern "C" fn bn_web_client_reply_header(
             &WebFailure::InvalidArgument("invalid_name".into()),
         );
     };
-    let Some(val) = with_arc::<crate::web::ClientReply, _>(
-        ctx,
-        handle,
-        CLIENT_REPLY_ARC_CLASS,
-        |reply| reply.header(&name_str).map(str::to_owned),
-    ) else {
+    let Some(val) =
+        with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |reply| {
+            reply.header(&name_str).map(str::to_owned)
+        })
+    else {
         return record_failure(
             ctx,
             "ClientReply.Header",
@@ -124,11 +120,8 @@ pub extern "C" fn bn_web_client_reply_header_name(
     out: *mut *mut c_char,
 ) -> i32 {
     let idx = usize::try_from(index).unwrap_or(usize::MAX);
-    let Some(res) = with_arc::<crate::web::ClientReply, _>(
-        ctx,
-        handle,
-        CLIENT_REPLY_ARC_CLASS,
-        |reply| {
+    let Some(res) =
+        with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |reply| {
             reply
                 .header_name(idx)
                 .map(str::to_owned)
@@ -136,8 +129,8 @@ pub extern "C" fn bn_web_client_reply_header_name(
                     index: i128::from(index),
                     count: reply.header_count(),
                 })
-        },
-    ) else {
+        })
+    else {
         return BN_WEB_FAILED;
     };
     match res {
@@ -154,11 +147,8 @@ pub extern "C" fn bn_web_client_reply_header_value(
     out: *mut *mut c_char,
 ) -> i32 {
     let idx = usize::try_from(index).unwrap_or(usize::MAX);
-    let Some(res) = with_arc::<crate::web::ClientReply, _>(
-        ctx,
-        handle,
-        CLIENT_REPLY_ARC_CLASS,
-        |reply| {
+    let Some(res) =
+        with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |reply| {
             reply
                 .header_value(idx)
                 .map(str::to_owned)
@@ -166,8 +156,8 @@ pub extern "C" fn bn_web_client_reply_header_value(
                     index: i128::from(index),
                     count: reply.header_count(),
                 })
-        },
-    ) else {
+        })
+    else {
         return BN_WEB_FAILED;
     };
     match res {
@@ -183,12 +173,9 @@ pub extern "C" fn bn_web_client_reply_body_text(
     maximum: i64,
     out: *mut *mut c_char,
 ) -> i32 {
-    let Some(reply) = with_arc::<crate::web::ClientReply, _>(
-        ctx,
-        handle,
-        CLIENT_REPLY_ARC_CLASS,
-        |r| r.clone(),
-    ) else {
+    let Some(reply) =
+        with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |r| r.clone())
+    else {
         return BN_WEB_FAILED;
     };
     match reply.body_text(maximum) {
@@ -204,12 +191,9 @@ pub extern "C" fn bn_web_client_reply_body_bytes(
     maximum: i64,
     out_handle: *mut u64,
 ) -> i32 {
-    let Some(reply) = with_arc::<crate::web::ClientReply, _>(
-        ctx,
-        handle,
-        CLIENT_REPLY_ARC_CLASS,
-        |r| r.clone(),
-    ) else {
+    let Some(reply) =
+        with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |r| r.clone())
+    else {
         return record_failure(
             ctx,
             "ClientReply.BodyBytes",
@@ -233,12 +217,9 @@ pub extern "C" fn bn_web_client_reply_body_decoded_text(
     maximum: i64,
     out: *mut *mut c_char,
 ) -> i32 {
-    let Some(reply) = with_arc::<crate::web::ClientReply, _>(
-        ctx,
-        handle,
-        CLIENT_REPLY_ARC_CLASS,
-        |r| r.clone(),
-    ) else {
+    let Some(reply) =
+        with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |r| r.clone())
+    else {
         return BN_WEB_FAILED;
     };
     match reply.body_decoded_text(maximum) {
@@ -254,12 +235,9 @@ pub extern "C" fn bn_web_client_reply_body_decoded_bytes(
     maximum: i64,
     out_handle: *mut u64,
 ) -> i32 {
-    let Some(reply) = with_arc::<crate::web::ClientReply, _>(
-        ctx,
-        handle,
-        CLIENT_REPLY_ARC_CLASS,
-        |r| r.clone(),
-    ) else {
+    let Some(reply) =
+        with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |r| r.clone())
+    else {
         return record_failure(
             ctx,
             "ClientReply.BodyDecodedBytes",
@@ -282,12 +260,11 @@ pub extern "C" fn bn_web_client_reply_peer_address(
     handle: u64,
     out: *mut *mut c_char,
 ) -> i32 {
-    let Some(addr) = with_arc::<crate::web::ClientReply, _>(
-        ctx,
-        handle,
-        CLIENT_REPLY_ARC_CLASS,
-        |reply| reply.peer_address(),
-    ) else {
+    let Some(addr) =
+        with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |reply| {
+            reply.peer_address()
+        })
+    else {
         return BN_WEB_FAILED;
     };
     if let Some(addr) = addr {
@@ -459,8 +436,7 @@ pub extern "C" fn bn_web_query_encode(
     handle: u64,
     out: *mut *mut c_char,
 ) -> i32 {
-    let Some(enc) =
-        with_arc::<crate::web::Query, _>(ctx, handle, QUERY_ARC_CLASS, |q| q.encode())
+    let Some(enc) = with_arc::<crate::web::Query, _>(ctx, handle, QUERY_ARC_CLASS, |q| q.encode())
     else {
         return BN_WEB_FAILED;
     };

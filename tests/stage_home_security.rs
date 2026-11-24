@@ -1,5 +1,9 @@
 //! Reject path traversal in native archive names during distribution staging.
 
+#[path = "web_support/mod.rs"]
+#[allow(dead_code)]
+mod support;
+
 use std::{fs, path::Path, process::Command};
 
 #[test]
@@ -9,8 +13,7 @@ fn a_descriptor_cannot_escape_the_library_archive_directory() {
         .parent()
         .expect("workspace parent")
         .join("basicnext");
-    let scratch = std::env::temp_dir().join(format!("bn-stage-hostile-{}", std::process::id()));
-    fs::create_dir(&scratch).expect("fresh test directory");
+    let scratch = support::TestDir::new("stage-hostile").expect("fresh test directory");
     let candidate = scratch.join("library");
     fs::create_dir_all(candidate.join("scripts")).expect("scripts");
     fs::create_dir_all(candidate.join("modules/bn")).expect("modules");
@@ -44,5 +47,4 @@ fn a_descriptor_cannot_escape_the_library_archive_directory() {
         "a path-bearing archive name must be refused"
     );
     assert_eq!(fs::read_to_string(sentinel).expect("sentinel"), "unchanged");
-    fs::remove_dir_all(scratch).expect("remove scratch directory");
 }

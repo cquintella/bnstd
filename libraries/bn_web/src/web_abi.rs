@@ -181,16 +181,21 @@ pub(crate) const COOKIE_JAR_ARC_CLASS: &CStr = c"BNWeb.CookieJar";
 pub(crate) const EGRESS_POLICY_ARC_CLASS: &CStr = c"BNWeb.EgressPolicy";
 pub(crate) const FIELDS_ARC_CLASS: &CStr = c"BNWeb.Fields";
 pub(crate) const FORM_ARC_CLASS: &CStr = c"BNWeb.Form";
+pub(crate) const HEADER_VALUES_ARC_CLASS: &CStr = c"BNWeb.HeaderValues";
 pub(crate) const HEADERS_ARC_CLASS: &CStr = c"BNWeb.Headers";
 pub(crate) const QUERY_ARC_CLASS: &CStr = c"BNWeb.Query";
+pub(crate) const QUERY_VALUES_ARC_CLASS: &CStr = c"BNWeb.QueryValues";
 pub(crate) const REQUEST_ARC_CLASS: &CStr = c"BNWeb.Request";
 pub(crate) const RESPONSE_ARC_CLASS: &CStr = c"BNWeb.Response";
 pub(crate) const SCRAPER_ARC_CLASS: &CStr = c"BNWeb.Scraper";
 pub(crate) const SERVER_ARC_CLASS: &CStr = c"BNWeb.Server";
 pub(crate) const SERVER_OPTIONS_ARC_CLASS: &CStr = c"BNWeb.ServerOptions";
+pub(crate) const SESSION_ARC_CLASS: &CStr = c"BNWeb.Session";
 pub(crate) const SESSION_STORE_ARC_CLASS: &CStr = c"BNWeb.SessionStore";
 pub(crate) const TLS_CONFIG_ARC_CLASS: &CStr = c"BNWeb.TLSConfig";
 pub(crate) const CRYPTO_BYTES_ARC_CLASS: &CStr = c"BNCrypto.Bytes";
+pub(crate) const DISPATCH_QUEUE_ARC_CLASS: &CStr = c"BNDispatch.Queue";
+pub(crate) const LOG_LOGGER_ARC_CLASS: &CStr = c"BNLog.Logger";
 
 pub(crate) fn effective_ctx(ctx: *const bn_ctx) -> *const bn_ctx {
     if ctx.is_null() {
@@ -224,7 +229,7 @@ pub(crate) fn arc_register<T: 'static>(
     arc_register_fn(host_context, class.as_ptr(), payload, Some(destructor))
 }
 
-fn arc_resolve_ptr(ctx: *const bn_ctx, handle: u64, class: &CStr) -> *mut c_void {
+pub(crate) fn arc_resolve_ptr(ctx: *const bn_ctx, handle: u64, class: &CStr) -> *mut c_void {
     let ctx = effective_ctx(ctx);
     if ctx.is_null() || handle == 0 {
         return std::ptr::null_mut();
@@ -299,35 +304,107 @@ pub(crate) fn read_crypto_bytes(ctx: *const bn_ctx, handle: u64) -> Option<Vec<u
     with_arc::<Vec<u8>, Vec<u8>>(ctx, handle, CRYPTO_BYTES_ARC_CLASS, |buf| buf.clone())
 }
 
-macro_rules! arc_destructor {
-    ($fn_name:ident, $ty:ty) => {
-        #[unsafe(no_mangle)]
-        pub extern "C" fn $fn_name(payload: *mut c_void) {
-            if payload.is_null() {
-                return;
-            }
-            // SAFETY: `payload` was allocated with `Box::into_raw(Box::new(Mutex::<$ty>::new(...)))`.
-            drop(unsafe { Box::from_raw(payload.cast::<Mutex<$ty>>()) });
-        }
-    };
+fn drop_arc_payload<T>(payload: *mut c_void) {
+    if !payload.is_null() {
+        // SAFETY: `payload` was allocated with `Box::into_raw(Box::new(Mutex::<T>::new(...)))`.
+        drop(unsafe { Box::from_raw(payload.cast::<Mutex<T>>()) });
+    }
 }
 
-arc_destructor!(bn_rt_web_acl_destroy, crate::web_state::Acl);
-arc_destructor!(bn_rt_web_client_destroy, u64);
-arc_destructor!(bn_rt_web_client_reply_destroy, crate::web::ClientReply);
-arc_destructor!(bn_rt_web_cookie_jar_destroy, crate::web_state::CookieJar);
-arc_destructor!(bn_rt_web_egress_policy_destroy, crate::web::EgressPolicy);
-arc_destructor!(bn_rt_web_fields_destroy, crate::web::Fields);
-arc_destructor!(bn_rt_web_form_destroy, crate::web::Form);
-arc_destructor!(bn_rt_web_headers_destroy, crate::web::Headers);
-arc_destructor!(bn_rt_web_query_destroy, crate::web::Query);
-arc_destructor!(bn_rt_web_request_destroy, crate::web::Request);
-arc_destructor!(bn_rt_web_response_destroy, crate::web::Response);
-arc_destructor!(bn_rt_web_scraper_destroy, crate::web_state::Scraper);
-arc_destructor!(bn_rt_web_server_destroy, ServerEntry);
-arc_destructor!(bn_rt_web_server_options_destroy, crate::web::ServerOptions);
-arc_destructor!(bn_rt_web_session_store_destroy, crate::web_state::SessionStore);
-arc_destructor!(bn_rt_web_tls_config_destroy, Arc<rustls::ServerConfig>);
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_web_acl_destroy(payload: *mut c_void) {
+    drop_arc_payload::<crate::web_state::Acl>(payload);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_web_client_destroy(payload: *mut c_void) {
+    drop_arc_payload::<u64>(payload);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_web_client_reply_destroy(payload: *mut c_void) {
+    drop_arc_payload::<crate::web::ClientReply>(payload);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_web_cookie_jar_destroy(payload: *mut c_void) {
+    drop_arc_payload::<crate::web_state::CookieJar>(payload);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_web_egress_policy_destroy(payload: *mut c_void) {
+    drop_arc_payload::<crate::web::EgressPolicy>(payload);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_web_fields_destroy(payload: *mut c_void) {
+    drop_arc_payload::<crate::web::Fields>(payload);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_web_form_destroy(payload: *mut c_void) {
+    drop_arc_payload::<crate::web::Form>(payload);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_web_headers_destroy(payload: *mut c_void) {
+    drop_arc_payload::<crate::web::Headers>(payload);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_web_query_destroy(payload: *mut c_void) {
+    drop_arc_payload::<crate::web::Query>(payload);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_web_request_destroy(payload: *mut c_void) {
+    drop_arc_payload::<crate::web::Request>(payload);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_web_response_destroy(payload: *mut c_void) {
+    drop_arc_payload::<crate::web::Response>(payload);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_web_scraper_destroy(payload: *mut c_void) {
+    drop_arc_payload::<crate::web_state::Scraper>(payload);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_web_server_destroy(payload: *mut c_void) {
+    drop_arc_payload::<ServerEntry>(payload);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_web_server_options_destroy(payload: *mut c_void) {
+    drop_arc_payload::<crate::web::ServerOptions>(payload);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_web_session_store_destroy(payload: *mut c_void) {
+    drop_arc_payload::<crate::web_state::SessionStore>(payload);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_web_tls_config_destroy(payload: *mut c_void) {
+    drop_arc_payload::<Arc<rustls::ServerConfig>>(payload);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_web_header_values_destroy(payload: *mut c_void) {
+    drop_arc_payload::<crate::web::HeaderValues>(payload);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_web_query_values_destroy(payload: *mut c_void) {
+    drop_arc_payload::<crate::web::QueryValues>(payload);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_web_session_destroy(payload: *mut c_void) {
+    drop_arc_payload::<Option<crate::web::sessions::RequestSession>>(payload);
+}
 
 // ---- Response C ABI ------------------------------------------------------
 
@@ -350,12 +427,14 @@ pub extern "C" fn bn_web_response_set_status(ctx: *const bn_ctx, handle: u64, st
             &WebFailure::InvalidArgument("status code out of range".into()),
         );
     };
-    let Some(res) = with_arc::<crate::web::Response, _>(ctx, handle, RESPONSE_ARC_CLASS, |response| {
-        if response.is_committed() {
-            return Err(WebFailure::ResponseCommittedOrClosed);
-        }
-        response.set_status(u16_status)
-    }) else {
+    let Some(res) =
+        with_arc::<crate::web::Response, _>(ctx, handle, RESPONSE_ARC_CLASS, |response| {
+            if response.is_committed() {
+                return Err(WebFailure::ResponseCommittedOrClosed);
+            }
+            response.set_status(u16_status)
+        })
+    else {
         return record_failure(
             ctx,
             "Response.SetStatus",
@@ -388,12 +467,14 @@ pub extern "C" fn bn_web_response_set_header(
             &WebFailure::InvalidArgument("invalid string".into()),
         );
     };
-    let Some(res) = with_arc::<crate::web::Response, _>(ctx, handle, RESPONSE_ARC_CLASS, |response| {
-        if response.is_committed() {
-            return Err(WebFailure::ResponseCommittedOrClosed);
-        }
-        response.set_header(&name_str, &val_str)
-    }) else {
+    let Some(res) =
+        with_arc::<crate::web::Response, _>(ctx, handle, RESPONSE_ARC_CLASS, |response| {
+            if response.is_committed() {
+                return Err(WebFailure::ResponseCommittedOrClosed);
+            }
+            response.set_header(&name_str, &val_str)
+        })
+    else {
         return record_failure(
             ctx,
             "Response.SetHeader",
@@ -420,9 +501,11 @@ pub extern "C" fn bn_web_response_header(
             &WebFailure::InvalidArgument("invalid header name".into()),
         );
     };
-    let Some(val) = with_arc::<crate::web::Response, _>(ctx, handle, RESPONSE_ARC_CLASS, |response| {
-        response.header(&name_str).map(str::to_owned)
-    }) else {
+    let Some(val) =
+        with_arc::<crate::web::Response, _>(ctx, handle, RESPONSE_ARC_CLASS, |response| {
+            response.header(&name_str).map(str::to_owned)
+        })
+    else {
         return record_failure(
             ctx,
             "Response.Header",
@@ -532,12 +615,14 @@ fn set_response_cookie(
     };
     let domain_opt = (!domain_str.is_empty()).then_some(domain_str.as_str());
 
-    let Some(res) = with_arc::<crate::web::Response, _>(ctx, handle, RESPONSE_ARC_CLASS, |response| {
-        if response.is_committed() {
-            return Err(WebFailure::ResponseCommittedOrClosed);
-        }
-        response.set_cookie(&name_str, &val_str, domain_opt, &path_str, max_age, options)
-    }) else {
+    let Some(res) =
+        with_arc::<crate::web::Response, _>(ctx, handle, RESPONSE_ARC_CLASS, |response| {
+            if response.is_committed() {
+                return Err(WebFailure::ResponseCommittedOrClosed);
+            }
+            response.set_cookie(&name_str, &val_str, domain_opt, &path_str, max_age, options)
+        })
+    else {
         return record_failure(
             ctx,
             operation,
@@ -569,12 +654,14 @@ pub extern "C" fn bn_web_response_clear_cookie(
     let path_str = string_text(path).unwrap_or_default();
     let domain_opt = (!domain_str.is_empty()).then_some(domain_str.as_str());
 
-    let Some(res) = with_arc::<crate::web::Response, _>(ctx, handle, RESPONSE_ARC_CLASS, |response| {
-        if response.is_committed() {
-            return Err(WebFailure::ResponseCommittedOrClosed);
-        }
-        response.clear_cookie(&name_str, domain_opt, &path_str)
-    }) else {
+    let Some(res) =
+        with_arc::<crate::web::Response, _>(ctx, handle, RESPONSE_ARC_CLASS, |response| {
+            if response.is_committed() {
+                return Err(WebFailure::ResponseCommittedOrClosed);
+            }
+            response.clear_cookie(&name_str, domain_opt, &path_str)
+        })
+    else {
         return record_failure(
             ctx,
             "Response.ClearCookie",
@@ -594,12 +681,14 @@ pub extern "C" fn bn_web_response_write(
     body: *const c_char,
 ) -> i32 {
     let body_str = string_text(body).unwrap_or_default();
-    let Some(res) = with_arc::<crate::web::Response, _>(ctx, handle, RESPONSE_ARC_CLASS, |response| {
-        if response.is_committed() {
-            return Err(WebFailure::ResponseCommittedOrClosed);
-        }
-        response.write(&body_str)
-    }) else {
+    let Some(res) =
+        with_arc::<crate::web::Response, _>(ctx, handle, RESPONSE_ARC_CLASS, |response| {
+            if response.is_committed() {
+                return Err(WebFailure::ResponseCommittedOrClosed);
+            }
+            response.write(&body_str)
+        })
+    else {
         return record_failure(
             ctx,
             "Response.Write",
@@ -614,12 +703,14 @@ pub extern "C" fn bn_web_response_write(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_response_commit(ctx: *const bn_ctx, handle: u64) -> i32 {
-    let Some(res) = with_arc::<crate::web::Response, _>(ctx, handle, RESPONSE_ARC_CLASS, |response| {
-        if response.is_committed() {
-            return Err(WebFailure::ResponseCommittedOrClosed);
-        }
-        response.commit()
-    }) else {
+    let Some(res) =
+        with_arc::<crate::web::Response, _>(ctx, handle, RESPONSE_ARC_CLASS, |response| {
+            if response.is_committed() {
+                return Err(WebFailure::ResponseCommittedOrClosed);
+            }
+            response.commit()
+        })
+    else {
         return record_failure(
             ctx,
             "Response.Commit",
@@ -670,10 +761,8 @@ pub extern "C" fn bn_web_request_method(ctx: *const bn_ctx, handle: u64) -> *mut
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_request_target(ctx: *const bn_ctx, handle: u64) -> *mut c_char {
-    with_arc::<crate::web::Request, _>(ctx, handle, REQUEST_ARC_CLASS, |r| {
-        c_string(&r.target.path)
-    })
-    .unwrap_or_else(|| c_string("/"))
+    with_arc::<crate::web::Request, _>(ctx, handle, REQUEST_ARC_CLASS, |r| c_string(&r.target.path))
+        .unwrap_or_else(|| c_string("/"))
 }
 
 #[unsafe(no_mangle)]
@@ -798,10 +887,13 @@ mod client_bodies;
 mod client_transfer;
 #[path = "web_abi/client_values.rs"]
 mod client_values;
+#[path = "web_abi/sessions_abi.rs"]
+mod sessions_abi;
 
 pub use client_bodies::*;
 pub use client_transfer::*;
 pub use client_values::*;
+pub use sessions_abi::*;
 
 #[cfg(test)]
 #[path = "web_abi/cookie_policy_tests.rs"]

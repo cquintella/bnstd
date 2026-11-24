@@ -1,12 +1,15 @@
 //! Run an original core example against the staged full distribution over HTTP.
 
-use std::fs;
+#[path = "../web_support/mod.rs"]
+#[allow(dead_code)]
+mod web_support;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -17,23 +20,29 @@ pub(crate) struct Served {
     pub(crate) port: u16,
     child: Option<Child>,
     output: Option<JoinHandle<String>>,
-    directory: PathBuf,
+    _directory: web_support::TestDir,
 }
 
 impl Served {
-    pub(crate) fn start(path: &str, arguments: &[&str]) -> Self {
+    pub(crate) fn start(path: &str, arguments: &[&str]) -> Option<Self> {
+        let probe = match std::net::TcpListener::bind("127.0.0.1:0") {
+            Ok(listener) => listener,
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return None,
+            Err(error) => panic!("bind loopback probe: {error}"),
+        };
+        let port = probe.local_addr().expect("probe address").port();
+        drop(probe);
+        if let Err(error) = std::net::TcpStream::connect(("127.0.0.1", port))
+            && error.kind() == std::io::ErrorKind::PermissionDenied
+        {
+            return None;
+        }
         let library = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let core = library
             .parent()
             .expect("workspace parent")
             .join("basicnext");
-        let serial = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos();
-        let directory =
-            std::env::temp_dir().join(format!("bn-users-api-{}-{serial}", std::process::id()));
-        fs::create_dir(&directory).expect("fresh test directory");
+        let directory = web_support::TestDir::new("users-api").expect("fresh test directory");
         let home = directory.join("home");
         let staged = Command::new("bash")
             .current_dir(&library)
@@ -48,16 +57,13 @@ impl Served {
             "{}",
             String::from_utf8_lossy(&staged.stderr)
         );
-        let probe = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback probe");
-        let port = probe.local_addr().expect("probe address").port();
-        drop(probe);
         let source_path = if library.join(path).exists() {
             library.join(path)
         } else {
             core.join(path)
         };
         let mut child = Command::new(env!("CARGO_BIN_EXE_bni-stdlib"))
-            .current_dir(&directory)
+            .current_dir(directory.path())
             .env("BN_HOME", &home)
             .arg("run")
             .arg(source_path)
@@ -87,14 +93,14 @@ impl Served {
             port,
             child: Some(child),
             output: Some(output),
-            directory,
+            _directory: directory,
         };
         if let Err(error) = readiness.recv_timeout(START_TIMEOUT) {
             let _ = served.child.as_mut().expect("running child").kill();
             let (_, output) = served.stop();
             panic!("example did not announce readiness: {error}: {output}");
         }
-        served
+        Some(served)
     }
 
     pub(crate) fn stop(mut self) -> (i32, String) {
@@ -148,7 +154,6 @@ impl Drop for Served {
         if let Some(output) = self.output.take() {
             let _ = output.join();
         }
-        let _ = fs::remove_dir_all(&self.directory);
     }
 }
 
@@ -182,8 +187,7 @@ mod tests {
 
     #[test]
     fn stopping_a_stuck_server_finishes_within_the_deadline() {
-        let directory = std::env::temp_dir().join(format!("bn-stop-stuck-{}", std::process::id()));
-        fs::create_dir(&directory).expect("fresh directory");
+        let directory = web_support::TestDir::new("stop-stuck").expect("fresh directory");
         let child = Command::new("sh")
             .args(["-c", "exec sleep 4"])
             .stdin(Stdio::piped())
@@ -195,7 +199,7 @@ mod tests {
             port: 0,
             child: Some(child),
             output: Some(std::thread::spawn(String::new)),
-            directory,
+            _directory: directory,
         };
         let (sender, receiver) = mpsc::channel();
         std::thread::spawn(move || {

@@ -1,15 +1,20 @@
+#[path = "web_support/mod.rs"]
+#[allow(dead_code)]
+mod support;
+
 use std::process::Command;
 
 fn run(source: &str, _input: &str) -> Result<(i32, String), Box<dyn std::error::Error>> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let path = std::env::temp_dir().join(format!("bn-imported-class-{}.bn", std::process::id()));
+    let dir = support::TestDir::new("imported-class")?;
+    let path = dir.join("main.bn");
     std::fs::write(&path, source)?;
     let output = Command::new(env!("CARGO_BIN_EXE_bni-stdlib"))
         .env("BN_HOME", root)
         .arg("run")
         .arg(&path)
         .output()?;
-    std::fs::remove_file(path)?;
+    drop(dir);
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).into_owned().into());
     }

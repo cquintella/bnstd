@@ -1,0 +1,8 @@
+# Extra BNWeb C ABI texts added after the original catalog baseline.
+server.filesystem_required = HOST.FileSystem is required for static file serving
+server.closed = server handle is not live
+request.closed = request handle is not live
+session.store_closed = SessionStore handle is not live
+cookie.jar_closed = CookieJar handle is not live
+values.closed = collection handle is not live
+invalid.argument = invalid argument

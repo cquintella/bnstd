@@ -282,7 +282,8 @@ server.Stop(1000)
 END FUNCTION
 "#
     );
-    let path = unique_temp("bnweb-http-bridge.bn");
+    let dir = TestDir::new("bnweb-http-bridge").expect("create test dir");
+    let path = dir.join("bnweb-http-bridge.bn");
     fs::write(&path, &source).expect("write BNWeb bridge fixture");
     let graph = load(path.to_str().expect("fixture path")).expect("load BNWeb bridge fixture");
     let models = analyze_modules(&graph).expect("analyze BNWeb bridge fixture");
@@ -316,7 +317,6 @@ END FUNCTION
     let Some(mut client) = client else {
         let _ = input_sender.send(b"release\n".to_vec());
         let result = execution.join().expect("bridge execution thread");
-        let _ = fs::remove_file(path);
         if let Err(error) = result {
             assert_eq!(error.code, "WEB_LISTEN", "{error:?}");
         }
@@ -333,7 +333,6 @@ END FUNCTION
         .send(b"release\n".to_vec())
         .expect("release BNWeb server");
     let result = execution.join().expect("bridge execution thread");
-    let _ = fs::remove_file(path);
     let (code, _) = result.expect("execute BNWeb bridge fixture");
     assert_eq!(code, 0);
     assert!(response.starts_with("HTTP/1.1 207"), "{response}");
@@ -376,7 +375,8 @@ fn bnweb_handlers_without_a_queue_run_serially() {
 
 #[test]
 fn bnweb_dispatch_correlates_response_id_with_redacted_log_record() {
-    let path = unique_temp("bnweb-correlation.jsonl");
+    let dir = TestDir::new("bnweb-correlation").expect("create test dir");
+    let path = dir.join("bnweb-correlation.jsonl");
     let source = format!(
         r#"IMPORT BNWeb AS Web
 IMPORT BNLog AS Log
@@ -436,14 +436,10 @@ END FUNCTION
     );
     let (_, output) = match run(&source, "") {
         Ok(result) => result,
-        Err(error) if error.code == "WEB_LISTEN" => {
-            let _ = fs::remove_file(path);
-            return;
-        }
+        Err(error) if error.code == "WEB_LISTEN" => return,
         Err(error) => panic!("execute BNWeb correlation path: {error:?}"),
     };
     let contents = fs::read_to_string(&path).expect("read BNWeb correlation log");
-    let _ = fs::remove_file(path);
     assert_eq!(output, "TRUE\n");
     assert!(contents.contains("\"request_id\":\"r"), "{contents}");
 }
@@ -458,7 +454,8 @@ fn bnweb_network_request_correlates_response_id_with_log_record() {
     };
     let port = probe.local_addr().expect("probe address").port();
     drop(probe);
-    let log_path = unique_temp("bnweb-network-log.jsonl");
+    let dir = TestDir::new("bnweb-network-access").expect("create test dir");
+    let log_path = dir.join("bnweb-network-log.jsonl");
     let source = format!(
         r#"IMPORT BNWeb AS Web
 IMPORT BNLog AS Log
@@ -502,7 +499,7 @@ END FUNCTION
 "#,
         bn_path(&log_path)
     );
-    let path = unique_temp("bnweb-network-access.bn");
+    let path = dir.join("bnweb-network-access.bn");
     fs::write(&path, &source).expect("write BNWeb network access fixture");
     let graph = load(path.to_str().expect("fixture path")).expect("load fixture");
     let models = analyze_modules(&graph).expect("analyze fixture");
@@ -536,8 +533,6 @@ END FUNCTION
     let Some(mut client) = client else {
         let _ = input_sender.send(b"release\n".to_vec());
         let _ = execution.join();
-        let _ = fs::remove_file(path);
-        let _ = fs::remove_file(log_path);
         return;
     };
     client
@@ -549,14 +544,11 @@ END FUNCTION
         .send(b"release\n".to_vec())
         .expect("stop server");
     let result = execution.join().expect("join server execution");
-    let _ = fs::remove_file(path);
     if let Err(error) = result {
-        let _ = fs::remove_file(&log_path);
         assert_eq!(error.code, "WEB_LISTEN", "{error:?}");
         return;
     }
     let contents = fs::read_to_string(&log_path).expect("read access log");
-    let _ = fs::remove_file(log_path);
     assert!(
         response.contains("HTTP/1.1 200"),
         "response was: {response}"
@@ -804,13 +796,11 @@ END FUNCTION
     let port = probe.local_addr().expect("probe address").port();
     drop(probe);
 
-    let temp_dir = std::env::temp_dir().join(format!("bnweb-rt-static-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&temp_dir);
-    fs::create_dir_all(&temp_dir).expect("create temp dir");
+    let temp_dir = TestDir::new("bnweb-rt-static").expect("create temp dir");
     fs::write(temp_dir.join("index.html"), "<html>hello bnweb</html>").unwrap();
     fs::write(temp_dir.join("info.txt"), "static content").unwrap();
 
-    let temp_str = bn_path(&temp_dir);
+    let temp_str = bn_path(temp_dir.path());
 
     let source = format!(
         r#"IMPORT BNWeb AS Web
@@ -844,7 +834,7 @@ server.Stop(1000)
 END FUNCTION
 "#
     );
-    let path = unique_temp("bnweb-static-test.bn");
+    let path = temp_dir.join("bnweb-static-test.bn");
     fs::write(&path, &source).expect("write static fixture");
     let graph = load(path.to_str().expect("fixture path")).expect("load fixture");
     let models = analyze_modules(&graph).expect("analyze fixture");
@@ -878,8 +868,6 @@ END FUNCTION
     let Some(client) = client else {
         let _ = input_sender.send(b"stop\n".to_vec());
         let _ = execution.join();
-        let _ = fs::remove_file(path);
-        let _ = fs::remove_dir_all(&temp_dir);
         return;
     };
     drop(client);
@@ -922,9 +910,43 @@ END FUNCTION
 
     input_sender.send(b"stop\n".to_vec()).expect("stop server");
     let result = execution.join().expect("join server thread");
-    let _ = fs::remove_file(path);
-    let _ = fs::remove_dir_all(&temp_dir);
     if let Err(error) = result {
         assert_eq!(error.code, "WEB_LISTEN", "{error:?}");
+    }
+}
+
+#[test]
+fn web_callback_uses_a_fresh_executor_and_projects_response() {
+    let source = r#"IMPORT BNWeb AS Web
+IMPORT HOST.Net AS Net
+FUNCTION Handler(request AS Web.Request, response AS Web.Response) AS VOID
+response.SetStatus(207)
+response.Write("isolated")
+END FUNCTION
+FUNCTION Start() AS VOID
+LET address AS Net.Address OR Error = Net.Address.Parse("127.0.0.1")
+IF address IS Error THEN
+STOP 1
+END IF
+LET endpoint AS Net.Endpoint OR Error = Net.Endpoint.Create(address, 0)
+IF endpoint IS Error THEN
+STOP 2
+END IF
+LET server AS Web.Server = NEW Web.Server()
+server.Route("GET", "/", Handler)
+LET started AS VOID OR Error = server.Start(endpoint)
+IF started IS Error THEN
+STOP 3
+END IF
+LET request AS Web.Request = NEW Web.Request()
+LET response AS Web.Response = NEW Web.Response()
+server.Dispatch(request, response)
+PRINT response.Status()
+server.Stop(1000)
+END FUNCTION
+"#;
+    match run(source, "") {
+        Ok((_, output)) => assert_eq!(output, "207\n"),
+        Err(error) => assert_eq!(error.code, "WEB_LISTEN", "{error:?}"),
     }
 }

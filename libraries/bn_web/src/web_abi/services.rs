@@ -426,6 +426,55 @@ pub extern "C" fn bn_web_client_new(ctx: *const bn_ctx, logger: u64, out_handle:
     BN_WEB_OK
 }
 
+struct DirectSink;
+
+impl bn_core_log::LogSink for DirectSink {
+    fn timestamp(&self) -> String {
+        let millis = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|d| i64::try_from(d.as_millis()).ok())
+            .unwrap_or(0);
+        format_rfc3339(millis)
+    }
+
+    fn console(&self, line: &str) -> std::io::Result<()> {
+        use std::io::Write as _;
+        let mut stdout = std::io::stdout().lock();
+        stdout.write_all(line.as_bytes())?;
+        stdout.write_all(b"\n")
+    }
+
+    fn flush_console(&self) -> std::io::Result<()> {
+        use std::io::Write as _;
+        std::io::stdout().lock().flush()
+    }
+
+    fn open_append(&self, path: &std::path::Path) -> std::io::Result<Box<dyn std::io::Write>> {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)?;
+        Ok(Box::new(file))
+    }
+}
+
+pub(crate) fn attach_server_logger(
+    ctx: *const bn_ctx,
+    logger_handle: u64,
+    server: &mut crate::web::ServerState,
+) {
+    if let Some(logger) = with_arc::<bn_core_log::Logger, _>(
+        ctx,
+        logger_handle,
+        LOG_LOGGER_ARC_CLASS,
+        |log| log.clone(),
+    ) {
+        let sink = Arc::new(DirectSink);
+        server.set_logger(Arc::new(Mutex::new(logger)), sink);
+    }
+}
+
 struct HostLogSink {
     host: bn_abi::bn_host_v1,
     host_context: *mut c_void,

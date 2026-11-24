@@ -1,4 +1,7 @@
-use std::fs;
+#[path = "web_support/mod.rs"]
+#[allow(dead_code)]
+mod support;
+
 use std::path::Path;
 use std::process::Command;
 
@@ -9,8 +12,7 @@ fn the_external_distribution_serves_the_existing_log_fixture() {
         .parent()
         .expect("workspace parent")
         .join("basicnext");
-    let scratch = std::env::temp_dir().join(format!("bn-log-composition-{}", std::process::id()));
-    fs::create_dir_all(&scratch).expect("fresh scratch directory");
+    let scratch = support::TestDir::new("log-composition").expect("fresh scratch directory");
     let home = scratch.join("home");
     let staged = Command::new("bash")
         .current_dir(library)
@@ -50,5 +52,4 @@ fn the_external_distribution_serves_the_existing_log_fixture() {
         !text.contains("not written"),
         "filtered messages must remain filtered: {text}"
     );
-    fs::remove_dir_all(scratch).expect("remove scratch directory");
 }

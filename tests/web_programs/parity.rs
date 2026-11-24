@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-use super::support::{bnc, bni, dual_parity, workspace_root};
+use super::support::{TestDir, bnc, bni, dual_parity, workspace_root};
 use std::fs;
 use std::process::Command;
 
@@ -75,18 +75,9 @@ fn http_client_logs_the_request_on_both_backends() {
     });
 
     for backend in ["bni", "bnc"] {
-        let log_path = std::env::temp_dir().join(format!(
-            "basicnext-client-log-{}-{}-{}.jsonl",
-            std::process::id(),
-            backend,
-            port
-        ));
-        let _ = fs::remove_file(&log_path);
-        let source_path = std::env::temp_dir().join(format!(
-            "basicnext-client-log-{}-{}.bn",
-            std::process::id(),
-            backend
-        ));
+        let dir = TestDir::new("client-log").expect("create client log dir");
+        let log_path = dir.join(format!("client-{backend}-{port}.jsonl"));
+        let source_path = dir.join(format!("client-{backend}.bn"));
         let log = log_path.display().to_string().replace('\\', "\\\\");
         fs::write(
             &source_path,
@@ -128,9 +119,7 @@ END FUNCTION
                 .expect("run interpreter");
             (output.stdout, output.stderr, output.status.code())
         } else {
-            let binary = std::env::temp_dir()
-                .join(format!("basicnext-client-log-bin-{}", std::process::id()));
-            let _ = fs::remove_file(&binary);
+            let binary = dir.join(format!("client-bin{}", std::env::consts::EXE_SUFFIX));
             let built = bnc()
                 .args([source, "-o", binary.to_str().expect("binary path")])
                 .output()
@@ -142,7 +131,6 @@ END FUNCTION
                 String::from_utf8_lossy(&built.stderr)
             );
             let output = Command::new(&binary).output().expect("run compiled client");
-            let _ = fs::remove_file(&binary);
             (output.stdout, output.stderr, output.status.code())
         };
         let stdout = String::from_utf8_lossy(&stdout).into_owned();
@@ -186,8 +174,6 @@ END FUNCTION
                 "{backend} stdout {stdout} log {log_text}"
             );
         }
-        let _ = fs::remove_file(&log_path);
-        let _ = fs::remove_file(&source_path);
     }
     let _ = server.join();
 }

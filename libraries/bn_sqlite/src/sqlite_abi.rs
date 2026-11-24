@@ -63,7 +63,10 @@ fn register_connection(ctx: *const bn_ctx, state: ConnectionState) -> u64 {
     id
 }
 
-fn resolve_connection<'a>(ctx: *const bn_ctx, handle: u64) -> Result<&'a ConnectionState, SqliteFailure> {
+fn resolve_connection<'a>(
+    ctx: *const bn_ctx,
+    handle: u64,
+) -> Result<&'a ConnectionState, SqliteFailure> {
     if ctx.is_null() || handle == 0 {
         return Err(SqliteFailure::Closed);
     }
@@ -138,7 +141,13 @@ pub extern "C" fn bn_rt_sqlite_open(
     path: *const c_char,
     out_handle: *mut u64,
 ) -> i32 {
-    open_and_register(ctx, path, out_handle, OpenMode::CreateOrReadWrite, "BNSqlite.Open")
+    open_and_register(
+        ctx,
+        path,
+        out_handle,
+        OpenMode::CreateOrReadWrite,
+        "BNSqlite.Open",
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -147,7 +156,13 @@ pub extern "C" fn bn_rt_sqlite_open_read_only(
     path: *const c_char,
     out_handle: *mut u64,
 ) -> i32 {
-    open_and_register(ctx, path, out_handle, OpenMode::ReadOnly, "BNSqlite.OpenReadOnly")
+    open_and_register(
+        ctx,
+        path,
+        out_handle,
+        OpenMode::ReadOnly,
+        "BNSqlite.OpenReadOnly",
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -156,7 +171,13 @@ pub extern "C" fn bn_rt_sqlite_open_existing(
     path: *const c_char,
     out_handle: *mut u64,
 ) -> i32 {
-    open_and_register(ctx, path, out_handle, OpenMode::ExistingReadWrite, "BNSqlite.OpenExisting")
+    open_and_register(
+        ctx,
+        path,
+        out_handle,
+        OpenMode::ExistingReadWrite,
+        "BNSqlite.OpenExisting",
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -241,7 +262,8 @@ fn register_query_frame(ctx: *const bn_ctx, result: SqliteQueryResult) -> Result
             values: column.values.into_iter().map(stored_value).collect(),
         })
         .collect();
-    let payload = Box::into_raw(Box::new(Mutex::new(DataFrameResource { columns }))).cast::<c_void>();
+    let payload =
+        Box::into_raw(Box::new(Mutex::new(DataFrameResource { columns }))).cast::<c_void>();
     // SAFETY: `ctx` was checked non-null.
     let host_context = unsafe { (*ctx).host_context };
     // SAFETY: `host` was checked non-null.

@@ -21,11 +21,11 @@
 mod common;
 
 use bn_crypto::crypto::{
-    KEY_ALG_ED25519, PEM_FORMAT_PKCS8, bn_export_private_pem,
-    bn_export_private_pem_unencrypted, bn_export_public_pem, bn_keypair_generate_internal,
-    bn_load_private_pem, bn_load_public_pem, bn_private_key_algorithm, bn_private_key_id,
-    bn_private_key_public_key, bn_private_key_zeroize, bn_public_key_algorithm, bn_public_key_id,
-    bn_sign, bn_sign_file, bn_verify, bn_verify_file, ed25519_public_key, p256_public_key,
+    KEY_ALG_ED25519, PEM_FORMAT_PKCS8, bn_export_private_pem, bn_export_private_pem_unencrypted,
+    bn_export_public_pem, bn_keypair_generate_internal, bn_load_private_pem, bn_load_public_pem,
+    bn_private_key_algorithm, bn_private_key_id, bn_private_key_public_key, bn_private_key_zeroize,
+    bn_public_key_algorithm, bn_public_key_id, bn_sign, bn_sign_file, bn_verify, bn_verify_file,
+    ed25519_public_key, p256_public_key,
 };
 use bn_crypto::crypto_abi::{
     bn_rt_crypto_keypair_generate, bn_rt_crypto_private_key_algorithm, bn_rt_crypto_private_key_id,
@@ -37,9 +37,8 @@ use std::ffi::CStr;
 
 #[test]
 fn test_ed25519_keypair_and_key_ids() {
-    let (pub_handle, priv_handle) =
-        bn_keypair_generate_internal(common::ctx(), KEY_ALG_ED25519)
-            .expect("generate ed25519 keypair");
+    let (pub_handle, priv_handle) = bn_keypair_generate_internal(common::ctx(), KEY_ALG_ED25519)
+        .expect("generate ed25519 keypair");
     assert_ne!(pub_handle, 0);
     assert_ne!(priv_handle, 0);
 
@@ -436,8 +435,8 @@ fn test_fingerprint_abi_refuses_unknown_handle_and_null_slot() {
         0
     );
     assert!(out.is_null());
-    let (pub_handle, priv_handle) =
-        bn_keypair_generate_internal(common::ctx(), KEY_ALG_ED25519).expect("generate ed25519 keypair");
+    let (pub_handle, priv_handle) = bn_keypair_generate_internal(common::ctx(), KEY_ALG_ED25519)
+        .expect("generate ed25519 keypair");
     assert_ne!(
         bn_rt_crypto_public_fingerprint(common::ctx(), pub_handle, 1, std::ptr::null_mut()),
         0

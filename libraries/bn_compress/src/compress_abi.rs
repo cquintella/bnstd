@@ -243,7 +243,9 @@ pub extern "C" fn bn_rt_compress_bytes_length(ctx: *const bn_ctx, handle: u64) -
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_compress_bytes_to_hex(ctx: *const bn_ctx, handle: u64) -> *mut c_char {
-    let hex = resolve_buffer(ctx, handle).map(encode_hex).unwrap_or_default();
+    let hex = resolve_buffer(ctx, handle)
+        .map(encode_hex)
+        .unwrap_or_default();
     c_string(&hex)
 }
 
@@ -759,13 +761,15 @@ pub extern "C" fn bn_rt_zip_extract_text(
             "ZipArchive.ExtractText",
         );
     };
-    with_archive(ctx, handle, |archive| match archive.extract_text(entry_name) {
-        Ok(text) => {
-            // SAFETY: pointer checked non-null.
-            unsafe { *out = c_string(&text) };
-            BN_COMPRESS_OK
+    with_archive(ctx, handle, |archive| {
+        match archive.extract_text(entry_name) {
+            Ok(text) => {
+                // SAFETY: pointer checked non-null.
+                unsafe { *out = c_string(&text) };
+                BN_COMPRESS_OK
+            }
+            Err(e) => failed(ctx, &e, "ZipArchive.ExtractText"),
         }
-        Err(e) => failed(ctx, &e, "ZipArchive.ExtractText"),
     })
     .unwrap_or_else(|| {
         failed(
@@ -794,10 +798,8 @@ pub extern "C" fn bn_rt_zip_extract_bytes(
             "ZipArchive.ExtractBytes",
         );
     };
-    with_archive(
-        ctx,
-        handle,
-        |archive| match archive.extract_bytes(entry_name) {
+    with_archive(ctx, handle, |archive| {
+        match archive.extract_bytes(entry_name) {
             Ok(bytes) => {
                 let bytes_handle = store_buffer(ctx, bytes);
                 if bytes_handle == 0 {
@@ -812,8 +814,8 @@ pub extern "C" fn bn_rt_zip_extract_bytes(
                 BN_COMPRESS_OK
             }
             Err(e) => failed(ctx, &e, "ZipArchive.ExtractBytes"),
-        },
-    )
+        }
+    })
     .unwrap_or_else(|| {
         failed(
             ctx,

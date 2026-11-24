@@ -4,22 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 use super::support::{TestDir, bni, workspace_root};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
-};
-
-static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
-
-fn unique_temp(suffix: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "bndata-test-{}-{}-{}",
-        std::process::id(),
-        NEXT_TEMP.fetch_add(1, Ordering::Relaxed),
-        suffix
-    ))
-}
+use std::{fs, path::Path};
 
 fn bn_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
@@ -139,21 +124,21 @@ fn bndata_read_csv_builds_string_columns() {
 
 #[test]
 fn bndata_read_csv_uses_the_injected_data_provider() {
-    let path = unique_temp("provider.csv");
+    let dir = TestDir::new("data-csv-provider").expect("test dir");
+    let path = dir.join("provider.csv");
     fs::write(&path, "provided\n").expect("write provider fixture");
     let source = format!(
         "IMPORT BNData AS Data\nIMPORT HOST.FileSystem AS FS\nFUNCTION Start() AS VOID\nLET file AS FS.File OR Error = FS.Open(\"{}\", FS.READ)\nIF file IS Error THEN\nRETURN\nEND IF\nLET table AS Data.DataFrame OR Error = Data.ReadCSV(file, FALSE, \",\")\nIF table IS Error THEN\nRETURN\nEND IF\nPRINT table.GetString(0, \"Column1\")\nRELEASE table\nfile.Close()\nRELEASE file\nEND FUNCTION\n",
         bn_path(&path)
     );
-    let result = run(&source, "");
-    let _ = fs::remove_file(path);
-    let (_, output) = result.expect("injected data provider");
+    let (_, output) = run(&source, "").expect("injected data provider");
     assert_eq!(output, "provided\n");
 }
 
 #[test]
 fn bndata_read_csv_rejects_ragged_rows() {
-    let csv = unique_temp("ragged.csv");
+    let dir = TestDir::new("data-csv-ragged").expect("test dir");
+    let csv = dir.join("ragged.csv");
     fs::write(&csv, "name;score\nAna;10\nCarlos\n").expect("create ragged CSV fixture");
     let source = format!(
         "IMPORT BNData AS Data\nIMPORT HOST.FileSystem AS FS\nFUNCTION Start() AS VOID\nLET file AS FS.File OR Error = FS.Open(\"{}\", FS.READ)\nIF file IS Error THEN\nPRINT file.Code\nELSE\nLET table AS Data.DataFrame OR Error = Data.ReadCSV(file, TRUE, \";\")\nIF table IS Error THEN\nPRINT table.Code\nEND IF\nfile.Close()\nRELEASE file\nEND IF\nEND FUNCTION\n",
@@ -161,12 +146,12 @@ fn bndata_read_csv_rejects_ragged_rows() {
     );
     let (_, output) = run(&source, "").expect("ragged CSV returns Error");
     assert_eq!(output, "6\n");
-    let _ = fs::remove_file(csv);
 }
 
 #[test]
 fn bndata_read_csv_rejects_unterminated_quotes() {
-    let csv = unique_temp("unquoted.csv");
+    let dir = TestDir::new("data-csv-unquoted").expect("test dir");
+    let csv = dir.join("unquoted.csv");
     fs::write(&csv, "name\n\"Ana\n").expect("create unterminated CSV fixture");
     let source = format!(
         "IMPORT BNData AS Data\nIMPORT HOST.FileSystem AS FS\nFUNCTION Start() AS VOID\nLET file AS FS.File OR Error = FS.Open(\"{}\", FS.READ)\nIF file IS Error THEN\nPRINT file.Code\nELSE\nLET table AS Data.DataFrame OR Error = Data.ReadCSV(file, TRUE, \",\")\nIF table IS Error THEN\nPRINT table.Code\nEND IF\nfile.Close()\nRELEASE file\nEND IF\nEND FUNCTION\n",
@@ -174,19 +159,18 @@ fn bndata_read_csv_rejects_unterminated_quotes() {
     );
     let (_, output) = run(&source, "").expect("unterminated CSV quotes return Error");
     assert_eq!(output, "6\n");
-    let _ = fs::remove_file(csv);
 }
 
 #[test]
 fn bndata_write_csv_on_a_closed_file_returns_error() {
-    let csv = unique_temp("writecsv-closed.csv");
+    let dir = TestDir::new("data-csv-write-closed").expect("test dir");
+    let csv = dir.join("writecsv-closed.csv");
     let path = bn_path(&csv);
     let source = format!(
         "IMPORT BNData AS Data\nIMPORT HOST.FileSystem AS FS\nFUNCTION Start() AS VOID\nLET file AS FS.File OR Error = FS.Open(\"{path}\", FS.WRITE)\nLET table AS Data.DataFrame = NEW Data.DataFrame()\nLET names AS STRING[1] = [\"Ana\"]\ntable.AddStringColumn(\"name\", names)\nIF file IS Error THEN\nPRINT file.Code\nELSE\nfile.Close()\nLET written AS VOID OR Error = Data.WriteCSV(file, table, TRUE, \",\")\nIF written IS Error THEN\nPRINT written.Code\nEND IF\nRELEASE file\nEND IF\nRELEASE table\nFS.DeleteFile(\"{path}\")\nEND FUNCTION\n"
     );
     let (_, output) = run(&source, "").expect("WriteCSV on a closed file returns Error");
     assert_eq!(output, "5\n"); // FS.CLOSED from the closed file; BNData codes are their own
-    let _ = fs::remove_file(csv);
 }
 
 #[test]
@@ -198,7 +182,8 @@ fn bndata_read_csv_rejects_invalid_separator() {
 
 #[test]
 fn bndata_conversion_failure_leaves_the_column_unchanged() {
-    let csv = unique_temp("conversion.csv");
+    let dir = TestDir::new("data-csv-conversion").expect("test dir");
+    let csv = dir.join("conversion.csv");
     fs::write(&csv, "value\n10\n999999999999999999999\n").expect("create conversion CSV fixture");
     let source = format!(
         "IMPORT BNData AS Data\nIMPORT HOST.FileSystem AS FS\nFUNCTION Start() AS VOID\nLET file AS FS.File OR Error = FS.Open(\"{}\", FS.READ)\nIF file IS Error THEN\nPRINT file.Code\nELSE\nLET table AS Data.DataFrame OR Error = Data.ReadCSV(file, TRUE, \";\")\nIF table IS Error THEN\nPRINT table.Code\nELSE\nLET converted AS VOID OR Error = table.ConvertToInteger(\"value\")\nIF converted IS Error THEN\nLET first AS STRING OR NA OR Error = table.GetString(0, \"value\")\nPRINT first\nEND IF\nRELEASE table\nEND IF\nRELEASE file\nEND IF\nEND FUNCTION\n",
@@ -206,7 +191,6 @@ fn bndata_conversion_failure_leaves_the_column_unchanged() {
     );
     let (_, output) = run(&source, "").expect("conversion failure is an Error");
     assert_eq!(output, "10\n");
-    let _ = fs::remove_file(csv);
 }
 
 #[test]
@@ -260,7 +244,8 @@ fn bndata_deleted_frame_rejects_reuse() {
 
 #[test]
 fn bndata_write_csv_serializes_headers_and_rows() {
-    let csv = unique_temp("bndata-write.csv");
+    let dir = TestDir::new("data-csv-write").expect("test dir");
+    let csv = dir.join("bndata-write.csv");
     let path = bn_path(&csv);
     let source = format!(
         "IMPORT BNData AS Data\nIMPORT HOST.FileSystem AS FS\nFUNCTION Start() AS VOID\nLET frame AS Data.DataFrame = NEW Data.DataFrame()\nLET names AS STRING[2] = [\"Ana\", \"Carlos\"]\nframe.AddStringColumn(\"name\", names)\nLET file AS FS.File OR Error = FS.Open(\"{path}\", FS.WRITE)\nIF file IS Error THEN\nPRINT file.Code\nELSE\nLET result AS VOID OR Error = Data.WriteCSV(file, frame, TRUE, \",\")\nIF result IS Error THEN\nPRINT result.Code\nEND IF\nfile.Close()\nRELEASE file\nEND IF\nRELEASE frame\nEND FUNCTION\n"
@@ -268,7 +253,6 @@ fn bndata_write_csv_serializes_headers_and_rows() {
     run(&source, "").expect("write CSV");
     let text = fs::read_to_string(&csv).expect("read written CSV");
     assert_eq!(text, "name\nAna\nCarlos\n");
-    let _ = fs::remove_file(csv);
 }
 
 #[test]
@@ -308,7 +292,8 @@ fn bndata_select_rejects_duplicate_column_indices() {
 
 #[test]
 fn bndata_read_csv_rejects_duplicate_headers() {
-    let csv = unique_temp("dup-header.csv");
+    let dir = TestDir::new("data-csv-dup-header").expect("test dir");
+    let csv = dir.join("dup-header.csv");
     fs::write(&csv, "name,name\nAna,Bia\n").expect("create duplicate-header CSV");
     let source = format!(
         "IMPORT BNData AS Data\nIMPORT HOST.FileSystem AS FS\nFUNCTION Start() AS VOID\nLET file AS FS.File OR Error = FS.Open(\"{}\", FS.READ)\nIF file IS Error THEN\nPRINT file.Code\nELSE\nLET table AS Data.DataFrame OR Error = Data.ReadCSV(file, TRUE, \",\")\nIF table IS Error THEN\nPRINT table.Code\nEND IF\nfile.Close()\nRELEASE file\nEND IF\nEND FUNCTION\n",
@@ -316,12 +301,12 @@ fn bndata_read_csv_rejects_duplicate_headers() {
     );
     let (_, output) = run(&source, "").expect("duplicate CSV headers");
     assert_eq!(output, "1\n");
-    let _ = fs::remove_file(csv);
 }
 
 #[test]
 fn bndata_read_csv_ignores_a_trailing_blank_line() {
-    let csv = unique_temp("trailing-blank.csv");
+    let dir = TestDir::new("data-csv-trailing-blank").expect("test dir");
+    let csv = dir.join("trailing-blank.csv");
     fs::write(&csv, "name,age\nAna,28\n\n").expect("create trailing-blank CSV");
     let source = format!(
         "IMPORT BNData AS Data\nIMPORT HOST.FileSystem AS FS\nFUNCTION Start() AS VOID\nLET file AS FS.File OR Error = FS.Open(\"{}\", FS.READ)\nIF file IS Error THEN\nPRINT file.Code\nELSE\nLET table AS Data.DataFrame OR Error = Data.ReadCSV(file, TRUE, \",\")\nIF table IS Error THEN\nPRINT \"error\"\nELSE\nPRINT table.RowCount()\nRELEASE table\nEND IF\nfile.Close()\nRELEASE file\nEND IF\nEND FUNCTION\n",
@@ -329,5 +314,4 @@ fn bndata_read_csv_ignores_a_trailing_blank_line() {
     );
     let (_, output) = run(&source, "").expect("trailing blank CSV");
     assert_eq!(output, "1\n");
-    let _ = fs::remove_file(csv);
 }

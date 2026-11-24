@@ -31,7 +31,10 @@ impl JsonDocument {
         Self(Mutex::new(Some(value)))
     }
 
-    fn with_value<T>(&self, operation: impl FnOnce(&serde_json::Value) -> Outcome<T>) -> Outcome<T> {
+    fn with_value<T>(
+        &self,
+        operation: impl FnOnce(&serde_json::Value) -> Outcome<T>,
+    ) -> Outcome<T> {
         let guard = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let value = guard.as_ref().ok_or(JsonFailure::InvalidHandle)?;
         operation(value)
@@ -68,7 +71,9 @@ fn depth_of(value: &serde_json::Value) -> usize {
 
 /// `Parse`: a new document from `text` under the 0.3 bounds.
 pub fn parse_document(text: &str) -> Outcome<JsonDocument> {
-    parse(text).map(JsonDocument::new).map_err(JsonFailure::Parse)
+    parse(text)
+        .map(JsonDocument::new)
+        .map_err(JsonFailure::Parse)
 }
 
 /// `Stringify`: the document as JSON text.

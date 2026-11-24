@@ -172,8 +172,7 @@ fn test_c_abi_hasher() {
     assert_eq!(rc_up, 0);
 
     let mut out_handle = 0u64;
-    let rc_fin =
-        bn_rt_crypto_hasher_finish(common::ctx(), handle, &raw mut out_handle);
+    let rc_fin = bn_rt_crypto_hasher_finish(common::ctx(), handle, &raw mut out_handle);
     assert_eq!(rc_fin, 0);
     assert_ne!(out_handle, 0);
 

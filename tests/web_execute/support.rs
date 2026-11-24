@@ -13,6 +13,12 @@ use std::{
     },
 };
 
+#[path = "../web_support/mod.rs"]
+#[allow(dead_code)]
+mod web_support;
+
+pub(crate) use web_support::TestDir;
+
 pub(crate) use bn_frontend::lowering::lower_graph;
 pub(crate) use bn_frontend::semantic::analyze_modules;
 pub(crate) use bn_interp::{HostEnv, execute_with_host, execute_with_host_debug};
@@ -24,10 +30,10 @@ pub(crate) fn load(
     static ROOT: OnceLock<PathBuf> = OnceLock::new();
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let root = ROOT.get_or_init(|| {
-        let root = std::env::temp_dir().join(format!("bnweb-execute-{}", std::process::id()));
+        let library = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = library.join("target/test-web-execute-modules");
         let modules = root.join("modules/bn");
         fs::create_dir_all(&modules).expect("create test module root");
-        let library = Path::new(env!("CARGO_MANIFEST_DIR"));
         for source in [
             library.join("../basicnext/modules/bn"),
             library.join("modules/bn"),
@@ -106,30 +112,14 @@ pub(crate) fn run_with_host(
     input: &str,
     host: &HostEnv,
 ) -> Result<(u8, String), bn_diag::Diagnostic> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let path = std::env::temp_dir().join(format!(
-        "basicnext-runtime-{}-{}.bn",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
+    let dir = TestDir::new("bnweb-runtime").expect("create temp dir");
+    let path = dir.join("main.bn");
     fs::write(&path, source_text).expect("write temporary source");
-    let result = run_loaded(path.to_str().expect("utf-8 path"), input, host);
-    let _ = fs::remove_file(&path);
-    result
+    run_loaded(path.to_str().expect("utf-8 path"), input, host)
 }
 
 pub(crate) fn run_path(path: &str) -> Result<(u8, String), bn_diag::Diagnostic> {
     run_loaded(path, "", &fixed(vec![path.into()], 0, 0))
-}
-
-pub(crate) fn unique_temp(suffix: &str) -> PathBuf {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    std::env::temp_dir().join(format!(
-        "basicnext-{}-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed),
-        suffix
-    ))
 }
 
 pub(crate) fn bn_path(path: &Path) -> String {
@@ -334,11 +324,10 @@ pub(crate) fn slow_requests(
     arguments: &[&str],
     count: usize,
 ) -> Option<(std::time::Duration, String)> {
-    let path = unique_temp("bnweb-slow.bn");
+    let dir = TestDir::new("bnweb-slow").expect("create temp dir");
+    let path = dir.join("bnweb-slow.bn");
     fs::write(&path, SLOW_SERVER).expect("write the program");
-    let served = Served::start(path.to_str().expect("utf-8 path"), arguments);
-    let _ = fs::remove_file(&path);
-    let served = served?;
+    let served = Served::start(path.to_str().expect("utf-8 path"), arguments)?;
     let port = served.port;
     let started = std::time::Instant::now();
     let clients: Vec<_> = (0..count)

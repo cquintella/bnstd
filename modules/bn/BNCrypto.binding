@@ -55,7 +55,7 @@ native	PrivateKey.PublicKey	bn_rt_crypto_private_key_public_key	self	-	handle
 native	PrivateKey.ExportPem	bn_rt_crypto_private_export_pem	self	i32,string	string|error
 native	PrivateKey.ExportPemUnencrypted	bn_rt_crypto_private_export_pem_plain	self	i32	string|error
 native	PrivateKey.Zeroize	bn_rt_crypto_private_key_zeroize	self	-	void
-native	PrivateKey.GenerateFields	bn_rt_crypto_private_key_generate_fields	static	i32,bool,bool	handle|error
+native	GenerateFields	bn_rt_crypto_private_key_generate_fields	static	i32,bool,bool	handle|error
 
 native	Hasher.New	bn_rt_crypto_hasher_new	static	i64	handle|error
 native	Hasher.NewFields	bn_rt_crypto_hasher_new_fields	static	i64,bool,bool	handle|error

@@ -121,11 +121,7 @@ fn test_c_abi_mac_stream() {
     assert_eq!(rc_up, 0);
 
     let mut tag_handle = 0u64;
-    let rc_fin = bn_rt_crypto_mac_stream_finish(
-        common::ctx(),
-        stream_handle,
-        &raw mut tag_handle,
-    );
+    let rc_fin = bn_rt_crypto_mac_stream_finish(common::ctx(), stream_handle, &raw mut tag_handle);
     assert_eq!(rc_fin, 0);
     assert_ne!(tag_handle, 0);
 

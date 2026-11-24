@@ -1,18 +1,21 @@
-#![allow(unsafe_code)]
-#![allow(clippy::missing_errors_doc)]
-#![allow(clippy::missing_panics_doc)]
-#![allow(clippy::must_use_candidate)]
-#![allow(clippy::doc_markdown)]
-#![allow(clippy::cast_possible_truncation)]
-#![allow(clippy::cast_sign_loss)]
-#![allow(clippy::match_same_arms)]
-#![allow(clippy::needless_pass_by_value)]
-#![allow(clippy::similar_names)]
-#![allow(clippy::manual_let_else)]
-#![allow(clippy::collapsible_if)]
-#![allow(clippy::bool_to_int_with_if)]
-#![allow(clippy::ptr_as_ptr)]
-#![allow(clippy::ptr_cast_constness)]
+#![allow(
+    unsafe_code,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::doc_markdown,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::match_same_arms,
+    clippy::needless_pass_by_value,
+    clippy::similar_names,
+    clippy::manual_let_else,
+    clippy::collapsible_if,
+    clippy::bool_to_int_with_if,
+    clippy::ptr_as_ptr,
+    clippy::ptr_cast_constness,
+    reason = "FFI dynamic binding engine interfaces with raw C pointers and libffi ABI calls"
+)]
 
 //! Foreign Function Interface (FFI) execution engine for `BNFfi`.
 //!
@@ -138,11 +141,9 @@ pub enum CValuePayload {
 
 // SAFETY: Pointers in CValuePayload represent memory buffers whose lifetimes are
 // managed by the Basic Next caller or the foreign library.
-#[allow(unsafe_code)]
 unsafe impl Send for CValuePayload {}
 // SAFETY: as for `Send`: the payload holds plain values and pointers it never
 // dereferences itself; sharing it gives no access the owner does not grant.
-#[allow(unsafe_code)]
 unsafe impl Sync for CValuePayload {}
 
 pub type SharedRecord = Arc<Mutex<Record>>;
@@ -192,7 +193,9 @@ pub fn handle_result_child_record(result: &SharedRecord) -> Option<SharedRecord>
         _ => return None,
     };
     if let Some(ref existing_child) = guard.child_record {
-        let mut child_guard = existing_child.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut child_guard = existing_child
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         child_guard.payload = CValuePayload::Handle(ptr);
         return Some(Arc::clone(existing_child));
     }
@@ -489,7 +492,6 @@ fn prepare_non_integer_arg(rec: &Record) -> Result<PreparedArg, FfiError> {
     }
 }
 
-#[allow(unsafe_code)]
 #[expect(
     clippy::multiple_unsafe_ops_per_block,
     reason = "one foreign call per match arm; the arms are exclusive and share one precondition"
@@ -605,7 +607,7 @@ pub fn call_c_function_records(
 
     if result_type_code == TYPE_STRING
         || result_type_code == TYPE_HANDLE
-        || (result_type_code >= TYPE_BYTE_ARRAY && result_type_code <= TYPE_DOUBLE_ARRAY)
+        || (TYPE_BYTE_ARRAY..=TYPE_DOUBLE_ARRAY).contains(&result_type_code)
     {
         return Err(FfiError::new(
             ERROR_INVALID_SIGNATURE,
@@ -638,7 +640,6 @@ pub fn call_c_function_records(
 }
 
 /// Reads a NUL-terminated UTF-8 string from a C pointer.
-#[allow(unsafe_code)]
 pub fn read_c_string(ptr: usize) -> Result<String, FfiError> {
     if ptr == 0 {
         return Err(FfiError::new(
@@ -659,7 +660,6 @@ pub fn read_c_string(ptr: usize) -> Result<String, FfiError> {
 }
 
 /// Copies elements from a C pointer into a Basic Next array buffer.
-#[allow(unsafe_code)]
 pub fn array_read_from_record(rec: &Record, source_ptr: *mut c_void) -> Result<(), FfiError> {
     if source_ptr.is_null() {
         return Err(FfiError::new(
@@ -703,7 +703,6 @@ pub fn array_read_from_record(rec: &Record, source_ptr: *mut c_void) -> Result<(
 }
 
 /// Copies elements from a Basic Next array buffer into a C pointer.
-#[allow(unsafe_code)]
 pub fn array_write_to_record(rec: &Record, dest_ptr: *mut c_void) -> Result<(), FfiError> {
     if dest_ptr.is_null() {
         return Err(FfiError::new(
@@ -760,7 +759,6 @@ pub fn record_handle_ptr(rec: &Record) -> Result<usize, FfiError> {
 }
 
 /// Reads raw bytes from a pointer into a slice.
-#[allow(unsafe_code)]
 pub fn read_bytes_from_ptr(ptr: usize, buf: &mut [u8]) -> Result<(), FfiError> {
     if ptr == 0 {
         return Err(FfiError::new(
@@ -776,7 +774,6 @@ pub fn read_bytes_from_ptr(ptr: usize, buf: &mut [u8]) -> Result<(), FfiError> {
 }
 
 /// Writes raw bytes to a pointer from a slice.
-#[allow(unsafe_code)]
 pub fn write_bytes_to_ptr(ptr: usize, buf: &[u8]) -> Result<(), FfiError> {
     if ptr == 0 {
         return Err(FfiError::new(

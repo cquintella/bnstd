@@ -68,8 +68,7 @@ fn a_missing_archive_does_not_create_a_partial_home() {
         .parent()
         .expect("workspace parent")
         .join("basicnext");
-    let scratch = std::env::temp_dir().join(format!("bn-stage-missing-{}", std::process::id()));
-    fs::create_dir(&scratch).expect("fresh test directory");
+    let scratch = support::TestDir::new("stage-missing").expect("fresh test directory");
     let candidate = scratch.join("library");
     fs::create_dir_all(candidate.join("scripts")).expect("scripts");
     fs::create_dir_all(candidate.join("modules/bn")).expect("modules");
@@ -103,5 +102,4 @@ fn a_missing_archive_does_not_create_a_partial_home() {
         !home.exists(),
         "failed staging must not create a partial home"
     );
-    fs::remove_dir_all(scratch).expect("remove scratch directory");
 }

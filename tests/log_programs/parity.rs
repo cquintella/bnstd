@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-use super::support::{bnc, bni, dual_parity, workspace_root};
+use super::support::{TestDir, bnc, bni, dual_parity, workspace_root};
 use std::fs;
 use std::process::Command;
 
@@ -36,18 +36,10 @@ fn log_errors_match_across_backends() {
 #[test]
 fn a_task_logger_matches_on_both_backends() {
     for backend in ["bni", "bnc"] {
-        let log_path = std::env::temp_dir().join(format!(
-            "basicnext-task-log-{}-{}.jsonl",
-            std::process::id(),
-            backend
-        ));
-        let _ = fs::remove_file(&log_path);
+        let dir = TestDir::new("task-log").expect("create task log dir");
+        let log_path = dir.join(format!("task-{backend}.jsonl"));
         let log = log_path.display().to_string().replace('\\', "\\\\");
-        let source_path = std::env::temp_dir().join(format!(
-            "basicnext-task-log-{}-{}.bn",
-            std::process::id(),
-            backend
-        ));
+        let source_path = dir.join(format!("task-{backend}.bn"));
         fs::write(
             &source_path,
             format!(
@@ -76,9 +68,7 @@ fn a_task_logger_matches_on_both_backends() {
                 .expect("run task logger");
             (output.stdout, output.stderr, output.status.code())
         } else {
-            let binary =
-                std::env::temp_dir().join(format!("basicnext-task-log-bin-{}", std::process::id()));
-            let _ = fs::remove_file(&binary);
+            let binary = dir.join(format!("task-bin{}", std::env::consts::EXE_SUFFIX));
             let built = bnc()
                 .args([source, "-o", binary.to_str().expect("binary path")])
                 .output()
@@ -92,7 +82,6 @@ fn a_task_logger_matches_on_both_backends() {
             let output = Command::new(&binary)
                 .output()
                 .expect("run compiled task logger");
-            let _ = fs::remove_file(&binary);
             (output.stdout, output.stderr, output.status.code())
         };
         let text = String::from_utf8_lossy(&stdout);
@@ -112,7 +101,5 @@ fn a_task_logger_matches_on_both_backends() {
             record.contains("\"detail\":\"from-task\""),
             "{backend} log {record}"
         );
-        let _ = fs::remove_file(&log_path);
-        let _ = fs::remove_file(&source_path);
     }
 }

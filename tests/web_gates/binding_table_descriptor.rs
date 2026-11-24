@@ -405,9 +405,14 @@ fn problems(sources: &Sources) -> Vec<String> {
             None => found.push(format!("{class}: native records and no handle record")),
             Some(bn_ir::binding::HandleBinding::Arc { destructor }) => {
                 if !sources.hooks.contains(destructor)
-                    && !sources.exports.iter().any(|export| &export.name == destructor)
+                    && !sources
+                        .exports
+                        .iter()
+                        .any(|export| &export.name == destructor)
                 {
-                    found.push(format!("{class}: {destructor} is not an exported destructor"));
+                    found.push(format!(
+                        "{class}: {destructor} is not an exported destructor"
+                    ));
                 }
             }
         }

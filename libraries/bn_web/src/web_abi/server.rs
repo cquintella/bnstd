@@ -125,13 +125,89 @@ pub extern "C" fn bn_web_server_route(
     route_impl(ctx, handle, method, pattern, CallbackHandler::Native(handler_fn))
 }
 
+fn allows_filesystem(ctx: *const bn_ctx) -> bool {
+    let ctx = effective_ctx(ctx);
+    if ctx.is_null() {
+        return false;
+    }
+    // SAFETY: `ctx` is non-null and valid for the active call.
+    let host = unsafe { (*ctx).host };
+    // SAFETY: `ctx` is valid.
+    let host_context = unsafe { (*ctx).host_context };
+    if host.is_null() {
+        return false;
+    }
+    // SAFETY: `host` is a live `bn_host_v1`.
+    let allows_fn = unsafe { (*host).allows };
+    allows_fn(host_context, c"FileSystem".as_ptr()) == bn_abi::BN_OK
+}
+
+fn apply_static_outcome(
+    outcome: crate::web::StaticServeOutcome,
+    response: &mut crate::web::Response,
+) {
+    match outcome {
+        crate::web::StaticServeOutcome::Ok {
+            status,
+            content_type,
+            content_length,
+            etag,
+            last_modified,
+            body,
+        } => {
+            let _ = response.set_status(status);
+            let _ = response.set_header("Content-Type", content_type);
+            let _ = response.set_header("Content-Length", &content_length.to_string());
+            let _ = response.set_header("ETag", &etag);
+            let _ = response.set_header("Last-Modified", &last_modified);
+            let body_str = String::from_utf8(body)
+                .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+            let _ = response.write(&body_str);
+        }
+        crate::web::StaticServeOutcome::NotModified {
+            etag,
+            last_modified,
+        } => {
+            let _ = response.set_status(304);
+            let _ = response.set_header("ETag", &etag);
+            let _ = response.set_header("Last-Modified", &last_modified);
+        }
+        crate::web::StaticServeOutcome::MethodNotAllowed => {
+            let _ = response.set_status(405);
+            let _ = response.set_header("Allow", "GET, HEAD");
+        }
+        crate::web::StaticServeOutcome::BadRequest(_) => {
+            let _ = response.set_status(400);
+        }
+        crate::web::StaticServeOutcome::PayloadTooLarge => {
+            let _ = response.set_status(413);
+        }
+        crate::web::StaticServeOutcome::NotFound => {
+            let _ = response.set_status(404);
+        }
+        crate::web::StaticServeOutcome::Forbidden => {
+            let _ = response.set_status(403);
+        }
+        crate::web::StaticServeOutcome::InternalError(_) => {
+            let _ = response.set_status(500);
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_server_static(
-   ctx: *const bn_ctx,
+    ctx: *const bn_ctx,
     handle: u64,
     prefix: *const c_char,
     directory: *const c_char,
 ) -> i32 {
+    if !allows_filesystem(ctx) {
+        return record_failure(
+            ctx,
+            "Server.Static",
+            &WebFailure::Unavailable(crate::catalog::text("server.filesystem_required").into()),
+        );
+    }
     let (Some(prefix_str), Some(dir_str)) = (string_text(prefix), string_text(directory)) else {
         return record_failure(
            ctx,
@@ -516,6 +592,179 @@ fn invoke_dispatch_callback(
     }
 }
 
+fn dispatch_unmatched(
+    ctx: *const bn_ctx,
+    state_arc: &Arc<Mutex<crate::web::ServerState>>,
+    req_handle: u64,
+    resp_handle: u64,
+    method: &str,
+    target: &str,
+    code: u16,
+) -> i32 {
+    if code == 404 {
+        let static_data = {
+            let state = state_arc
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state
+                .match_static_mount(target)
+                .map(|(m, sub)| (m.clone(), sub.to_owned(), state.static_opener()))
+        };
+        if let Some((mount, subpath, opener)) = static_data {
+            let (inm, ims) =
+                with_arc::<crate::web::Request, _>(ctx, req_handle, REQUEST_ARC_CLASS, |req| {
+                    let inm = req
+                        .header("If-None-Match")
+                        .ok()
+                        .and_then(|h| h.get(0).map(str::to_owned));
+                    let ims = req
+                        .header("If-Modified-Since")
+                        .ok()
+                        .and_then(|h| h.get(0).map(str::to_owned));
+                    (inm, ims)
+                })
+                .unwrap_or((None, None));
+            let limits = bn_limits::web_limits();
+            let outcome = crate::web::serve_static_file(
+                &mount,
+                target,
+                &subpath,
+                method,
+                inm.as_deref(),
+                ims.as_deref(),
+                limits.max_body_bytes,
+                opener.as_ref(),
+            );
+            let status = with_arc::<crate::web::Response, _>(
+                ctx,
+                resp_handle,
+                RESPONSE_ARC_CLASS,
+                |resp| {
+                    apply_static_outcome(outcome, resp);
+                    resp.status
+                },
+            )
+            .unwrap_or(500);
+            if let Ok(state) = state_arc.lock() {
+                state.log_access(method, target, status, None);
+            }
+            return BN_WEB_OK;
+        }
+    }
+    let status = if matches!(code, 404 | 405) { code } else { 500 };
+    let _ = with_arc::<crate::web::Response, _>(ctx, resp_handle, RESPONSE_ARC_CLASS, |resp| {
+        let _ = resp.set_status(status);
+    });
+    if let Ok(state) = state_arc.lock() {
+        state.log_access(method, target, status, None);
+    }
+    BN_WEB_OK
+}
+
+#[expect(clippy::too_many_arguments, reason = "dispatches a matched route with pre-cloned handler snapshots")]
+fn dispatch_matched(
+    ctx: *const bn_ctx,
+    state_arc: &Arc<Mutex<crate::web::ServerState>>,
+    filters: Vec<CallbackHandler>,
+    routes: &[(String, String, CallbackHandler)],
+    req_handle: u64,
+    resp_handle: u64,
+    method: &str,
+    target: &str,
+    pattern: &str,
+    params: &std::collections::HashMap<String, String>,
+) -> i32 {
+    let session_table = state_arc
+        .lock()
+        .ok()
+        .and_then(|state| state.sessions());
+    let _ = with_arc::<crate::web::Request, _>(ctx, req_handle, REQUEST_ARC_CLASS, |req| {
+        req.params = crate::web::sorted_params(params);
+        if let Some(table) = &session_table {
+            let cookie = req
+                .cookie(crate::web::sessions::SESSION_COOKIE)
+                .map(str::to_owned);
+            req.session = Some(crate::web::sessions::RequestSession::begin(
+                table,
+                cookie.as_deref(),
+            ));
+        }
+    });
+
+    for filter in filters {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = invoke_dispatch_callback(ctx, &filter, req_handle, resp_handle);
+        }));
+    }
+
+    let request_id =
+        crate::web_state::new_request_id(&crate::web_state::SystemEntropy).ok();
+    if let Some(rid) = request_id.as_deref() {
+        let _ = with_arc::<crate::web::Response, _>(
+            ctx,
+            resp_handle,
+            RESPONSE_ARC_CLASS,
+            |resp| {
+                let _ = resp.set_header("X-Request-ID", rid);
+            },
+        );
+    }
+
+    let handler = routes
+        .iter()
+        .find(|(m, p, _)| m == method && p == pattern)
+        .map(|(_, _, f)| f.clone());
+    if let Some(handler_fn) = handler {
+        let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            invoke_dispatch_callback(ctx, &handler_fn, req_handle, resp_handle)
+        }))
+        .unwrap_or(false);
+        if !ok {
+            let _ = with_arc::<crate::web::Response, _>(
+                ctx,
+                resp_handle,
+                RESPONSE_ARC_CLASS,
+                |resp| {
+                    let _ = resp.set_status(500);
+                },
+            );
+        }
+    } else {
+        let _ = with_arc::<crate::web::Response, _>(
+            ctx,
+            resp_handle,
+            RESPONSE_ARC_CLASS,
+            |resp| {
+                let _ = resp.set_status(404);
+            },
+        );
+    }
+
+    let req_session = with_arc::<crate::web::Request, _>(
+        ctx,
+        req_handle,
+        REQUEST_ARC_CLASS,
+        |req| req.session.clone(),
+    )
+    .flatten();
+    let status = with_arc::<crate::web::Response, _>(
+        ctx,
+        resp_handle,
+        RESPONSE_ARC_CLASS,
+        |resp| {
+            if let Some(session) = req_session {
+                let _ = session.apply(resp);
+            }
+            resp.status
+        },
+    )
+    .unwrap_or(500);
+    if let Ok(state) = state_arc.lock() {
+        state.log_access(method, target, status, request_id.as_deref());
+    }
+    BN_WEB_OK
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_server_dispatch(
     ctx: *const bn_ctx,
@@ -551,7 +800,6 @@ pub extern "C" fn bn_web_server_dispatch(
         );
     };
 
-    // Dispatch via state to check acceptance and match route
     let matched = {
         let mut state = state_arc
             .lock()
@@ -574,66 +822,29 @@ pub extern "C" fn bn_web_server_dispatch(
         res.unwrap_or(Err(500))
     };
 
-    let (pattern, params) = match matched {
-        Ok((pat, p)) => (pat, p),
-        Err(code) => {
-            let status = if matches!(code, 404 | 405) { code } else { 500 };
-            let _ = with_arc::<crate::web::Response, _>(
-                ctx,
-                resp_handle,
-                RESPONSE_ARC_CLASS,
-                |resp| {
-                    let _ = resp.set_status(status);
-                },
-            );
-            return BN_WEB_OK;
-        }
-    };
-
-    // Store params on request
-    let _ = with_arc::<crate::web::Request, _>(ctx, req_handle, REQUEST_ARC_CLASS, |req| {
-        req.params = crate::web::sorted_params(&params);
-    });
-
-    // Execute filters under catch_unwind
-    for filter in filters {
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _ = invoke_dispatch_callback(ctx, &filter, req_handle, resp_handle);
-        }));
-    }
-
-    // Find and execute route handler
-    let handler = routes
-        .iter()
-        .find(|(m, p, _)| m == &method && p == &pattern)
-        .map(|(_, _, f)| f.clone());
-    if let Some(handler_fn) = handler {
-        let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            invoke_dispatch_callback(ctx, &handler_fn, req_handle, resp_handle)
-        }))
-        .unwrap_or(false);
-        if !ok {
-            let _ = with_arc::<crate::web::Response, _>(
-                ctx,
-                resp_handle,
-                RESPONSE_ARC_CLASS,
-                |resp| {
-                    let _ = resp.set_status(500);
-                },
-            );
-        }
-    } else {
-        let _ = with_arc::<crate::web::Response, _>(
+    match matched {
+        Ok((pattern, params)) => dispatch_matched(
             ctx,
+            &state_arc,
+            filters,
+            &routes,
+            req_handle,
             resp_handle,
-            RESPONSE_ARC_CLASS,
-            |resp| {
-                let _ = resp.set_status(404);
-            },
-        );
+            &method,
+            &target,
+            &pattern,
+            &params,
+        ),
+        Err(code) => dispatch_unmatched(
+            ctx,
+            &state_arc,
+            req_handle,
+            resp_handle,
+            &method,
+            &target,
+            code,
+        ),
     }
-
-    BN_WEB_OK
 }
 
 #[unsafe(no_mangle)]
@@ -671,205 +882,5 @@ pub extern "C" fn bn_web_server_close(
     match crate::web::drain_server(&state_arc, i128::from(timeout_ms), true) {
         Ok(()) => BN_WEB_OK,
         Err(err) => record_failure(ctx, "Server.Close", &err),
-    }
-}
-
-// ---- ServerOptions C ABI -------------------------------------------------
-
-/// The options the eighteen values give, each negative value read as 0.
-/// No bound admits 0 (`ServerOptions::validate`), so a negative value stays
-/// outside the bounds and is reported wherever the options are checked:
-/// `ServerOptions.New` and `Server.Start*WithOptions` (bnweb.md, "Server
-/// options").
-fn stored_server_options(
-    active_connections: i64,
-    backlog: i64,
-    pending_work: i64,
-    worker_count: i64,
-    max_header_bytes: i64,
-    max_header_fields: i64,
-    max_target_bytes: i64,
-    max_body_bytes: i64,
-    tls_handshake_ms: i64,
-    header_read_ms: i64,
-    body_read_ms: i64,
-    idle_keep_alive_ms: i64,
-    connection_total_ms: i64,
-    stop_drain_ms: i64,
-    rate_limit_burst: i64,
-    rate_limit_refill_per_second: i64,
-    rate_limit_key_capacity: i64,
-    trusted_proxy: i32,
-) -> crate::web::ServerOptions {
-    crate::web::ServerOptions::from_declared(
-        &[
-            active_connections,
-            backlog,
-            pending_work,
-            worker_count,
-            max_header_bytes,
-            max_header_fields,
-            max_target_bytes,
-            max_body_bytes,
-            tls_handshake_ms,
-            header_read_ms,
-            body_read_ms,
-            idle_keep_alive_ms,
-            connection_total_ms,
-            stop_drain_ms,
-            rate_limit_burst,
-            rate_limit_refill_per_second,
-            rate_limit_key_capacity,
-        ],
-        trusted_proxy != BN_FALSE,
-    )
-}
-
-/// A live handle for `options`.
-fn server_options_handle(ctx: *const bn_ctx, options: crate::web::ServerOptions) -> u64 {
-    arc_register(
-        ctx,
-        SERVER_OPTIONS_ARC_CLASS,
-        options,
-        bn_rt_web_server_options_destroy,
-    )
-}
-
-/// `NEW ServerOptions(...)`: stores the values and cannot fail; they are
-/// checked by `ServerOptions.New` and `Server.Start*WithOptions`.
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_server_options_store(
-    ctx: *const bn_ctx,
-    active_connections: i64,
-    backlog: i64,
-    pending_work: i64,
-    worker_count: i64,
-    max_header_bytes: i64,
-    max_header_fields: i64,
-    max_target_bytes: i64,
-    max_body_bytes: i64,
-    tls_handshake_ms: i64,
-    header_read_ms: i64,
-    body_read_ms: i64,
-    idle_keep_alive_ms: i64,
-    connection_total_ms: i64,
-    stop_drain_ms: i64,
-    rate_limit_burst: i64,
-    rate_limit_refill_per_second: i64,
-    rate_limit_key_capacity: i64,
-    trusted_proxy: i32,
-) -> u64 {
-    server_options_handle(
-        ctx,
-        stored_server_options(
-            active_connections,
-            backlog,
-            pending_work,
-            worker_count,
-            max_header_bytes,
-            max_header_fields,
-            max_target_bytes,
-            max_body_bytes,
-            tls_handshake_ms,
-            header_read_ms,
-            body_read_ms,
-            idle_keep_alive_ms,
-            connection_total_ms,
-            stop_drain_ms,
-            rate_limit_burst,
-            rate_limit_refill_per_second,
-            rate_limit_key_capacity,
-            trusted_proxy,
-        ),
-    )
-}
-
-/// `ServerOptions.New(...)`: the options when every value is inside the
-/// bounds of the build, otherwise `Web.INVALID_ARGUMENT`.
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_server_options_new(
-    ctx: *const bn_ctx,
-    active_connections: i64,
-    backlog: i64,
-    pending_work: i64,
-    worker_count: i64,
-    max_header_bytes: i64,
-    max_header_fields: i64,
-    max_target_bytes: i64,
-    max_body_bytes: i64,
-    tls_handshake_ms: i64,
-    header_read_ms: i64,
-    body_read_ms: i64,
-    idle_keep_alive_ms: i64,
-    connection_total_ms: i64,
-    stop_drain_ms: i64,
-    rate_limit_burst: i64,
-    rate_limit_refill_per_second: i64,
-    rate_limit_key_capacity: i64,
-    trusted_proxy: i32,
-    out_handle: *mut u64,
-) -> i32 {
-    let options = stored_server_options(
-        active_connections,
-        backlog,
-        pending_work,
-        worker_count,
-        max_header_bytes,
-        max_header_fields,
-        max_target_bytes,
-        max_body_bytes,
-        tls_handshake_ms,
-        header_read_ms,
-        body_read_ms,
-        idle_keep_alive_ms,
-        connection_total_ms,
-        stop_drain_ms,
-        rate_limit_burst,
-        rate_limit_refill_per_second,
-        rate_limit_key_capacity,
-        trusted_proxy,
-    );
-    if let Err(err) = options.validate() {
-        return record_failure(ctx, "ServerOptions.New", &err);
-    }
-    let handle = server_options_handle(ctx, options);
-    if !out_handle.is_null() {
-        // SAFETY: checked non-null; the C ABI precondition of every export is that a non-null out-parameter points at a writable slot of its type.
-        unsafe { *out_handle = handle };
-    }
-    BN_WEB_OK
-}
-
-// ---- TLSConfig C ABI -----------------------------------------------------
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_tls_from_pem(
-    ctx: *const bn_ctx,
-    cert_pem: *const c_char,
-    key_pem: *const c_char,
-    out_handle: *mut u64,
-) -> i32 {
-    let (Some(cert), Some(key)) = (string_text(cert_pem), string_text(key_pem)) else {
-        return record_failure(
-            ctx,
-            "TLSConfig.FromPEM",
-            &WebFailure::InvalidArgument("invalid cert or key".into()),
-        );
-    };
-    match crate::tls::server_config_from_pem(&cert, &key) {
-        Ok(config) => {
-            let handle = arc_register(
-                ctx,
-                TLS_CONFIG_ARC_CLASS,
-                Arc::new(config),
-                bn_rt_web_tls_config_destroy,
-            );
-            if !out_handle.is_null() {
-                // SAFETY: checked non-null; the C ABI precondition of every export is that a non-null out-parameter points at a writable slot of its type.
-                unsafe { *out_handle = handle };
-            }
-            BN_WEB_OK
-        }
-        Err(err) => record_failure(ctx, "TLSConfig.FromPEM", &err),
     }
 }

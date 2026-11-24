@@ -1,5 +1,9 @@
 //! Verify the complete installed BNWeb package on both toolchain backends.
 
+#[path = "web_support/mod.rs"]
+#[allow(dead_code)]
+mod support;
+
 use std::{fs, path::Path, process::Command};
 
 #[test]
@@ -21,8 +25,7 @@ fn bnweb_is_owned_and_runs_from_the_external_distribution() {
         core.join("language/0.6/bnweb.md").exists(),
         "core must own the language contract"
     );
-    let scratch = std::env::temp_dir().join(format!("bn-web-extraction-{}", std::process::id()));
-    fs::create_dir(&scratch).expect("fresh scratch directory");
+    let scratch = support::TestDir::new("web-extraction").expect("fresh scratch directory");
     let home = scratch.join("home");
     let staged = Command::new("bash")
         .current_dir(library)
@@ -39,7 +42,7 @@ fn bnweb_is_owned_and_runs_from_the_external_distribution() {
     );
     let source = library.join("tests/fixtures/bnweb-values.bn");
     let interpreted = Command::new(env!("CARGO_BIN_EXE_bni-stdlib"))
-        .current_dir(&scratch)
+        .current_dir(scratch.path())
         .env("BN_HOME", &home)
         .arg("run")
         .arg(&source)
@@ -59,7 +62,7 @@ fn bnweb_is_owned_and_runs_from_the_external_distribution() {
         });
     let artifact = scratch.join(format!("program{}", std::env::consts::EXE_SUFFIX));
     let compiled = Command::new(compiler)
-        .current_dir(&scratch)
+        .current_dir(scratch.path())
         .env("BN_HOME", &home)
         .env_remove("BN_WEB_LIB")
         .arg(&source)
@@ -73,7 +76,7 @@ fn bnweb_is_owned_and_runs_from_the_external_distribution() {
         String::from_utf8_lossy(&compiled.stderr)
     );
     let native = Command::new(artifact)
-        .current_dir(&scratch)
+        .current_dir(scratch.path())
         .output()
         .expect("run native BNWeb fixture");
     assert!(
@@ -82,7 +85,6 @@ fn bnweb_is_owned_and_runs_from_the_external_distribution() {
         String::from_utf8_lossy(&native.stderr)
     );
     assert_eq!(native.stdout, interpreted.stdout);
-    fs::remove_dir_all(scratch).expect("remove scratch directory");
 }
 
 #[test]
@@ -92,8 +94,7 @@ fn external_web_uses_the_source_directory_for_https_trust_roots() {
         .parent()
         .expect("workspace parent")
         .join("basicnext");
-    let scratch = std::env::temp_dir().join(format!("bn-web-roots-{}", std::process::id()));
-    fs::create_dir(&scratch).expect("fresh scratch directory");
+    let scratch = support::TestDir::new("web-roots").expect("fresh scratch directory");
     let home = scratch.join("home");
     let staged = Command::new("bash")
         .current_dir(library)
@@ -136,5 +137,4 @@ fn external_web_uses_the_source_directory_for_https_trust_roots() {
     assert!(stdout.contains("TLS trust roots unavailable:"), "{stdout}");
     assert!(stdout.contains("bn-cacert.pem"), "{stdout}");
     assert!(stdout.contains("holds no valid certificate"), "{stdout}");
-    fs::remove_dir_all(scratch).expect("remove scratch directory");
 }

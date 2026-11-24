@@ -107,12 +107,15 @@ fn source_files_stay_within_their_line_budget() {
     );
 }
 
+#[path = "web_support/mod.rs"]
+#[allow(dead_code)]
+mod support;
+
 /// A file one line over the limit is reported wherever its crate lives: in
 /// `libraries/` as in `crates/`.
 #[test]
 fn a_planted_long_file_fails_in_every_group() {
-    let root = std::env::temp_dir().join(format!("bn-source-size-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&root);
+    let root = support::TestDir::new("source-size").expect("create test dir");
     let long = "// line\n".repeat(MAX_LINES + 1);
     for group in SCAN_GROUPS {
         let source = root.join(group).join("planted").join("src");
@@ -120,8 +123,8 @@ fn a_planted_long_file_fails_in_every_group() {
         fs::write(source.join("long.rs"), &long).expect("write planted file");
         fs::write(source.join("short.rs"), "// line\n").expect("write short file");
     }
-    let found = violations(&root, &[]);
-    fs::remove_dir_all(&root).expect("remove planted tree");
+    let found = violations(root.path(), &[]);
+    drop(root);
     let expected = SCAN_GROUPS
         .iter()
         .map(|group| {

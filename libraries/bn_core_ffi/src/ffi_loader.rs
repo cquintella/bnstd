@@ -1,8 +1,11 @@
-#![allow(unsafe_code)]
-#![allow(clippy::missing_errors_doc)]
-#![allow(clippy::missing_panics_doc)]
-#![allow(clippy::must_use_candidate)]
-#![allow(clippy::doc_markdown)]
+#![allow(
+    unsafe_code,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::doc_markdown,
+    reason = "dynamic library loader wraps unsafe libloading handles and symbol lookups"
+)]
 // Author: Carlos Quintella
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -177,7 +180,6 @@ pub fn system_c_library_name() -> &'static str {
     system_c_library_name_for_os(std::env::consts::OS)
 }
 
-#[allow(unsafe_code)]
 fn load_single_path(key: LibraryKey, path: &Path) -> Result<Arc<Library>, FfiError> {
     if !path.exists() {
         return Err(FfiError::new(
@@ -200,7 +202,6 @@ fn load_single_path(key: LibraryKey, path: &Path) -> Result<Arc<Library>, FfiErr
     }
 }
 
-#[allow(unsafe_code)]
 fn load_from_system(filename: &str) -> Result<Library, FfiError> {
     #[cfg(target_os = "windows")]
     let lib_result = {
@@ -230,7 +231,6 @@ fn load_from_system(filename: &str) -> Result<Library, FfiError> {
 
 /// Resolves a symbol pointer from a library, using the symbol cache keyed by
 /// the loaded library instance address.
-#[allow(unsafe_code)]
 pub fn resolve_symbol(
     library_name: &str,
     symbol_name: &str,

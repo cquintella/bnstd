@@ -12,14 +12,13 @@ mod support;
 
 use std::fs;
 use std::process::Command;
-use support::{bnc, bni, workspace_root};
+use support::{TestDir, bnc, bni, workspace_root};
 
 #[test]
 fn executes_bngraphics_exported_color_constants_on_both_backends() {
     let path = workspace_root().join("tests/fixtures/bngraphics.bn");
-    let output_path =
-        std::env::temp_dir().join(format!("basicnext-graphics-parity-{}", std::process::id()));
-    let _ = fs::remove_file(&output_path);
+    let dir = TestDir::new("graphics-parity").expect("create parity test dir");
+    let output_path = dir.join(format!("program{}", std::env::consts::EXE_SUFFIX));
 
     let interpreted = bni()
         .args(["run".as_ref(), path.as_os_str()])

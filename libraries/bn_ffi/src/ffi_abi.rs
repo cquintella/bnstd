@@ -115,11 +115,7 @@ pub extern "C" fn bn_rt_ffi_destroy(payload: *mut c_void) {
     drop(unsafe { Box::from_raw(payload.cast::<SharedRecord>()) });
 }
 
-fn register_shared_record(
-    ctx: *const bn_abi::bn_ctx,
-    class: &CStr,
-    record: SharedRecord,
-) -> u64 {
+fn register_shared_record(ctx: *const bn_abi::bn_ctx, class: &CStr, record: SharedRecord) -> u64 {
     let ctx = effective_ctx(ctx);
     if ctx.is_null() {
         return 0;
@@ -134,14 +130,15 @@ fn register_shared_record(
     // SAFETY: `host` is a live `bn_host_v1`.
     let arc_register = unsafe { (*host).arc_register };
     let payload = Box::into_raw(Box::new(record)).cast::<c_void>();
-    arc_register(host_context, class.as_ptr(), payload, Some(bn_rt_ffi_destroy))
+    arc_register(
+        host_context,
+        class.as_ptr(),
+        payload,
+        Some(bn_rt_ffi_destroy),
+    )
 }
 
-fn allocate_record(
-    ctx: *const bn_abi::bn_ctx,
-    type_code: u32,
-    payload: CValuePayload,
-) -> u64 {
+fn allocate_record(ctx: *const bn_abi::bn_ctx, type_code: u32, payload: CValuePayload) -> u64 {
     register_shared_record(
         ctx,
         class_for_type_code(type_code),
@@ -149,11 +146,7 @@ fn allocate_record(
     )
 }
 
-fn resolve_record(
-    ctx: *const bn_abi::bn_ctx,
-    handle: u64,
-    class: &CStr,
-) -> Option<SharedRecord> {
+fn resolve_record(ctx: *const bn_abi::bn_ctx, handle: u64, class: &CStr) -> Option<SharedRecord> {
     let ctx = effective_ctx(ctx);
     if ctx.is_null() || handle == 0 {
         return None;
@@ -172,7 +165,9 @@ fn resolve_record(
         return None;
     }
     // SAFETY: `ptr` points at a live `SharedRecord` registered under `class`.
-    Some(std::sync::Arc::clone(unsafe { &*ptr.cast::<SharedRecord>() }))
+    Some(std::sync::Arc::clone(unsafe {
+        &*ptr.cast::<SharedRecord>()
+    }))
 }
 
 fn resolve_any_record(ctx: *const bn_abi::bn_ctx, handle: u64) -> Option<SharedRecord> {
@@ -440,7 +435,9 @@ pub extern "C" fn bn_rt_ffi_get_int8(ctx: *const bn_abi::bn_ctx, handle: u64) ->
     let Some(rec) = resolve_record(ctx, handle, c"BNFfi.Int8") else {
         return 0;
     };
-    let guard = rec.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let guard = rec
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     match guard.payload {
         CValuePayload::Int8(v) => i32::from(v),
         _ => 0,
@@ -452,7 +449,9 @@ pub extern "C" fn bn_rt_ffi_get_uint8(ctx: *const bn_abi::bn_ctx, handle: u64) -
     let Some(rec) = resolve_record(ctx, handle, c"BNFfi.UInt8") else {
         return 0;
     };
-    let guard = rec.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let guard = rec
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     match guard.payload {
         CValuePayload::UInt8(v) => i32::from(v),
         _ => 0,
@@ -464,7 +463,9 @@ pub extern "C" fn bn_rt_ffi_get_int16(ctx: *const bn_abi::bn_ctx, handle: u64) -
     let Some(rec) = resolve_record(ctx, handle, c"BNFfi.Int16") else {
         return 0;
     };
-    let guard = rec.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let guard = rec
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     match guard.payload {
         CValuePayload::Int16(v) => i32::from(v),
         _ => 0,
@@ -476,7 +477,9 @@ pub extern "C" fn bn_rt_ffi_get_uint16(ctx: *const bn_abi::bn_ctx, handle: u64) 
     let Some(rec) = resolve_record(ctx, handle, c"BNFfi.UInt16") else {
         return 0;
     };
-    let guard = rec.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let guard = rec
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     match guard.payload {
         CValuePayload::UInt16(v) => i32::from(v),
         _ => 0,
@@ -490,7 +493,9 @@ pub extern "C" fn bn_rt_ffi_get_int32(ctx: *const bn_abi::bn_ctx, handle: u64) -
     else {
         return 0;
     };
-    let guard = rec.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let guard = rec
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     match guard.payload {
         CValuePayload::Int32(v) | CValuePayload::Int(v) => v,
         _ => 0,
@@ -504,7 +509,9 @@ pub extern "C" fn bn_rt_ffi_get_uint32(ctx: *const bn_abi::bn_ctx, handle: u64) 
     else {
         return 0;
     };
-    let guard = rec.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let guard = rec
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     match guard.payload {
         CValuePayload::UInt32(v) | CValuePayload::UInt(v) => v as i32,
         _ => 0,
@@ -518,7 +525,9 @@ pub extern "C" fn bn_rt_ffi_get_int64(ctx: *const bn_abi::bn_ctx, handle: u64) -
     else {
         return 0;
     };
-    let guard = rec.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let guard = rec
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     match guard.payload {
         CValuePayload::Int64(v) | CValuePayload::Long(v) => v,
         _ => 0,
@@ -533,7 +542,9 @@ pub extern "C" fn bn_rt_ffi_get_uint64(ctx: *const bn_abi::bn_ctx, handle: u64) 
     else {
         return 0;
     };
-    let guard = rec.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let guard = rec
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     match guard.payload {
         CValuePayload::UInt64(v) | CValuePayload::ULong(v) | CValuePayload::SizeT(v) => v as i64,
         _ => 0,
@@ -545,7 +556,9 @@ pub extern "C" fn bn_rt_ffi_get_float(ctx: *const bn_abi::bn_ctx, handle: u64) -
     let Some(rec) = resolve_record(ctx, handle, c"BNFfi.Float") else {
         return 0.0;
     };
-    let guard = rec.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let guard = rec
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     match guard.payload {
         CValuePayload::Float(v) => f64::from(v),
         _ => 0.0,
@@ -557,7 +570,9 @@ pub extern "C" fn bn_rt_ffi_get_double(ctx: *const bn_abi::bn_ctx, handle: u64) 
     let Some(rec) = resolve_record(ctx, handle, c"BNFfi.Double") else {
         return 0.0;
     };
-    let guard = rec.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let guard = rec
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     match guard.payload {
         CValuePayload::Double(v) => v,
         _ => 0.0,
@@ -569,7 +584,9 @@ pub extern "C" fn bn_rt_ffi_get_bool(ctx: *const bn_abi::bn_ctx, handle: u64) ->
     let Some(rec) = resolve_record(ctx, handle, c"BNFfi.Bool") else {
         return 0;
     };
-    let guard = rec.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let guard = rec
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     match guard.payload {
         CValuePayload::Bool(v) => i32::from(v),
         _ => 0,
@@ -637,7 +654,13 @@ pub extern "C" fn bn_rt_ffi_call(
         }
     };
     let Some(args_rec) = resolve_record(ctx, args_handle, c"BNFfi.Args") else {
-        return failed(ctx, ERROR_INVALID_ARGUMENT, "Call", "invalid args handle", "");
+        return failed(
+            ctx,
+            ERROR_INVALID_ARGUMENT,
+            "Call",
+            "invalid args handle",
+            "",
+        );
     };
     let Some(result_rec) = resolve_any_record(ctx, result_handle) else {
         return failed(
@@ -696,7 +719,9 @@ pub extern "C" fn bn_rt_ffi_handle_read_string(
             "",
         );
     };
-    let guard = rec.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let guard = rec
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let ptr = match record_handle_ptr(&guard) {
         Ok(p) => p,
         Err(e) => {
@@ -747,7 +772,9 @@ fn resolve_handle_ptr(
             "",
         ));
     };
-    let guard = rec.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let guard = rec
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     match record_handle_ptr(&guard) {
         Ok(p) => Ok(p as *mut c_void),
         Err(e) => Err(failed(

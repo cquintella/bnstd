@@ -20,12 +20,15 @@ handle	EgressPolicy	bn_rt_web_egress_policy_destroy
 handle	Fields	bn_rt_web_fields_destroy
 handle	Form	bn_rt_web_form_destroy
 handle	Headers	bn_rt_web_headers_destroy
+handle	HeaderValues	bn_rt_web_header_values_destroy
 handle	Query	bn_rt_web_query_destroy
+handle	QueryValues	bn_rt_web_query_values_destroy
 handle	Request	bn_rt_web_request_destroy
 handle	Response	bn_rt_web_response_destroy
 handle	Scraper	bn_rt_web_scraper_destroy
 handle	Server	bn_rt_web_server_destroy
 handle	ServerOptions	bn_rt_web_server_options_destroy
+handle	Session	bn_rt_web_session_destroy
 handle	SessionStore	bn_rt_web_session_store_destroy
 handle	TLSConfig	bn_rt_web_tls_config_destroy
 
@@ -86,9 +89,11 @@ native	ClientReply.Status	bn_web_client_reply_status	self	-	i64
 native	ClientReply.TotalMs	bn_web_client_reply_total_ms	self	-	i64
 native	CookieJar.CONSTRUCTOR	bn_web_cookie_jar_create	static	-	handle
 native	CookieJar.Count	bn_web_cookie_jar_count	self	-	i64
+native	CookieJar.Delete	bn_web_cookie_jar_delete	self	string,string,string	void|error
 native	CookieJar.Get	bn_web_cookie_jar_get	self	string,string,string	string|error
 native	CookieJar.Set	bn_web_cookie_jar_set	self	string,string,string,string,i64	void|error
 native	CookieJar.SetWithPolicy	bn_web_cookie_jar_set_with_policy	self	string,string,string,string,i64,bool,bool,string	void|error
+native	EgressPolicy.CONSTRUCTOR	bn_web_egress_policy_create	static	string,string,string,i64,i64	handle
 native	EgressPolicy.New	bn_web_egress_policy_new	static	string,string,string,i64,i64	handle|error
 native	Fields.Add	bn_web_fields_add	self	string,string	void|error
 native	Fields.CONSTRUCTOR	bn_web_fields_create	static	-	handle
@@ -104,15 +109,26 @@ native	Headers.Count	bn_web_headers_count	self	-	i64
 native	Headers.Get	bn_web_headers_get	self	string	string|error
 native	Headers.New	bn_web_headers_new	static	-	handle|error
 native	Headers.Set	bn_web_headers_set	self	string,string	void|error
+native	HeaderValues.CONSTRUCTOR	bn_web_header_values_create	static	-	handle
+native	HeaderValues.Count	bn_web_header_values_count	self	-	i64
+native	HeaderValues.Get	bn_web_header_values_get	self	i64	string|error
 native	Query.Add	bn_web_query_add	self	string,string	void|error
 native	Query.CONSTRUCTOR	bn_web_query_create	static	-	handle
 native	Query.Encode	bn_web_query_encode	self	-	string|error
 native	Query.New	bn_web_query_new	static	-	handle|error
+native	QueryValues.CONSTRUCTOR	bn_web_query_values_create	static	-	handle
+native	QueryValues.Count	bn_web_query_values_count	self	-	i64
+native	QueryValues.Get	bn_web_query_values_get	self	i64	string|error
 native	Request.Body	bn_web_request_body	self	i64	string|error
 native	Request.CONSTRUCTOR	bn_web_request_create	static	-	handle
 native	Request.Cookie	bn_web_request_cookie	self	string	string|error
+native	Request.EffectiveClientAddress	bn_web_request_effective_client_address	self	-	address|error
+native	Request.Headers	bn_web_request_headers	self	string	handle|error
 native	Request.Method	bn_web_request_method	self	-	string
 native	Request.Param	bn_web_request_param	self	string	string|error
+native	Request.PeerAddress	bn_web_request_peer_address	self	-	address
+native	Request.Query	bn_web_request_query	self	string	handle|error
+native	Request.Session	bn_web_request_session	self	-	handle|error
 native	Request.Target	bn_web_request_target	self	-	string
 native	Response.ClearCookie	bn_web_response_clear_cookie	self	string,string,string	void|error
 native	Response.Close	bn_web_response_close	self	-	void|error
@@ -127,22 +143,51 @@ native	Response.SetStatus	bn_web_response_set_status	self	i64	void|error
 native	Response.Status	bn_web_response_status	self	-	i64
 native	Response.Write	bn_web_response_write	self	string	void|error
 native	Scraper.CONSTRUCTOR	bn_web_scraper_create	static	string	handle
+native	Scraper.Parse	bn_web_scraper_parse	static	string	handle|error
 native	Scraper.Text	bn_web_scraper_text	self	string	string|error
+native	Server.AcceptedRequests	bn_web_server_accepted_requests	self	-	i64
+native	Server.ActiveConnections	bn_web_server_active_connections	self	-	i64
+native	Server.ActiveRequests	bn_web_server_active_requests	self	-	i64
 native	Server.AddFilter	bn_web_server_add_filter	self	callback	void|error
+native	Server.AverageRequestDurationMs	bn_web_server_average_request_duration_ms	self	-	i64
 native	Server.Close	bn_web_server_close	self	i64	void|error
+native	Server.CompletedRequests	bn_web_server_completed_requests	self	-	i64
 native	Server.CONSTRUCTOR	bn_web_server_create	static	-	handle
 native	Server.Dispatch	bn_web_server_dispatch	self	handle,handle	void|error
+native	Server.FailedRequests	bn_web_server_failed_requests	self	-	i64
+native	Server.IsReady	bn_web_server_is_ready	self	-	bool
+native	Server.MaxRequestDurationMs	bn_web_server_max_request_duration_ms	self	-	i64
+native	Server.New	bn_web_server_new	static	handle	handle|error
+native	Server.PendingRequests	bn_web_server_pending_requests	self	-	i64
+native	Server.RateLimitedRequests	bn_web_server_rate_limited_requests	self	-	i64
+native	Server.RejectedRequests	bn_web_server_rejected_requests	self	-	i64
 native	Server.Route	bn_web_server_route	self	string,string,callback	void|error
 native	Server.Start	bn_web_server_start	self	endpoint	void|error
 native	Server.StartTLS	bn_web_server_start_tls	self	endpoint,handle	void|error
 native	Server.StartTLSWithOptions	bn_web_server_start_tls_with_options	self	endpoint,handle,handle	void|error
 native	Server.StartWithOptions	bn_web_server_start_with_options	self	endpoint,handle	void|error
 native	Server.Static	bn_web_server_static	self	string,string	void|error
+native	Server.Status	bn_web_server_status	self	-	string
 native	Server.Stop	bn_web_server_stop	self	i64	void|error
+native	Server.TimedOutRequests	bn_web_server_timed_out_requests	self	-	i64
+native	Server.TotalRequestDurationMs	bn_web_server_total_request_duration_ms	self	-	i64
+native	Server.UseQueue	bn_web_server_use_queue	self	handle	void|error
 native	Server.UseSessions	bn_web_server_use_sessions	self	i64,i64	void|error
 native	ServerOptions.CONSTRUCTOR	bn_web_server_options_store	static	i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,bool	handle
 native	ServerOptions.New	bn_web_server_options_new	static	i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,i64,bool	handle|error
+native	Session.CONSTRUCTOR	bn_web_session_create	static	-	handle
+native	Session.End	bn_web_session_end	self	-	void|error
+native	Session.Get	bn_web_session_get	self	string	string|error
+native	Session.Id	bn_web_session_id	self	-	string
+native	Session.Remove	bn_web_session_remove	self	string	void|error
+native	Session.Rotate	bn_web_session_rotate	self	-	void|error
+native	Session.Set	bn_web_session_set	self	string,string	void|error
+native	SessionStore.CONSTRUCTOR	bn_web_session_store_construct	static	i64,i64	handle
 native	SessionStore.Create	bn_web_session_store_create	self	string	string|error
+native	SessionStore.Delete	bn_web_session_store_delete	self	string	void|error
 native	SessionStore.Get	bn_web_session_store_get	self	string	string|error
 native	SessionStore.New	bn_web_session_store_new	static	i64,i64	handle|error
+native	SessionStore.Rotate	bn_web_session_store_rotate	self	string,string	string|error
+native	SessionStore.Set	bn_web_session_store_set	self	string,string	void|error
+native	TLSConfig.CONSTRUCTOR	bn_web_tls_config_create	static	string,string	handle
 native	TLSConfig.FromPEM	bn_web_tls_from_pem	static	string,string	handle|error

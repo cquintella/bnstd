@@ -120,7 +120,12 @@ fn register_json(ctx: *const bn_ctx, doc: JsonDocument) -> u64 {
     let host_context = unsafe { (*ctx).host_context };
     // SAFETY: `host` was checked non-null.
     let arc_register = unsafe { (*host).arc_register };
-    let id = arc_register(host_context, JSON_ARC_CLASS.as_ptr(), payload, Some(bn_rt_json_destroy));
+    let id = arc_register(
+        host_context,
+        JSON_ARC_CLASS.as_ptr(),
+        payload,
+        Some(bn_rt_json_destroy),
+    );
     if id == 0 {
         // SAFETY: `payload` was just allocated and not registered.
         drop(unsafe { Box::from_raw(payload.cast::<JsonDocument>()) });
@@ -363,8 +368,9 @@ pub extern "C" fn bn_rt_json_set_json(
     let Some(key) = c_str(key) else {
         return BN_JSON_INVALID_ARGUMENT;
     };
-    let outcome = resolve_json(ctx, parent)
-        .and_then(|parent_doc| resolve_json(ctx, child).and_then(|child_doc| move_into(parent_doc, key, child_doc)));
+    let outcome = resolve_json(ctx, parent).and_then(|parent_doc| {
+        resolve_json(ctx, child).and_then(|child_doc| move_into(parent_doc, key, child_doc))
+    });
     status(ctx, "BNJson.Json.SetJson", outcome)
 }
 
@@ -387,8 +393,9 @@ pub extern "C" fn bn_rt_json_set_json_at(
 #[allow(unsafe_code)] // C ABI: two opaque handles in, status out.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_json_append_json(ctx: *const bn_ctx, parent: u64, child: u64) -> i32 {
-    let outcome = resolve_json(ctx, parent)
-        .and_then(|parent_doc| resolve_json(ctx, child).and_then(|child_doc| append_moved(parent_doc, child_doc)));
+    let outcome = resolve_json(ctx, parent).and_then(|parent_doc| {
+        resolve_json(ctx, child).and_then(|child_doc| append_moved(parent_doc, child_doc))
+    });
     status(ctx, "BNJson.Json.AppendJson", outcome)
 }
 

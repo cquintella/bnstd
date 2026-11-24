@@ -14,7 +14,10 @@ fn bnsqlite_companion_fixtures_validate_semantic_rules() {
         .expect("run bni");
     assert!(!missing_out.status.success());
     let stderr = String::from_utf8_lossy(&missing_out.stderr);
-    assert!(stderr.contains("E0450"), "expected E0450, got: {stderr}");
+    assert!(
+        stderr.contains("TYPE_MISMATCH"),
+        "expected TYPE_MISMATCH, got: {stderr}"
+    );
 
     let ok_path = workspace_root().join("tests/modules/bnsqlite-companion/main.bn");
     let ok_out = bni()
