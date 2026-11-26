@@ -188,7 +188,7 @@ pub fn uuid_v7() -> String {
     let millis = u64::try_from(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .expect("system clock before UNIX epoch")
+            .unwrap_or_default()
             .as_millis(),
     )
     .unwrap_or(0);
