@@ -180,3 +180,90 @@ fn ffi_handle_constructor_is_private() {
         "NEW C.Handle() must be rejected because CONSTRUCTOR is PRIVATE"
     );
 }
+
+#[test]
+fn ffi_rejects_string_result_and_copies_foreign_strings() {
+    let root = manifest_dir();
+    let temp_dir = TestDir::new("bnffi-string-gate").expect("create test dir");
+    let c_source = root.join("tests/ffi/bnffi_test.c");
+    build_c_library(&c_source, temp_dir.path(), "bnffi_test");
+
+    let file = temp_dir.join("main.bn");
+    fs::write(
+        &file,
+        r#"IMPORT BNFfi AS C
+FUNCTION Start() AS INTEGER
+    LET args AS C.Args = NEW C.Args()
+    LET bad_out AS C.String = NEW C.String("placeholder")
+    LET bad_call AS VOID OR Error = C.Call("bnffi_test", "test_static_string", args, bad_out)
+    IF NOT (bad_call IS Error) THEN
+        PRINT "FAIL: C.String must be rejected as a return result"
+        RETURN 1
+    END IF
+    IF bad_call.Code <> C.INVALID_SIGNATURE THEN
+        PRINT "FAIL: expected INVALID_SIGNATURE, got ", bad_call.Code
+        RETURN 1
+    END IF
+
+    LET handle_out AS C.HandleResult = NEW C.HandleResult()
+    LET ok AS VOID OR Error = C.Call("bnffi_test", "test_static_string", args, handle_out)
+    IF ok IS Error THEN
+        PRINT "FAIL: ", ok.Message
+        RETURN 1
+    END IF
+    LET h AS C.Handle OR NULL = handle_out.Value()
+    IF h IS NULL THEN
+        PRINT "FAIL: null handle"
+        RETURN 1
+    END IF
+    LET copied AS STRING OR Error = h.ReadString()
+    IF copied IS Error THEN
+        PRINT "FAIL: ", copied.Message
+        RETURN 1
+    END IF
+    RELEASE copied
+    LET second AS STRING OR Error = h.ReadString()
+    IF second IS Error THEN
+        PRINT "FAIL: ", second.Message
+        RETURN 1
+    END IF
+    PRINT second
+    RETURN 0
+END FUNCTION
+"#,
+    )
+    .expect("write source");
+
+    let mut bni_cmd = bni();
+    bni_cmd
+        .arg("run")
+        .arg("--ffi-path")
+        .arg(temp_dir.path())
+        .arg(&file);
+    let bni_out = run(&mut bni_cmd, None, PROCESS_TIMEOUT).expect("run bni");
+    assert!(
+        bni_out.status.success(),
+        "bni failed:\nstderr: {}\nstdout: {}",
+        String::from_utf8_lossy(&bni_out.stderr),
+        String::from_utf8_lossy(&bni_out.stdout)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&bni_out.stdout).trim(),
+        "hello from C"
+    );
+
+    let native_bin = compile_native(&file, &temp_dir);
+    let mut native_cmd = Command::new(&native_bin);
+    native_cmd.env("BN_LIBRARY_PATH", temp_dir.path());
+    let bnc_out = run(&mut native_cmd, None, PROCESS_TIMEOUT).expect("run bnc");
+    assert!(
+        bnc_out.status.success(),
+        "bnc failed:\nstderr: {}\nstdout: {}",
+        String::from_utf8_lossy(&bnc_out.stderr),
+        String::from_utf8_lossy(&bnc_out.stdout)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&bnc_out.stdout).trim(),
+        "hello from C"
+    );
+}
