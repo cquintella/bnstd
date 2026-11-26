@@ -56,7 +56,8 @@ fn console_bytes(sink: &HostSink, bytes: &[u8]) -> io::Result<()> {
     if status == BN_OK {
         Ok(())
     } else {
-        Err(io::Error::from(io::ErrorKind::BrokenPipe))
+        Err(bn_abi::take_last_host_io_error()
+            .unwrap_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe)))
     }
 }
 
@@ -75,7 +76,8 @@ impl Write for HostFile {
         if status == BN_OK {
             Ok(buffer.len())
         } else {
-            Err(io::Error::from(io::ErrorKind::BrokenPipe))
+            Err(bn_abi::take_last_host_io_error()
+                .unwrap_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe)))
         }
     }
 
@@ -105,7 +107,8 @@ impl LogSink for HostSink {
         if status == BN_OK {
             Ok(())
         } else {
-            Err(io::Error::from(io::ErrorKind::BrokenPipe))
+            Err(bn_abi::take_last_host_io_error()
+                .unwrap_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe)))
         }
     }
 
@@ -119,7 +122,8 @@ impl LogSink for HostSink {
         let mut file = 0;
         let status = (self.host.file_open_append)(self.host_context, path.as_ptr(), &raw mut file);
         if status != BN_OK {
-            return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+            return Err(bn_abi::take_last_host_io_error()
+                .unwrap_or_else(|| io::Error::from(io::ErrorKind::PermissionDenied)));
         }
         Ok(Box::new(HostFile {
             host: self.host,

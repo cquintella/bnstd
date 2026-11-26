@@ -12,8 +12,8 @@
 use super::{ClientReply, EgressPolicy, Form};
 use crate::web_error::{SizeLimit, WebFailure};
 
-/// The boundary between the parts of a multipart form body.
-const FORM_BOUNDARY: &str = "----BNWebFormBoundary7MA4YWxkTrZu0gW";
+/// The prefix of a random boundary between the parts of a multipart form body.
+const FORM_BOUNDARY_PREFIX: &str = "----BNWebFormBoundary";
 /// The header a body's media type travels in.
 const CONTENT_TYPE: &str = "content-type";
 /// The name a file part gets when its path has none.
@@ -146,51 +146,102 @@ pub fn with_content_type(
 
 impl Form {
     /// The `multipart/form-data` body of the form and its content type.
-    #[must_use]
-    pub fn multipart(&self) -> (Vec<u8>, String) {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WebFailure`] when entropy is unavailable, a file part cannot
+    /// be read under the active filesystem policy, or the form body exceeds the
+    /// configured request body limit.
+    pub fn multipart(&self) -> Result<(Vec<u8>, String), WebFailure> {
+        let boundary = form_boundary()?;
+        let limit = crate::web_limits().max_body_bytes;
         let mut body = Vec::new();
         for (name, value) in &self.fields {
-            body.extend_from_slice(
+            push_bounded(
+                &mut body,
                 format!(
-                    "--{FORM_BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+                    "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
                 )
                 .as_bytes(),
-            );
+                limit,
+            )?;
         }
         for (name, path, content_type) in &self.files {
             let filename = std::path::Path::new(path)
                 .file_name()
                 .and_then(|file| file.to_str())
                 .unwrap_or(DEFAULT_FILE_NAME);
-            body.extend_from_slice(
+            push_bounded(
+                &mut body,
                 format!(
-                    "--{FORM_BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{filename}\"\r\nContent-Type: {content_type}\r\n\r\n"
+                    "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{filename}\"\r\nContent-Type: {content_type}\r\n\r\n"
                 )
                 .as_bytes(),
-            );
-            body.extend_from_slice(&form_file(path));
-            body.extend_from_slice(b"\r\n");
+                limit,
+            )?;
+            let remaining = limit.checked_sub(body.len()).ok_or(WebFailure::TooLarge {
+                what: SizeLimit::RequestBody,
+                limit,
+            })?;
+            let bytes = form_file(path, remaining)?;
+            push_bounded(&mut body, &bytes, limit)?;
+            push_bounded(&mut body, b"\r\n", limit)?;
         }
-        body.extend_from_slice(format!("--{FORM_BOUNDARY}--\r\n").as_bytes());
-        (
-            body,
-            format!("multipart/form-data;boundary={FORM_BOUNDARY}"),
-        )
+        push_bounded(&mut body, format!("--{boundary}--\r\n").as_bytes(), limit)?;
+        Ok((body, format!("multipart/form-data;boundary={boundary}")))
     }
 }
 
-/// The bytes of a form file part, read as both backends always have: whole,
-/// outside the filesystem policy, and empty when the file cannot be read. The
-/// bounded, policy-checked read replaces this one function.
-#[expect(clippy::verbose_file_reads, reason = "kept as it was; see the note")]
-fn form_file(path: &str) -> Vec<u8> {
-    use std::io::Read as _;
-    let Ok(mut file) = std::fs::File::open(path) else {
-        return Vec::new();
-    };
-    let mut bytes = Vec::new();
-    let _ = file.read_to_end(&mut bytes);
-    bytes
+fn form_boundary() -> Result<String, WebFailure> {
+    use crate::web_state::{EntropyProvider as _, SystemEntropy};
+    use std::fmt::Write as _;
+    let mut entropy = [0_u8; 16];
+    SystemEntropy.fill(&mut entropy).map_err(|_| {
+        WebFailure::Unavailable(crate::catalog::text("session.entropy_unavailable").into())
+    })?;
+    let mut boundary = String::with_capacity(FORM_BOUNDARY_PREFIX.len() + 32);
+    boundary.push_str(FORM_BOUNDARY_PREFIX);
+    for byte in entropy {
+        let _ = write!(boundary, "{byte:02x}");
+    }
+    Ok(boundary)
+}
+
+fn push_bounded(body: &mut Vec<u8>, chunk: &[u8], limit: usize) -> Result<(), WebFailure> {
+    if body.len().saturating_add(chunk.len()) > limit {
+        return Err(WebFailure::TooLarge {
+            what: SizeLimit::RequestBody,
+            limit,
+        });
+    }
+    body.extend_from_slice(chunk);
+    Ok(())
+}
+
+/// The bytes of a form file part, read under the active filesystem policy and
+/// bounded by `max_bytes`.
+fn form_file(path: &str, max_bytes: usize) -> Result<Vec<u8>, WebFailure> {
+    use bn_rt::static_file::{StaticReadError, read_under_policy};
+    read_under_policy(std::path::Path::new(path), max_bytes)
+        .map(|file| file.bytes)
+        .map_err(|error| match error {
+            StaticReadError::TooLarge => WebFailure::TooLarge {
+                what: SizeLimit::RequestBody,
+                limit: crate::web_limits().max_body_bytes,
+            },
+            StaticReadError::NotFound => WebFailure::NotFound(crate::catalog::fill(
+                "client.form_file_missing",
+                &[("path", &path)],
+            )),
+            StaticReadError::Forbidden => WebFailure::InvalidArgument(crate::catalog::fill(
+                "client.form_file_denied",
+                &[("path", &path)],
+            )),
+            StaticReadError::Io(reason) => WebFailure::InvalidArgument(crate::catalog::fill(
+                "client.form_file_io",
+                &[("path", &path), ("error", &reason)],
+            )),
+        })
 }
 
 /// The methods the 0.3 `Client.Request` API sends.

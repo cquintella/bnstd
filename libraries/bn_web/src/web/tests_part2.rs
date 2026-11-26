@@ -367,7 +367,7 @@ fn ssrf_guard_reclassifies_ipv4_mapped_ipv6_as_ipv4() {
             "{address} must match IPv4 CIDRs"
         );
     }
-    for address in ["::ffff:169.254.169.254", "::ffff:100.64.0.1"] {
+    for address in ["::ffff:169.254.169.254", "::ffff:100.64.0.1", "::1"] {
         assert!(
             policy
                 .filter_allowed_addresses("http", 80, &[address.parse().unwrap()])
@@ -375,6 +375,19 @@ fn ssrf_guard_reclassifies_ipv4_mapped_ipv6_as_ipv4() {
             "{address} outside CIDR must be rejected"
         );
     }
+    let all_ipv4 = super::EgressPolicy::from_csv("http", "0.0.0.0/0", "80", 1, 1000).unwrap();
+    assert!(
+        all_ipv4
+            .filter_allowed_addresses("http", 80, &["::1".parse().unwrap()])
+            .is_err(),
+        "::1 must not be reclassified as IPv4"
+    );
+    assert!(
+        all_ipv4
+            .filter_allowed_addresses("http", 80, &["::ffff:127.0.0.1".parse().unwrap()])
+            .is_ok(),
+        "::ffff:127.0.0.1 must match 0.0.0.0/0"
+    );
 }
 
 #[test]

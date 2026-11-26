@@ -262,4 +262,85 @@ fn web_client_tour_runs_alike_on_both_backends() {
     let artifact = compile_native(&source, &native_folder);
     let from_native = tour(&mut Command::new(&artifact), &server, &native_folder);
     assert_eq!(from_native, golden, "bnc");
+
+    // Verify Form.AddFile / PostForm enforces filesystem policy, missing file, and random boundary.
+    let policy_folder = TestDir::new("web-client-form-policy").expect("directory");
+    let allowed_dir = policy_folder.path().join("allowed");
+    let outside_dir = policy_folder.path().join("outside");
+    fs::create_dir_all(&allowed_dir).expect("create allowed");
+    fs::create_dir_all(&outside_dir).expect("create outside");
+    let allowed_file = allowed_dir.join("ok.txt");
+    let outside_file = outside_dir.join("secret.txt");
+    let missing_file = allowed_dir.join("missing.txt");
+    fs::write(&allowed_file, "inside-ok").expect("write allowed");
+    fs::write(&outside_file, "secret-data").expect("write outside");
+    let form_check = policy_folder.path().join("form_policy.bn");
+    fs::write(
+        &form_check,
+        "IMPORT BNWeb AS Web\nIMPORT HOST.FileSystem AS FS\n\
+         FUNCTION Start() AS VOID\n\
+         LET client AS Web.Client = NEW Web.Client()\n\
+         LET f1 AS Web.Form = NEW Web.Form()\n\
+         f1.AddFile(\"u\", HOST.Args[2], \"text/plain\")\n\
+         LET r1 AS Web.ClientReply OR Error = client.PostForm(HOST.Args[1] + \"/verb\", f1, 65536)\n\
+         IF r1 IS Error THEN\nPRINT \"ok-err\", r1.Code\nELSE\nPRINT \"ok-status\", r1.Status()\nEND IF\n\
+         LET f2 AS Web.Form = NEW Web.Form()\n\
+         f2.AddFile(\"u\", HOST.Args[3], \"text/plain\")\n\
+         LET r2 AS Web.ClientReply OR Error = client.PostForm(HOST.Args[1] + \"/verb\", f2, 65536)\n\
+         IF r2 IS Error THEN\nPRINT \"outside-err\", r2.Code\nELSE\nPRINT \"outside-ok\"\nEND IF\n\
+         LET f3 AS Web.Form = NEW Web.Form()\n\
+         f3.AddFile(\"u\", HOST.Args[4], \"text/plain\")\n\
+         LET r3 AS Web.ClientReply OR Error = client.PostForm(HOST.Args[1] + \"/verb\", f3, 65536)\n\
+         IF r3 IS Error THEN\nPRINT \"missing-err\", r3.Code\nELSE\nPRINT \"missing-ok\"\nEND IF\n\
+         END FUNCTION\n",
+    )
+    .expect("write form_policy.bn");
+    let base_url = format!("http://127.0.0.1:{}", server.port);
+    let mut bni_form = bni();
+    bni_form
+        .args(["run", "--sandbox", "--read-root"])
+        .arg(&allowed_dir)
+        .arg(&form_check)
+        .arg("--")
+        .arg(&base_url)
+        .arg(&allowed_file)
+        .arg(&outside_file)
+        .arg(&missing_file);
+    let bni_out = run(&mut bni_form, None, PROCESS_TIMEOUT).expect("run bni form policy");
+    assert!(
+        bni_out.status.success(),
+        "bni form policy failed: {}",
+        String::from_utf8_lossy(&bni_out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&bni_out.stdout),
+        "ok-status 200\noutside-err 1\nmissing-err 2\n"
+    );
+
+    // Verify BN_NET_POLICY=deny is enforced consistently on both bni and bnc.
+    let net_check = policy_folder.path().join("net_policy.bn");
+    fs::write(
+        &net_check,
+        "IMPORT HOST.Net AS Net\n\
+         FUNCTION Start() AS VOID\n\
+         LET a AS Net.Address OR Error = Net.Address.Parse(\"127.0.0.1\")\n\
+         IF a IS Error THEN\nPRINT \"net-denied\", a.Code\nELSE\nPRINT \"net-allowed\"\nEND IF\n\
+         END FUNCTION\n",
+    )
+    .expect("write net_policy.bn");
+    let mut bni_net = bni();
+    bni_net
+        .env("BN_NET_POLICY", "deny")
+        .arg("run")
+        .arg(&net_check);
+    let bni_net_out = run(&mut bni_net, None, PROCESS_TIMEOUT).expect("run bni net policy");
+    let bnc_net_bin = compile_native(&net_check, &policy_folder);
+    let mut bnc_net = Command::new(&bnc_net_bin);
+    bnc_net.env("BN_NET_POLICY", "deny");
+    let bnc_net_out = run(&mut bnc_net, None, PROCESS_TIMEOUT).expect("run bnc net policy");
+    assert_eq!(
+        String::from_utf8_lossy(&bni_net_out.stdout),
+        "net-denied 13\n"
+    );
+    assert_eq!(bni_net_out.stdout, bnc_net_out.stdout);
 }

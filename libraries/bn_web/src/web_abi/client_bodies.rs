@@ -271,9 +271,13 @@ fn client_post_form(
         );
     };
     let (body, content_type) =
-        with_arc::<crate::web::Form, _>(ctx, form, FORM_ARC_CLASS, |f| f.clone())
+        match with_arc::<crate::web::Form, _>(ctx, form, FORM_ARC_CLASS, |f| f.clone())
             .unwrap_or_default()
-            .multipart();
+            .multipart()
+        {
+            Ok(encoded) => encoded,
+            Err(failure) => return record_failure(ctx, operation, &failure),
+        };
     do_client_transfer(
         ctx,
         operation,

@@ -138,7 +138,7 @@ impl EgressPolicy {
             }
             let normalized = match address {
                 IpAddr::V4(addr) => IpAddr::V4(addr),
-                IpAddr::V6(addr) => addr.to_ipv4().map_or(IpAddr::V6(addr), IpAddr::V4),
+                IpAddr::V6(addr) => addr.to_ipv4_mapped().map_or(IpAddr::V6(addr), IpAddr::V4),
             };
             if let Ok(net_addr) = bn_core_net::Address::parse(&normalized.to_string()) {
                 if !cidrs.iter().any(|cidr| cidr.contains(net_addr)) {
