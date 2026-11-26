@@ -9,8 +9,6 @@
 //! gets the same answer on both backends.
 use std::path::Path;
 
-use bn_rt::static_file::StaticReadError;
-
 use super::static_files::{StaticFileContent, StaticFileError, StaticFileOpener};
 
 /// Opener that reads through the runtime's policy-checked static reader.
@@ -23,17 +21,7 @@ impl StaticFileOpener for PolicyFileOpener {
         path: &Path,
         max_bytes: usize,
     ) -> Result<StaticFileContent, StaticFileError> {
-        let file =
-            bn_rt::static_file::read_under_policy(path, max_bytes).map_err(|err| match err {
-                StaticReadError::NotFound => StaticFileError::NotFound,
-                StaticReadError::Forbidden => StaticFileError::Forbidden,
-                StaticReadError::TooLarge => StaticFileError::TooLarge,
-                StaticReadError::Io(message) => StaticFileError::Io(message),
-            })?;
-        Ok(StaticFileContent {
-            bytes: file.bytes,
-            mtime_secs: file.mtime_secs,
-        })
+        crate::web_abi::read_static_under_policy(path, max_bytes)
     }
 }
 

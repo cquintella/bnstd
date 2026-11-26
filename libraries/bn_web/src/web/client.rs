@@ -157,24 +157,29 @@ impl Form {
         let limit = crate::web_limits().max_body_bytes;
         let mut body = Vec::new();
         for (name, value) in &self.fields {
+            let safe_name = sanitize_header_token(name);
             push_bounded(
                 &mut body,
                 format!(
-                    "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+                    "--{boundary}\r\nContent-Disposition: form-data; name=\"{safe_name}\"\r\n\r\n{value}\r\n"
                 )
                 .as_bytes(),
                 limit,
             )?;
         }
         for (name, path, content_type) in &self.files {
-            let filename = std::path::Path::new(path)
-                .file_name()
-                .and_then(|file| file.to_str())
-                .unwrap_or(DEFAULT_FILE_NAME);
+            let safe_name = sanitize_header_token(name);
+            let filename = sanitize_header_token(
+                std::path::Path::new(path)
+                    .file_name()
+                    .and_then(|file| file.to_str())
+                    .unwrap_or(DEFAULT_FILE_NAME),
+            );
+            let safe_content_type = sanitize_header_token(content_type);
             push_bounded(
                 &mut body,
                 format!(
-                    "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{filename}\"\r\nContent-Type: {content_type}\r\n\r\n"
+                    "--{boundary}\r\nContent-Disposition: form-data; name=\"{safe_name}\"; filename=\"{filename}\"\r\nContent-Type: {safe_content_type}\r\n\r\n"
                 )
                 .as_bytes(),
                 limit,
@@ -218,26 +223,36 @@ fn push_bounded(body: &mut Vec<u8>, chunk: &[u8], limit: usize) -> Result<(), We
     Ok(())
 }
 
+fn sanitize_header_token(value: &str) -> String {
+    value
+        .chars()
+        .map(|ch| match ch {
+            '\r' | '\n' | '"' => '_',
+            other => other,
+        })
+        .collect()
+}
+
 /// The bytes of a form file part, read under the active filesystem policy and
 /// bounded by `max_bytes`.
 fn form_file(path: &str, max_bytes: usize) -> Result<Vec<u8>, WebFailure> {
-    use bn_rt::static_file::{StaticReadError, read_under_policy};
-    read_under_policy(std::path::Path::new(path), max_bytes)
+    use super::static_files::StaticFileError;
+    crate::web_abi::read_static_under_policy(std::path::Path::new(path), max_bytes)
         .map(|file| file.bytes)
         .map_err(|error| match error {
-            StaticReadError::TooLarge => WebFailure::TooLarge {
+            StaticFileError::TooLarge => WebFailure::TooLarge {
                 what: SizeLimit::RequestBody,
                 limit: crate::web_limits().max_body_bytes,
             },
-            StaticReadError::NotFound => WebFailure::NotFound(crate::catalog::fill(
+            StaticFileError::NotFound => WebFailure::NotFound(crate::catalog::fill(
                 "client.form_file_missing",
                 &[("path", &path)],
             )),
-            StaticReadError::Forbidden => WebFailure::InvalidArgument(crate::catalog::fill(
+            StaticFileError::Forbidden => WebFailure::InvalidArgument(crate::catalog::fill(
                 "client.form_file_denied",
                 &[("path", &path)],
             )),
-            StaticReadError::Io(reason) => WebFailure::InvalidArgument(crate::catalog::fill(
+            StaticFileError::Io(reason) => WebFailure::InvalidArgument(crate::catalog::fill(
                 "client.form_file_io",
                 &[("path", &path), ("error", &reason)],
             )),

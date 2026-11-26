@@ -125,7 +125,7 @@ pub extern "C" fn bn_web_server_route(
     route_impl(ctx, handle, method, pattern, CallbackHandler::Native(handler_fn))
 }
 
-fn allows_filesystem(ctx: *const bn_ctx) -> bool {
+pub(super) fn allows_filesystem(ctx: *const bn_ctx) -> bool {
     let ctx = effective_ctx(ctx);
     if ctx.is_null() {
         return false;
@@ -266,6 +266,7 @@ fn start_server_internal(
     options_handle: Option<u64>,
     operation: &str,
 ) -> i32 {
+    ensure_socket_quota_hooks();
     let Some((filters, routes, state_arc)) =
         with_arc::<ServerEntry, _>(ctx, handle, SERVER_ARC_CLASS, |entry| {
             (

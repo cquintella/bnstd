@@ -29,6 +29,70 @@ fn log_errors_match_across_backends() {
          1 BNLog.Logger.Close\nok\n4 BNLog.Logger.Info\n4 BNLog.Logger.SetLevel\nok\n"
     );
     native_matches_interpreter(path);
+
+    // HostSink preserves NotFound (IO_FAILED = 5) vs PermissionDenied (CAPABILITY_REQUIRED = 6)
+    // across both bni and native bnc staticlib boundaries.
+    let dir = TestDir::new("log-host-io-kinds").expect("create log io dir");
+    let missing_log = dir
+        .join("missing-parent-dir")
+        .join("app.log")
+        .display()
+        .to_string()
+        .replace('\\', "\\\\");
+    let io_prog = dir.join("io_kinds.bn");
+    fs::write(
+        &io_prog,
+        format!(
+            "IMPORT BNLog AS Log\nIMPORT HOST.FileSystem AS FS\n\
+             FUNCTION Start() AS VOID\n\
+             LET made AS Log.Logger OR Error = Log.Logger.New(\"app\", \"JSON\", \"{missing_log}\")\n\
+             IF made IS Error THEN\nPRINT made.Code, made.Operation, made.Cause\nELSE\nPRINT \"ok\"\nEND IF\n\
+             END FUNCTION\n"
+        ),
+    )
+    .expect("write io_kinds.bn");
+    let built_bin = dir.join(format!("io_kinds{}", std::env::consts::EXE_SUFFIX));
+    let built = bnc()
+        .args([
+            io_prog.to_str().expect("source"),
+            "-o",
+            built_bin.to_str().expect("binary"),
+        ])
+        .output()
+        .expect("compile io_kinds");
+    assert_eq!(
+        built.status.code(),
+        Some(0),
+        "bnc io_kinds failed: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let mut outputs = Vec::new();
+    for env_policy in [None, Some("deny")] {
+        let mut interp = bni();
+        interp.args(["run", io_prog.to_str().expect("source")]);
+        let mut native = Command::new(&built_bin);
+        if let Some(policy) = env_policy {
+            interp.env("BN_FS_POLICY", policy);
+            native.env("BN_FS_POLICY", policy);
+        }
+        let interp_out = interp.output().expect("run bni io_kinds");
+        let native_out = native.output().expect("run bnc io_kinds");
+        let interp_text = String::from_utf8_lossy(&interp_out.stdout).into_owned();
+        let native_text = String::from_utf8_lossy(&native_out.stdout).into_owned();
+        assert!(
+            interp_text.starts_with("5 BNLog.Logger.New "),
+            "bni env={env_policy:?}: {interp_text}"
+        );
+        assert_eq!(
+            interp_text, native_text,
+            "bni vs bnc mismatch for env={env_policy:?}"
+        );
+        outputs.push(interp_text);
+    }
+    assert_ne!(
+        outputs[0], outputs[1],
+        "NotFound cause must differ from policy-denied PermissionDenied cause"
+    );
 }
 
 /// A logger created inside an `ASYNC` task writes the same record on both

@@ -270,14 +270,26 @@ fn client_post_form(
             &WebFailure::InvalidArgument("invalid_url".into()),
         );
     };
-    let (body, content_type) =
-        match with_arc::<crate::web::Form, _>(ctx, form, FORM_ARC_CLASS, |f| f.clone())
-            .unwrap_or_default()
-            .multipart()
-        {
-            Ok(encoded) => encoded,
-            Err(failure) => return record_failure(ctx, operation, &failure),
-        };
+    let form_value = with_arc::<crate::web::Form, _>(ctx, form, FORM_ARC_CLASS, |f| f.clone())
+        .unwrap_or_default();
+    if !form_value.files.is_empty() && !super::allows_filesystem(ctx) {
+        let path = form_value
+            .files
+            .first()
+            .map_or("", |(_, path, _)| path.as_str());
+        return record_failure(
+            ctx,
+            operation,
+            &WebFailure::InvalidArgument(crate::catalog::fill(
+                "client.form_file_denied",
+                &[("path", &path)],
+            )),
+        );
+    }
+    let (body, content_type) = match form_value.multipart() {
+        Ok(encoded) => encoded,
+        Err(failure) => return record_failure(ctx, operation, &failure),
+    };
     do_client_transfer(
         ctx,
         operation,

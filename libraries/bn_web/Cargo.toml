@@ -21,7 +21,6 @@ bn_core_compress = { path = "../bn_core_compress" }
 bn_core_dispatch = { path = "../bn_core_dispatch" }
 bn_core_log = { path = "../bn_core_log" }
 bn_core_net = { path = "../../../basicnext/crates/bn_core_net" }
-bn_rt = { path = "../../../basicnext/crates/bn_rt" }
 bn_types = { path = "../../../basicnext/crates/bn_types" }
 http-body-util = "0.1.5"
 hyper = { version = "1.11.1", default-features = false, features = ["client", "http1", "http2", "server"] }

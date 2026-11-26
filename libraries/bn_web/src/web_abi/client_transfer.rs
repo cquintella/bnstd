@@ -26,6 +26,7 @@ pub(crate) fn do_client_transfer(
     maximum: i64,
     out_reply: *mut u64,
 ) -> i32 {
+    super::ensure_socket_quota_hooks();
     let logger = with_arc::<u64, _>(ctx, client_handle, CLIENT_ARC_CLASS, |id| *id).unwrap_or(0);
     let headers = with_arc::<crate::web::Headers, _>(ctx, headers_handle, HEADERS_ARC_CLASS, |h| {
         h.entries.clone()

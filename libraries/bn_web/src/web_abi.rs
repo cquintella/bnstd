@@ -40,19 +40,114 @@ unsafe extern "C" {
         cause: *const c_char,
     );
     fn bn_abi_program_context() -> *const bn_ctx;
+    fn bn_rt_str_from_bytes(bytes: *const u8, len: usize) -> *mut c_char;
+    fn bn_rt_str_utf8_bytes(ptr: *const c_char, out_len: *mut usize) -> *const u8;
+    fn bn_rt_static_file_read_under_policy(
+        path_ptr: *const u8,
+        path_len: usize,
+        max_bytes: usize,
+        out_ptr: *mut *mut u8,
+        out_len: *mut usize,
+        out_mtime: *mut u64,
+        err_ptr: *mut u8,
+        err_cap: usize,
+        err_len: *mut usize,
+    ) -> i32;
+    fn bn_rt_static_file_free(ptr: *mut u8, len: usize);
 }
 
 // ---- Native String Marshalling -------------------------------------------
 
-// One STRING layout for the whole runtime: `bn_rt::string` owns the header,
-// the reader's checks and the allocator; this module does not copy them.
+// One STRING layout for the whole runtime: calls cross into `bn_rt_*` via
+// the C ABI so a `staticlib` archive never carries a second `bn_rt` copy.
 
-pub(crate) use bn_rt::string::c_string_from_bytes;
+pub(crate) fn c_string_from_bytes(bytes: &[u8]) -> *mut c_char {
+    let ptr = if bytes.is_empty() {
+        std::ptr::null()
+    } else {
+        bytes.as_ptr()
+    };
+    // SAFETY: `ptr` is null for empty slices or points to `bytes.len()` valid bytes.
+    unsafe { bn_rt_str_from_bytes(ptr, bytes.len()) }
+}
 
 /// A STRING payload as owned text. Null, any other pointer and invalid UTF-8
 /// are `None`: the reader never guesses a C string.
 pub(crate) fn string_text(ptr: *const c_char) -> Option<String> {
-    bn_rt::string::string_text(ptr)
+    if ptr.is_null() {
+        return None;
+    }
+    let mut len = 0_usize;
+    // SAFETY: `ptr` is checked non-null and `out_len` points to stack storage.
+    let bytes_ptr = unsafe { bn_rt_str_utf8_bytes(ptr, &raw mut len) };
+    if bytes_ptr.is_null() {
+        return None;
+    }
+    let slice = if len == 0 {
+        &[][..]
+    } else {
+        // SAFETY: `bn_rt_str_utf8_bytes` guarantees `bytes_ptr` holds `len` valid UTF-8 bytes.
+        unsafe { std::slice::from_raw_parts(bytes_ptr, len) }
+    };
+    std::str::from_utf8(slice).ok().map(str::to_owned)
+}
+
+/// Reads a regular file under the process filesystem policy through the C ABI
+/// of the single linked `bn_rt` archive.
+pub(crate) fn read_static_under_policy(
+    path: &std::path::Path,
+    max_bytes: usize,
+) -> Result<crate::web::static_files::StaticFileContent, crate::web::static_files::StaticFileError>
+{
+    use crate::web::static_files::{StaticFileContent, StaticFileError};
+    let Some(path_str) = path.to_str() else {
+        return Err(StaticFileError::NotFound);
+    };
+    let path_bytes = path_str.as_bytes();
+    let mut out_ptr: *mut u8 = std::ptr::null_mut();
+    let mut out_len: usize = 0;
+    let mut out_mtime: u64 = 0;
+    let mut err_buf = [0_u8; 512];
+    let mut err_len: usize = 0;
+    // SAFETY: every pointer passes a live buffer or stack slot for this call.
+    let status = unsafe {
+        bn_rt_static_file_read_under_policy(
+            path_bytes.as_ptr(),
+            path_bytes.len(),
+            max_bytes,
+            &raw mut out_ptr,
+            &raw mut out_len,
+            &raw mut out_mtime,
+            err_buf.as_mut_ptr(),
+            err_buf.len(),
+            &raw mut err_len,
+        )
+    };
+    match status {
+        0 => {
+            let bytes = if out_ptr.is_null() || out_len == 0 {
+                Vec::new()
+            } else {
+                // SAFETY: `bn_rt_static_file_read_under_policy` allocated `(out_ptr, out_len)`.
+                let slice = unsafe { std::slice::from_raw_parts(out_ptr, out_len) };
+                let owned = slice.to_vec();
+                // SAFETY: matches the buffer returned above; freed exactly once.
+                unsafe { bn_rt_static_file_free(out_ptr, out_len) };
+                owned
+            };
+            Ok(StaticFileContent {
+                bytes,
+                mtime_secs: out_mtime,
+            })
+        }
+        1 => Err(StaticFileError::NotFound),
+        2 => Err(StaticFileError::Forbidden),
+        3 => Err(StaticFileError::TooLarge),
+        _ => {
+            let msg = String::from_utf8_lossy(&err_buf[..err_len.min(err_buf.len())]).into_owned();
+            Err(StaticFileError::Io(msg))
+        }
+    }
 }
 
 pub(crate) fn c_string(text: &str) -> *mut c_char {

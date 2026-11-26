@@ -7,7 +7,7 @@
 //! backends against a local echo server, with the same output
 //! (`tests/host/web_client_tour.bn`, golden `web_client_tour.stdout`).
 
-use super::support::{TestDir, bni, compile_native, run, workspace_root};
+use super::support::{TestDir, bnc, bni, compile_native, run, workspace_root};
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{Read as _, Write as _};
@@ -316,6 +316,68 @@ fn web_client_tour_runs_alike_on_both_backends() {
         String::from_utf8_lossy(&bni_out.stdout),
         "ok-status 200\noutside-err 1\nmissing-err 2\n"
     );
+
+    let bnc_form_bin = policy_folder
+        .path()
+        .join(format!("form_policy{}", std::env::consts::EXE_SUFFIX));
+    let bnc_form_build = bnc()
+        .args(["--sandbox", "--read-root"])
+        .arg(&allowed_dir)
+        .arg(&form_check)
+        .arg("-o")
+        .arg(&bnc_form_bin)
+        .output()
+        .expect("compile bnc form policy");
+    assert!(
+        bnc_form_build.status.success(),
+        "bnc build form policy failed: {}",
+        String::from_utf8_lossy(&bnc_form_build.stderr)
+    );
+    let mut bnc_form_cmd = Command::new(&bnc_form_bin);
+    bnc_form_cmd
+        .arg(&base_url)
+        .arg(&allowed_file)
+        .arg(&outside_file)
+        .arg(&missing_file);
+    let bnc_form_out = run(&mut bnc_form_cmd, None, PROCESS_TIMEOUT).expect("run bnc form policy");
+    assert!(
+        bnc_form_out.status.success(),
+        "bnc form policy failed: {}",
+        String::from_utf8_lossy(&bnc_form_out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&bnc_form_out.stdout),
+        "ok-status 200\noutside-err 1\nmissing-err 2\n"
+    );
+
+    // Without IMPORT HOST.FileSystem, Form.AddFile + PostForm is denied on both bni and bnc.
+    let no_fs_form = policy_folder.path().join("form_no_fs.bn");
+    fs::write(
+        &no_fs_form,
+        "IMPORT BNWeb AS Web\n\
+         FUNCTION Start() AS VOID\n\
+         LET client AS Web.Client = NEW Web.Client()\n\
+         LET f1 AS Web.Form = NEW Web.Form()\n\
+         f1.AddFile(\"u\", HOST.Args[2], \"text/plain\")\n\
+         LET r1 AS Web.ClientReply OR Error = client.PostForm(HOST.Args[1] + \"/verb\", f1, 65536)\n\
+         IF r1 IS Error THEN\nPRINT \"denied\", r1.Code\nELSE\nPRINT \"allowed\"\nEND IF\n\
+         END FUNCTION\n",
+    )
+    .expect("write form_no_fs.bn");
+    let mut bni_no_fs = bni();
+    bni_no_fs
+        .arg("run")
+        .arg(&no_fs_form)
+        .arg("--")
+        .arg(&base_url)
+        .arg(&allowed_file);
+    let bni_no_fs_out = run(&mut bni_no_fs, None, PROCESS_TIMEOUT).expect("run bni no-fs form");
+    let bnc_no_fs_bin = compile_native(&no_fs_form, &policy_folder);
+    let mut bnc_no_fs = Command::new(&bnc_no_fs_bin);
+    bnc_no_fs.arg(&base_url).arg(&allowed_file);
+    let bnc_no_fs_out = run(&mut bnc_no_fs, None, PROCESS_TIMEOUT).expect("run bnc no-fs form");
+    assert_eq!(String::from_utf8_lossy(&bni_no_fs_out.stdout), "denied 1\n");
+    assert_eq!(bni_no_fs_out.stdout, bnc_no_fs_out.stdout);
 
     // Verify BN_NET_POLICY=deny is enforced consistently on both bni and bnc.
     let net_check = policy_folder.path().join("net_policy.bn");

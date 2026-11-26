@@ -495,7 +495,10 @@ impl std::io::Write for HostLogFile {
         if status == bn_abi::BN_OK {
             Ok(buffer.len())
         } else {
-            Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+            Err(bn_abi::io_error_from_host_status(
+                status,
+                std::io::ErrorKind::BrokenPipe,
+            ))
         }
     }
 
@@ -541,21 +544,33 @@ impl bn_core_log::LogSink for HostLogSink {
         let Ok(len) = i64::try_from(bytes.len()) else {
             return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
         };
-        if (self.host.console_write)(self.host_context, bytes.as_ptr(), len) != bn_abi::BN_OK {
-            return Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe));
+        let status = (self.host.console_write)(self.host_context, bytes.as_ptr(), len);
+        if status != bn_abi::BN_OK {
+            return Err(bn_abi::io_error_from_host_status(
+                status,
+                std::io::ErrorKind::BrokenPipe,
+            ));
         }
         let nl = b"\n";
-        if (self.host.console_write)(self.host_context, nl.as_ptr(), 1) != bn_abi::BN_OK {
-            return Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe));
+        let status = (self.host.console_write)(self.host_context, nl.as_ptr(), 1);
+        if status != bn_abi::BN_OK {
+            return Err(bn_abi::io_error_from_host_status(
+                status,
+                std::io::ErrorKind::BrokenPipe,
+            ));
         }
         Ok(())
     }
 
     fn flush_console(&self) -> std::io::Result<()> {
-        if (self.host.console_flush)(self.host_context) == bn_abi::BN_OK {
+        let status = (self.host.console_flush)(self.host_context);
+        if status == bn_abi::BN_OK {
             Ok(())
         } else {
-            Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe))
+            Err(bn_abi::io_error_from_host_status(
+                status,
+                std::io::ErrorKind::BrokenPipe,
+            ))
         }
     }
 
@@ -567,10 +582,12 @@ impl bn_core_log::LogSink for HostLogSink {
             return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
         };
         let mut file = 0_u64;
-        if (self.host.file_open_append)(self.host_context, path_c.as_ptr(), &raw mut file)
-            != bn_abi::BN_OK
-        {
-            return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        let status = (self.host.file_open_append)(self.host_context, path_c.as_ptr(), &raw mut file);
+        if status != bn_abi::BN_OK {
+            return Err(bn_abi::io_error_from_host_status(
+                status,
+                std::io::ErrorKind::PermissionDenied,
+            ));
         }
         Ok(Box::new(HostLogFile {
             host: self.host,
@@ -677,6 +694,7 @@ fn client_request(
     policy_handle: u64,
     out_resp_handle: *mut u64,
 ) -> i32 {
+    ensure_socket_quota_hooks();
     let (Some(method_str), Some(url_str)) = (string_text(method), string_text(url)) else {
         return record_failure(
             ctx,
@@ -736,4 +754,41 @@ pub extern "C" fn bn_web_client_close(ctx: *const bn_ctx, handle: u64) -> i32 {
         *logger = 0;
     });
     BN_WEB_OK
+}
+
+// ---- Process Socket Quota Hook ------------------------------------------
+
+// SAFETY: matches the `bn_rt_net_socket_*` exports in the linked `bn_rt` archive.
+unsafe extern "C" {
+    fn bn_rt_net_socket_acquire(max_sockets: usize) -> i32;
+    fn bn_rt_net_socket_release();
+    fn bn_rt_net_socket_active_count() -> usize;
+}
+
+fn socket_quota_acquire(max: usize) -> bool {
+    // SAFETY: pure atomic quota call into the linked `bn_rt` archive.
+    unsafe { bn_rt_net_socket_acquire(max) != 0 }
+}
+
+fn socket_quota_release() {
+    // SAFETY: pairs with `socket_quota_acquire` on the linked `bn_rt` archive.
+    unsafe { bn_rt_net_socket_release() };
+}
+
+fn socket_quota_count() -> usize {
+    // SAFETY: pure atomic load in the linked `bn_rt` archive.
+    unsafe { bn_rt_net_socket_active_count() }
+}
+
+/// Routes `bn_web`'s `bn_core_net::SocketPermit` accounting through the single
+/// linked `bn_rt` archive so `HOST.Net` and `BNWeb` share one process socket quota.
+pub(crate) fn ensure_socket_quota_hooks() {
+    static HOOKS_REGISTERED: std::sync::Once = std::sync::Once::new();
+    HOOKS_REGISTERED.call_once(|| {
+        bn_core_net::set_quota_hooks(
+            socket_quota_acquire,
+            socket_quota_release,
+            socket_quota_count,
+        );
+    });
 }
