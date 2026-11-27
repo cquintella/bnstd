@@ -1,0 +1,17 @@
+IMPORT BNWeb AS Web
+IMPORT HOST.Net AS Net
+
+FUNCTION Describe(address AS Net.Address OR Error) AS STRING
+    IF address IS Error THEN
+        RETURN "error"
+    END IF
+    RETURN "address"
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET reply AS Web.ClientReply = NEW Web.ClientReply()
+    LET address AS Net.Address OR Error = reply.PeerAddress()
+    PRINT "peer", Describe(address)
+    LET again AS Net.Address OR Error = reply.PeerAddress()
+    PRINT "same identity", Describe(again) = Describe(address)
+END FUNCTION

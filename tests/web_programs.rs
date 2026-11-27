@@ -27,6 +27,8 @@ mod web_error_fields;
 mod web_ledger;
 #[path = "web_programs/web_narrowed_handles.rs"]
 mod web_narrowed_handles;
+#[path = "web_programs/web_peer_address_binding.rs"]
+mod web_peer_address_binding;
 #[path = "web_programs/web_refused_connection.rs"]
 mod web_refused_connection;
 #[path = "web_programs/web_server_members.rs"]
