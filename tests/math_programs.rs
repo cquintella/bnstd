@@ -636,3 +636,33 @@ END FUNCTION
 ";
     assert_dual_match(source, expected);
 }
+
+/// A float literal past `FLOAT32` beside a `FLOAT32` argument of `MIN` or
+/// `MAX` takes `FLOAT32`, so it is a compile-time `TYPE_MISMATCH` on both
+/// backends, not a run-time `NUMERIC_OVERFLOW` (0.6.md, "Floating-point
+/// literals out of range").
+#[test]
+fn bnmath_min_max_settle_a_float32_literal_past_its_range() {
+    let large = format!("1{}.0", "0".repeat(39));
+    for call in [format!("Math.MIN(z, {large})"), format!("Math.MAX(-{large}, z)")] {
+        let dir = TestDir::new("math-float32-literal").expect("test dir");
+        let file = dir.join("main.bn");
+        let source = format!(
+            "IMPORT BNMath AS Math\nFUNCTION Start() AS VOID\n    LET z AS FLOAT32 = 1.0\n    PRINT {call}\nEND FUNCTION\n"
+        );
+        fs::write(&file, source).expect("write source");
+        let checked = bni()
+            .args(["check", file.to_str().expect("path")])
+            .output()
+            .expect("run bni");
+        let stderr = String::from_utf8_lossy(&checked.stderr);
+        assert!(stderr.contains("TYPE_MISMATCH"), "bni check {call}: {stderr}");
+        let artifact = dir.join("main");
+        let built = bnc()
+            .args([file.to_str().expect("path"), "-o", artifact.to_str().expect("path")])
+            .output()
+            .expect("run bnc");
+        let stderr = String::from_utf8_lossy(&built.stderr);
+        assert!(stderr.contains("TYPE_MISMATCH"), "bnc {call}: {stderr}");
+    }
+}
