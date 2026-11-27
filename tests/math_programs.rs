@@ -644,7 +644,10 @@ END FUNCTION
 #[test]
 fn bnmath_min_max_settle_a_float32_literal_past_its_range() {
     let large = format!("1{}.0", "0".repeat(39));
-    for call in [format!("Math.MIN(z, {large})"), format!("Math.MAX(-{large}, z)")] {
+    for call in [
+        format!("Math.MIN(z, {large})"),
+        format!("Math.MAX(-{large}, z)"),
+    ] {
         let dir = TestDir::new("math-float32-literal").expect("test dir");
         let file = dir.join("main.bn");
         let source = format!(
@@ -656,10 +659,17 @@ fn bnmath_min_max_settle_a_float32_literal_past_its_range() {
             .output()
             .expect("run bni");
         let stderr = String::from_utf8_lossy(&checked.stderr);
-        assert!(stderr.contains("TYPE_MISMATCH"), "bni check {call}: {stderr}");
+        assert!(
+            stderr.contains("TYPE_MISMATCH"),
+            "bni check {call}: {stderr}"
+        );
         let artifact = dir.join("main");
         let built = bnc()
-            .args([file.to_str().expect("path"), "-o", artifact.to_str().expect("path")])
+            .args([
+                file.to_str().expect("path"),
+                "-o",
+                artifact.to_str().expect("path"),
+            ])
             .output()
             .expect("run bnc");
         let stderr = String::from_utf8_lossy(&built.stderr);
@@ -681,16 +691,135 @@ fn a_stop_inside_a_bn_library_body_is_reported_at_the_call() {
         .expect("run bni");
     let artifact = dir.join("main");
     let built = bnc()
-        .args([file.to_str().expect("path"), "-o", artifact.to_str().expect("path")])
+        .args([
+            file.to_str().expect("path"),
+            "-o",
+            artifact.to_str().expect("path"),
+        ])
         .output()
         .expect("run bnc");
-    assert!(built.status.success(), "bnc: {}", String::from_utf8_lossy(&built.stderr));
+    assert!(
+        built.status.success(),
+        "bnc: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
     let compiled = Command::new(&artifact).output().expect("run artifact");
     for (backend, output) in [("bni", interpreted), ("bnc", compiled)] {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(String::from_utf8_lossy(&output.stdout), "before\n", "{backend}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "before\n",
+            "{backend}"
+        );
         assert!(stderr.contains("NUMERIC_OVERFLOW"), "{backend}: {stderr}");
-        assert!(stderr.contains("main.bn:5:"), "{backend} reports at the call: {stderr}");
-        assert!(!stderr.contains("BNMath.bn"), "{backend} names no library line: {stderr}");
+        assert!(
+            stderr.contains("main.bn:5:"),
+            "{backend} reports at the call: {stderr}"
+        );
+        assert!(
+            !stderr.contains("BNMath.bn"),
+            "{backend} names no library line: {stderr}"
+        );
+    }
+}
+
+/// A library written in BN only: `Apply` calls the program back, `Fail`
+/// stops inside the library. It names the `bn_math` archive because a
+/// binding needs one; no native member of it is used.
+const PROBE_LIBRARY: &str = "EXPORT FUNCTION Apply(f AS FUNCTION(INTEGER) AS INTEGER) AS INTEGER\n    RETURN f(0)\nEND FUNCTION\n\nEXPORT FUNCTION Fail(z AS INTEGER) AS INTEGER\n    RETURN 1 DIV z\nEND FUNCTION\n";
+const PROBE_BINDING: &str = "binding\t1\nabi\t0\narchive\tbn_math\n\nbody\tApply\nbody\tFail\n";
+
+/// Runs `source` against the probe library on both backends and returns
+/// each backend's stderr; stdout must be `a`.
+fn probe_reports(name: &str, source: &str) -> Vec<(&'static str, String)> {
+    let dir = TestDir::new(name).expect("test dir");
+    let modules = dir.join("modules");
+    fs::create_dir_all(&modules).expect("modules dir");
+    fs::write(modules.join("BNProbe.bn"), PROBE_LIBRARY).expect("write library");
+    fs::write(modules.join("BNProbe.binding"), PROBE_BINDING).expect("write binding");
+    let file = dir.join("main.bn");
+    fs::write(&file, source).expect("write source");
+    let module_path = modules.to_str().expect("path");
+    let interpreted = bni()
+        .args([
+            "run",
+            "--module-path",
+            module_path,
+            file.to_str().expect("path"),
+        ])
+        .output()
+        .expect("run bni");
+    let artifact = dir.join("main");
+    let built = bnc()
+        .args([
+            "--module-path",
+            module_path,
+            file.to_str().expect("path"),
+            "-o",
+        ])
+        .arg(&artifact)
+        .output()
+        .expect("run bnc");
+    assert!(
+        built.status.success(),
+        "bnc: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let compiled = Command::new(&artifact).output().expect("run artifact");
+    [("bni", interpreted), ("bnc", compiled)]
+        .into_iter()
+        .map(|(backend, output)| {
+            assert_eq!(String::from_utf8_lossy(&output.stdout), "a\n", "{backend}");
+            (
+                backend,
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            )
+        })
+        .collect()
+}
+
+/// A stop in program code that a library body called back is reported where
+/// it happened, not at the program's call into the library (error.md).
+#[test]
+fn a_stop_in_a_callback_from_a_library_body_is_reported_in_the_callback() {
+    let source = "IMPORT BNProbe AS P\n\nFUNCTION Boom(z AS INTEGER) AS INTEGER\n    RETURN 10 DIV z\nEND FUNCTION\n\nFUNCTION Start() AS VOID\n    PRINT \"a\"\n    PRINT P.Apply(Boom)\nEND FUNCTION\n";
+    for (backend, stderr) in probe_reports("probe-callback", source) {
+        assert!(stderr.contains("DIVISION_BY_ZERO"), "{backend}: {stderr}");
+        assert!(
+            stderr.contains("main.bn:4:"),
+            "{backend} reports in the callback: {stderr}"
+        );
+    }
+}
+
+/// A library body reached through a FUNCTION value reports its stop at the
+/// program's call of that value (error.md).
+#[test]
+fn a_stop_in_a_library_body_called_through_a_function_value_is_reported_at_the_call() {
+    let source = "IMPORT BNProbe AS P\n\nFUNCTION Start() AS VOID\n    LET g AS FUNCTION(INTEGER) AS INTEGER = P.Fail\n    PRINT \"a\"\n    PRINT g(0)\nEND FUNCTION\n";
+    for (backend, stderr) in probe_reports("probe-value", source) {
+        assert!(stderr.contains("DIVISION_BY_ZERO"), "{backend}: {stderr}");
+        assert!(
+            stderr.contains("main.bn:6:"),
+            "{backend} reports at the call: {stderr}"
+        );
+        assert!(
+            !stderr.contains("BNProbe.bn"),
+            "{backend} names no library line: {stderr}"
+        );
+    }
+}
+
+/// A callback that calls a library body again: the stop is reported at the
+/// callback's call into the library, the innermost program call (error.md).
+#[test]
+fn a_stop_in_a_library_body_the_callback_calls_is_reported_at_the_callback_call() {
+    let source = "IMPORT BNProbe AS P\n\nFUNCTION Boom(z AS INTEGER) AS INTEGER\n    RETURN P.Fail(z)\nEND FUNCTION\n\nFUNCTION Start() AS VOID\n    PRINT \"a\"\n    PRINT P.Apply(Boom)\nEND FUNCTION\n";
+    for (backend, stderr) in probe_reports("probe-nested", source) {
+        assert!(stderr.contains("DIVISION_BY_ZERO"), "{backend}: {stderr}");
+        assert!(
+            stderr.contains("main.bn:4:"),
+            "{backend} reports at the callback's call: {stderr}"
+        );
     }
 }
