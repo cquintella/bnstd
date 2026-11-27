@@ -666,3 +666,31 @@ fn bnmath_min_max_settle_a_float32_literal_past_its_range() {
         assert!(stderr.contains("TYPE_MISMATCH"), "bnc {call}: {stderr}");
     }
 }
+
+/// A run-time stop inside a library member written in BN is reported at the
+/// program's call, on both backends (error.md; BDFL decision, 2026-11-26).
+#[test]
+fn a_stop_inside_a_bn_library_body_is_reported_at_the_call() {
+    let dir = TestDir::new("math-body-stop").expect("test dir");
+    let file = dir.join("main.bn");
+    let source = "IMPORT BNMath AS Math\nFUNCTION Start() AS VOID\n    LET low AS INT64 = -9223372036854775807 - 1\n    PRINT \"before\"\n    PRINT Math.Gcd(low, 0)\nEND FUNCTION\n";
+    fs::write(&file, source).expect("write source");
+    let interpreted = bni()
+        .args(["run", file.to_str().expect("path")])
+        .output()
+        .expect("run bni");
+    let artifact = dir.join("main");
+    let built = bnc()
+        .args([file.to_str().expect("path"), "-o", artifact.to_str().expect("path")])
+        .output()
+        .expect("run bnc");
+    assert!(built.status.success(), "bnc: {}", String::from_utf8_lossy(&built.stderr));
+    let compiled = Command::new(&artifact).output().expect("run artifact");
+    for (backend, output) in [("bni", interpreted), ("bnc", compiled)] {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "before\n", "{backend}");
+        assert!(stderr.contains("NUMERIC_OVERFLOW"), "{backend}: {stderr}");
+        assert!(stderr.contains("main.bn:5:"), "{backend} reports at the call: {stderr}");
+        assert!(!stderr.contains("BNMath.bn"), "{backend} names no library line: {stderr}");
+    }
+}
