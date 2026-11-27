@@ -316,7 +316,7 @@ pub extern "C" fn bn_rt_dispatch_submit(
                 // The task runs on a fresh module copy: its objects and
                 // handle tables end when it returns (0.6.md, "Isolation and
                 // conformance").
-                let status = bn_core_copy::run(|| {
+                let status = bn_copy_abi::run(|| {
                     crate::arc_abi::run_in_fresh_core(|| {
                         task(
                             context_guard.context,

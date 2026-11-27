@@ -179,8 +179,8 @@ fn no_library_keeps_a_handle_table() {
                         stack.push(path);
                     } else if path.extension().is_some_and(|e| e == "rs") {
                         let text = std::fs::read_to_string(&path).expect("read rust source");
-                        if text.contains("bn_core_copy::table") {
-                            offenders.push(format!("{} calls bn_core_copy::table", path.display()));
+                        if text.contains("bn_copy_abi::table") {
+                            offenders.push(format!("{} calls bn_copy_abi::table", path.display()));
                         }
                     }
                 }

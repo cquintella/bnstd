@@ -207,6 +207,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bn_copy_abi"
+version = "0.6.14"
+
+[[package]]
 name = "bn_core_compress"
 version = "0.6.14"
 dependencies = [
@@ -215,10 +219,6 @@ dependencies = [
  "flate2",
  "zip",
 ]
-
-[[package]]
-name = "bn_core_copy"
-version = "0.6.14"
 
 [[package]]
 name = "bn_core_data"
@@ -352,9 +352,11 @@ dependencies = [
 name = "bn_dap"
 version = "0.6.14"
 dependencies = [
+ "bn_catalog",
  "bn_frontend",
  "bn_interp",
  "bn_interpret_driver",
+ "bn_limits",
  "bn_runtime_instrumentation",
  "bn_source",
  "serde_json",
@@ -388,7 +390,7 @@ version = "0.6.14"
 dependencies = [
  "bn_abi",
  "bn_catalog",
- "bn_core_copy",
+ "bn_copy_abi",
  "bn_core_dispatch",
  "bn_limits",
  "bn_rt",
@@ -489,7 +491,7 @@ version = "0.6.14"
 dependencies = [
  "bn_abi",
  "bn_catalog",
- "bn_core_copy",
+ "bn_copy_abi",
  "bn_core_text",
  "bn_diag",
  "bn_ir",
@@ -580,8 +582,10 @@ dependencies = [
 name = "bn_lsp"
 version = "0.6.14"
 dependencies = [
+ "bn_catalog",
  "bn_diag",
  "bn_frontend",
+ "bn_limits",
  "bn_source",
  "bn_types",
  "lsp-server",
@@ -620,7 +624,7 @@ version = "0.6.14"
 dependencies = [
  "bn_abi",
  "bn_catalog",
- "bn_core_copy",
+ "bn_copy_abi",
  "bn_core_fs",
  "bn_core_net",
  "bn_core_text",
