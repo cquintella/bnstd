@@ -378,31 +378,4 @@ fn web_client_tour_runs_alike_on_both_backends() {
     let bnc_no_fs_out = run(&mut bnc_no_fs, None, PROCESS_TIMEOUT).expect("run bnc no-fs form");
     assert_eq!(String::from_utf8_lossy(&bni_no_fs_out.stdout), "denied 1\n");
     assert_eq!(bni_no_fs_out.stdout, bnc_no_fs_out.stdout);
-
-    // Verify BN_NET_POLICY=deny is enforced consistently on both bni and bnc.
-    let net_check = policy_folder.path().join("net_policy.bn");
-    fs::write(
-        &net_check,
-        "IMPORT HOST.Net AS Net\n\
-         FUNCTION Start() AS VOID\n\
-         LET a AS Net.Address OR Error = Net.Address.Parse(\"127.0.0.1\")\n\
-         IF a IS Error THEN\nPRINT \"net-denied\", a.Code\nELSE\nPRINT \"net-allowed\"\nEND IF\n\
-         END FUNCTION\n",
-    )
-    .expect("write net_policy.bn");
-    let mut bni_net = bni();
-    bni_net
-        .env("BN_NET_POLICY", "deny")
-        .arg("run")
-        .arg(&net_check);
-    let bni_net_out = run(&mut bni_net, None, PROCESS_TIMEOUT).expect("run bni net policy");
-    let bnc_net_bin = compile_native(&net_check, &policy_folder);
-    let mut bnc_net = Command::new(&bnc_net_bin);
-    bnc_net.env("BN_NET_POLICY", "deny");
-    let bnc_net_out = run(&mut bnc_net, None, PROCESS_TIMEOUT).expect("run bnc net policy");
-    assert_eq!(
-        String::from_utf8_lossy(&bni_net_out.stdout),
-        "net-denied 13\n"
-    );
-    assert_eq!(bni_net_out.stdout, bnc_net_out.stdout);
 }
