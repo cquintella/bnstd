@@ -167,3 +167,37 @@ fn a_task_logger_matches_on_both_backends() {
         );
     }
 }
+
+/// A second `RELEASE` of a `BNLog.Logger` stops the program with
+/// `DOUBLE_RELEASE`, the core's uniform text, on both backends (the core
+/// owns a library handle's count).
+#[test]
+fn a_logger_released_twice_is_double_release_on_both_backends() {
+    let dir = TestDir::new("log-double-release").expect("create test directory");
+    let program = dir.join("double_release.bn");
+    fs::write(
+        &program,
+        "IMPORT BNLog AS Log\n\
+         FUNCTION Start() AS VOID\n\
+             LET made AS Log.Logger OR Error = Log.Logger.New(\"app\", \"JSON\", \"NULL\")\n\
+             IF made IS Log.Logger THEN\n\
+                 RELEASE made\n\
+                 RELEASE made\n\
+             END IF\n\
+         END FUNCTION\n",
+    )
+    .expect("write double_release.bn");
+    let interpreted = bni()
+        .args(["run".as_ref(), program.as_os_str()])
+        .output()
+        .expect("run bni");
+    let stderr = String::from_utf8_lossy(&interpreted.stderr);
+    assert!(!interpreted.status.success(), "bni: {stderr}");
+    assert!(stderr.contains("DOUBLE_RELEASE"), "bni: {stderr}");
+
+    let native = super::support::compile_native(&program, &dir);
+    let compiled = Command::new(&native).output().expect("run native");
+    let stderr = String::from_utf8_lossy(&compiled.stderr);
+    assert!(!compiled.status.success(), "bnc: {stderr}");
+    assert!(stderr.contains("DOUBLE_RELEASE"), "bnc: {stderr}");
+}
