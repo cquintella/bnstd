@@ -16,7 +16,7 @@ fn free_bn_string(ptr: *mut c_char) {
 
 #[test]
 fn a_file_logger_writes_json_records_and_releases_its_handle() {
-    let path = std::env::temp_dir().join(format!("bn-log-abi-{}.jsonl", std::process::id(),));
+    let path = std::env::temp_dir().join(format!("bn-log-abi-{}.jsonl", std::process::id()));
     drop(std::fs::remove_file(&path));
     let path_text = bn_string(&path.to_string_lossy());
     let label = bn_string("app");

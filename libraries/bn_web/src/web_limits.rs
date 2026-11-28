@@ -54,6 +54,13 @@ pub struct WebLimits {
     pub session_id_min_bytes: usize,
 }
 
+/// The BNWeb limits, parsed once from the registry built into the library.
+///
+/// # Panics
+///
+/// Only when the built-in registry is malformed, a defect of the build that
+/// every BNWeb test catches (each server and client call reads it); no
+/// program input reaches it.
 pub fn web_limits() -> &'static WebLimits {
     static LIMITS: OnceLock<WebLimits> = OnceLock::new();
     LIMITS.get_or_init(|| parse_registry(LIMITS_REGISTRY).expect("invalid embedded BNWeb limits"))
