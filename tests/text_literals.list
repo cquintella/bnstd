@@ -298,9 +298,6 @@ libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.CopyFloat
 libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.CopyFloat
 libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.CopyFloat
 libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.CopyInteger
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.CopyInteger
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.CopyInteger
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.CopyInteger
 libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.Join
 libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.Join
 libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.Join

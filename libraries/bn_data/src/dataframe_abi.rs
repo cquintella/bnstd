@@ -186,39 +186,56 @@ fn add_column(
     .unwrap_or_else(|| failed(ctx, op_name, &DataFailure::InvalidHandle))
 }
 
+/// The `count` elements of `width` bytes at `ptr`, as one byte slice; empty
+/// when their size does not fit `usize`.
+///
+/// # Safety
+///
+/// `ptr` is valid for reads of `count * width` bytes for the returned
+/// lifetime.
+unsafe fn element_bytes<'a>(ptr: *const u8, count: usize, width: usize) -> &'a [u8] {
+    let Some(size) = count.checked_mul(width) else {
+        return &[];
+    };
+    // SAFETY: the caller guarantees `ptr` is valid for `size` bytes; a
+    // byte slice has no alignment requirement.
+    unsafe { std::slice::from_raw_parts(ptr, size) }
+}
+
+/// Decodes each `N`-byte element of `bytes` (native byte order, as the
+/// vector was written).
+fn decode<const N: usize, T>(bytes: &[u8], read: impl Fn([u8; N]) -> T) -> Vec<T> {
+    bytes
+        .as_chunks::<N>()
+        .0
+        .iter()
+        .map(|element| read(*element))
+        .collect()
+}
+
 pub(crate) unsafe fn read_integer_vector(ptr: *const u8, len: i32, elem_code: i32) -> Vec<i64> {
     if ptr.is_null() || len <= 0 {
         return Vec::new();
     }
-    let count = len as usize;
+    let count = usize::try_from(len).unwrap_or(0);
+    let width = match elem_code {
+        0 | 1 => 1,
+        2 | 5 => 2,
+        3 | 6 => 4,
+        _ => 8,
+    };
+    // SAFETY: the caller passes a vector of `len` elements of this code.
+    let bytes = unsafe { element_bytes(ptr, count, width) };
     match elem_code {
-        0 => (0..count)
-            .map(|i| unsafe { ptr.add(i).cast::<u8>().read_unaligned() as i64 })
-            .collect(),
-        1 => (0..count)
-            .map(|i| unsafe { ptr.add(i).cast::<i8>().read_unaligned() as i64 })
-            .collect(),
-        2 => (0..count)
-            .map(|i| unsafe { ptr.add(i * 2).cast::<i16>().read_unaligned() as i64 })
-            .collect(),
-        3 => (0..count)
-            .map(|i| unsafe { ptr.add(i * 4).cast::<i32>().read_unaligned() as i64 })
-            .collect(),
-        4 => (0..count)
-            .map(|i| unsafe { ptr.add(i * 8).cast::<i64>().read_unaligned() })
-            .collect(),
-        5 => (0..count)
-            .map(|i| unsafe { ptr.add(i * 2).cast::<u16>().read_unaligned() as i64 })
-            .collect(),
-        6 => (0..count)
-            .map(|i| unsafe { ptr.add(i * 4).cast::<u32>().read_unaligned() as i64 })
-            .collect(),
-        7 => (0..count)
-            .map(|i| unsafe { ptr.add(i * 8).cast::<u64>().read_unaligned() as i64 })
-            .collect(),
-        _ => (0..count)
-            .map(|i| unsafe { ptr.add(i * 8).cast::<i64>().read_unaligned() })
-            .collect(),
+        0 => decode(bytes, |b: [u8; 1]| i64::from(b[0])),
+        1 => decode(bytes, |b: [u8; 1]| i64::from(i8::from_ne_bytes(b))),
+        2 => decode(bytes, |b| i64::from(i16::from_ne_bytes(b))),
+        3 => decode(bytes, |b| i64::from(i32::from_ne_bytes(b))),
+        5 => decode(bytes, |b| i64::from(u16::from_ne_bytes(b))),
+        6 => decode(bytes, |b| i64::from(u32::from_ne_bytes(b))),
+        // A UINT64 element keeps its bits (the column is INT64).
+        7 => decode(bytes, |b| u64::from_ne_bytes(b).cast_signed()),
+        _ => decode(bytes, i64::from_ne_bytes),
     }
 }
 
@@ -226,15 +243,15 @@ unsafe fn read_float_vector(ptr: *const u8, len: i32, elem_code: i32) -> Vec<f64
     if ptr.is_null() || len <= 0 {
         return Vec::new();
     }
-    let count = len as usize;
+    let count = usize::try_from(len).unwrap_or(0);
     if elem_code == 8 {
-        (0..count)
-            .map(|i| unsafe { ptr.add(i * 4).cast::<f32>().read_unaligned() as f64 })
-            .collect()
+        // SAFETY: the caller passes `len` FLOAT32 elements.
+        let bytes = unsafe { element_bytes(ptr, count, 4) };
+        decode(bytes, |b| f64::from(f32::from_ne_bytes(b)))
     } else {
-        (0..count)
-            .map(|i| unsafe { ptr.add(i * 8).cast::<f64>().read_unaligned() })
-            .collect()
+        // SAFETY: the caller passes `len` FLOAT64 elements.
+        let bytes = unsafe { element_bytes(ptr, count, 8) };
+        decode(bytes, f64::from_ne_bytes)
     }
 }
 
@@ -242,16 +259,25 @@ unsafe fn read_boolean_vector(ptr: *const u8, len: i32) -> Vec<bool> {
     if ptr.is_null() || len <= 0 {
         return Vec::new();
     }
-    let count = len as usize;
-    (0..count).map(|i| unsafe { *ptr.add(i) != 0 }).collect()
+    let count = usize::try_from(len).unwrap_or(0);
+    // SAFETY: the caller passes `len` BOOLEAN bytes.
+    let bytes = unsafe { element_bytes(ptr, count, 1) };
+    bytes.iter().map(|byte| *byte != 0).collect()
 }
 
 unsafe fn read_string_vector(ptr: *const u8, len: i32) -> Vec<String> {
     if ptr.is_null() || len <= 0 {
         return Vec::new();
     }
-    let count = len as usize;
-    let ptr_slice = unsafe { std::slice::from_raw_parts(ptr.cast::<*const c_char>(), count) };
+    let count = usize::try_from(len).unwrap_or(0);
+    if !(ptr as usize).is_multiple_of(std::mem::align_of::<*const c_char>()) {
+        return Vec::new();
+    }
+    #[allow(clippy::cast_ptr_alignment, reason = "alignment checked just above")]
+    let strings = ptr.cast::<*const c_char>();
+    // SAFETY: the caller passes `len` STRING pointers at `ptr`, whose
+    // alignment is checked above.
+    let ptr_slice = unsafe { std::slice::from_raw_parts(strings, count) };
     ptr_slice
         .iter()
         .map(|&p| input_string(p).unwrap_or_default())
@@ -284,6 +310,8 @@ pub extern "C" fn bn_rt_dataframe_add_integer(
             &DataFailure::InvalidHandle,
         );
     }
+    // SAFETY: `ptr` is non-null for a positive `len` (checked above) and
+    // holds the `len` elements the caller passes.
     let values = unsafe { read_integer_vector(ptr, len, elem_code) }
         .into_iter()
         .map(StoredValue::Integer)
@@ -313,6 +341,8 @@ pub extern "C" fn bn_rt_dataframe_add_float(
             &DataFailure::InvalidHandle,
         );
     }
+    // SAFETY: `ptr` is non-null for a positive `len` (checked above) and
+    // holds the `len` elements the caller passes.
     let values = unsafe { read_float_vector(ptr, len, elem_code) }
         .into_iter()
         .map(StoredValue::Float)
@@ -336,6 +366,8 @@ pub extern "C" fn bn_rt_dataframe_add_boolean(
             &DataFailure::InvalidHandle,
         );
     }
+    // SAFETY: `ptr` is non-null for a positive `len` (checked above) and
+    // holds the `len` elements the caller passes.
     let values = unsafe { read_boolean_vector(ptr, len) }
         .into_iter()
         .map(StoredValue::Boolean)
@@ -365,6 +397,8 @@ pub extern "C" fn bn_rt_dataframe_add_string(
             &DataFailure::InvalidHandle,
         );
     }
+    // SAFETY: `ptr` is non-null for a positive `len` (checked above) and
+    // holds the `len` elements the caller passes.
     let values = unsafe { read_string_vector(ptr, len) }
         .into_iter()
         .map(|s| StoredValue::String(s.into_bytes()))
@@ -493,15 +527,18 @@ pub extern "C" fn bn_rt_dataframe_get_boolean(
         );
     }
     match cell(ctx, frame, row, name) {
-        Ok(StoredValue::Boolean(val)) => unsafe {
-            out.write(if val { 1 } else { 0 });
-            out_na.write(0);
+        Ok(StoredValue::Boolean(val)) => {
+            // SAFETY: `out` was checked non-null; the caller owns the slot.
+            unsafe { out.write(i32::from(val)) };
+            // SAFETY: `out_na` was checked non-null; the caller owns the slot.
+            unsafe { out_na.write(0) };
             BN_DATAFRAME_OK
-        },
-        Ok(StoredValue::NotAvailable | StoredValue::Null) => unsafe {
-            out_na.write(1);
+        }
+        Ok(StoredValue::NotAvailable | StoredValue::Null) => {
+            // SAFETY: `out_na` was checked non-null; the caller owns the slot.
+            unsafe { out_na.write(1) };
             BN_DATAFRAME_OK
-        },
+        }
         Ok(_) => {
             let col_name = input_string(name).unwrap_or_default();
             failed(
@@ -709,9 +746,8 @@ pub extern "C" fn bn_rt_dataframe_column_name(
                     &DataFailure::InvalidFormat("out of memory".into()),
                 );
             }
-            unsafe {
-                out.write(c_str);
-            }
+            // SAFETY: `out` was checked non-null; the caller owns the slot.
+            unsafe { out.write(c_str) };
             BN_DATAFRAME_OK
         }
         Err(failure) => failed(ctx, "BNData.DataFrame.ColumnName", &failure),

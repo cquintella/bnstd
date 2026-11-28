@@ -317,8 +317,12 @@ pub extern "C" fn bn_rt_dataframe_select(
         {
             return failed(ctx, "BNData.DataFrame.Select", &DataFailure::InvalidHandle);
         }
+        // SAFETY: the pointer is non-null for a positive length (checked
+        // above) and holds the elements the caller passes.
         let row_indices =
             unsafe { crate::dataframe_abi::read_integer_vector(rows_ptr, rows_len, rows_elem) };
+        // SAFETY: the pointer is non-null for a positive length (checked
+        // above) and holds the elements the caller passes.
         let column_indices =
             unsafe { crate::dataframe_abi::read_integer_vector(cols_ptr, cols_len, cols_elem) };
         let result = with_frame(ctx, frame, |source| {
@@ -470,19 +474,13 @@ pub extern "C" fn bn_rt_dataframe_copy_integer(
     len: i32,
     elem_code: i32,
 ) -> BNDataFrameStatus {
+    /// The operation an error of this call names.
+    const COPY_INTEGER: &str = "BNData.DataFrame.CopyInteger";
     if ptr.is_null() && len > 0 {
-        return failed(
-            ctx,
-            "BNData.DataFrame.CopyInteger",
-            &DataFailure::InvalidHandle,
-        );
+        return failed(ctx, COPY_INTEGER, &DataFailure::InvalidHandle);
     }
     let Some(name) = input_string(name) else {
-        return failed(
-            ctx,
-            "BNData.DataFrame.CopyInteger",
-            &DataFailure::InvalidHandle,
-        );
+        return failed(ctx, COPY_INTEGER, &DataFailure::InvalidHandle);
     };
     let target_len = usize::try_from(len).unwrap_or(0);
     let result = with_frame(ctx, frame, |source| {
@@ -500,31 +498,28 @@ pub extern "C" fn bn_rt_dataframe_copy_integer(
             if values.len() > target_len {
                 return failed(
                     ctx,
-                    "BNData.DataFrame.CopyInteger",
+                    COPY_INTEGER,
                     &DataFailure::DestinationLengthMismatch {
                         expected: values.len(),
                         got: target_len,
                     },
                 );
             }
-            for (i, val) in values.into_iter().enumerate() {
-                unsafe {
-                    match elem_code {
-                        0 => ptr.add(i).cast::<u8>().write_unaligned(val as u8),
-                        1 => ptr.add(i).cast::<i8>().write_unaligned(val as i8),
-                        2 => ptr.add(i * 2).cast::<i16>().write_unaligned(val as i16),
-                        3 => ptr.add(i * 4).cast::<i32>().write_unaligned(val as i32),
-                        4 => ptr.add(i * 8).cast::<i64>().write_unaligned(val as i64),
-                        5 => ptr.add(i * 2).cast::<u16>().write_unaligned(val as u16),
-                        6 => ptr.add(i * 4).cast::<u32>().write_unaligned(val as u32),
-                        7 => ptr.add(i * 8).cast::<u64>().write_unaligned(val as u64),
-                        _ => ptr.add(i * 8).cast::<i64>().write_unaligned(val as i64),
+            let width = integer_width(elem_code);
+            // SAFETY: the caller passes a destination of `len` elements of
+            // this code, and `values` holds at most `len` of them.
+            let destination = unsafe { destination_bytes(ptr, values.len(), width) };
+            for (slot, val) in destination.chunks_exact_mut(width).zip(values) {
+                match encode_integer(val, elem_code) {
+                    Ok(bytes) => slot.copy_from_slice(&bytes[..width]),
+                    Err(failure) => {
+                        return failed(ctx, COPY_INTEGER, &failure);
                     }
                 }
             }
             BN_DATAFRAME_OK
         }
-        Err(failure) => failed(ctx, "BNData.DataFrame.CopyInteger", &failure),
+        Err(failure) => failed(ctx, COPY_INTEGER, &failure),
     }
 }
 
@@ -574,17 +569,96 @@ pub extern "C" fn bn_rt_dataframe_copy_float(
                     },
                 );
             }
-            for (i, val) in values.into_iter().enumerate() {
-                unsafe {
-                    if elem_code == 8 {
-                        ptr.add(i * 4).cast::<f32>().write_unaligned(val as f32);
-                    } else {
-                        ptr.add(i * 8).cast::<f64>().write_unaligned(val);
-                    }
+            let width = if elem_code == 8 { 4 } else { 8 };
+            // SAFETY: the caller passes a destination of `len` elements of
+            // this code, and `values` holds at most `len` of them.
+            let destination = unsafe { destination_bytes(ptr, values.len(), width) };
+            for (slot, val) in destination.chunks_exact_mut(width).zip(values) {
+                if width == 4 {
+                    // A FLOAT32 destination keeps the nearest FLOAT32, as before (an
+                    // overflow is an infinity).
+                    #[allow(
+                        clippy::cast_possible_truncation,
+                        reason = "FLOAT64 to FLOAT32 rounds to nearest"
+                    )]
+                    let narrow = val as f32;
+                    slot.copy_from_slice(&narrow.to_ne_bytes());
+                } else {
+                    slot.copy_from_slice(&val.to_ne_bytes());
                 }
             }
             BN_DATAFRAME_OK
         }
         Err(failure) => failed(ctx, "BNData.DataFrame.CopyFloat", &failure),
     }
+}
+
+/// The bytes of one destination element of integer code `elem_code`.
+const fn integer_width(elem_code: i32) -> usize {
+    match elem_code {
+        0 | 1 => 1,
+        2 | 5 => 2,
+        3 | 6 => 4,
+        _ => 8,
+    }
+}
+
+/// `value` as an element of integer code `elem_code` (native byte order),
+/// refused when it does not fit that element instead of wrapping.
+fn encode_integer(value: i32, elem_code: i32) -> Result<[u8; 8], DataFailure> {
+    let out_of_range = || {
+        DataFailure::InvalidFormat(bn_core_data::catalog::text("msg.integer_out_of_range").into())
+    };
+    let mut bytes = [0_u8; 8];
+    match elem_code {
+        0 => bytes[..1].copy_from_slice(
+            &u8::try_from(value)
+                .map_err(|_| out_of_range())?
+                .to_ne_bytes(),
+        ),
+        1 => bytes[..1].copy_from_slice(
+            &i8::try_from(value)
+                .map_err(|_| out_of_range())?
+                .to_ne_bytes(),
+        ),
+        2 => bytes[..2].copy_from_slice(
+            &i16::try_from(value)
+                .map_err(|_| out_of_range())?
+                .to_ne_bytes(),
+        ),
+        3 => bytes[..4].copy_from_slice(&value.to_ne_bytes()),
+        5 => bytes[..2].copy_from_slice(
+            &u16::try_from(value)
+                .map_err(|_| out_of_range())?
+                .to_ne_bytes(),
+        ),
+        6 => bytes[..4].copy_from_slice(
+            &u32::try_from(value)
+                .map_err(|_| out_of_range())?
+                .to_ne_bytes(),
+        ),
+        7 => bytes.copy_from_slice(
+            &u64::try_from(value)
+                .map_err(|_| out_of_range())?
+                .to_ne_bytes(),
+        ),
+        _ => bytes.copy_from_slice(&i64::from(value).to_ne_bytes()),
+    }
+    Ok(bytes)
+}
+
+/// The `count` destination elements of `width` bytes at `ptr`, as one
+/// mutable byte slice; empty when their size does not fit `usize`.
+///
+/// # Safety
+///
+/// `ptr` is valid for writes of `count * width` bytes and nothing else
+/// reads or writes them for the returned lifetime.
+unsafe fn destination_bytes<'a>(ptr: *mut u8, count: usize, width: usize) -> &'a mut [u8] {
+    let Some(size) = count.checked_mul(width) else {
+        return &mut [];
+    };
+    // SAFETY: the caller guarantees `ptr` is valid and unaliased for `size`
+    // bytes; a byte slice has no alignment requirement.
+    unsafe { std::slice::from_raw_parts_mut(ptr, size) }
 }
