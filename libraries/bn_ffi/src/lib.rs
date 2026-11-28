@@ -5,9 +5,18 @@
 
 //! Native C ABI exports and static library archive for `BNFfi`.
 
-#![allow(clippy::not_unsafe_ptr_arg_deref)]
-#![allow(clippy::missing_panics_doc)]
-#![allow(clippy::missing_errors_doc)]
+#![allow(
+    clippy::not_unsafe_ptr_arg_deref,
+    reason = "C ABI exports take raw pointers from the caller and check them"
+)]
+#![allow(
+    clippy::missing_panics_doc,
+    reason = "C ABI exports document their status codes, not Rust panics"
+)]
+#![allow(
+    clippy::missing_errors_doc,
+    reason = "C ABI exports report errors through the call context"
+)]
 
 use std::path::PathBuf;
 use std::sync::{OnceLock, RwLock};

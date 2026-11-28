@@ -11,6 +11,7 @@
     clippy::string_slice,
     clippy::let_underscore_must_use,
     clippy::allow_attributes_without_reason,
+    dead_code,
     unreachable_pub
 )]
 
@@ -21,8 +22,6 @@ use std::{
     time::Duration,
 };
 
-#[path = "web_support/resident.rs"]
-mod resident;
 #[path = "web_support/mod.rs"]
 mod support;
 use support::{TestDir, bni, compile_native, run};

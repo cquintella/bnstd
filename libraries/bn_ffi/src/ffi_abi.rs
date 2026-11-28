@@ -185,10 +185,10 @@ fn failed(
 ) -> i32 {
     if ctx.is_null() {
         bn_rt::set_error_report(code, operation, message, cause);
+        code
     } else {
-        let _ = bn_abi::report_failure(ctx, code, operation, message, cause);
+        bn_abi::report_failure(ctx, code, operation, message, cause)
     }
-    code
 }
 
 #[unsafe(no_mangle)]
@@ -198,7 +198,7 @@ pub extern "C" fn bn_rt_ffi_int8_new(ctx: *const bn_abi::bn_ctx, val: i32) -> u6
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_ffi_uint8_new(ctx: *const bn_abi::bn_ctx, val: i32) -> u64 {
-    allocate_record(ctx, TYPE_UINT8, CValuePayload::UInt8(val as u8))
+    allocate_record(ctx, TYPE_UINT8, CValuePayload::UInt8(low_byte(val)))
 }
 
 #[unsafe(no_mangle)]
@@ -208,7 +208,7 @@ pub extern "C" fn bn_rt_ffi_int16_new(ctx: *const bn_abi::bn_ctx, val: i32) -> u
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_ffi_uint16_new(ctx: *const bn_abi::bn_ctx, val: i32) -> u64 {
-    allocate_record(ctx, TYPE_UINT16, CValuePayload::UInt16(val as u16))
+    allocate_record(ctx, TYPE_UINT16, CValuePayload::UInt16(low_u16(val)))
 }
 
 #[unsafe(no_mangle)]
@@ -218,7 +218,7 @@ pub extern "C" fn bn_rt_ffi_int32_new(ctx: *const bn_abi::bn_ctx, val: i32) -> u
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_ffi_uint32_new(ctx: *const bn_abi::bn_ctx, val: i32) -> u64 {
-    allocate_record(ctx, TYPE_UINT32, CValuePayload::UInt32(val as u32))
+    allocate_record(ctx, TYPE_UINT32, CValuePayload::UInt32(val.cast_unsigned()))
 }
 
 #[unsafe(no_mangle)]
@@ -228,7 +228,7 @@ pub extern "C" fn bn_rt_ffi_int64_new(ctx: *const bn_abi::bn_ctx, val: i64) -> u
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_ffi_uint64_new(ctx: *const bn_abi::bn_ctx, val: i64) -> u64 {
-    allocate_record(ctx, TYPE_UINT64, CValuePayload::UInt64(val as u64))
+    allocate_record(ctx, TYPE_UINT64, CValuePayload::UInt64(val.cast_unsigned()))
 }
 
 #[unsafe(no_mangle)]
@@ -238,7 +238,7 @@ pub extern "C" fn bn_rt_ffi_int_new(ctx: *const bn_abi::bn_ctx, val: i32) -> u64
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_ffi_uint_new(ctx: *const bn_abi::bn_ctx, val: i32) -> u64 {
-    allocate_record(ctx, TYPE_UINT, CValuePayload::UInt(val as u32))
+    allocate_record(ctx, TYPE_UINT, CValuePayload::UInt(val.cast_unsigned()))
 }
 
 #[unsafe(no_mangle)]
@@ -248,12 +248,12 @@ pub extern "C" fn bn_rt_ffi_long_new(ctx: *const bn_abi::bn_ctx, val: i64) -> u6
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_ffi_ulong_new(ctx: *const bn_abi::bn_ctx, val: i64) -> u64 {
-    allocate_record(ctx, TYPE_ULONG, CValuePayload::ULong(val as u64))
+    allocate_record(ctx, TYPE_ULONG, CValuePayload::ULong(val.cast_unsigned()))
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_ffi_sizet_new(ctx: *const bn_abi::bn_ctx, val: i64) -> u64 {
-    allocate_record(ctx, TYPE_SIZE_T, CValuePayload::SizeT(val as u64))
+    allocate_record(ctx, TYPE_SIZE_T, CValuePayload::SizeT(val.cast_unsigned()))
 }
 
 #[unsafe(no_mangle)]
@@ -294,7 +294,12 @@ fn new_array_record(
     element_size: usize,
     count: i32,
 ) -> u64 {
-    let payload = build_array_payload(ctx, data_ptr, element_size, count.max(0) as usize);
+    let payload = build_array_payload(
+        ctx,
+        data_ptr,
+        element_size,
+        usize::try_from(count).unwrap_or(0),
+    );
     allocate_record(ctx, type_code, payload)
 }
 
@@ -513,7 +518,7 @@ pub extern "C" fn bn_rt_ffi_get_uint32(ctx: *const bn_abi::bn_ctx, handle: u64) 
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     match guard.payload {
-        CValuePayload::UInt32(v) | CValuePayload::UInt(v) => v as i32,
+        CValuePayload::UInt32(v) | CValuePayload::UInt(v) => v.cast_signed(),
         _ => 0,
     }
 }
@@ -546,7 +551,9 @@ pub extern "C" fn bn_rt_ffi_get_uint64(ctx: *const bn_abi::bn_ctx, handle: u64) 
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     match guard.payload {
-        CValuePayload::UInt64(v) | CValuePayload::ULong(v) | CValuePayload::SizeT(v) => v as i64,
+        CValuePayload::UInt64(v) | CValuePayload::ULong(v) | CValuePayload::SizeT(v) => {
+            v.cast_signed()
+        }
         _ => 0,
     }
 }
@@ -855,9 +862,43 @@ pub extern "C" fn bn_rt_ffi_array_write_to(
     }
 }
 
+/// The `BYTE` a constructor receives: the ABI passes it zero-extended in an
+/// `i32`, so its low byte is the value.
+fn low_byte(val: i32) -> u8 {
+    val.to_le_bytes()[0]
+}
+
+/// The `UINT16` a constructor receives: the ABI passes it zero-extended in
+/// an `i32`, so its two low bytes are the value.
+fn low_u16(val: i32) -> u16 {
+    let bytes = val.to_le_bytes();
+    u16::from_le_bytes([bytes[0], bytes[1]])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each unsigned constructor keeps its value through the ABI carrier: a
+    /// BYTE or UINT16 zero-extended in an `i32`, a UINT32 or UINT64 as the
+    /// bits of the signed carrier, read back by its getter.
+    #[test]
+    fn unsigned_values_round_trip_through_their_carriers() {
+        let ctx = std::ptr::null();
+        let byte = bn_rt_ffi_uint8_new(ctx, 255);
+        assert_eq!(bn_rt_ffi_get_uint8(ctx, byte), 255);
+        let word = bn_rt_ffi_uint16_new(ctx, 65_535);
+        assert_eq!(bn_rt_ffi_get_uint16(ctx, word), 65_535);
+        let carrier = 4_000_000_000_u32.cast_signed();
+        let wide = bn_rt_ffi_uint32_new(ctx, carrier);
+        assert_eq!(bn_rt_ffi_get_uint32(ctx, wide), carrier);
+        let long_carrier = u64::MAX.cast_signed();
+        let longest = bn_rt_ffi_uint64_new(ctx, long_carrier);
+        assert_eq!(bn_rt_ffi_get_uint64(ctx, longest), long_carrier);
+        for handle in [byte, word, wide, longest] {
+            assert_eq!(bn_rt::arc_abi::bn_rt_arc_release(handle, 0, 0), 0);
+        }
+    }
 
     #[test]
     fn test_array_overflow_transitions_to_void() {
