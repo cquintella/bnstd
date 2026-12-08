@@ -6,7 +6,6 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 IMPORT BNLog AS Log
-IMPORT HOST.Console AS CON
 IMPORT HOST.FileSystem AS FS
 
 FUNCTION Fail(step AS STRING, err AS Error) AS VOID

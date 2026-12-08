@@ -10,6 +10,14 @@ This repository holds the extracted Basic Next standard-library modules (`module
 - `libraries/bn_core_string`: pure safe Rust core (`#![forbid(unsafe_code)]`, zero `basicnext` dependencies) implementing immutable UTF-8 strings, bounded 16 MiB operations, linear-time tokenization, and strict decimal literal parsing (`ToNumber` returning `INTEGER`, `INT64`, `FLOAT`, or `NA`).
 - `libraries/bn_string`: isolated `rlib` / `staticlib` / `cdylib` ABI-0 provider (`bn_string_library_info` + C ABI exports) with zero runtime dependencies on `basicnext/` and zero `bn_rt_*` symbols; every `STRING` allocation and ARC handle passes through `bn_host_v1`.
 
+## `BNLog` (ABI 0 / `binding 2`)
+
+`BNLog` is migrated onto the Basic Next 0.7 native library ABI (`binding 2`, `abi 0`, `HOST.NativeHandle`):
+
+- `modules/bn/BNLog.bn` and `modules/bn/BNLog.binding`: public Basic Next contract (`Logger`, `Level`, `Event`, `Apache`, error constants) with `PRIVATE FUNCTION CONSTRUCTOR()` (rejecting `NEW Log.Logger()` statically with `PRIVATE_ACCESS`), `uses Console` and `uses FileSystem` capability declarations, and lossless length-prefixed record framing across ABI 0.
+- `libraries/bn_core_log`: pure safe Rust core (`#![forbid(unsafe_code)]`, zero `basicnext` or external dependencies) implementing JSON Lines, RFC 5424 SYSLOG, and Apache Combined formatting, sensitive-key redaction, query/fragment stripping, atomic single-write line framing, and RFC 3339 timestamps.
+- `libraries/bn_log`: isolated `rlib` / `staticlib` / `cdylib` ABI-0 provider (`bn_log_library_info` + 9 `extern "C"` exports) with zero runtime dependencies on `basicnext/` and zero `bn_rt_*` symbols; console/file I/O, host policy checks, ARC handles, and thread-local `bn_report` error payloads pass through `bn_host_v1`.
+
 ## `BNMath`
 
 `BNMath` lives in `modules/bn/BNMath.bn` and `libraries/bn_math`. Classic `VAL(text AS STRING) AS FLOAT` moved to the Basic Next language core (alongside `STR` and `LEN`) and is no longer exported by `BNMath`.
@@ -22,13 +30,14 @@ Build the core prerequisites from the sibling `basicnext/` checkout first:
 (cd ../basicnext && bash scripts/build-test-prereqs.sh)
 ```
 
-Build and test the isolated `BNString` crates (debug + release `staticlib` and `cdylib`, isolation gate, 3-mode parity across `bni`, static `bnc`, and `bnc --dynamic-libraries`, dynamic loader security checks, and linear-time performance checks):
+Build and test the isolated `BNString` and `BNLog` crates (debug + release `staticlib` and `cdylib`, isolation gate, 3-mode parity across `bni`, static `bnc`, and `bnc --dynamic-libraries`, dynamic loader security checks, performance, and concurrent logging checks):
 
 ```sh
-cargo build -p bn_string
-cargo build -p bn_string --release
-cargo test -p bn_core_string -p bn_string
+cargo build -p bn_string -p bn_log
+cargo build -p bn_string -p bn_log --release
+cargo test -p bn_core_string -p bn_string -p bn_core_log -p bn_log
 cargo test -p bn_string --release --test performance
+cargo test -p bn_log --release --test concurrency
 ```
 
 ## Staging and inventory
