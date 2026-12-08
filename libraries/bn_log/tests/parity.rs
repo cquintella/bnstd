@@ -376,6 +376,82 @@ END FUNCTION
 }
 
 #[test]
+fn console_and_file_work_without_host_imports_and_deny_policy_returns_capability_required() {
+    let allowed_modes = run_three_modes(
+        "no-host-import",
+        |log_path| {
+            format!(
+                r#"IMPORT BNLog AS Log
+
+FUNCTION Start() AS VOID
+    LET con AS Log.Logger OR Error = Log.Logger.New("con", "JSON", "CONSOLE")
+    IF con IS Error THEN
+        PRINT "con_err:", con.Code, con.Cause
+        STOP 1
+    END IF
+    LET file AS Log.Logger OR Error = Log.Logger.New("file", "JSON", "{log_path}")
+    IF file IS Error THEN
+        PRINT "file_err:", file.Code, file.Cause
+        STOP 2
+    END IF
+    LET ev AS Log.Event
+    ev.service = "no-import"
+    LET _w1 AS VOID OR Error = con.Info("console-no-import", ev)
+    LET _w2 AS VOID OR Error = file.Warn("file-no-import", ev)
+    LET _c1 AS VOID OR Error = con.Close(500)
+    LET _c2 AS VOID OR Error = file.Close(500)
+    PRINT "ok"
+END FUNCTION
+"#
+            )
+        },
+        "",
+    );
+
+    for (idx, (stdout, file_contents)) in allowed_modes.iter().enumerate() {
+        assert!(
+            stdout.contains("\"message\":\"console-no-import\"") && stdout.ends_with("\nok\n"),
+            "mode {idx} console logger without IMPORT HOST.Console failed: {stdout}"
+        );
+        assert!(
+            file_contents.contains("\"message\":\"file-no-import\"")
+                && file_contents.contains("\"level\":\"WARN\""),
+            "mode {idx} file logger without IMPORT HOST.FileSystem failed: {file_contents}"
+        );
+    }
+
+    let denied_modes = run_three_modes(
+        "policy-deny",
+        |log_path| {
+            format!(
+                r#"IMPORT BNLog AS Log
+
+FUNCTION Start() AS VOID
+    LET file AS Log.Logger OR Error = Log.Logger.New("file", "JSON", "{log_path}")
+    IF file IS Error THEN
+        PRINT "deny_err:", file.Code, file.Operation, file.Cause
+    ELSE
+        PRINT "unexpected_ok"
+    END IF
+END FUNCTION
+"#
+            )
+        },
+        "[host.filesystem]\nmode = \"deny\"\n",
+    );
+
+    let expected_deny =
+        "deny_err: 6 BNLog.Logger.New the effective HOST policy refuses HOST.FileSystem\n";
+    for (idx, (stdout, file_contents)) in denied_modes.iter().enumerate() {
+        assert_eq!(stdout, expected_deny, "mode {idx} deny policy mismatch");
+        assert!(
+            file_contents.is_empty(),
+            "mode {idx} denied logger must not create or write file"
+        );
+    }
+}
+
+#[test]
 fn direct_new_logger_is_rejected_statically_with_private_access() {
     let (_, shared_lib) = ensure_bn_log_built();
     let scratch = ScratchDir::new("private-ctor");

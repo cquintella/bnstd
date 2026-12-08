@@ -1,4 +1,4 @@
-# BNLog contract names and texts (language/0.6/bnlog.md, "Formats").
+# BNLog contract names and texts (language/0.7/bnlog.md, "Formats").
 # One `key = value` per line; code refers to the key, never to the value.
 # Every key here is used, and every key the code uses is here
 # (bn_core_log `catalog` tests).
@@ -79,5 +79,5 @@ capability.filesystem = HOST.FileSystem
 allows.console = Console
 allows.filesystem = FileSystem
 error.apache_level.message = cannot write a level record to an APACHE logger
-error.capability.cause = the destination needs IMPORT {capability}
+error.capability.cause = the effective HOST policy refuses {capability}
 error.panic.cause = the export panicked

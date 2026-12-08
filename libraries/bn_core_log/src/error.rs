@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! `BNLog` `Error` descriptions (`language/0.6/bnlog.md` "Errors").
+//! `BNLog` `Error` descriptions (`language/0.7/bnlog.md` "Errors").
 
 use crate::codes as log;
 
@@ -35,7 +35,7 @@ pub enum LogFailure {
     Closed,
     /// A transport could not write or flush.
     IoFailed(String),
-    /// A destination whose capability the program did not import.
+    /// A destination whose capability is refused by the effective HOST policy.
     CapabilityRequired(&'static str),
     /// The operation or provider is not available.
     Unavailable(&'static str),
@@ -151,7 +151,7 @@ mod tests {
         );
         assert_eq!(
             LogFailure::CapabilityRequired("HOST.Console").cause(),
-            "the destination needs IMPORT HOST.Console"
+            "the effective HOST policy refuses HOST.Console"
         );
         assert_eq!(LogFailure::Closed.code(), log::CLOSED);
         assert_eq!(
