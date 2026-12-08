@@ -3,11 +3,6 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-#[must_use]
-pub fn parse_val(text: &str) -> f64 {
-    bn_core_text::parse_val(text)
-}
-
 pub(crate) fn tohour(milliseconds: i64) -> i32 {
     bn_core_math::tohour(milliseconds)
 }

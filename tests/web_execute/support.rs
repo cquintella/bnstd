@@ -292,7 +292,7 @@ FUNCTION Start() AS INTEGER
     IF address IS Error OR queue IS Error THEN
         RETURN 1
     END IF
-    LET endpoint AS Net.Endpoint OR Error = Net.Endpoint.Create(address, M.VAL(HOST.Args[1]) AS UINT16)
+    LET endpoint AS Net.Endpoint OR Error = Net.Endpoint.Create(address, VAL(HOST.Args[1]) AS UINT16)
     IF endpoint IS Error THEN
         RETURN 1
     END IF

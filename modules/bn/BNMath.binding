@@ -34,7 +34,6 @@ native	ATAN2	bn_rt_math_atan2	static	f64,f64	f64
 native	SQRT	bn_rt_math_sqrt	static	f64	f64
 native	HYPOT	bn_rt_math_hypot	static	f64,f64	f64
 native	FMA	bn_rt_math_fma	static	f64,f64,f64	f64
-native	VAL	bn_rt_math_val	static	string	f64
 native	StudentT	bn_rt_math_student_t	static	f64,f64	f64
 native	StudentTPvalue	bn_rt_math_student_t_pvalue	static	f64,f64	f64
 native	StudentTQuantile	bn_rt_math_student_t_quantile	static	f64,f64	f64

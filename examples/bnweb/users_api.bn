@@ -156,7 +156,7 @@ END FUNCTION
 FUNCTION Start() AS INTEGER
     LET port AS UINT16 = 8080
     IF LEN(HOST.Args) > 1 THEN
-        port = M.VAL(HOST.Args[1]) AS UINT16
+        port = VAL(HOST.Args[1]) AS UINT16
     END IF
     LET address AS Net.Address OR Error = Net.Address.Parse("127.0.0.1")
     IF address IS Error THEN

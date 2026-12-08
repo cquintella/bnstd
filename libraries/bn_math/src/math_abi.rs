@@ -6,7 +6,6 @@
 //! C ABI exports for `BNMath` functions and vector reductions.
 
 use bn_abi::bn_ctx;
-use std::ffi::c_char;
 
 use super::{civil, math};
 
@@ -20,16 +19,6 @@ pub extern "C" fn bn_rt_math_tohour(_ctx: *const bn_ctx, milliseconds: i64) -> i
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_math_toweekday(_ctx: *const bn_ctx, milliseconds: i64) -> i32 {
     math::toweekday(milliseconds)
-}
-
-#[allow(unsafe_code)]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_math_val(_ctx: *const bn_ctx, text: *const c_char) -> f64 {
-    // One contract: a STRING payload. Null or any other pointer is 0, never
-    // a guessed C string.
-    crate::string::slice_from_raw(text)
-        .and_then(|bytes| std::str::from_utf8(bytes).ok())
-        .map_or(0.0, math::parse_val)
 }
 
 macro_rules! unary_f64 {
@@ -133,25 +122,4 @@ fn civil_part(
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_math_totimestamp(_ctx: *const bn_ctx, days: i32, millis: i32) -> i64 {
     civil::totimestamp(days, millis)
-}
-
-#[cfg(test)]
-mod tests {
-    /// A NUL-terminated text after 16 bytes that are no STRING header.
-    #[repr(C, align(8))]
-    struct ForeignText([u8; 32]);
-
-    /// `VAL` reads a STRING payload; any other pointer is 0, never a guessed
-    /// C string.
-    #[test]
-    fn val_of_a_pointer_that_is_not_a_string_is_zero() {
-        let mut bytes = [0_u8; 32];
-        bytes[..16].fill(0xFE);
-        bytes[16..20].copy_from_slice(b"3.5\0");
-        let foreign = ForeignText(bytes);
-        let pointer = foreign.0[16..].as_ptr().cast::<std::ffi::c_char>();
-        assert!(super::bn_rt_math_val(std::ptr::null(), pointer).abs() < f64::EPSILON);
-        let real = crate::c_string("3.5");
-        assert!((super::bn_rt_math_val(std::ptr::null(), real) - 3.5).abs() < f64::EPSILON);
-    }
 }
