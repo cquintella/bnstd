@@ -102,6 +102,12 @@ impl StringValue {
         i32::try_from(self.scalar_len).unwrap_or(i32::MAX)
     }
 
+    /// Returns `true` when the string has zero Unicode scalar values (`""`).
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.scalar_len == 0
+    }
+
     /// Unicode lowercase (`str::to_lowercase`), checking the expanded UTF-8
     /// byte length against [`MAX_STRING_BYTES`] before allocating.
     ///

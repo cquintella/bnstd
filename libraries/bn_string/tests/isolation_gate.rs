@@ -27,6 +27,7 @@ const REQUIRED_EXPORTS: &[&str] = &[
     "bn_string_string_new",
     "bn_string_string_len",
     "bn_string_string_length",
+    "bn_string_string_is_empty",
     "bn_string_string_low_caps",
     "bn_string_string_hi_caps",
     "bn_string_string_native_char_at",

@@ -22,9 +22,10 @@ use crate::abi_types::{
 
 use super::{
     bn_string_native_to_number_kind, bn_string_string_concat, bn_string_string_destroy,
-    bn_string_string_hi_caps, bn_string_string_len, bn_string_string_low_caps,
-    bn_string_string_native_char_at, bn_string_string_new, bn_string_string_to_string,
-    bn_string_tokenizer_destroy, bn_string_tokenizer_native_next,
+    bn_string_string_hi_caps, bn_string_string_is_empty, bn_string_string_len,
+    bn_string_string_low_caps, bn_string_string_native_char_at, bn_string_string_new,
+    bn_string_string_to_string, bn_string_tokenizer_destroy, bn_string_tokenizer_native_next,
+    bn_string_tokenizer_reset,
 };
 
 extern "C" fn stub_allows(_: *mut c_void, _: *const c_char) -> i32 {
@@ -380,22 +381,20 @@ struct CountingHost {
     arc_registrations: AtomicUsize,
     string_allocs: AtomicUsize,
     string_payload: StringValue,
-    tokenizer_payload: TokenizerState,
+    empty_string_payload: StringValue,
+    tokenizer_payload: std::sync::Mutex<TokenizerState>,
 }
 
 extern "C" fn count_register(
     ctx: *mut c_void,
     _: *const c_char,
-    payload: *mut c_void,
-    destructor: Option<BnLibraryDestructor>,
+    _payload: *mut c_void,
+    _destructor: Option<BnLibraryDestructor>,
 ) -> u64 {
     #[allow(unsafe_code, reason = "test host context dereference")]
     // SAFETY: test passes a live CountingHost pointer in host_context.
     let state = unsafe { &*ctx.cast::<CountingHost>() };
     state.arc_registrations.fetch_add(1, Ordering::SeqCst);
-    if let Some(destroy) = destructor {
-        destroy(payload);
-    }
     0
 }
 
@@ -410,6 +409,7 @@ extern "C" fn resolve_counting_payload(
     match handle {
         1 => (&raw mut state.string_payload).cast::<c_void>(),
         2 => (&raw mut state.tokenizer_payload).cast::<c_void>(),
+        3 => (&raw mut state.empty_string_payload).cast::<c_void>(),
         _ => ptr::null_mut(),
     }
 }
@@ -520,7 +520,10 @@ fn null_out_pointers_never_allocate_register_or_advance_tokenizer() {
         arc_registrations: AtomicUsize::new(0),
         string_allocs: AtomicUsize::new(0),
         string_payload: StringValue::new("Hello").unwrap_or_else(|_| unreachable!()),
-        tokenizer_payload: TokenizerState::new("a,b", ",").unwrap_or_else(|_| unreachable!()),
+        empty_string_payload: StringValue::new("").unwrap_or_else(|_| unreachable!()),
+        tokenizer_payload: std::sync::Mutex::new(
+            TokenizerState::new("a,b", ",").unwrap_or_else(|_| unreachable!()),
+        ),
     };
 
     let mut host = minimal_host_table();
@@ -579,8 +582,67 @@ fn null_out_pointers_never_allocate_register_or_advance_tokenizer() {
         "no host STRING allocated when out or is_na pointer is null"
     );
     assert_eq!(
-        counting.tokenizer_payload.next_token(),
+        counting
+            .tokenizer_payload
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .next_token(),
         Some("a"),
         "tokenizer cursor was not advanced when out or is_na pointer was null"
     );
+
+    assert_eq!(
+        bn_string_string_is_empty(&raw const ctx, 1),
+        0,
+        "non-empty string returns FALSE (0)"
+    );
+    assert_eq!(
+        bn_string_string_is_empty(&raw const ctx, 3),
+        1,
+        "empty string returns TRUE (1)"
+    );
+    assert_eq!(
+        bn_string_string_is_empty(&raw const ctx, 99),
+        0,
+        "unknown handle fails closed to 0"
+    );
+}
+
+#[test]
+fn misaligned_arc_payloads_and_zeroed_host_slots_fail_closed() {
+    extern "C" fn misaligned_resolve(_: *mut c_void, _: u64, _: *const c_char) -> *mut c_void {
+        ptr::without_provenance_mut::<c_void>(1)
+    }
+
+    #[repr(C, align(8))]
+    struct ZeroedHost {
+        abi_version: u32,
+        size: u32,
+        slots: [usize; 32],
+    }
+
+    // Misaligned payloads passed to destructors must be safe no-ops.
+    bn_string_string_destroy(ptr::without_provenance_mut::<c_void>(1));
+    bn_string_tokenizer_destroy(ptr::without_provenance_mut::<c_void>(1));
+
+    // Misaligned payload returned by arc_resolve must fail closed without UB.
+    let mut host = minimal_host_table();
+    host.arc_resolve = misaligned_resolve;
+    let mut report = empty_report();
+    let ctx = make_ctx(&raw const host, &raw mut report);
+    assert_eq!(bn_string_string_len(&raw const ctx, 1), 0);
+    assert_eq!(bn_string_string_is_empty(&raw const ctx, 1), 0);
+    bn_string_tokenizer_reset(&raw const ctx, 2);
+
+    // Zeroed bn_host_v1 slots with valid header must not dereference NULL fn pointers.
+    let zeroed = ZeroedHost {
+        abi_version: ABI_VERSION,
+        size: u32::try_from(size_of::<bn_host_v1>()).unwrap_or(0),
+        slots: [0; 32],
+    };
+    let mut report2 = empty_report();
+    let ctx2 = make_ctx((&raw const zeroed).cast::<bn_host_v1>(), &raw mut report2);
+    assert_eq!(bn_string_string_new(&raw const ctx2, ptr::null()), 0);
+    assert_eq!(bn_string_string_len(&raw const ctx2, 1), 0);
+    assert_eq!(bn_string_string_is_empty(&raw const ctx2, 1), 0);
 }

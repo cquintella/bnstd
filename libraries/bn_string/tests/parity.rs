@@ -129,6 +129,44 @@ INT64:3000000000
 }
 
 #[test]
+fn is_empty_matches_across_all_three_modes() {
+    let program = "\
+IMPORT BNString AS S
+
+FUNCTION Start() AS VOID
+    LET empty AS S.String = NEW S.String(\"\")
+    LET space AS S.String = NEW S.String(\" \")
+    LET ascii AS S.String = NEW S.String(\"bn\")
+    LET emoji AS S.String = NEW S.String(\"😀\")
+    LET trimmed AS S.String = NEW S.String(\"   \").Trim()
+    LET joined AS S.String = empty.Concat(\"\")
+    LET nul AS STRING OR Error = CHAR(0)
+    IF nul IS Error THEN
+        STOP 1
+    END IF
+    LET nulStr AS S.String = NEW S.String(nul)
+    PRINT empty.IsEmpty()
+    PRINT space.IsEmpty()
+    PRINT ascii.IsEmpty()
+    PRINT emoji.IsEmpty()
+    PRINT trimmed.IsEmpty()
+    PRINT joined.IsEmpty()
+    PRINT nulStr.IsEmpty()
+END FUNCTION
+";
+    let expected = "\
+TRUE
+FALSE
+FALSE
+FALSE
+TRUE
+TRUE
+FALSE
+";
+    assert_three_way_parity("is-empty", program, expected);
+}
+
+#[test]
 fn unicode_embedded_nul_trim_tokenizer_edge_cases_and_arc_release_match() {
     let program = "\
 IMPORT BNString AS S

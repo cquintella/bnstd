@@ -17,7 +17,17 @@ fn make(text: &str) -> StringValue {
 
 #[test]
 fn unicode_scalar_length_char_at_and_index_of() {
+    assert!(make("").is_empty(), "empty string is_empty");
+    assert!(!make(" ").is_empty(), "whitespace string is not empty");
+    assert!(!make("\0").is_empty(), "embedded NUL string is not empty");
+    assert!(!make("😀").is_empty(), "Unicode scalar string is not empty");
+    assert!(
+        make(" \t\r\n ").trim_ascii().is_empty(),
+        "trimmed whitespace string becomes empty"
+    );
+
     let text = make("açaí😀z");
+    assert!(!text.is_empty(), "non-empty text is not empty");
     assert_eq!(text.scalar_len(), 6, "scalar length counts Unicode scalars");
     assert_eq!(text.char_at(-1), None, "negative index is out of bounds");
     assert_eq!(text.char_at(0).as_deref(), Some("a"), "scalar 0");
