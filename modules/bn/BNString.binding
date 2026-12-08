@@ -1,0 +1,13 @@
+# BNString binding descriptor (binding 2, ABI 0).
+# All shapes, default symbols (`bn_string_<class>_<member>`) and destructors
+# (`bn_string_<class>_destroy`) are derived from BNString.bn; only `stop`
+# allocation-limit contracts are declared explicitly below.
+binding	2
+abi	0
+archive	bn_string
+
+stop	String.LowCaps	ALLOCATION_TOO_LARGE
+stop	String.HiCaps	ALLOCATION_TOO_LARGE
+stop	String.Concat	ALLOCATION_TOO_LARGE
+stop	String.NativeTokenizer	ALLOCATION_TOO_LARGE
+stop	String.ToString	ALLOCATION_TOO_LARGE
