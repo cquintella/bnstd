@@ -1,0 +1,11 @@
+[package]
+name = "bn_core_string"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Basic Next BNString pure Rust core (safe, host-independent)"
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true

@@ -1,0 +1,159 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+use std::sync::Arc;
+
+use super::{MAX_STRING_BYTES, StringLimitError, StringValue};
+use crate::ParsedNumber;
+
+fn make(text: &str) -> StringValue {
+    match StringValue::new(text) {
+        Ok(value) => value,
+        Err(error) => unreachable!("small test string exceeded limit: {error:?}"),
+    }
+}
+
+#[test]
+fn unicode_scalar_length_char_at_and_index_of() {
+    let text = make("açaí😀z");
+    assert_eq!(text.scalar_len(), 6, "scalar length counts Unicode scalars");
+    assert_eq!(text.char_at(-1), None, "negative index is out of bounds");
+    assert_eq!(text.char_at(0).as_deref(), Some("a"), "scalar 0");
+    assert_eq!(text.char_at(1).as_deref(), Some("ç"), "scalar 1");
+    assert_eq!(text.char_at(4).as_deref(), Some("😀"), "scalar 4");
+    assert_eq!(text.char_at(5).as_deref(), Some("z"), "scalar 5");
+    assert_eq!(text.char_at(6), None, "index == len is out of bounds");
+
+    assert_eq!(text.index_of(""), Some(0), "empty needle matches at 0");
+    assert_eq!(
+        text.index_of("ça"),
+        Some(1),
+        "multibyte needle scalar index"
+    );
+    assert_eq!(text.index_of("😀"), Some(4), "4-byte emoji scalar index");
+    assert_eq!(text.index_of("z"), Some(5), "trailing scalar index");
+    assert_eq!(text.index_of("missing"), None, "missing needle is None");
+    assert!(text.contains("😀"), "contains matches Unicode needle");
+    assert!(text.contains(""), "contains matches empty needle");
+    assert!(!text.contains("nope"), "contains rejects absent needle");
+}
+
+#[test]
+fn ascii_fast_paths_and_embedded_nul() {
+    let ascii = make("a\0b\0c");
+    assert_eq!(ascii.scalar_len(), 5, "embedded NUL counts as scalar");
+    assert_eq!(
+        ascii.char_at(1).as_deref(),
+        Some("\0"),
+        "char_at returns NUL"
+    );
+    assert_eq!(ascii.index_of("\0c"), Some(3), "index_of finds NUL pattern");
+    assert_eq!(ascii.as_str(), "a\0b\0c", "as_str preserves embedded NUL");
+
+    let lower = match ascii.low_caps() {
+        Ok(value) => value,
+        Err(error) => unreachable!("ascii low_caps failed: {error:?}"),
+    };
+    assert!(
+        Arc::ptr_eq(&ascii.shared_text(), &lower.shared_text()),
+        "already-lowercase ASCII shares Arc without reallocating"
+    );
+}
+
+#[test]
+fn unicode_case_mapping_matches_spec() {
+    let upper = match make("ação").hi_caps() {
+        Ok(value) => value,
+        Err(error) => unreachable!("hi_caps failed: {error:?}"),
+    };
+    assert_eq!(upper.as_str(), "AÇÃO", "Portuguese uppercase");
+
+    let lower = match upper.low_caps() {
+        Ok(value) => value,
+        Err(error) => unreachable!("low_caps failed: {error:?}"),
+    };
+    assert_eq!(lower.as_str(), "ação", "Portuguese lowercase");
+
+    let eszett = match make("straße").hi_caps() {
+        Ok(value) => value,
+        Err(error) => unreachable!("eszett hi_caps failed: {error:?}"),
+    };
+    assert_eq!(eszett.as_str(), "STRASSE", "eszett expands to SS");
+    assert_eq!(eszett.scalar_len(), 7, "expanded scalar length updates");
+}
+
+#[test]
+fn trim_strips_only_ascii_space_tab_lf_cr() {
+    let text = make(" \t\n\r hello \r\n\t ");
+    assert_eq!(
+        text.trim_ascii().as_str(),
+        "hello",
+        "strips ASCII 32/9/10/13"
+    );
+
+    let nbsp = make("\u{00A0}hello\u{000B}");
+    assert_eq!(
+        nbsp.trim_ascii().as_str(),
+        "\u{00A0}hello\u{000B}",
+        "does not strip non-ASCII NBSP or vertical tab"
+    );
+}
+
+#[test]
+fn concat_and_constructor_enforce_max_string_bytes() {
+    let oversized = "a".repeat(MAX_STRING_BYTES + 1);
+    assert_eq!(
+        StringValue::new(&oversized),
+        Err(StringLimitError {
+            requested: MAX_STRING_BYTES + 1,
+            max: MAX_STRING_BYTES,
+        }),
+        "new rejects string above 16 MiB"
+    );
+
+    let half = "a".repeat(MAX_STRING_BYTES / 2 + 1);
+    let first = make(&half);
+    assert_eq!(
+        first.concat(&half),
+        Err(StringLimitError {
+            requested: MAX_STRING_BYTES + 2,
+            max: MAX_STRING_BYTES,
+        }),
+        "concat rejects combined length above 16 MiB before allocating"
+    );
+
+    // Unicode expansion: Greek small letter iota with dialytika and tonos
+    // (U+0390, 2 bytes) expands to 3 scalars (6 bytes) on to_uppercase.
+    let expandable = "\u{0390}".repeat(MAX_STRING_BYTES / 4);
+    let value = make(&expandable);
+    assert!(
+        value.hi_caps().is_err(),
+        "Unicode uppercase expansion past 16 MiB returns limit error"
+    );
+}
+
+#[test]
+fn to_number_delegates_strict_parser() {
+    assert_eq!(
+        make("42").to_number(),
+        ParsedNumber::Int32(42),
+        "int32 literal"
+    );
+    assert_eq!(
+        make("10.0").to_number(),
+        ParsedNumber::Float64(10.0),
+        "float literal"
+    );
+    assert_eq!(
+        make("  10.0  ").trim_ascii().to_number(),
+        ParsedNumber::Float64(10.0),
+        "trimmed float literal"
+    );
+    assert_eq!(
+        make("  10.0  ").to_number(),
+        ParsedNumber::Na,
+        "untrimmed literal is NA"
+    );
+}
