@@ -11,9 +11,9 @@ use std::ffi::{CStr, c_char, c_void};
 use std::mem::{offset_of, size_of};
 use std::ptr;
 
-use bn_abi::{
-    ABI_VERSION, BN_OK, BN_STOP, BnLibraryDestructor, HOST_STRING_MAX_BYTES, bn_ctx, bn_host_v1,
-    host_table_has_slot,
+use crate::abi_types::{
+    ABI_VERSION, BN_OK, BN_STOP, BnArcRegister, BnArcResolve, BnLibraryDestructor, BnStringBytes,
+    BnStringNew, HOST_STRING_MAX_BYTES, bn_ctx, bn_host_v1, host_table_has_slot,
 };
 
 /// Diagnostic code name for allocation-limit stops (`bn_diag::library_stop`).
@@ -22,17 +22,13 @@ pub(crate) const DIAG_ALLOCATION_TOO_LARGE: &CStr = c"ALLOCATION_TOO_LARGE";
 const EMPTY_CSTR: &CStr = c"";
 
 /// End offset of the `arc_register` slot in `bn_host_v1`.
-const SLOT_ARC_REGISTER: usize =
-    offset_of!(bn_host_v1, arc_register) + size_of::<bn_abi::BnArcRegister>();
+const SLOT_ARC_REGISTER: usize = offset_of!(bn_host_v1, arc_register) + size_of::<BnArcRegister>();
 /// End offset of the `arc_resolve` slot in `bn_host_v1`.
-const SLOT_ARC_RESOLVE: usize =
-    offset_of!(bn_host_v1, arc_resolve) + size_of::<bn_abi::BnArcResolve>();
+const SLOT_ARC_RESOLVE: usize = offset_of!(bn_host_v1, arc_resolve) + size_of::<BnArcResolve>();
 /// End offset of the `string_bytes` slot in `bn_host_v1`.
-const SLOT_STRING_BYTES: usize =
-    offset_of!(bn_host_v1, string_bytes) + size_of::<bn_abi::BnStringBytes>();
+const SLOT_STRING_BYTES: usize = offset_of!(bn_host_v1, string_bytes) + size_of::<BnStringBytes>();
 /// End offset of the `string_new` slot in `bn_host_v1`.
-const SLOT_STRING_NEW: usize =
-    offset_of!(bn_host_v1, string_new) + size_of::<bn_abi::BnStringNew>();
+const SLOT_STRING_NEW: usize = offset_of!(bn_host_v1, string_new) + size_of::<BnStringNew>();
 
 /// Validated non-null call context and host table reference for one ABI call.
 pub(crate) struct HostView<'a> {

@@ -5,12 +5,16 @@
 
 //! Isolated C ABI provider for `BNString` on Basic Next ABI 0 (`binding 2`).
 //!
-//! At run time this crate depends only on `bn_abi` and `bn_core_string`,
-//! importing zero `bn_rt_*` symbols. Every string allocation and ARC handle
-//! registration passes through `bn_host_v1` in the call's [`bn_abi::bn_ctx`].
+//! At run time this crate depends only on `bn_core_string`, defining or
+//! importing zero `bn_rt_*` or host-owned ABI symbols. Every string allocation
+//! and ARC handle registration passes through `bn_host_v1` in the call's
+//! [`abi_types::bn_ctx`].
 
+mod abi_types;
 mod ffi;
 mod host;
+
+pub use abi_types::{bn_ctx, bn_host_v1, bn_library_info, bn_report};
 
 pub use ffi::{
     bn_string_native_to_float, bn_string_native_to_int32, bn_string_native_to_int64,

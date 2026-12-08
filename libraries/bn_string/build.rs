@@ -39,7 +39,7 @@ fn main() {
              reason = \"C ABI library identity symbol exported for dynamic and static loading\"\n\
          )]\n\
          #[unsafe(no_mangle)]\n\
-         pub static bn_string_library_info: ::bn_abi::bn_library_info = ::bn_abi::bn_library_info {{\n\
+         pub static bn_string_library_info: crate::abi_types::bn_library_info = crate::abi_types::bn_library_info {{\n\
              abi_version: {abi},\n\
              interface_hash: {hash:?},\n\
          }};\n"

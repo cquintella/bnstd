@@ -12,8 +12,9 @@ use std::ffi::{CStr, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 
-use bn_abi::{BN_OK, BN_STOP, bn_ctx};
 use bn_core_string::{ParsedNumber, StringValue, TokenizerState, parse_number};
+
+use crate::abi_types::{BN_OK, BN_STOP, bn_ctx};
 
 use crate::host::{
     DIAG_ALLOCATION_TOO_LARGE, alloc_host_string, destroy_arc_payload, read_host_string,

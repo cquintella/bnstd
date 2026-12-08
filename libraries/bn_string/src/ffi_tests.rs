@@ -8,12 +8,14 @@
 //! reporting without touching `bn_rt`.
 
 use std::ffi::{CStr, c_char, c_void};
-use std::mem::size_of;
+use std::mem::{align_of, offset_of, size_of};
 use std::ptr;
 
-use bn_abi::{
-    ABI_VERSION, BN_OK, BN_STOP, BnLibraryDestructor, HOST_ERR_INVALID_INPUT, bn_ctx, bn_host_v1,
-    bn_report,
+use bn_abi::HOST_ERR_INVALID_INPUT;
+
+use crate::abi_types::{
+    ABI_VERSION, BN_OK, BN_STOP, BnLibraryDestructor, HOST_STRING_MAX_BYTES, bn_ctx, bn_host_v1,
+    bn_library_info, bn_report,
 };
 
 use super::{
@@ -105,25 +107,47 @@ extern "C" fn stub_file_read(_: *mut c_void, _: u64, _: *mut u8, _: i64, _: *mut
 }
 
 fn minimal_host_table() -> bn_host_v1 {
-    bn_host_v1::new(
-        stub_allows,
-        stub_console_write,
-        stub_console_flush,
-        stub_file_open_append,
-        stub_file_write,
-        stub_file_close,
-        stub_timestamp_ms,
-        stub_invoke,
-        stub_arc_register,
-        stub_arc_resolve,
-        stub_arc_retain,
-        stub_arc_release,
-        stub_string_bytes,
-        stub_string_new,
-        stub_string_release,
-        stub_file_open,
-        stub_file_read,
-    )
+    bn_host_v1 {
+        abi_version: ABI_VERSION,
+        size: u32::try_from(size_of::<bn_host_v1>()).unwrap_or(0),
+        allows: stub_allows,
+        console_write: stub_console_write,
+        console_flush: stub_console_flush,
+        file_open_append: stub_file_open_append,
+        file_write: stub_file_write,
+        file_close: stub_file_close,
+        timestamp_ms: stub_timestamp_ms,
+        invoke: stub_invoke,
+        arc_register: stub_arc_register,
+        arc_resolve: stub_arc_resolve,
+        arc_retain: stub_arc_retain,
+        arc_release: stub_arc_release,
+        string_bytes: stub_string_bytes,
+        string_new: stub_string_new,
+        string_release: stub_string_release,
+        file_open: stub_file_open,
+        file_read: stub_file_read,
+    }
+}
+
+fn empty_report() -> bn_report {
+    bn_report {
+        code: BN_OK,
+        operation: ptr::null_mut(),
+        message: ptr::null_mut(),
+        cause: ptr::null_mut(),
+    }
+}
+
+fn make_ctx(host: *const bn_host_v1, report: *mut bn_report) -> bn_ctx {
+    bn_ctx {
+        abi_version: ABI_VERSION,
+        size: u32::try_from(size_of::<bn_ctx>()).unwrap_or(0),
+        host,
+        host_context: ptr::null_mut(),
+        copy: ptr::null_mut(),
+        report,
+    }
 }
 
 #[test]
@@ -155,8 +179,8 @@ fn null_context_and_null_destructors_never_panic() {
 fn truncated_host_table_and_wrong_abi_are_refused() {
     let mut host = minimal_host_table();
     host.size = 16; // far smaller than string_bytes slot
-    let mut report = bn_report::empty();
-    let ctx = bn_ctx::new(&raw const host, ptr::null_mut(), &raw mut report);
+    let mut report = empty_report();
+    let ctx = make_ctx(&raw const host, &raw mut report);
 
     let mut handle: u64 = 7;
     let status = bn_string_string_concat(&raw const ctx, 1, ptr::null(), &raw mut handle);
@@ -177,7 +201,7 @@ fn truncated_host_table_and_wrong_abi_are_refused() {
     // Unsupported ABI version
     let mut wrong_abi_host = minimal_host_table();
     wrong_abi_host.abi_version = ABI_VERSION + 1;
-    let ctx_bad = bn_ctx::new(&raw const wrong_abi_host, ptr::null_mut(), &raw mut report);
+    let ctx_bad = make_ctx(&raw const wrong_abi_host, &raw mut report);
     assert_eq!(
         bn_string_native_to_number_kind(&raw const ctx_bad, ptr::null()),
         0,
@@ -188,15 +212,8 @@ fn truncated_host_table_and_wrong_abi_are_refused() {
 #[test]
 fn failed_arc_registration_drops_payload_and_returns_zero() {
     let host = minimal_host_table();
-    let mut report = bn_report::empty();
-    let ctx = bn_ctx {
-        abi_version: ABI_VERSION,
-        size: u32::try_from(size_of::<bn_ctx>()).unwrap_or(0),
-        host: &raw const host,
-        host_context: ptr::null_mut(),
-        copy: ptr::null_mut(),
-        report: &raw mut report,
-    };
+    let mut report = empty_report();
+    let ctx = make_ctx(&raw const host, &raw mut report);
     let handle = bn_string_string_new(&raw const ctx, ptr::null());
     assert_eq!(
         handle, 0,
@@ -211,5 +228,92 @@ fn library_info_exports_abi_zero_and_non_zero_interface_hash() {
     assert_ne!(
         info.interface_hash, [0u8; 32],
         "interface hash computed from BNString.bn + BNString.binding is non-zero"
+    );
+}
+
+#[test]
+fn abi_types_layout_matches_bn_abi_exactly() {
+    assert_eq!(ABI_VERSION, bn_abi::ABI_VERSION, "ABI_VERSION matches");
+    assert_eq!(BN_OK, bn_abi::BN_OK, "BN_OK matches");
+    assert_eq!(BN_STOP, bn_abi::BN_STOP, "BN_STOP matches");
+    assert_eq!(
+        HOST_STRING_MAX_BYTES,
+        bn_abi::HOST_STRING_MAX_BYTES,
+        "HOST_STRING_MAX_BYTES matches"
+    );
+    assert_eq!(
+        size_of::<bn_ctx>(),
+        size_of::<bn_abi::bn_ctx>(),
+        "bn_ctx size"
+    );
+    assert_eq!(
+        align_of::<bn_ctx>(),
+        align_of::<bn_abi::bn_ctx>(),
+        "bn_ctx align"
+    );
+    assert_eq!(
+        size_of::<bn_report>(),
+        size_of::<bn_abi::bn_report>(),
+        "bn_report size"
+    );
+    assert_eq!(
+        align_of::<bn_report>(),
+        align_of::<bn_abi::bn_report>(),
+        "bn_report align"
+    );
+    assert_eq!(
+        size_of::<bn_host_v1>(),
+        size_of::<bn_abi::bn_host_v1>(),
+        "bn_host_v1 size"
+    );
+    assert_eq!(
+        align_of::<bn_host_v1>(),
+        align_of::<bn_abi::bn_host_v1>(),
+        "bn_host_v1 align"
+    );
+    assert_eq!(
+        size_of::<bn_library_info>(),
+        size_of::<bn_abi::bn_library_info>(),
+        "bn_library_info size"
+    );
+    assert_eq!(
+        offset_of!(bn_ctx, host),
+        offset_of!(bn_abi::bn_ctx, host),
+        "bn_ctx.host offset"
+    );
+    assert_eq!(
+        offset_of!(bn_ctx, host_context),
+        offset_of!(bn_abi::bn_ctx, host_context),
+        "bn_ctx.host_context offset"
+    );
+    assert_eq!(
+        offset_of!(bn_ctx, report),
+        offset_of!(bn_abi::bn_ctx, report),
+        "bn_ctx.report offset"
+    );
+    assert_eq!(
+        offset_of!(bn_host_v1, arc_register),
+        offset_of!(bn_abi::bn_host_v1, arc_register),
+        "bn_host_v1.arc_register offset"
+    );
+    assert_eq!(
+        offset_of!(bn_host_v1, arc_resolve),
+        offset_of!(bn_abi::bn_host_v1, arc_resolve),
+        "bn_host_v1.arc_resolve offset"
+    );
+    assert_eq!(
+        offset_of!(bn_host_v1, string_bytes),
+        offset_of!(bn_abi::bn_host_v1, string_bytes),
+        "bn_host_v1.string_bytes offset"
+    );
+    assert_eq!(
+        offset_of!(bn_host_v1, string_new),
+        offset_of!(bn_abi::bn_host_v1, string_new),
+        "bn_host_v1.string_new offset"
+    );
+    assert_eq!(
+        offset_of!(bn_host_v1, string_release),
+        offset_of!(bn_abi::bn_host_v1, string_release),
+        "bn_host_v1.string_release offset"
     );
 }

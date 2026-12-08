@@ -140,8 +140,8 @@ fn runtime_manifests_stay_isolated_from_basicnext_internals() {
         }
         let dep = trimmed.split('=').next().map(str::trim).unwrap_or_default();
         assert!(
-            matches!(dep, "bn_abi" | "bn_core_string"),
-            "bn_string runtime dependency `{dep}` violates SDK isolation (only bn_abi + bn_core_string allowed)"
+            dep == "bn_core_string",
+            "bn_string runtime dependency `{dep}` violates SDK isolation (only bn_core_string allowed)"
         );
     }
 }
@@ -191,8 +191,10 @@ fn built_static_and_shared_artifacts_have_zero_bn_rt_symbols_and_all_exports() {
             let symbols = nm_output(path, false, is_archive);
             for line in symbols.lines() {
                 assert!(
-                    !line.contains("bn_rt_"),
-                    "{label} must not define or import any bn_rt_* symbol: {line}"
+                    !line.contains("bn_rt_")
+                        && !line.contains("bn_report_set")
+                        && !line.contains("bn_abi_verify_layout"),
+                    "{label} must not define or import core runtime/host-owned ABI symbols: {line}"
                 );
             }
             let exported = nm_output(path, true, is_archive);
