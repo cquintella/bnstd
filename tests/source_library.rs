@@ -15,8 +15,12 @@ fn a_source_only_library_runs_from_the_installed_home_on_both_backends() {
         "the core distribution still owns BNString"
     );
     assert!(
-        !root.join("modules/bn/BNString.binding").exists(),
-        "a source library needs no native descriptor"
+        root.join("modules/bn/BNString.binding").exists(),
+        "BNString now ships a native binding 2 descriptor"
+    );
+    assert!(
+        !root.join("modules/bn/BNGraphics.binding").exists(),
+        "a source-only library needs no native descriptor"
     );
     let scratch = support::TestDir::new("source-library").expect("scratch directory");
     let home = scratch.join("home");
