@@ -84,7 +84,7 @@ fn bnmath_conversion_constants_and_statistics() {
     let source = r#"IMPORT BNMath AS Math
 FUNCTION Start() AS VOID
     LET values AS INTEGER[4] = [1, 2, 2, 5]
-    PRINT Math.VAL(" 3.14"), Math.Limits.MAX_INTEGER, Math.MEAN(values), Math.MEDIAN(values), Math.MODE(values), Math.RANGE(values)
+    PRINT VAL(" 3.14"), Math.Limits.MAX_INTEGER, Math.MEAN(values), Math.MEDIAN(values), Math.MODE(values), Math.RANGE(values)
 END FUNCTION
 "#;
     let (code, output) = run_bni(source);

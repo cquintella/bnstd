@@ -18,7 +18,8 @@ use crate::abi_types::{BN_OK, BN_STOP, bn_ctx};
 
 use crate::host::{
     DIAG_ALLOCATION_TOO_LARGE, alloc_host_string, destroy_arc_payload, read_host_string,
-    record_stop, register_arc_payload, resolve_arc_mut, resolve_arc_ref,
+    record_stop, register_arc_payload, release_arc_handle, release_host_string, resolve_arc_mut,
+    resolve_arc_ref,
 };
 
 /// Qualified ARC class name for `BNString.String`.
@@ -48,15 +49,19 @@ const fn number_kind(parsed: ParsedNumber) -> i32 {
     }
 }
 
+fn is_valid_out_ptr<T>(out: *mut T) -> bool {
+    !out.is_null() && out.is_aligned()
+}
+
 #[allow(
     unsafe_code,
-    reason = "C ABI: writes handle result into caller-provided out pointer"
+    reason = "C ABI: writes handle result into caller-provided aligned out pointer"
 )]
 fn write_handle_out(out: *mut u64, handle: u64) -> bool {
-    if out.is_null() {
+    if !is_valid_out_ptr(out) {
         return false;
     }
-    // SAFETY: `out` was checked non-null and is an ABI out-slot owned by the caller.
+    // SAFETY: `out` was checked non-null and aligned, and is an ABI out-slot owned by the caller.
     unsafe {
         *out = handle;
     }
@@ -65,13 +70,13 @@ fn write_handle_out(out: *mut u64, handle: u64) -> bool {
 
 #[allow(
     unsafe_code,
-    reason = "C ABI: writes STRING pointer result into caller-provided out pointer"
+    reason = "C ABI: writes STRING pointer result into caller-provided aligned out pointer"
 )]
 fn write_string_out(out: *mut *mut c_char, value: *mut c_char) -> bool {
-    if out.is_null() {
+    if !is_valid_out_ptr(out) {
         return false;
     }
-    // SAFETY: `out` was checked non-null and is an ABI out-slot owned by the caller.
+    // SAFETY: `out` was checked non-null and aligned, and is an ABI out-slot owned by the caller.
     unsafe {
         *out = value;
     }
@@ -83,10 +88,10 @@ fn write_string_out(out: *mut *mut c_char, value: *mut c_char) -> bool {
     reason = "C ABI: writes NA flag into caller-provided out pointer"
 )]
 fn write_na_out(is_na: *mut u8, flag: u8) -> bool {
-    if is_na.is_null() {
+    if !is_valid_out_ptr(is_na) {
         return false;
     }
-    // SAFETY: `is_na` was checked non-null and is an ABI out-slot owned by the caller.
+    // SAFETY: `is_na` was checked non-null and aligned, and is an ABI out-slot owned by the caller.
     unsafe {
         *is_na = flag;
     }
@@ -167,11 +172,9 @@ pub extern "C" fn bn_string_string_new(ctx: *const bn_ctx, text: *const c_char) 
         let Some(slice) = read_host_string(ctx, text) else {
             return 0;
         };
-        let value = StringValue::new(slice).unwrap_or_else(|_| {
-            // Host-allocated string larger than MAX_STRING_BYTES: clamp via empty fallback
-            // only if unrepresentable, never returning handle 0 for a valid host call.
-            StringValue::from_host_bounded(slice)
-        });
+        let Ok(value) = StringValue::new(slice) else {
+            return 0;
+        };
         register_arc_payload(ctx, STRING_CLASS, value, bn_string_string_destroy).unwrap_or(0)
     })
 }
@@ -194,7 +197,9 @@ pub extern "C" fn bn_string_string_length(ctx: *const bn_ctx, handle: u64) -> i3
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_string_string_low_caps(ctx: *const bn_ctx, handle: u64, out: *mut u64) -> i32 {
     guard(BN_STOP, || {
-        let _ = write_handle_out(out, 0);
+        if !write_handle_out(out, 0) {
+            return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
+        }
         let Some(current) = resolve_arc_ref::<StringValue>(ctx, handle, STRING_CLASS) else {
             return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
         };
@@ -207,6 +212,7 @@ pub extern "C" fn bn_string_string_low_caps(ctx: *const bn_ctx, handle: u64, out
             return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
         };
         if !write_handle_out(out, new_handle) {
+            release_arc_handle(ctx, new_handle);
             return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
         }
         BN_OK
@@ -217,7 +223,9 @@ pub extern "C" fn bn_string_string_low_caps(ctx: *const bn_ctx, handle: u64, out
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_string_string_hi_caps(ctx: *const bn_ctx, handle: u64, out: *mut u64) -> i32 {
     guard(BN_STOP, || {
-        let _ = write_handle_out(out, 0);
+        if !write_handle_out(out, 0) {
+            return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
+        }
         let Some(current) = resolve_arc_ref::<StringValue>(ctx, handle, STRING_CLASS) else {
             return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
         };
@@ -230,6 +238,7 @@ pub extern "C" fn bn_string_string_hi_caps(ctx: *const bn_ctx, handle: u64, out:
             return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
         };
         if !write_handle_out(out, new_handle) {
+            release_arc_handle(ctx, new_handle);
             return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
         }
         BN_OK
@@ -246,8 +255,11 @@ pub extern "C" fn bn_string_string_native_char_at(
     is_na: *mut u8,
 ) -> i32 {
     guard(BN_OK, || {
-        let _ = write_string_out(out, ptr::null_mut());
-        let _ = write_na_out(is_na, 1);
+        let out_ok = write_string_out(out, ptr::null_mut());
+        let na_ok = write_na_out(is_na, 1);
+        if !out_ok || !na_ok {
+            return BN_OK;
+        }
         let Some(current) = resolve_arc_ref::<StringValue>(ctx, handle, STRING_CLASS) else {
             return BN_OK;
         };
@@ -257,8 +269,9 @@ pub extern "C" fn bn_string_string_native_char_at(
         let Some(host_str) = alloc_host_string(ctx, &scalar) else {
             return BN_OK;
         };
-        if write_string_out(out, host_str) && write_na_out(is_na, 0) {
-            return BN_OK;
+        if !write_string_out(out, host_str) || !write_na_out(is_na, 0) {
+            let _ = write_string_out(out, ptr::null_mut());
+            release_host_string(ctx, host_str);
         }
         BN_OK
     })
@@ -273,7 +286,9 @@ pub extern "C" fn bn_string_string_concat(
     out: *mut u64,
 ) -> i32 {
     guard(BN_STOP, || {
-        let _ = write_handle_out(out, 0);
+        if !write_handle_out(out, 0) {
+            return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
+        }
         let Some(current) = resolve_arc_ref::<StringValue>(ctx, handle, STRING_CLASS) else {
             return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
         };
@@ -289,6 +304,7 @@ pub extern "C" fn bn_string_string_concat(
             return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
         };
         if !write_handle_out(out, new_handle) {
+            release_arc_handle(ctx, new_handle);
             return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
         }
         BN_OK
@@ -399,7 +415,9 @@ pub extern "C" fn bn_string_string_to_string(
     out: *mut *mut c_char,
 ) -> i32 {
     guard(BN_STOP, || {
-        let _ = write_string_out(out, ptr::null_mut());
+        if !write_string_out(out, ptr::null_mut()) {
+            return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
+        }
         let Some(current) = resolve_arc_ref::<StringValue>(ctx, handle, STRING_CLASS) else {
             return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
         };
@@ -407,6 +425,7 @@ pub extern "C" fn bn_string_string_to_string(
             return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
         };
         if !write_string_out(out, host_str) {
+            release_host_string(ctx, host_str);
             return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
         }
         BN_OK
@@ -437,8 +456,9 @@ pub extern "C" fn bn_string_tokenizer_new(
         let Some(delimiter) = read_host_string(ctx, sep) else {
             return 0;
         };
-        let state = TokenizerState::new(source, delimiter)
-            .unwrap_or_else(|_| TokenizerState::from_host_unbounded(source, delimiter));
+        let Ok(state) = TokenizerState::new(source, delimiter) else {
+            return 0;
+        };
         register_arc_payload(ctx, TOKENIZER_CLASS, state, bn_string_tokenizer_destroy).unwrap_or(0)
     })
 }
@@ -462,8 +482,11 @@ pub extern "C" fn bn_string_tokenizer_native_next(
     is_na: *mut u8,
 ) -> i32 {
     guard(BN_OK, || {
-        let _ = write_string_out(out, ptr::null_mut());
-        let _ = write_na_out(is_na, 1);
+        let out_ok = write_string_out(out, ptr::null_mut());
+        let na_ok = write_na_out(is_na, 1);
+        if !out_ok || !na_ok {
+            return BN_OK;
+        }
         let Some(state) = resolve_arc_mut::<TokenizerState>(ctx, handle, TOKENIZER_CLASS) else {
             return BN_OK;
         };
@@ -473,8 +496,9 @@ pub extern "C" fn bn_string_tokenizer_native_next(
         let Some(host_str) = alloc_host_string(ctx, token) else {
             return BN_OK;
         };
-        if write_string_out(out, host_str) && write_na_out(is_na, 0) {
-            return BN_OK;
+        if !write_string_out(out, host_str) || !write_na_out(is_na, 0) {
+            let _ = write_string_out(out, ptr::null_mut());
+            release_host_string(ctx, host_str);
         }
         BN_OK
     })

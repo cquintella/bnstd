@@ -10,17 +10,21 @@
 use std::ffi::{CStr, c_char, c_void};
 use std::mem::{align_of, offset_of, size_of};
 use std::ptr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bn_abi::HOST_ERR_INVALID_INPUT;
+use bn_core_string::{StringValue, TokenizerState};
 
 use crate::abi_types::{
-    ABI_VERSION, BN_OK, BN_STOP, BnLibraryDestructor, HOST_STRING_MAX_BYTES, bn_ctx, bn_host_v1,
-    bn_library_info, bn_report,
+    ABI_VERSION, BN_OK, BN_STOP, BnLibraryDestructor, BnStringBytes, HOST_STRING_MAX_BYTES, bn_ctx,
+    bn_host_v1, bn_library_info, bn_report,
 };
 
 use super::{
     bn_string_native_to_number_kind, bn_string_string_concat, bn_string_string_destroy,
-    bn_string_string_len, bn_string_string_new, bn_string_tokenizer_destroy,
+    bn_string_string_hi_caps, bn_string_string_len, bn_string_string_low_caps,
+    bn_string_string_native_char_at, bn_string_string_new, bn_string_string_to_string,
+    bn_string_tokenizer_destroy, bn_string_tokenizer_native_next,
 };
 
 extern "C" fn stub_allows(_: *mut c_void, _: *const c_char) -> i32 {
@@ -315,5 +319,268 @@ fn abi_types_layout_matches_bn_abi_exactly() {
         offset_of!(bn_host_v1, string_release),
         offset_of!(bn_abi::bn_host_v1, string_release),
         "bn_host_v1.string_release offset"
+    );
+}
+
+#[test]
+fn truncated_ctx_and_misaligned_pointers_fail_closed() {
+    // 8-byte header-only ctx (abi_version = 0, size = 8): record_stop must not read ctx.report OOB.
+    #[repr(C, align(8))]
+    struct ShortCtx {
+        abi_version: u32,
+        size: u32,
+    }
+    let short = ShortCtx {
+        abi_version: ABI_VERSION,
+        size: 8,
+    };
+    let short_ptr = (&raw const short).cast::<bn_ctx>();
+    let mut handle: u64 = 42;
+    assert_eq!(
+        bn_string_string_low_caps(short_ptr, 1, &raw mut handle),
+        BN_STOP,
+        "truncated bn_ctx rejected safely without reading report OOB"
+    );
+    assert_eq!(handle, 0, "handle cleared");
+
+    // Misaligned ctx and out pointers fail closed without dereferencing.
+    let misaligned_ctx = ptr::without_provenance::<bn_ctx>(1);
+    assert_eq!(
+        bn_string_string_len(misaligned_ctx, 1),
+        0,
+        "misaligned ctx returns 0"
+    );
+    let misaligned_u64 = ptr::without_provenance_mut::<u64>(1);
+    assert_eq!(
+        bn_string_string_hi_caps(short_ptr, 1, misaligned_u64),
+        BN_STOP,
+        "misaligned out handle pointer rejected"
+    );
+    let misaligned_str = ptr::without_provenance_mut::<*mut c_char>(1);
+    assert_eq!(
+        bn_string_string_to_string(short_ptr, 1, misaligned_str),
+        BN_STOP,
+        "misaligned out string pointer rejected"
+    );
+}
+
+#[allow(unsafe_code, reason = "test helper writes valid out pointers")]
+fn write_bytes_len(out_bytes: *mut *const u8, out_len: *mut u64, ptr_val: *const u8, len_val: u64) {
+    // SAFETY: test caller passed a valid out_bytes slot.
+    unsafe {
+        *out_bytes = ptr_val;
+    }
+    // SAFETY: test caller passed a valid out_len slot.
+    unsafe {
+        *out_len = len_val;
+    }
+}
+
+struct CountingHost {
+    arc_registrations: AtomicUsize,
+    string_allocs: AtomicUsize,
+    string_payload: StringValue,
+    tokenizer_payload: TokenizerState,
+}
+
+extern "C" fn count_register(
+    ctx: *mut c_void,
+    _: *const c_char,
+    payload: *mut c_void,
+    destructor: Option<BnLibraryDestructor>,
+) -> u64 {
+    #[allow(unsafe_code, reason = "test host context dereference")]
+    // SAFETY: test passes a live CountingHost pointer in host_context.
+    let state = unsafe { &*ctx.cast::<CountingHost>() };
+    state.arc_registrations.fetch_add(1, Ordering::SeqCst);
+    if let Some(destroy) = destructor {
+        destroy(payload);
+    }
+    0
+}
+
+extern "C" fn resolve_counting_payload(
+    ctx: *mut c_void,
+    handle: u64,
+    _: *const c_char,
+) -> *mut c_void {
+    #[allow(unsafe_code, reason = "test host context dereference")]
+    // SAFETY: test passes a live CountingHost pointer in host_context.
+    let state = unsafe { &mut *ctx.cast::<CountingHost>() };
+    match handle {
+        1 => (&raw mut state.string_payload).cast::<c_void>(),
+        2 => (&raw mut state.tokenizer_payload).cast::<c_void>(),
+        _ => ptr::null_mut(),
+    }
+}
+
+extern "C" fn count_string_new(
+    ctx: *mut c_void,
+    _: *const u8,
+    _: i64,
+    out: *mut *mut c_char,
+) -> i32 {
+    #[allow(unsafe_code, reason = "test host context dereference")]
+    // SAFETY: test passes a live CountingHost pointer in host_context.
+    let state = unsafe { &*ctx.cast::<CountingHost>() };
+    state.string_allocs.fetch_add(1, Ordering::SeqCst);
+    #[allow(unsafe_code, reason = "test stub clears out pointer")]
+    if !out.is_null() {
+        // SAFETY: out pointer was checked non-null.
+        unsafe {
+            *out = ptr::null_mut();
+        }
+    }
+    HOST_ERR_INVALID_INPUT
+}
+
+#[test]
+fn truncated_host_table_covering_string_bytes_reads_slot_without_full_ref() {
+    extern "C" fn numeric_string_bytes(
+        _: *mut c_void,
+        _: *const c_char,
+        out_bytes: *mut *const u8,
+        out_len: *mut u64,
+    ) -> i32 {
+        write_bytes_len(out_bytes, out_len, b"42".as_ptr(), 2);
+        BN_OK
+    }
+
+    let mut host = minimal_host_table();
+    host.string_bytes = numeric_string_bytes;
+    // Truncate declared host.size to end right after string_bytes (< size_of::<bn_host_v1>()).
+    let slot_end = offset_of!(bn_host_v1, string_bytes) + size_of::<BnStringBytes>();
+    assert!(slot_end < size_of::<bn_host_v1>());
+    host.size = u32::try_from(slot_end).unwrap_or(0);
+
+    let mut report = empty_report();
+    let ctx = make_ctx(&raw const host, &raw mut report);
+    assert_eq!(
+        bn_string_native_to_number_kind(&raw const ctx, ptr::null()),
+        1,
+        "truncated ABI-0 host table covering string_bytes still parses INT32 cleanly"
+    );
+}
+
+#[test]
+fn oversized_string_bytes_lengths_are_rejected_before_slicing() {
+    extern "C" fn huge_len_bytes(
+        _: *mut c_void,
+        _: *const c_char,
+        out_bytes: *mut *const u8,
+        out_len: *mut u64,
+    ) -> i32 {
+        write_bytes_len(
+            out_bytes,
+            out_len,
+            b"x".as_ptr(),
+            (isize::MAX as u64).saturating_add(1),
+        );
+        BN_OK
+    }
+    extern "C" fn over_limit_bytes(
+        _: *mut c_void,
+        _: *const c_char,
+        out_bytes: *mut *const u8,
+        out_len: *mut u64,
+    ) -> i32 {
+        write_bytes_len(
+            out_bytes,
+            out_len,
+            b"x".as_ptr(),
+            u64::try_from(HOST_STRING_MAX_BYTES + 1).unwrap_or(u64::MAX),
+        );
+        BN_OK
+    }
+
+    let mut report = empty_report();
+
+    let mut host_huge = minimal_host_table();
+    host_huge.string_bytes = huge_len_bytes;
+    let ctx_huge = make_ctx(&raw const host_huge, &raw mut report);
+    assert_eq!(
+        bn_string_native_to_number_kind(&raw const ctx_huge, ptr::null()),
+        0,
+        "byte_len > isize::MAX rejected safely"
+    );
+
+    let mut host_over = minimal_host_table();
+    host_over.string_bytes = over_limit_bytes;
+    let ctx_over = make_ctx(&raw const host_over, &raw mut report);
+    assert_eq!(
+        bn_string_string_new(&raw const ctx_over, ptr::null()),
+        0,
+        "host string > HOST_STRING_MAX_BYTES rejected at construction"
+    );
+}
+
+#[test]
+fn null_out_pointers_never_allocate_register_or_advance_tokenizer() {
+    let mut counting = CountingHost {
+        arc_registrations: AtomicUsize::new(0),
+        string_allocs: AtomicUsize::new(0),
+        string_payload: StringValue::new("Hello").unwrap_or_else(|_| unreachable!()),
+        tokenizer_payload: TokenizerState::new("a,b", ",").unwrap_or_else(|_| unreachable!()),
+    };
+
+    let mut host = minimal_host_table();
+    host.arc_register = count_register;
+    host.arc_resolve = resolve_counting_payload;
+    host.string_new = count_string_new;
+
+    let mut report = empty_report();
+    let mut ctx = make_ctx(&raw const host, &raw mut report);
+    ctx.host_context = (&raw mut counting).cast::<c_void>();
+
+    assert_eq!(
+        bn_string_string_low_caps(&raw const ctx, 1, ptr::null_mut()),
+        BN_STOP
+    );
+    assert_eq!(
+        bn_string_string_hi_caps(&raw const ctx, 1, ptr::null_mut()),
+        BN_STOP
+    );
+    assert_eq!(
+        bn_string_string_concat(&raw const ctx, 1, ptr::null(), ptr::null_mut()),
+        BN_STOP
+    );
+    assert_eq!(
+        bn_string_string_to_string(&raw const ctx, 1, ptr::null_mut()),
+        BN_STOP
+    );
+
+    let mut out_str: *mut c_char = ptr::null_mut();
+    let mut is_na: u8 = 0;
+    assert_eq!(
+        bn_string_string_native_char_at(&raw const ctx, 1, 0, &raw mut out_str, ptr::null_mut()),
+        BN_OK
+    );
+    assert_eq!(
+        bn_string_string_native_char_at(&raw const ctx, 1, 0, ptr::null_mut(), &raw mut is_na),
+        BN_OK
+    );
+    assert_eq!(
+        bn_string_tokenizer_native_next(&raw const ctx, 2, &raw mut out_str, ptr::null_mut()),
+        BN_OK
+    );
+    assert_eq!(
+        bn_string_tokenizer_native_next(&raw const ctx, 2, ptr::null_mut(), &raw mut is_na),
+        BN_OK
+    );
+
+    assert_eq!(
+        counting.arc_registrations.load(Ordering::SeqCst),
+        0,
+        "no ARC handle registered when out pointer is null"
+    );
+    assert_eq!(
+        counting.string_allocs.load(Ordering::SeqCst),
+        0,
+        "no host STRING allocated when out or is_na pointer is null"
+    );
+    assert_eq!(
+        counting.tokenizer_payload.next_token(),
+        Some("a"),
+        "tokenizer cursor was not advanced when out or is_na pointer was null"
     );
 }

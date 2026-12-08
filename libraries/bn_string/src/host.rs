@@ -12,8 +12,9 @@ use std::mem::{offset_of, size_of};
 use std::ptr;
 
 use crate::abi_types::{
-    ABI_VERSION, BN_OK, BN_STOP, BnArcRegister, BnArcResolve, BnLibraryDestructor, BnStringBytes,
-    BnStringNew, HOST_STRING_MAX_BYTES, bn_ctx, bn_host_v1, host_table_has_slot,
+    ABI_VERSION, BN_OK, BN_STOP, BnArcRegister, BnArcRelease, BnArcResolve, BnLibraryDestructor,
+    BnStringBytes, BnStringNew, BnStringRelease, HOST_STRING_MAX_BYTES, bn_ctx, bn_host_v1,
+    host_table_has_slot,
 };
 
 /// Diagnostic code name for allocation-limit stops (`bn_diag::library_stop`).
@@ -25,78 +26,129 @@ const EMPTY_CSTR: &CStr = c"";
 const SLOT_ARC_REGISTER: usize = offset_of!(bn_host_v1, arc_register) + size_of::<BnArcRegister>();
 /// End offset of the `arc_resolve` slot in `bn_host_v1`.
 const SLOT_ARC_RESOLVE: usize = offset_of!(bn_host_v1, arc_resolve) + size_of::<BnArcResolve>();
+/// End offset of the `arc_release` slot in `bn_host_v1`.
+const SLOT_ARC_RELEASE: usize = offset_of!(bn_host_v1, arc_release) + size_of::<BnArcRelease>();
 /// End offset of the `string_bytes` slot in `bn_host_v1`.
 const SLOT_STRING_BYTES: usize = offset_of!(bn_host_v1, string_bytes) + size_of::<BnStringBytes>();
 /// End offset of the `string_new` slot in `bn_host_v1`.
 const SLOT_STRING_NEW: usize = offset_of!(bn_host_v1, string_new) + size_of::<BnStringNew>();
+/// End offset of the `string_release` slot in `bn_host_v1`.
+const SLOT_STRING_RELEASE: usize =
+    offset_of!(bn_host_v1, string_release) + size_of::<BnStringRelease>();
 
-/// Validated non-null call context and host table reference for one ABI call.
-pub(crate) struct HostView<'a> {
-    pub(crate) host: &'a bn_host_v1,
+/// Validated non-null raw host table pointer and opaque host context for one
+/// ABI call. Keeping `host` as a raw pointer avoids materializing `&bn_host_v1`
+/// over bytes beyond `host.size` when a host supplies an older table prefix.
+pub(crate) struct HostView {
+    pub(crate) host: *const bn_host_v1,
     pub(crate) host_context: *mut c_void,
 }
 
-/// Validates `ctx` and verifies that `(*ctx).host` serves [`ABI_VERSION`] and
-/// covers at least `required_slot_end` readable bytes.
+/// Validates `ctx` alignment, `abi_version`, and declared `size` via raw
+/// header reads before forming `&bn_ctx`.
 #[allow(
     unsafe_code,
-    reason = "C ABI: validates context and host table pointers before dereferencing"
+    reason = "C ABI: validates bn_ctx header fields via raw pointer before dereferencing"
 )]
-pub(crate) fn host_view<'a>(ctx: *const bn_ctx, required_slot_end: usize) -> Option<HostView<'a>> {
-    if ctx.is_null() {
+fn validate_ctx<'a>(ctx: *const bn_ctx) -> Option<&'a bn_ctx> {
+    if ctx.is_null() || !ctx.is_aligned() {
         return None;
     }
-    // SAFETY: `ctx` is non-null and borrowed for the duration of the ABI call.
-    let ctx_ref = unsafe { &*ctx };
-    let min_ctx_size = u32::try_from(size_of::<bn_ctx>()).ok()?;
-    if ctx_ref.abi_version != ABI_VERSION || ctx_ref.size < min_ctx_size || ctx_ref.host.is_null() {
-        return None;
-    }
-    // SAFETY: `ctx_ref.host` is non-null; the first two u32 fields (`abi_version`,
-    // `size`) are the fixed prefix of every `bn_host_v1` table.
-    let header_ptr = ctx_ref.host.cast::<u32>();
-    // SAFETY: `abi_version` is at offset 0 of `bn_host_v1`.
-    let host_abi_version = unsafe { header_ptr.read() };
-    // SAFETY: `size` is the second `u32` (offset 4) of every `bn_host_v1`.
+    let header_ptr = ctx.cast::<u32>();
+    // SAFETY: `ctx` is non-null and aligned for `bn_ctx` (hence aligned for
+    // `u32`), and every ABI `bn_ctx` starts with `[abi_version: u32, size: u32]`.
+    let abi_version = unsafe { header_ptr.read() };
+    // SAFETY: `size` is the second `u32` (offset 4) of the `bn_ctx` header.
     let size_ptr = unsafe { header_ptr.add(1) };
-    // SAFETY: `size_ptr` points to the readable `size` field of `bn_host_v1`.
+    // SAFETY: `size_ptr` points to the readable `size` header field.
+    let ctx_size = unsafe { size_ptr.read() };
+    let min_ctx_size = u32::try_from(size_of::<bn_ctx>()).ok()?;
+    if abi_version != ABI_VERSION || ctx_size < min_ctx_size {
+        return None;
+    }
+    // SAFETY: `ctx` is non-null, aligned, and its declared `size` covers at
+    // least `size_of::<bn_ctx>()` readable bytes for the duration of the call.
+    Some(unsafe { &*ctx })
+}
+
+/// Validates `ctx` and verifies that `(*ctx).host` is aligned, serves
+/// [`ABI_VERSION`], and covers at least `required_slot_end` readable bytes.
+#[allow(
+    unsafe_code,
+    reason = "C ABI: validates host table header via raw pointer without over-reading"
+)]
+pub(crate) fn host_view(ctx: *const bn_ctx, required_slot_end: usize) -> Option<HostView> {
+    let ctx_ref = validate_ctx(ctx)?;
+    let host_ptr = ctx_ref.host;
+    if host_ptr.is_null() || !host_ptr.is_aligned() {
+        return None;
+    }
+    let header_ptr = host_ptr.cast::<u32>();
+    // SAFETY: `host_ptr` is non-null and aligned; `abi_version` is at offset 0.
+    let host_abi_version = unsafe { header_ptr.read() };
+    // SAFETY: `size` is at offset 4 of every `bn_host_v1` header.
+    let size_ptr = unsafe { header_ptr.add(1) };
+    // SAFETY: `size_ptr` points to the readable `size` header field.
     let host_size = unsafe { size_ptr.read() };
     if !host_table_has_slot(host_abi_version, host_size, required_slot_end) {
         return None;
     }
-    // SAFETY: `host_size` covers `required_slot_end`, and callers only read
-    // slots at or below `required_slot_end` on a valid `bn_host_v1` prefix.
-    let host = unsafe { &*ctx_ref.host };
     Some(HostView {
-        host,
+        host: host_ptr,
         host_context: ctx_ref.host_context,
     })
 }
 
-/// Borrows the exact UTF-8 slice of a host `STRING` argument via
-/// `bn_host_v1::string_bytes`, preserving empty strings and embedded U+0000.
+/// Reads a validated function-pointer slot at `byte_offset` inside `host`
+/// without forming `&bn_host_v1` over bytes past `host.size`.
+///
+/// # Safety
+///
+/// `host` must be non-null, aligned for `bn_host_v1`, and cover at least
+/// `byte_offset + size_of::<F>()` readable bytes, with `byte_offset` aligned
+/// for `F`.
 #[allow(
     unsafe_code,
-    reason = "C ABI: invokes host string_bytes and constructs a bounded UTF-8 slice"
+    reason = "C ABI: reads one validated function-pointer slot from bn_host_v1"
+)]
+unsafe fn read_host_slot<F: Copy>(host: *const bn_host_v1, byte_offset: usize) -> F {
+    // SAFETY: caller guarantees `byte_offset + size_of::<F>()` lies within the host table.
+    let slot_bytes = unsafe { host.cast::<u8>().add(byte_offset) };
+    // SAFETY: caller guarantees `slot_bytes` is readable and aligned for `F`.
+    unsafe { slot_bytes.cast::<F>().read() }
+}
+
+/// Borrows the exact UTF-8 slice of a host `STRING` argument via
+/// `bn_host_v1::string_bytes`, preserving empty strings and embedded U+0000
+/// while enforcing [`HOST_STRING_MAX_BYTES`] before constructing any slice.
+#[allow(
+    unsafe_code,
+    reason = "C ABI: reads validated string_bytes slot and constructs a bounded UTF-8 slice"
 )]
 pub(crate) fn read_host_string<'a>(ctx: *const bn_ctx, text: *const c_char) -> Option<&'a str> {
     let view = host_view(ctx, SLOT_STRING_BYTES)?;
+    // SAFETY: `host_view` verified `host` is aligned and covers `SLOT_STRING_BYTES`.
+    let string_bytes: BnStringBytes =
+        unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, string_bytes)) };
     let mut bytes: *const u8 = ptr::null();
     let mut byte_len: u64 = 0;
-    let status =
-        (view.host.string_bytes)(view.host_context, text, &raw mut bytes, &raw mut byte_len);
+    let status = string_bytes(view.host_context, text, &raw mut bytes, &raw mut byte_len);
     if status != BN_OK {
         return None;
     }
     let count = usize::try_from(byte_len).ok()?;
+    if count > HOST_STRING_MAX_BYTES {
+        return None;
+    }
     if count == 0 {
         return Some("");
     }
     if bytes.is_null() {
         return None;
     }
-    // SAFETY: `string_bytes` returned `BN_OK` and guarantees `bytes` points to
-    // `count` valid UTF-8 bytes borrowed for the duration of the call.
+    // SAFETY: `string_bytes` returned `BN_OK`, `bytes` is non-null, and
+    // `count <= HOST_STRING_MAX_BYTES <= isize::MAX` valid UTF-8 bytes are
+    // borrowed for the duration of this call.
     let slice = unsafe { std::slice::from_raw_parts(bytes, count) };
     std::str::from_utf8(slice).ok()
 }
@@ -104,13 +156,16 @@ pub(crate) fn read_host_string<'a>(ctx: *const bn_ctx, text: *const c_char) -> O
 /// Allocates a host-owned `STRING` copying `text` via `bn_host_v1::string_new`.
 #[allow(
     unsafe_code,
-    reason = "C ABI: invokes host string_new with a validated byte span"
+    reason = "C ABI: reads validated string_new slot and invokes it with a bounded span"
 )]
 pub(crate) fn alloc_host_string(ctx: *const bn_ctx, text: &str) -> Option<*mut c_char> {
     if text.len() > HOST_STRING_MAX_BYTES {
         return None;
     }
     let view = host_view(ctx, SLOT_STRING_NEW)?;
+    // SAFETY: `host_view` verified `host` is aligned and covers `SLOT_STRING_NEW`.
+    let string_new: BnStringNew =
+        unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, string_new)) };
     let length = i64::try_from(text.len()).ok()?;
     let bytes = if text.is_empty() {
         ptr::null()
@@ -118,11 +173,30 @@ pub(crate) fn alloc_host_string(ctx: *const bn_ctx, text: &str) -> Option<*mut c
         text.as_ptr()
     };
     let mut out: *mut c_char = ptr::null_mut();
-    let status = (view.host.string_new)(view.host_context, bytes, length, &raw mut out);
+    let status = string_new(view.host_context, bytes, length, &raw mut out);
     if status != BN_OK || out.is_null() {
         return None;
     }
     Some(out)
+}
+
+/// Releases a host-allocated `STRING` via `bn_host_v1::string_release` on
+/// cleanup paths so no allocated `STRING` can leak.
+#[allow(
+    unsafe_code,
+    reason = "C ABI: reads validated string_release slot to reclaim a host string"
+)]
+pub(crate) fn release_host_string(ctx: *const bn_ctx, value: *mut c_char) {
+    if value.is_null() {
+        return;
+    }
+    let Some(view) = host_view(ctx, SLOT_STRING_RELEASE) else {
+        return;
+    };
+    // SAFETY: `host_view` verified `host` is aligned and covers `SLOT_STRING_RELEASE`.
+    let string_release: BnStringRelease =
+        unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, string_release)) };
+    let _ = string_release(view.host_context, value);
 }
 
 /// Registers a boxed payload in the host's core ARC table. Drops the payload
@@ -138,8 +212,11 @@ pub(crate) fn register_arc_payload<T>(
     destructor: BnLibraryDestructor,
 ) -> Option<u64> {
     let view = host_view(ctx, SLOT_ARC_REGISTER)?;
+    // SAFETY: `host_view` verified `host` is aligned and covers `SLOT_ARC_REGISTER`.
+    let arc_register: BnArcRegister =
+        unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, arc_register)) };
     let raw = Box::into_raw(Box::new(payload));
-    let handle = (view.host.arc_register)(
+    let handle = arc_register(
         view.host_context,
         class.as_ptr(),
         raw.cast::<c_void>(),
@@ -151,6 +228,25 @@ pub(crate) fn register_arc_payload<T>(
         return None;
     }
     Some(handle)
+}
+
+/// Releases an ARC handle registered via [`register_arc_payload`] on cleanup
+/// paths so no handle or boxed payload can leak.
+#[allow(
+    unsafe_code,
+    reason = "C ABI: reads validated arc_release slot to reclaim a registered handle"
+)]
+pub(crate) fn release_arc_handle(ctx: *const bn_ctx, handle: u64) {
+    if handle == 0 {
+        return;
+    }
+    let Some(view) = host_view(ctx, SLOT_ARC_RELEASE) else {
+        return;
+    };
+    // SAFETY: `host_view` verified `host` is aligned and covers `SLOT_ARC_RELEASE`.
+    let arc_release: BnArcRelease =
+        unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, arc_release)) };
+    let _ = arc_release(view.host_context, handle);
 }
 
 /// Resolves an ARC handle of `class` to a shared reference to its payload.
@@ -167,7 +263,10 @@ pub(crate) fn resolve_arc_ref<'a, T>(
         return None;
     }
     let view = host_view(ctx, SLOT_ARC_RESOLVE)?;
-    let raw = (view.host.arc_resolve)(view.host_context, handle, class.as_ptr());
+    // SAFETY: `host_view` verified `host` is aligned and covers `SLOT_ARC_RESOLVE`.
+    let arc_resolve: BnArcResolve =
+        unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, arc_resolve)) };
+    let raw = arc_resolve(view.host_context, handle, class.as_ptr());
     if raw.is_null() {
         return None;
     }
@@ -193,7 +292,10 @@ pub(crate) fn resolve_arc_mut<'a, T>(
         return None;
     }
     let view = host_view(ctx, SLOT_ARC_RESOLVE)?;
-    let raw = (view.host.arc_resolve)(view.host_context, handle, class.as_ptr());
+    // SAFETY: `host_view` verified `host` is aligned and covers `SLOT_ARC_RESOLVE`.
+    let arc_resolve: BnArcResolve =
+        unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, arc_resolve)) };
+    let raw = arc_resolve(view.host_context, handle, class.as_ptr());
     if raw.is_null() {
         return None;
     }
@@ -222,14 +324,13 @@ pub(crate) fn destroy_arc_payload<T>(payload: *mut c_void) {
 /// report tables or memory leaks.
 #[allow(
     unsafe_code,
-    reason = "C ABI: writes static diagnostic pointers into the host-owned bn_report"
+    reason = "C ABI: validates bn_ctx and bn_report before writing static diagnostic pointers"
 )]
 pub(crate) fn record_stop(ctx: *const bn_ctx, diag_code: &'static CStr) -> i32 {
-    if !ctx.is_null() {
-        // SAFETY: `ctx` is non-null and borrowed for this call.
-        let report = unsafe { (*ctx).report };
-        if !report.is_null() {
-            // SAFETY: `report` is non-null and owned by the host caller frame.
+    if let Some(ctx_ref) = validate_ctx(ctx) {
+        let report = ctx_ref.report;
+        if !report.is_null() && report.is_aligned() {
+            // SAFETY: `report` is non-null, aligned, and owned by the host caller frame.
             let slot = unsafe { &mut *report };
             slot.code = BN_STOP;
             slot.operation = EMPTY_CSTR.as_ptr().cast_mut();

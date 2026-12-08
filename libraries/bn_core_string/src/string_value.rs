@@ -55,15 +55,6 @@ impl StringValue {
         Ok(Self::from_checked_arc(Arc::from(text)))
     }
 
-    /// Builds a `StringValue` from an already-allocated host string without
-    /// rejecting sizes above [`MAX_STRING_BYTES`]. Subsequent operations that
-    /// produce new strings or return to the host (`concat`, `low_caps`,
-    /// `hi_caps`, `ToString`) still enforce [`MAX_STRING_BYTES`].
-    #[must_use]
-    pub fn from_host_bounded(text: &str) -> Self {
-        Self::from_checked_arc(Arc::from(text))
-    }
-
     /// Builds a `StringValue` from an owned `String`, rejecting inputs larger
     /// than [`MAX_STRING_BYTES`].
     ///
@@ -111,28 +102,68 @@ impl StringValue {
         i32::try_from(self.scalar_len).unwrap_or(i32::MAX)
     }
 
-    /// Unicode lowercase (`str::to_lowercase`).
+    /// Unicode lowercase (`str::to_lowercase`), checking the expanded UTF-8
+    /// byte length against [`MAX_STRING_BYTES`] before allocating.
     ///
     /// # Errors
     ///
     /// Returns [`StringLimitError`] if Unicode expansion exceeds
     /// [`MAX_STRING_BYTES`].
     pub fn low_caps(&self) -> Result<Self, StringLimitError> {
-        if self.is_ascii && !self.text.bytes().any(|byte| byte.is_ascii_uppercase()) {
-            return Ok(self.clone());
+        if self.is_ascii {
+            if !self.text.bytes().any(|byte| byte.is_ascii_uppercase()) {
+                return Ok(self.clone());
+            }
+            check_byte_limit(self.text.len())?;
+            return Ok(Self::from_checked_arc(Arc::from(
+                self.text.to_ascii_lowercase(),
+            )));
+        }
+        let mut total_bytes: usize = 0;
+        for ch in self.text.chars() {
+            for mapped in ch.to_lowercase() {
+                total_bytes =
+                    total_bytes
+                        .checked_add(mapped.len_utf8())
+                        .ok_or(StringLimitError {
+                            requested: usize::MAX,
+                            max: MAX_STRING_BYTES,
+                        })?;
+                check_byte_limit(total_bytes)?;
+            }
         }
         Self::from_owned(self.text.to_lowercase())
     }
 
-    /// Unicode uppercase (`str::to_uppercase`).
+    /// Unicode uppercase (`str::to_uppercase`), checking the expanded UTF-8
+    /// byte length against [`MAX_STRING_BYTES`] before allocating.
     ///
     /// # Errors
     ///
     /// Returns [`StringLimitError`] if Unicode expansion exceeds
     /// [`MAX_STRING_BYTES`].
     pub fn hi_caps(&self) -> Result<Self, StringLimitError> {
-        if self.is_ascii && !self.text.bytes().any(|byte| byte.is_ascii_lowercase()) {
-            return Ok(self.clone());
+        if self.is_ascii {
+            if !self.text.bytes().any(|byte| byte.is_ascii_lowercase()) {
+                return Ok(self.clone());
+            }
+            check_byte_limit(self.text.len())?;
+            return Ok(Self::from_checked_arc(Arc::from(
+                self.text.to_ascii_uppercase(),
+            )));
+        }
+        let mut total_bytes: usize = 0;
+        for ch in self.text.chars() {
+            for mapped in ch.to_uppercase() {
+                total_bytes =
+                    total_bytes
+                        .checked_add(mapped.len_utf8())
+                        .ok_or(StringLimitError {
+                            requested: usize::MAX,
+                            max: MAX_STRING_BYTES,
+                        })?;
+                check_byte_limit(total_bytes)?;
+            }
         }
         Self::from_owned(self.text.to_uppercase())
     }
