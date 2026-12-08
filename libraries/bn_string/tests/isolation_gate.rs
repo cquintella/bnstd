@@ -1,0 +1,213 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! SDK isolation and symbol-boundary gate for `bn_string`.
+//!
+//! Verifies that:
+//! - `bn_core_string` has zero `basicnext` dependencies and forbids `unsafe`;
+//! - `bn_string` depends at run time only on `bn_abi` and `bn_core_string`;
+//! - neither `libbn_string.a` nor the shared object defines or imports any
+//!   `bn_rt_*` symbol;
+//! - every required `bn_string_*` entry point and `bn_string_library_info` is
+//!   exported by the built artifacts.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const REQUIRED_EXPORTS: &[&str] = &[
+    "bn_string_library_info",
+    "bn_string_native_to_number_kind",
+    "bn_string_native_to_int32",
+    "bn_string_native_to_int64",
+    "bn_string_native_to_float",
+    "bn_string_string_destroy",
+    "bn_string_string_new",
+    "bn_string_string_len",
+    "bn_string_string_length",
+    "bn_string_string_low_caps",
+    "bn_string_string_hi_caps",
+    "bn_string_string_native_char_at",
+    "bn_string_string_concat",
+    "bn_string_string_contains",
+    "bn_string_string_native_index_of",
+    "bn_string_string_trim",
+    "bn_string_string_native_tokenizer",
+    "bn_string_string_native_number_kind",
+    "bn_string_string_native_number_int32",
+    "bn_string_string_native_number_int64",
+    "bn_string_string_native_number_float",
+    "bn_string_string_to_string",
+    "bn_string_tokenizer_destroy",
+    "bn_string_tokenizer_new",
+    "bn_string_tokenizer_reset",
+    "bn_string_tokenizer_native_next",
+];
+
+fn bnstd_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+}
+
+fn target_profile_dir() -> PathBuf {
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::new());
+    exe.parent()
+        .and_then(Path::parent)
+        .map_or_else(|| bnstd_root().join("target/debug"), Path::to_path_buf)
+}
+
+fn shared_lib_name() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "libbn_string.dylib"
+    } else if cfg!(windows) {
+        "bn_string.dll"
+    } else {
+        "libbn_string.so"
+    }
+}
+
+fn static_lib_name() -> &'static str {
+    if cfg!(windows) {
+        "bn_string.lib"
+    } else {
+        "libbn_string.a"
+    }
+}
+
+fn ensure_artifacts_built(profile_dir: &Path) -> (PathBuf, PathBuf) {
+    let static_lib = profile_dir.join(static_lib_name());
+    let shared_lib = profile_dir.join(shared_lib_name());
+    if !static_lib.is_file() || !shared_lib.is_file() {
+        let mut cmd = Command::new("cargo");
+        cmd.arg("build")
+            .arg("--manifest-path")
+            .arg(bnstd_root().join("Cargo.toml"))
+            .arg("-p")
+            .arg("bn_string");
+        if profile_dir.ends_with("release") {
+            cmd.arg("--release");
+        }
+        let status = cmd.status();
+        assert!(
+            status.is_ok_and(|s| s.success()),
+            "cargo build -p bn_string must succeed"
+        );
+    }
+    assert!(
+        static_lib.is_file(),
+        "static archive missing at {}",
+        static_lib.display()
+    );
+    assert!(
+        shared_lib.is_file(),
+        "shared object missing at {}",
+        shared_lib.display()
+    );
+    (static_lib, shared_lib)
+}
+
+#[test]
+fn runtime_manifests_stay_isolated_from_basicnext_internals() {
+    let root = bnstd_root();
+    let core_manifest =
+        fs::read_to_string(root.join("libraries/bn_core_string/Cargo.toml")).unwrap_or_default();
+    assert!(
+        !core_manifest.contains("basicnext"),
+        "bn_core_string must not depend on basicnext"
+    );
+    let core_lib =
+        fs::read_to_string(root.join("libraries/bn_core_string/src/lib.rs")).unwrap_or_default();
+    assert!(
+        core_lib.contains("#![forbid(unsafe_code)]"),
+        "bn_core_string must forbid unsafe_code"
+    );
+
+    let provider_manifest =
+        fs::read_to_string(root.join("libraries/bn_string/Cargo.toml")).unwrap_or_default();
+    let runtime_section = provider_manifest
+        .split("[dependencies]")
+        .nth(1)
+        .and_then(|rest| rest.split('[').next())
+        .unwrap_or_default();
+    for line in runtime_section.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let dep = trimmed.split('=').next().map(str::trim).unwrap_or_default();
+        assert!(
+            matches!(dep, "bn_abi" | "bn_core_string"),
+            "bn_string runtime dependency `{dep}` violates SDK isolation (only bn_abi + bn_core_string allowed)"
+        );
+    }
+}
+
+#[cfg(unix)]
+fn nm_output(path: &Path, dynamic_only: bool, is_archive: bool) -> String {
+    let mut cmd = Command::new("nm");
+    if dynamic_only {
+        cmd.arg("-g");
+    }
+    let output = cmd.arg(path).output();
+    let Ok(output) = output else {
+        unreachable!("failed to invoke nm on {}", path.display());
+    };
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    if is_archive {
+        // Apple `nm` exits 1 when any `.o` member inside a Rust staticlib has
+        // no symbol table, while still printing all symbols from valid members.
+        assert!(
+            !stdout.is_empty(),
+            "nm produced no symbols for {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    } else {
+        assert!(
+            output.status.success(),
+            "nm failed on {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    stdout
+}
+
+#[test]
+fn built_static_and_shared_artifacts_have_zero_bn_rt_symbols_and_all_exports() {
+    let profile = target_profile_dir();
+    let (static_lib, shared_lib) = ensure_artifacts_built(&profile);
+
+    #[cfg(unix)]
+    {
+        for (label, path, is_archive) in [
+            ("staticlib", &static_lib, true),
+            ("cdylib", &shared_lib, false),
+        ] {
+            let symbols = nm_output(path, false, is_archive);
+            for line in symbols.lines() {
+                assert!(
+                    !line.contains("bn_rt_"),
+                    "{label} must not define or import any bn_rt_* symbol: {line}"
+                );
+            }
+            let exported = nm_output(path, true, is_archive);
+            for required in REQUIRED_EXPORTS {
+                assert!(
+                    exported.contains(required),
+                    "{label} ({}) missing required export `{required}`",
+                    path.display()
+                );
+            }
+        }
+    }
+
+    #[cfg(not(unix))]
+    {
+        let _ = (&static_lib, &shared_lib, REQUIRED_EXPORTS);
+    }
+}
