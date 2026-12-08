@@ -9,5 +9,4 @@ archive	bn_string
 stop	String.LowCaps	ALLOCATION_TOO_LARGE
 stop	String.HiCaps	ALLOCATION_TOO_LARGE
 stop	String.Concat	ALLOCATION_TOO_LARGE
-stop	String.NativeTokenizer	ALLOCATION_TOO_LARGE
 stop	String.ToString	ALLOCATION_TOO_LARGE

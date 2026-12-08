@@ -1,0 +1,282 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! End-to-end parity tests for `BNString` across `bni` (shared object),
+//! static `bnc`, and `bnc --dynamic-libraries`.
+
+#[allow(
+    dead_code,
+    reason = "shared test harness used by multiple integration suites"
+)]
+mod harness;
+
+use std::fs;
+use std::path::Path;
+
+use harness::{
+    ScratchDir, assert_three_way_parity, bnstd_root, compile_bnc_dynamic, compile_bnc_static,
+    ensure_bn_string_built, run_bni, run_executable, stage_dynamic_root,
+};
+
+#[test]
+fn bnstring_tour_example_matches_across_all_three_execution_modes() {
+    let tour_path = bnstd_root().join("examples/bnstring_tour.bn");
+    let tour_source = fs::read_to_string(&tour_path).unwrap_or_default();
+    assert!(!tour_source.is_empty(), "read examples/bnstring_tour.bn");
+
+    let expected = "\
+Len= 18
+Length= 18
+LowCaps=   hello,world,bn  
+HiCaps=   HELLO,WORLD,BN  
+Unicode LowCaps= ação
+Unicode HiCaps= AÇÃO
+Unicode HiCaps eszett= STRASSE
+Contains world?  TRUE
+Trimmed= hello,world,bn
+Tokens:
+  [ hello ]
+  [ world ]
+  [ bn ]
+empty sep -> NULL (ok)
+";
+    assert_three_way_parity("tour", &tour_source, expected);
+}
+
+#[test]
+fn to_number_module_and_instance_match_strict_literal_rules_on_all_modes() {
+    let program = "\
+IMPORT BNString AS S
+
+FUNCTION Describe(v AS INTEGER OR INT64 OR FLOAT OR NA) AS STRING
+    IF v IS INTEGER THEN
+        RETURN \"INT32:\" + STR(v)
+    END IF
+    IF v IS INT64 THEN
+        RETURN \"INT64:\" + STR(v)
+    END IF
+    IF v IS FLOAT THEN
+        RETURN \"FLOAT:\" + STR(v)
+    END IF
+    RETURN \"NA\"
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    PRINT Describe(S.ToNumber(\"42\"))
+    PRINT Describe(S.ToNumber(\"-2147483648\"))
+    PRINT Describe(S.ToNumber(\"2147483648\"))
+    PRINT Describe(S.ToNumber(\"9223372036854775807\"))
+    PRINT Describe(S.ToNumber(\"10.0\"))
+    PRINT Describe(S.ToNumber(\"-12.75\"))
+    PRINT Describe(S.ToNumber(\"1e5\"))
+    PRINT Describe(S.ToNumber(\"1.5E-3\"))
+    PRINT Describe(S.ToNumber(\" 10.0 \"))
+    PRINT Describe(S.ToNumber(\"12abc\"))
+    PRINT Describe(S.ToNumber(\"3,14\"))
+    PRINT Describe(S.ToNumber(\"NAN\"))
+    PRINT Describe(S.ToNumber(\"INF\"))
+    PRINT Describe(S.ToNumber(\"0x10\"))
+    PRINT Describe(S.ToNumber(\".5\"))
+    PRINT Describe(S.ToNumber(\"1.\"))
+    PRINT Describe(S.ToNumber(\"9223372036854775808\"))
+    PRINT Describe(S.ToNumber(\"1e309\"))
+    PRINT Describe(S.ToNumber(\"\"))
+
+    LET wrapped AS S.String = NEW S.String(\"  10.0  \")
+    PRINT Describe(wrapped.ToNumber())
+    PRINT Describe(wrapped.Trim().ToNumber())
+    LET big AS S.String = NEW S.String(\"3000000000\")
+    PRINT Describe(big.ToNumber())
+END FUNCTION
+";
+    let expected = "\
+INT32:42
+INT32:-2147483648
+INT64:2147483648
+INT64:9223372036854775807
+FLOAT:10.0
+FLOAT:-12.75
+FLOAT:100000.0
+FLOAT:0.0015
+NA
+NA
+NA
+NA
+NA
+NA
+NA
+NA
+NA
+NA
+NA
+NA
+FLOAT:10.0
+INT64:3000000000
+";
+    assert_three_way_parity("to-number", program, expected);
+}
+
+#[test]
+fn unicode_embedded_nul_trim_tokenizer_edge_cases_and_arc_release_match() {
+    let program = "\
+IMPORT BNString AS S
+
+FUNCTION Start() AS VOID
+    LET nul AS STRING OR Error = CHAR(0)
+    IF nul IS Error THEN
+        STOP 1
+    END IF
+    LET withNul AS S.String = NEW S.String(\"a\" + nul + \"b\")
+    PRINT withNul.Len(), withNul.Contains(nul), LEN(withNul.ToString())
+    LET idxNul AS INTEGER OR NA = withNul.IndexOf(nul)
+    IF idxNul IS INTEGER THEN
+        PRINT \"nul_idx\", idxNul
+    END IF
+    LET chOob AS STRING OR NULL = withNul.CharAt(99)
+    PRINT chOob IS NULL
+
+    LET nbsp AS STRING OR Error = CHAR(160)
+    IF nbsp IS Error THEN
+        STOP 1
+    END IF
+    LET trimTest AS S.String = NEW S.String(\" \" + nbsp + \"ok\" + nbsp + \" \")
+    PRINT trimTest.Trim().Len()
+
+    LET tok AS S.Tokenizer OR NULL = S.Tokenizer.New(\"a,b,\", \",\")
+    IF tok IS S.Tokenizer THEN
+        REPEAT
+            LET part AS STRING OR EOF = tok.Next()
+            IF part IS STRING THEN
+                PRINT \"[\" + part + \"]\"
+            ELSE
+                EXIT REPEAT
+            END IF
+        UNTIL FALSE
+        END REPEAT
+        tok.Reset()
+        LET first AS STRING OR EOF = tok.Next()
+        IF first IS STRING THEN
+            PRINT \"reset:\" + first
+        END IF
+    END IF
+
+    LET directEmpty AS S.Tokenizer = NEW S.Tokenizer(\"abc\", \"\")
+    LET emptyNext AS STRING OR EOF = directEmpty.Next()
+    PRINT \"empty_sep_eof\", emptyNext IS EOF
+
+    LET owned AS S.String = NEW S.String(\"arc\")
+    LET weakRef AS WEAK S.String OR NULL = owned
+    PRINT weakRef IS NULL, owned IS S.String
+    RELEASE owned
+    PRINT weakRef IS NULL
+END FUNCTION
+";
+    let expected = "\
+3 TRUE 3
+nul_idx 1
+TRUE
+4
+[a]
+[b]
+[]
+reset:a
+empty_sep_eof TRUE
+FALSE TRUE
+TRUE
+";
+    assert_three_way_parity("edge-cases-arc", program, expected);
+}
+
+#[test]
+fn exceeding_host_string_max_bytes_stops_with_allocation_too_large_on_all_modes() {
+    // 1024 bytes doubled 14 times = 16 MiB (16_777_216 bytes); one more Concat
+    // crosses HOST_STRING_MAX_BYTES and must stop cleanly with ALLOCATION_TOO_LARGE.
+    let program = "\
+IMPORT BNString AS S
+
+FUNCTION Start() AS VOID
+    LET chunk AS STRING = \"aaaaaaaaaaaaaaaa\"
+    LET i AS INTEGER = 0
+    WHILE i < 10
+        chunk = chunk + chunk
+        i = i + 1
+    END WHILE
+    LET s AS S.String = NEW S.String(chunk)
+    LET j AS INTEGER = 0
+    WHILE j < 10
+        s = s.Concat(s.ToString())
+        j = j + 1
+    END WHILE
+    PRINT \"before-limit\", s.Len()
+    LET boom AS S.String = s.Concat(\"x\")
+    PRINT boom.Len()
+END FUNCTION
+";
+    let (static_lib, shared_lib) = ensure_bn_string_built();
+    let dir = ScratchDir::new("limit-stop");
+    let source = dir.join("limit.bn");
+    assert!(fs::write(&source, program).is_ok(), "write limit.bn");
+    let (config, _dest) = stage_dynamic_root(&dir, &shared_lib);
+
+    let bni_out = run_bni(&source, dir.path(), &config);
+    assert!(!bni_out.status.success(), "bni must stop past 16 MiB");
+    assert_eq!(
+        String::from_utf8_lossy(&bni_out.stdout),
+        "before-limit 16777216\n",
+        "bni keeps output printed before stop"
+    );
+    let bni_err = String::from_utf8_lossy(&bni_out.stderr);
+    assert!(
+        bni_err.contains("ALLOCATION_TOO_LARGE"),
+        "bni must report ALLOCATION_TOO_LARGE, got:\n{bni_err}"
+    );
+
+    let static_exe = dir.join(format!("limit_static{}", std::env::consts::EXE_SUFFIX));
+    let static_dir = static_lib.parent().unwrap_or_else(|| Path::new("."));
+    let static_build = compile_bnc_static(&source, &static_exe, static_dir);
+    assert!(
+        static_build.status.success(),
+        "static bnc failed: {}",
+        String::from_utf8_lossy(&static_build.stderr)
+    );
+    let static_out = run_executable(&static_exe, dir.path(), None);
+    assert!(
+        !static_out.status.success(),
+        "static bnc must stop past 16 MiB"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&static_out.stdout),
+        "before-limit 16777216\n",
+        "static bnc keeps output printed before stop"
+    );
+    let static_err = String::from_utf8_lossy(&static_out.stderr);
+    assert!(
+        static_err.contains("ALLOCATION_TOO_LARGE"),
+        "static bnc must report ALLOCATION_TOO_LARGE, got:\n{static_err}"
+    );
+
+    let dyn_exe = dir.join(format!("limit_dyn{}", std::env::consts::EXE_SUFFIX));
+    let dyn_build = compile_bnc_dynamic(&source, &dyn_exe);
+    assert!(
+        dyn_build.status.success(),
+        "dynamic bnc failed: {}",
+        String::from_utf8_lossy(&dyn_build.stderr)
+    );
+    let dyn_out = run_executable(&dyn_exe, dir.path(), Some(&config));
+    assert!(
+        !dyn_out.status.success(),
+        "dynamic bnc must stop past 16 MiB"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&dyn_out.stdout),
+        "before-limit 16777216\n",
+        "dynamic bnc keeps output printed before stop"
+    );
+    let dyn_err = String::from_utf8_lossy(&dyn_out.stderr);
+    assert!(
+        dyn_err.contains("ALLOCATION_TOO_LARGE"),
+        "dynamic bnc must report ALLOCATION_TOO_LARGE, got:\n{dyn_err}"
+    );
+}

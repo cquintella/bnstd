@@ -88,14 +88,9 @@ EXPORT CLASS String EXTENDS HOST.NativeHandle
 
     PUBLIC FUNCTION Trim() AS String
 
-    PRIVATE FUNCTION NativeTokenizer(sep AS STRING) AS Tokenizer
-
-    // Tokenizer belongs to String: shares the underlying buffer in O(1).
+    // Tokenizer belongs to String.
     PUBLIC FUNCTION Tokenizer(sep AS STRING) AS Tokenizer OR NULL
-        IF LEN(sep) = 0 THEN
-            RETURN NULL
-        END IF
-        RETURN SELF.NativeTokenizer(sep)
+        RETURN Tokenizer.New(SELF.ToString(), sep)
     END FUNCTION
 
     PRIVATE FUNCTION NativeNumberKind() AS INTEGER

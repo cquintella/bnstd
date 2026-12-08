@@ -345,37 +345,6 @@ pub extern "C" fn bn_string_string_trim(ctx: *const bn_ctx, handle: u64) -> u64 
 
 #[allow(unsafe_code, reason = "C ABI exported symbol")]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_string_string_native_tokenizer(
-    ctx: *const bn_ctx,
-    handle: u64,
-    sep: *const c_char,
-    out: *mut u64,
-) -> i32 {
-    guard(BN_STOP, || {
-        let _ = write_handle_out(out, 0);
-        let Some(current) = resolve_arc_ref::<StringValue>(ctx, handle, STRING_CLASS) else {
-            return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
-        };
-        let Some(delimiter) = read_host_string(ctx, sep) else {
-            return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
-        };
-        let Ok(state) = TokenizerState::from_shared(current.shared_text(), delimiter) else {
-            return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
-        };
-        let Some(tok_handle) =
-            register_arc_payload(ctx, TOKENIZER_CLASS, state, bn_string_tokenizer_destroy)
-        else {
-            return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
-        };
-        if !write_handle_out(out, tok_handle) {
-            return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
-        }
-        BN_OK
-    })
-}
-
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
 pub extern "C" fn bn_string_string_native_number_kind(ctx: *const bn_ctx, handle: u64) -> i32 {
     guard(NUMBER_KIND_NA, || {
         resolve_arc_ref::<StringValue>(ctx, handle, STRING_CLASS)
