@@ -24,8 +24,8 @@ pub use records::{Apache, Event, http_client_access};
 pub mod time;
 pub mod wire;
 
-const MAX_RECORD_BYTES: usize = 64 * 1024;
-const RECORD_TOO_LONG: &str = "serialized log record exceeds 64 KiB";
+pub(crate) const MAX_RECORD_BYTES: usize = 64 * 1024;
+pub(crate) const RECORD_TOO_LONG: &str = "serialized log record exceeds 64 KiB";
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Level {
@@ -278,7 +278,7 @@ impl Record {
         .flatten()
         .collect::<Vec<_>>()
         .join(" ");
-        line.plain(field("apache.remote").unwrap_or(absent))?;
+        line.apache_unquoted(field("apache.remote").unwrap_or(absent))?;
         line.push(" ")?;
         line.push(absent)?;
         line.push(" ")?;
@@ -288,9 +288,9 @@ impl Record {
         line.push("] \"")?;
         line.quoted(if request.is_empty() { absent } else { &request })?;
         line.push("\" ")?;
-        line.plain(field("apache.status").unwrap_or(absent))?;
+        line.apache_unquoted(field("apache.status").unwrap_or(absent))?;
         line.push(" ")?;
-        line.plain(field("apache.bytes").unwrap_or(absent))?;
+        line.apache_unquoted(field("apache.bytes").unwrap_or(absent))?;
         line.push(" \"")?;
         line.quoted(field("apache.referrer").unwrap_or(absent))?;
         line.push("\" \"")?;
@@ -382,14 +382,28 @@ impl Line {
         self.push("\"")
     }
 
-    /// Text outside quotes: line breaks and tabs become a space, any other
-    /// control character `?`, so a record stays one line.
+    /// Text outside quotes in SYSLOG: line breaks and tabs become a space, any
+    /// other control character `?`, so a record stays one line.
     fn plain(&mut self, value: &str) -> Result<(), &'static str> {
         for character in value.chars() {
             match character {
                 '\n' | '\r' | '\t' => self.push(" ")?,
                 character if character.is_control() => self.push("?")?,
                 character => self.push_char(character)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Unquoted Apache token (`remote`, `status`, `bytes`): any control or
+    /// whitespace character becomes `?`, matching `bnlog.md` and preventing
+    /// space-delimited column injection.
+    fn apache_unquoted(&mut self, value: &str) -> Result<(), &'static str> {
+        for character in value.chars() {
+            if character.is_control() || character.is_whitespace() {
+                self.push("?")?;
+            } else {
+                self.push_char(character)?;
             }
         }
         Ok(())
@@ -456,13 +470,12 @@ fn sensitive_segments(normalized: &str) -> bool {
     false
 }
 
-/// Each space-separated part of `value` without its query (`?…`).
+/// `value` with any query (`?…`) and fragment (`#…`) removed in full,
+/// regardless of whitespace inside the query or fragment.
 fn without_query(value: &str) -> String {
-    value
-        .split_whitespace()
-        .map(|part| part.split_once('?').map_or(part, |(path, _)| path))
-        .collect::<Vec<_>>()
-        .join(" ")
+    let stripped = value.split_once('?').map_or(value, |(path, _)| path);
+    let stripped = stripped.split_once('#').map_or(stripped, |(path, _)| path);
+    stripped.to_owned()
 }
 
 #[cfg(test)]
@@ -510,7 +523,7 @@ mod tests {
 
     #[test]
     fn no_format_writes_a_url_query() {
-        let record = record(
+        let entry = record(
             "web",
             "m",
             &[
@@ -519,8 +532,24 @@ mod tests {
             ],
         );
         for format in [Format::Json, Format::Syslog, Format::Apache] {
-            let line = record.line(format).unwrap();
+            let line = entry.line(format).unwrap();
             assert!(!line.contains("token") && !line.contains("q=2"), "{line}");
+        }
+        // Whitespace inside a query or fragment must never leak query tail tokens.
+        let spaced = record(
+            "web",
+            "m",
+            &[
+                ("http.path", "/cb? token=s3cret"),
+                ("http.referrer", "https://ex.com/a?x=1 token=s3cret#frag"),
+            ],
+        );
+        for format in [Format::Json, Format::Syslog, Format::Apache] {
+            let line = spaced.line(format).unwrap();
+            assert!(
+                !line.contains("s3cret") && !line.contains("frag"),
+                "{format:?}: {line}"
+            );
         }
     }
 
@@ -619,6 +648,15 @@ mod tests {
         assert_eq!(
             empty,
             r#"- - - [08/Oct/2026:09:05:03 +0000] "-" - - "-" "-""#
+        );
+        // Unquoted Apache fields map whitespace and control chars to '?' so
+        // remote cannot spoof extra space-delimited columns.
+        let spoofed = record("web", "m", &[("http.remote", "1.2.3.4 - admin\t\n")])
+            .line(Format::Apache)
+            .unwrap();
+        assert!(
+            spoofed.starts_with("1.2.3.4?-?admin?? - - ["),
+            "unexpected apache remote encoding: {spoofed}"
         );
     }
 

@@ -48,6 +48,10 @@ pub(crate) struct HostView {
     pub(crate) host_context: *mut c_void,
 }
 
+/// Maximum NUL-terminated report string length readable by `bn_abi::bounded_text`
+/// (4095 UTF-8 payload bytes + 1 trailing NUL byte = 4096 bytes).
+const MAX_REPORT_PAYLOAD_BYTES: usize = 4095;
+
 /// Validates `ctx` alignment, `abi_version`, and declared `size` via raw
 /// header reads before forming `&bn_ctx`.
 #[allow(
@@ -73,15 +77,23 @@ fn validate_ctx<'a>(ctx: *const bn_ctx) -> Option<&'a bn_ctx> {
     Some(unsafe { &*ctx })
 }
 
-/// Validates `ctx` and verifies that `(*ctx).host` is aligned, serves
+/// Validates `ctx` and invokes `body` with a call-scoped `&bn_ctx` reference
+/// so no derived borrow can outlive the native call frame.
+pub(crate) fn with_validated_ctx<R>(
+    ctx: *const bn_ctx,
+    body: impl FnOnce(Option<&bn_ctx>) -> R,
+) -> R {
+    body(validate_ctx(ctx))
+}
+
+/// Validates `ctx` and verifies that `ctx.host` is aligned, serves
 /// [`ABI_VERSION`], and covers at least `required_slot_end` readable bytes.
 #[allow(
     unsafe_code,
     reason = "C ABI: validates host table header via raw pointer without over-reading"
 )]
-pub(crate) fn host_view(ctx: *const bn_ctx, required_slot_end: usize) -> Option<HostView> {
-    let ctx_ref = validate_ctx(ctx)?;
-    let host_ptr = ctx_ref.host;
+pub(crate) fn host_view(ctx: &bn_ctx, required_slot_end: usize) -> Option<HostView> {
+    let host_ptr = ctx.host;
     if host_ptr.is_null() || !host_ptr.is_aligned() {
         return None;
     }
@@ -98,12 +110,13 @@ pub(crate) fn host_view(ctx: *const bn_ctx, required_slot_end: usize) -> Option<
     Some(HostView {
         host: host_ptr,
         host_size,
-        host_context: ctx_ref.host_context,
+        host_context: ctx.host_context,
     })
 }
 
 /// Reads a validated function-pointer slot at `byte_offset` inside `host`
-/// without forming `&bn_host_v1` past `host.size`.
+/// without forming `&bn_host_v1` past `host.size`. Returns `None` if the slot
+/// holds a NULL pointer so zero-initialized tables never trigger non-null fn UB.
 ///
 /// # Safety
 ///
@@ -112,13 +125,25 @@ pub(crate) fn host_view(ctx: *const bn_ctx, required_slot_end: usize) -> Option<
 /// for `F`.
 #[allow(
     unsafe_code,
-    reason = "C ABI: reads one validated function-pointer slot from bn_host_v1"
+    clippy::cast_ptr_alignment,
+    reason = "C ABI: reads one validated nullable function-pointer slot from bn_host_v1"
 )]
-unsafe fn read_host_slot<F: Copy>(host: *const bn_host_v1, byte_offset: usize) -> F {
+unsafe fn read_host_slot<F: Copy>(host: *const bn_host_v1, byte_offset: usize) -> Option<F> {
+    const {
+        assert!(
+            size_of::<F>() == size_of::<*const c_void>(),
+            "host slot must be pointer-sized"
+        );
+    }
     // SAFETY: caller verified `byte_offset + size_of::<F>()` is within `host`.
     let slot_bytes = unsafe { host.cast::<u8>().add(byte_offset) };
-    // SAFETY: caller verified `slot_bytes` is readable and aligned for `F`.
-    unsafe { slot_bytes.cast::<F>().read() }
+    // SAFETY: reading as `*const c_void` checks NULL before interpreting as `F`.
+    let raw = unsafe { slot_bytes.cast::<*const c_void>().read() };
+    if raw.is_null() {
+        return None;
+    }
+    // SAFETY: `raw` is non-null and `slot_bytes` is aligned and readable for `F`.
+    Some(unsafe { slot_bytes.cast::<F>().read() })
 }
 
 /// Borrows the exact UTF-8 slice of a host `STRING` argument via
@@ -128,11 +153,11 @@ unsafe fn read_host_slot<F: Copy>(host: *const bn_host_v1, byte_offset: usize) -
     unsafe_code,
     reason = "C ABI: reads validated string_bytes slot and constructs a bounded UTF-8 slice"
 )]
-pub(crate) fn read_host_string<'a>(ctx: *const bn_ctx, text: *const c_char) -> Option<&'a str> {
+pub(crate) fn read_host_string(ctx: &bn_ctx, text: *const c_char) -> Option<&str> {
     let view = host_view(ctx, SLOT_STRING_BYTES)?;
     // SAFETY: `host_view` verified `host` is aligned and covers `SLOT_STRING_BYTES`.
     let string_bytes: BnStringBytes =
-        unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, string_bytes)) };
+        unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, string_bytes)) }?;
     let mut bytes: *const u8 = ptr::null();
     let mut byte_len: u64 = 0;
     let status = string_bytes(view.host_context, text, &raw mut bytes, &raw mut byte_len);
@@ -163,7 +188,7 @@ pub(crate) fn read_host_string<'a>(ctx: *const bn_ctx, text: *const c_char) -> O
     reason = "C ABI: transfers a heap payload to host ARC with its matching destructor"
 )]
 pub(crate) fn register_arc_payload<T>(
-    ctx: *const bn_ctx,
+    ctx: &bn_ctx,
     class: &'static CStr,
     payload: T,
     destructor: BnLibraryDestructor,
@@ -171,7 +196,7 @@ pub(crate) fn register_arc_payload<T>(
     let view = host_view(ctx, SLOT_ARC_REGISTER)?;
     // SAFETY: `host_view` verified `host` is aligned and covers `SLOT_ARC_REGISTER`.
     let arc_register: BnArcRegister =
-        unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, arc_register)) };
+        unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, arc_register)) }?;
     let raw = Box::into_raw(Box::new(payload));
     let handle = arc_register(
         view.host_context,
@@ -193,7 +218,7 @@ pub(crate) fn register_arc_payload<T>(
     unsafe_code,
     reason = "C ABI: reads validated arc_release slot to reclaim a registered handle"
 )]
-pub(crate) fn release_arc_handle(ctx: *const bn_ctx, handle: u64) {
+pub(crate) fn release_arc_handle(ctx: &bn_ctx, handle: u64) {
     if handle == 0 {
         return;
     }
@@ -201,18 +226,22 @@ pub(crate) fn release_arc_handle(ctx: *const bn_ctx, handle: u64) {
         return;
     };
     // SAFETY: `host_view` verified `host` is aligned and covers `SLOT_ARC_RELEASE`.
-    let arc_release: BnArcRelease =
-        unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, arc_release)) };
+    let Some(arc_release): Option<BnArcRelease> =
+        (unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, arc_release)) })
+    else {
+        return;
+    };
     let _ = arc_release(view.host_context, handle);
 }
 
-/// Resolves an ARC handle of `class` to a shared reference to its payload.
+/// Resolves an ARC handle of `class` to a call-scoped shared reference to its
+/// payload, verifying both non-null and alignment.
 #[allow(
     unsafe_code,
     reason = "C ABI: host ARC guarantees payload type and liveness for the call"
 )]
 pub(crate) fn resolve_arc_ref<'a, T>(
-    ctx: *const bn_ctx,
+    ctx: &'a bn_ctx,
     handle: u64,
     class: &'static CStr,
 ) -> Option<&'a T> {
@@ -222,14 +251,15 @@ pub(crate) fn resolve_arc_ref<'a, T>(
     let view = host_view(ctx, SLOT_ARC_RESOLVE)?;
     // SAFETY: `host_view` verified `host` is aligned and covers `SLOT_ARC_RESOLVE`.
     let arc_resolve: BnArcResolve =
-        unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, arc_resolve)) };
+        unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, arc_resolve)) }?;
     let raw = arc_resolve(view.host_context, handle, class.as_ptr());
-    if raw.is_null() {
+    let typed = raw.cast::<T>();
+    if typed.is_null() || !typed.is_aligned() {
         return None;
     }
-    // SAFETY: `arc_resolve` verified `handle` belongs to `class` and stays
-    // alive for the duration of this native call.
-    Some(unsafe { &*raw.cast::<T>() })
+    // SAFETY: `arc_resolve` verified `handle` belongs to `class`, `typed` is
+    // non-null and aligned, and stays alive for the duration of `ctx`.
+    Some(unsafe { &*typed })
 }
 
 /// Reclaims a boxed payload passed back by the host ARC destructor.
@@ -238,12 +268,13 @@ pub(crate) fn resolve_arc_ref<'a, T>(
     reason = "C ABI: reclaims the Box allocated by register_arc_payload"
 )]
 pub(crate) fn destroy_arc_payload<T>(payload: *mut c_void) {
-    if payload.is_null() {
+    let typed = payload.cast::<T>();
+    if typed.is_null() || !typed.is_aligned() {
         return;
     }
-    // SAFETY: `payload` came from `Box::into_raw` in `register_arc_payload`
-    // and the host ARC invokes the destructor at most once.
-    drop(unsafe { Box::from_raw(payload.cast::<T>()) });
+    // SAFETY: `payload` came from `Box::into_raw` in `register_arc_payload`,
+    // is non-null and aligned, and the host ARC invokes the destructor at most once.
+    drop(unsafe { Box::from_raw(typed) });
 }
 
 // ---------------------------------------------------------------------------
@@ -264,27 +295,39 @@ thread_local! {
     static LAST_REPORT: RefCell<Option<OwnedReport>> = const { RefCell::new(None) };
 }
 
+fn truncate_utf8(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.get(..end).unwrap_or("")
+}
+
 fn to_cstring_sanitized(text: &str) -> CString {
-    if !text.as_bytes().contains(&0)
-        && let Ok(cstr) = CString::new(text)
+    let bounded = truncate_utf8(text, MAX_REPORT_PAYLOAD_BYTES);
+    if !bounded.as_bytes().contains(&0)
+        && let Ok(cstr) = CString::new(bounded)
     {
         return cstr;
     }
-    let clean: Vec<u8> = text
+    let clean: Vec<u8> = bounded
         .bytes()
         .map(|byte| if byte == 0 { b' ' } else { byte })
         .collect();
     CString::new(clean).unwrap_or_default()
 }
 
-/// Clears `(*ctx).report` at the start of an ABI call so a prior call's error
-/// cannot leak into a succeeding call.
+/// Clears `(*ctx).report` and releases any previous thread-local report
+/// allocation so neither stale errors nor large strings persist across calls.
 #[allow(
     unsafe_code,
     reason = "C ABI: clears validated host-owned bn_report at call entry"
 )]
-pub(crate) fn clear_report(ctx: *const bn_ctx) {
-    if let Some(ctx_ref) = validate_ctx(ctx) {
+pub(crate) fn clear_report(ctx: Option<&bn_ctx>) {
+    if let Some(ctx_ref) = ctx {
         let report = ctx_ref.report;
         if !report.is_null() && report.is_aligned() {
             // SAFETY: `report` is non-null, aligned, and owned by the caller frame.
@@ -295,22 +338,33 @@ pub(crate) fn clear_report(ctx: *const bn_ctx) {
             slot.cause = ptr::null_mut();
         }
     }
+    if LAST_REPORT
+        .try_with(|cell| {
+            if let Ok(mut guard) = cell.try_borrow_mut() {
+                *guard = None;
+            }
+        })
+        .is_err()
+    {
+        // Thread-local storage is already tearing down; nothing left to clear.
+    }
 }
 
 /// Records an error code and its three texts into `(*ctx).report` backed by
-/// this thread's [`LAST_REPORT`] storage.
+/// this thread's [`LAST_REPORT`] storage. Never panics, even during TLS
+/// teardown or reentrant borrow.
 #[allow(
     unsafe_code,
     reason = "C ABI: writes thread-local CString pointers into validated host bn_report"
 )]
 pub(crate) fn record_error(
-    ctx: *const bn_ctx,
+    ctx: Option<&bn_ctx>,
     code: i32,
     operation: &str,
     message: &str,
     cause: &str,
 ) -> i32 {
-    if let Some(ctx_ref) = validate_ctx(ctx) {
+    if let Some(ctx_ref) = ctx {
         let report = ctx_ref.report;
         if !report.is_null() && report.is_aligned() {
             let owned = OwnedReport {
@@ -318,16 +372,22 @@ pub(crate) fn record_error(
                 message: to_cstring_sanitized(message),
                 cause: to_cstring_sanitized(cause),
             };
-            LAST_REPORT.with(|cell| {
-                let mut guard = cell.borrow_mut();
-                let stored = guard.insert(owned);
-                // SAFETY: `report` is non-null, aligned, and owned by the caller frame.
-                let slot = unsafe { &mut *report };
-                slot.code = code;
-                slot.operation = stored.operation.as_ptr().cast_mut();
-                slot.message = stored.message.as_ptr().cast_mut();
-                slot.cause = stored.cause.as_ptr().cast_mut();
-            });
+            if LAST_REPORT
+                .try_with(|cell| {
+                    if let Ok(mut guard) = cell.try_borrow_mut() {
+                        let stored = guard.insert(owned);
+                        // SAFETY: `report` is non-null, aligned, and owned by the caller frame.
+                        let slot = unsafe { &mut *report };
+                        slot.code = code;
+                        slot.operation = stored.operation.as_ptr().cast_mut();
+                        slot.message = stored.message.as_ptr().cast_mut();
+                        slot.cause = stored.cause.as_ptr().cast_mut();
+                    }
+                })
+                .is_err()
+            {
+                // Thread-local storage is unavailable during thread teardown.
+            }
         }
     }
     code
@@ -361,7 +421,7 @@ pub(crate) struct HostSink {
 impl HostSink {
     /// Builds a [`HostSink`] covering all `bn_host_v1` slots up to
     /// `timestamp_ms` (allows, console, file append/write/close, timestamp).
-    pub(crate) fn from_ctx(ctx: *const bn_ctx) -> Option<Self> {
+    pub(crate) fn from_ctx(ctx: &bn_ctx) -> Option<Self> {
         let view = host_view(ctx, SLOT_TIMESTAMP_MS)?;
         Some(Self { view })
     }
@@ -378,8 +438,11 @@ impl HostSink {
             return false;
         };
         // SAFETY: `host_size` covers `SLOT_ALLOWS` and `host` is aligned.
-        let allows_fn: BnAllows =
-            unsafe { read_host_slot(self.view.host, offset_of!(bn_host_v1, allows)) };
+        let Some(allows_fn): Option<BnAllows> =
+            (unsafe { read_host_slot(self.view.host, offset_of!(bn_host_v1, allows)) })
+        else {
+            return false;
+        };
         allows_fn(self.view.host_context, c_name.as_ptr()) == BN_OK
     }
 
@@ -406,8 +469,11 @@ impl HostSink {
             return Err(io::Error::from(io::ErrorKind::InvalidInput));
         };
         // SAFETY: `host_size` covers `SLOT_CONSOLE_WRITE` and `host` is aligned.
-        let console_write: BnConsoleWrite =
-            unsafe { read_host_slot(self.view.host, offset_of!(bn_host_v1, console_write)) };
+        let Some(console_write): Option<BnConsoleWrite> =
+            (unsafe { read_host_slot(self.view.host, offset_of!(bn_host_v1, console_write)) })
+        else {
+            return Err(io::Error::from(io::ErrorKind::Unsupported));
+        };
         let status = console_write(self.view.host_context, bytes.as_ptr(), length);
         if status == BN_OK {
             Ok(())
@@ -438,8 +504,11 @@ impl Write for HostFile {
             return Err(io::Error::from(io::ErrorKind::InvalidInput));
         };
         // SAFETY: `host_size` covers `SLOT_FILE_WRITE` and `host` is aligned.
-        let file_write: BnFileWrite =
-            unsafe { read_host_slot(self.view.host, offset_of!(bn_host_v1, file_write)) };
+        let Some(file_write): Option<BnFileWrite> =
+            (unsafe { read_host_slot(self.view.host, offset_of!(bn_host_v1, file_write)) })
+        else {
+            return Err(io::Error::from(io::ErrorKind::Unsupported));
+        };
         let status = file_write(self.view.host_context, self.file, buffer.as_ptr(), length);
         if status == BN_OK {
             Ok(buffer.len())
@@ -461,9 +530,11 @@ impl Drop for HostFile {
     fn drop(&mut self) {
         if host_table_has_slot(ABI_VERSION, self.view.host_size, SLOT_FILE_CLOSE) {
             // SAFETY: `host_size` covers `SLOT_FILE_CLOSE` and `host` is aligned.
-            let file_close: BnFileClose =
+            let file_close: Option<BnFileClose> =
                 unsafe { read_host_slot(self.view.host, offset_of!(bn_host_v1, file_close)) };
-            let _ = file_close(self.view.host_context, self.file);
+            if let Some(file_close) = file_close {
+                let _ = file_close(self.view.host_context, self.file);
+            }
         }
     }
 }
@@ -475,8 +546,11 @@ impl LogSink for HostSink {
     )]
     fn timestamp(&self) -> String {
         // SAFETY: `HostSink::from_ctx` verified `host_size` covers `SLOT_TIMESTAMP_MS`.
-        let timestamp_ms: BnTimestampMs =
-            unsafe { read_host_slot(self.view.host, offset_of!(bn_host_v1, timestamp_ms)) };
+        let Some(timestamp_ms): Option<BnTimestampMs> =
+            (unsafe { read_host_slot(self.view.host, offset_of!(bn_host_v1, timestamp_ms)) })
+        else {
+            return time::format_rfc3339(0);
+        };
         time::format_rfc3339(timestamp_ms(self.view.host_context))
     }
 
@@ -502,8 +576,11 @@ impl LogSink for HostSink {
             return Err(io::Error::from(io::ErrorKind::Unsupported));
         }
         // SAFETY: `host_size` covers `SLOT_CONSOLE_FLUSH` and `host` is aligned.
-        let console_flush: BnConsoleFlush =
-            unsafe { read_host_slot(self.view.host, offset_of!(bn_host_v1, console_flush)) };
+        let Some(console_flush): Option<BnConsoleFlush> =
+            (unsafe { read_host_slot(self.view.host, offset_of!(bn_host_v1, console_flush)) })
+        else {
+            return Err(io::Error::from(io::ErrorKind::Unsupported));
+        };
         let status = console_flush(self.view.host_context);
         if status == BN_OK {
             Ok(())
@@ -527,8 +604,11 @@ impl LogSink for HostSink {
             return Err(io::Error::from(io::ErrorKind::InvalidInput));
         };
         // SAFETY: `host_size` covers `SLOT_FILE_OPEN_APPEND` and `host` is aligned.
-        let file_open_append: BnFileOpenAppend =
-            unsafe { read_host_slot(self.view.host, offset_of!(bn_host_v1, file_open_append)) };
+        let Some(file_open_append): Option<BnFileOpenAppend> =
+            (unsafe { read_host_slot(self.view.host, offset_of!(bn_host_v1, file_open_append)) })
+        else {
+            return Err(io::Error::from(io::ErrorKind::Unsupported));
+        };
         let mut file: u64 = 0;
         let status = file_open_append(self.view.host_context, c_path.as_ptr(), &raw mut file);
         if status != BN_OK {

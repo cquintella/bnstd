@@ -17,7 +17,7 @@ use bn_core_log::{Level, LogFailure, Logger, Operation, catalog, wire};
 use crate::abi_types::{BN_OK, bn_ctx};
 use crate::host::{
     HostSink, clear_report, destroy_arc_payload, read_host_string, record_error,
-    register_arc_payload, release_arc_handle, resolve_arc_ref,
+    register_arc_payload, release_arc_handle, resolve_arc_ref, with_validated_ctx,
 };
 
 /// Qualified ARC class name for `BNLog.Logger`.
@@ -42,7 +42,7 @@ fn write_handle_out(out: *mut u64, handle: u64) -> bool {
     true
 }
 
-fn failed(ctx: *const bn_ctx, operation: &str, failure: &LogFailure) -> i32 {
+fn failed(ctx: Option<&bn_ctx>, operation: &str, failure: &LogFailure) -> i32 {
     record_error(
         ctx,
         failure.code(),
@@ -52,25 +52,37 @@ fn failed(ctx: *const bn_ctx, operation: &str, failure: &LogFailure) -> i32 {
     )
 }
 
-fn guard(ctx: *const bn_ctx, body: impl FnOnce() -> i32) -> i32 {
-    clear_report(ctx);
-    match catch_unwind(AssertUnwindSafe(body)) {
+fn guard(ctx: *const bn_ctx, body: impl FnOnce(Option<&bn_ctx>) -> i32) -> i32 {
+    match catch_unwind(AssertUnwindSafe(|| {
+        with_validated_ctx(ctx, |ctx_ref| {
+            clear_report(ctx_ref);
+            body(ctx_ref)
+        })
+    })) {
         Ok(status) => status,
-        Err(_) => failed(
-            ctx,
-            catalog::text("op.logger.panic"),
-            &LogFailure::Unavailable(catalog::text("error.panic.cause")),
-        ),
+        Err(_) => catch_unwind(AssertUnwindSafe(|| {
+            with_validated_ctx(ctx, |ctx_ref| {
+                failed(
+                    ctx_ref,
+                    catalog::text("op.logger.panic"),
+                    &LogFailure::Unavailable(catalog::text("error.panic.cause")),
+                )
+            })
+        }))
+        .unwrap_or(bn_core_log::codes::UNAVAILABLE),
     }
 }
 
 fn with_logger(
-    ctx: *const bn_ctx,
+    ctx: Option<&bn_ctx>,
     handle: u64,
     operation: &str,
     body: impl FnOnce(&mut Logger) -> Result<(), LogFailure>,
 ) -> i32 {
-    let Some(mutex) = resolve_arc_ref::<Mutex<Logger>>(ctx, handle, LOGGER_ARC_CLASS) else {
+    let Some(ctx_ref) = ctx else {
+        return failed(ctx, operation, &LogFailure::InvalidHandle);
+    };
+    let Some(mutex) = resolve_arc_ref::<Mutex<Logger>>(ctx_ref, handle, LOGGER_ARC_CLASS) else {
         return failed(ctx, operation, &LogFailure::InvalidHandle);
     };
     let mut logger = mutex.lock().unwrap_or_else(PoisonError::into_inner);
@@ -103,21 +115,24 @@ pub extern "C" fn bn_log_logger_new(
     destination: *const c_char,
     out: *mut u64,
 ) -> i32 {
-    guard(ctx, || {
+    guard(ctx, |ctx| {
         let op = Operation::New.name();
         if !write_handle_out(out, 0) {
             return failed(ctx, op, &LogFailure::InvalidHandle);
         }
-        let Some(sink) = HostSink::from_ctx(ctx) else {
+        let Some(ctx_ref) = ctx else {
             return failed(ctx, op, &LogFailure::InvalidHandle);
         };
-        let Some(label_text) = read_host_string(ctx, label) else {
+        let Some(sink) = HostSink::from_ctx(ctx_ref) else {
             return failed(ctx, op, &LogFailure::InvalidHandle);
         };
-        let Some(format_text) = read_host_string(ctx, format) else {
+        let Some(label_text) = read_host_string(ctx_ref, label) else {
             return failed(ctx, op, &LogFailure::InvalidHandle);
         };
-        let Some(destination_text) = read_host_string(ctx, destination) else {
+        let Some(format_text) = read_host_string(ctx_ref, format) else {
+            return failed(ctx, op, &LogFailure::InvalidHandle);
+        };
+        let Some(destination_text) = read_host_string(ctx_ref, destination) else {
             return failed(ctx, op, &LogFailure::InvalidHandle);
         };
         let logger = match Logger::open(
@@ -131,7 +146,7 @@ pub extern "C" fn bn_log_logger_new(
             Err(failure) => return failed(ctx, op, &failure),
         };
         let Some(handle) = register_arc_payload(
-            ctx,
+            ctx_ref,
             LOGGER_ARC_CLASS,
             Mutex::new(logger),
             bn_log_logger_destroy,
@@ -139,7 +154,7 @@ pub extern "C" fn bn_log_logger_new(
             return failed(ctx, op, &LogFailure::InvalidHandle);
         };
         if !write_handle_out(out, handle) {
-            release_arc_handle(ctx, handle);
+            release_arc_handle(ctx_ref, handle);
             return failed(ctx, op, &LogFailure::InvalidHandle);
         }
         BN_OK
@@ -156,7 +171,7 @@ pub extern "C" fn bn_log_logger_native_write(
     message: *const c_char,
     fields: *const c_char,
 ) -> i32 {
-    guard(ctx, || {
+    guard(ctx, |ctx| {
         let Some(level) = Level::from_i64(i64::from(level)) else {
             return failed(
                 ctx,
@@ -170,13 +185,16 @@ pub extern "C" fn bn_log_logger_native_write(
             );
         };
         let op = level.operation();
-        let Some(sink) = HostSink::from_ctx(ctx) else {
+        let Some(ctx_ref) = ctx else {
             return failed(ctx, op, &LogFailure::InvalidHandle);
         };
-        let Some(message_text) = read_host_string(ctx, message) else {
+        let Some(sink) = HostSink::from_ctx(ctx_ref) else {
             return failed(ctx, op, &LogFailure::InvalidHandle);
         };
-        let Some(fields_wire) = read_host_string(ctx, fields) else {
+        let Some(message_text) = read_host_string(ctx_ref, message) else {
+            return failed(ctx, op, &LogFailure::InvalidHandle);
+        };
+        let Some(fields_wire) = read_host_string(ctx_ref, fields) else {
             return failed(ctx, op, &LogFailure::InvalidHandle);
         };
         let event = match wire::decode_event(fields_wire) {
@@ -198,12 +216,15 @@ pub extern "C" fn bn_log_logger_native_access(
     handle: u64,
     fields: *const c_char,
 ) -> i32 {
-    guard(ctx, || {
+    guard(ctx, |ctx| {
         let op = Operation::Access.name();
-        let Some(sink) = HostSink::from_ctx(ctx) else {
+        let Some(ctx_ref) = ctx else {
             return failed(ctx, op, &LogFailure::InvalidHandle);
         };
-        let Some(fields_wire) = read_host_string(ctx, fields) else {
+        let Some(sink) = HostSink::from_ctx(ctx_ref) else {
+            return failed(ctx, op, &LogFailure::InvalidHandle);
+        };
+        let Some(fields_wire) = read_host_string(ctx_ref, fields) else {
             return failed(ctx, op, &LogFailure::InvalidHandle);
         };
         let request = match wire::decode_apache(fields_wire) {
@@ -221,7 +242,7 @@ pub extern "C" fn bn_log_logger_native_access(
 #[allow(unsafe_code, reason = "C ABI exported symbol")]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_log_logger_set_level(ctx: *const bn_ctx, handle: u64, minimum: i32) -> i32 {
-    guard(ctx, || {
+    guard(ctx, |ctx| {
         let op = Operation::SetLevel.name();
         with_logger(ctx, handle, op, |logger| {
             logger.set_level(i128::from(minimum))
@@ -237,9 +258,12 @@ pub extern "C" fn bn_log_logger_native_set_defaults(
     handle: u64,
     fields: *const c_char,
 ) -> i32 {
-    guard(ctx, || {
+    guard(ctx, |ctx| {
         let op = Operation::SetDefaults.name();
-        let Some(fields_wire) = read_host_string(ctx, fields) else {
+        let Some(ctx_ref) = ctx else {
+            return failed(ctx, op, &LogFailure::InvalidHandle);
+        };
+        let Some(fields_wire) = read_host_string(ctx_ref, fields) else {
             return failed(ctx, op, &LogFailure::InvalidHandle);
         };
         let defaults = match wire::decode_event(fields_wire) {
@@ -259,9 +283,12 @@ pub extern "C" fn bn_log_logger_native_set_access_defaults(
     handle: u64,
     fields: *const c_char,
 ) -> i32 {
-    guard(ctx, || {
+    guard(ctx, |ctx| {
         let op = Operation::SetAccessDefaults.name();
-        let Some(fields_wire) = read_host_string(ctx, fields) else {
+        let Some(ctx_ref) = ctx else {
+            return failed(ctx, op, &LogFailure::InvalidHandle);
+        };
+        let Some(fields_wire) = read_host_string(ctx_ref, fields) else {
             return failed(ctx, op, &LogFailure::InvalidHandle);
         };
         let defaults = match wire::decode_apache(fields_wire) {
@@ -277,9 +304,12 @@ pub extern "C" fn bn_log_logger_native_set_access_defaults(
 #[allow(unsafe_code, reason = "C ABI exported symbol")]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_log_logger_flush(ctx: *const bn_ctx, handle: u64, timeout_ms: i32) -> i32 {
-    guard(ctx, || {
+    guard(ctx, |ctx| {
         let op = Operation::Flush.name();
-        let Some(sink) = HostSink::from_ctx(ctx) else {
+        let Some(ctx_ref) = ctx else {
+            return failed(ctx, op, &LogFailure::InvalidHandle);
+        };
+        let Some(sink) = HostSink::from_ctx(ctx_ref) else {
             return failed(ctx, op, &LogFailure::InvalidHandle);
         };
         with_logger(ctx, handle, op, |logger| {
@@ -292,9 +322,12 @@ pub extern "C" fn bn_log_logger_flush(ctx: *const bn_ctx, handle: u64, timeout_m
 #[allow(unsafe_code, reason = "C ABI exported symbol")]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_log_logger_close(ctx: *const bn_ctx, handle: u64, timeout_ms: i32) -> i32 {
-    guard(ctx, || {
+    guard(ctx, |ctx| {
         let op = Operation::Close.name();
-        let Some(sink) = HostSink::from_ctx(ctx) else {
+        let Some(ctx_ref) = ctx else {
+            return failed(ctx, op, &LogFailure::InvalidHandle);
+        };
+        let Some(sink) = HostSink::from_ctx(ctx_ref) else {
             return failed(ctx, op, &LogFailure::InvalidHandle);
         };
         with_logger(ctx, handle, op, |logger| {

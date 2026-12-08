@@ -140,16 +140,12 @@ fn access_host(url: &str) -> String {
 
 /// The path of `url`, starting with `/`, with the query and fragment removed.
 fn access_path(url: &str) -> String {
-    let rest = url
-        .split('#')
-        .next()
-        .unwrap_or(url)
-        .split_once("://")
-        .map_or(url, |(_, rest)| rest);
-    let Some((_, path)) = rest.split_once('/') else {
+    let no_frag = url.split('#').next().unwrap_or(url);
+    let without_scheme = no_frag.split_once("://").map_or(no_frag, |(_, rest)| rest);
+    let without_query = without_scheme.split('?').next().unwrap_or(without_scheme);
+    let Some((_, path)) = without_query.split_once('/') else {
         return "/".to_owned();
     };
-    let path = path.split('?').next().unwrap_or(path);
     if path.is_empty() {
         "/".to_owned()
     } else {
@@ -248,5 +244,25 @@ mod tests {
                 .all(|value| !value.contains("token") && !value.contains("secret"))
         );
         assert!(!fields.contains_key("http.bytes_sent"));
+
+        // Pathless URL with '/' inside the query must never leak query tail as path.
+        let pathless = http_client_access(
+            "GET",
+            "http://example.com?next=/home&token=s3cret",
+            200,
+            0,
+            1,
+            &[],
+        );
+        assert_eq!(pathless.get("http.path").map(String::as_str), Some("/"));
+        assert!(
+            pathless
+                .values()
+                .all(|value| !value.contains("s3cret") && !value.contains("next"))
+        );
+
+        // Schemeless path with fragment must strip the fragment.
+        let frag = http_client_access("GET", "/items#token=s3cret", 200, 0, 1, &[]);
+        assert_eq!(frag.get("http.path").map(String::as_str), Some("/items"));
     }
 }

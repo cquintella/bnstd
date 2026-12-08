@@ -10,7 +10,9 @@
 //! declaration order. Preserves empty strings, colons, newlines, multibyte
 //! UTF-8, and embedded `U+0000`.
 
+use crate::catalog;
 use crate::error::LogFailure;
+use crate::fields::FIELD_VALUE_MAX_BYTES;
 use crate::records::{Apache, Event};
 
 /// Decodes one `<byte_len>:<utf8_bytes>` frame from `rest`, advancing `rest`.
@@ -25,31 +27,52 @@ fn next_field<'a>(rest: &mut &'a str) -> Option<&'a str> {
     Some(value)
 }
 
+/// Validates a decoded string field's byte length before allocating a `String`.
+fn checked_field(rest: &mut &str) -> Result<String, LogFailure> {
+    let value = next_field(rest).ok_or(LogFailure::InvalidHandle)?;
+    if value.len() > FIELD_VALUE_MAX_BYTES {
+        return Err(LogFailure::InvalidString {
+            what: catalog::text("what.field_value"),
+            len: value.len(),
+            max: FIELD_VALUE_MAX_BYTES,
+        });
+    }
+    Ok(value.to_owned())
+}
+
+fn checked_i64(rest: &mut &str) -> Result<i64, LogFailure> {
+    let text = next_field(rest).ok_or(LogFailure::InvalidHandle)?;
+    if text.len() > 32 {
+        return Err(LogFailure::InvalidHandle);
+    }
+    text.parse().map_err(|_| LogFailure::InvalidHandle)
+}
+
 /// Decodes a packed `BNLog.Event` (6 fields: `service`, `request_id`, `route`,
 /// `user`, `detail`, `code`).
 ///
 /// # Errors
 ///
-/// Returns [`LogFailure::InvalidHandle`] if the wire payload is malformed or
-/// has trailing bytes.
+/// Returns [`LogFailure::InvalidString`] if any string field exceeds
+/// [`FIELD_VALUE_MAX_BYTES`], or [`LogFailure::InvalidHandle`] if the wire
+/// payload is malformed or has trailing bytes.
 pub fn decode_event(packed: &str) -> Result<Event, LogFailure> {
     let mut rest = packed;
-    let service = next_field(&mut rest).ok_or(LogFailure::InvalidHandle)?;
-    let request_id = next_field(&mut rest).ok_or(LogFailure::InvalidHandle)?;
-    let route = next_field(&mut rest).ok_or(LogFailure::InvalidHandle)?;
-    let user = next_field(&mut rest).ok_or(LogFailure::InvalidHandle)?;
-    let detail = next_field(&mut rest).ok_or(LogFailure::InvalidHandle)?;
-    let code_text = next_field(&mut rest).ok_or(LogFailure::InvalidHandle)?;
+    let service = checked_field(&mut rest)?;
+    let request_id = checked_field(&mut rest)?;
+    let route = checked_field(&mut rest)?;
+    let user = checked_field(&mut rest)?;
+    let detail = checked_field(&mut rest)?;
+    let code = checked_i64(&mut rest)?;
     if !rest.is_empty() {
         return Err(LogFailure::InvalidHandle);
     }
-    let code: i64 = code_text.parse().map_err(|_| LogFailure::InvalidHandle)?;
     Ok(Event {
-        service: service.to_owned(),
-        request_id: request_id.to_owned(),
-        route: route.to_owned(),
-        user: user.to_owned(),
-        detail: detail.to_owned(),
+        service,
+        request_id,
+        route,
+        user,
+        detail,
         code,
     })
 }
@@ -59,32 +82,31 @@ pub fn decode_event(packed: &str) -> Result<Event, LogFailure> {
 ///
 /// # Errors
 ///
-/// Returns [`LogFailure::InvalidHandle`] if the wire payload is malformed or
-/// has trailing bytes.
+/// Returns [`LogFailure::InvalidString`] if any string field exceeds
+/// [`FIELD_VALUE_MAX_BYTES`], or [`LogFailure::InvalidHandle`] if the wire
+/// payload is malformed or has trailing bytes.
 pub fn decode_apache(packed: &str) -> Result<Apache, LogFailure> {
     let mut rest = packed;
-    let remote = next_field(&mut rest).ok_or(LogFailure::InvalidHandle)?;
-    let method = next_field(&mut rest).ok_or(LogFailure::InvalidHandle)?;
-    let path = next_field(&mut rest).ok_or(LogFailure::InvalidHandle)?;
-    let protocol = next_field(&mut rest).ok_or(LogFailure::InvalidHandle)?;
-    let status_text = next_field(&mut rest).ok_or(LogFailure::InvalidHandle)?;
-    let bytes_text = next_field(&mut rest).ok_or(LogFailure::InvalidHandle)?;
-    let referrer = next_field(&mut rest).ok_or(LogFailure::InvalidHandle)?;
-    let agent = next_field(&mut rest).ok_or(LogFailure::InvalidHandle)?;
+    let remote = checked_field(&mut rest)?;
+    let method = checked_field(&mut rest)?;
+    let path = checked_field(&mut rest)?;
+    let protocol = checked_field(&mut rest)?;
+    let status = checked_i64(&mut rest)?;
+    let bytes = checked_i64(&mut rest)?;
+    let referrer = checked_field(&mut rest)?;
+    let agent = checked_field(&mut rest)?;
     if !rest.is_empty() {
         return Err(LogFailure::InvalidHandle);
     }
-    let status: i64 = status_text.parse().map_err(|_| LogFailure::InvalidHandle)?;
-    let bytes: i64 = bytes_text.parse().map_err(|_| LogFailure::InvalidHandle)?;
     Ok(Apache {
-        remote: remote.to_owned(),
-        method: method.to_owned(),
-        path: path.to_owned(),
-        protocol: protocol.to_owned(),
+        remote,
+        method,
+        path,
+        protocol,
         status,
         bytes,
-        referrer: referrer.to_owned(),
-        agent: agent.to_owned(),
+        referrer,
+        agent,
     })
 }
 
@@ -147,6 +169,15 @@ mod tests {
         assert!(
             decode_event(&pack(&["", "", "", "", "", "nan"])).is_err(),
             "non-integer code rejected"
+        );
+        let big = "a".repeat(FIELD_VALUE_MAX_BYTES + 1);
+        let over = pack(&[&big, "", "", "", "", "0"]);
+        assert!(
+            matches!(
+                decode_event(&over),
+                Err(LogFailure::InvalidString { max, .. }) if max == FIELD_VALUE_MAX_BYTES
+            ),
+            "oversized wire field must fail with InvalidString before cloning"
         );
     }
 }

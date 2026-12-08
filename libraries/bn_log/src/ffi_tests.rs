@@ -254,16 +254,13 @@ struct ShortCtx {
 extern "C" fn count_register(
     ctx: *mut c_void,
     _: *const c_char,
-    payload: *mut c_void,
-    destructor: Option<BnLibraryDestructor>,
+    _payload: *mut c_void,
+    _destructor: Option<BnLibraryDestructor>,
 ) -> u64 {
     #[allow(unsafe_code, reason = "test counter pointer")]
     // SAFETY: test passes a valid AtomicUsize pointer in host_context.
     let counter = unsafe { &*ctx.cast::<AtomicUsize>() };
     counter.fetch_add(1, Ordering::SeqCst);
-    if let Some(destroy) = destructor {
-        destroy(payload);
-    }
     0
 }
 
@@ -418,4 +415,83 @@ fn oversized_host_string_length_is_rejected_before_slicing() {
         codes::INVALID_ARGUMENT
     );
     assert_eq!(handle, 0);
+}
+
+#[test]
+fn zeroed_host_fn_slots_misaligned_arc_and_oversized_report_fail_safely() {
+    extern "C" fn misaligned_resolve(_: *mut c_void, _: u64, _: *const c_char) -> *mut c_void {
+        ptr::without_provenance_mut::<c_void>(1)
+    }
+
+    #[repr(C, align(8))]
+    struct ZeroedHost {
+        abi_version: u32,
+        size: u32,
+        slots: [usize; 32],
+    }
+
+    // 1. Misaligned payload to destroy must be a safe no-op.
+    bn_log_logger_destroy(ptr::without_provenance_mut::<c_void>(1));
+
+    // 2. Misaligned payload returned by arc_resolve must fail closed.
+    let mut host = minimal_host_table();
+    host.arc_resolve = misaligned_resolve;
+    let mut report = empty_report();
+    let ctx = make_ctx(&raw const host, &raw mut report);
+    assert_eq!(
+        bn_log_logger_set_level(&raw const ctx, 1, 2),
+        codes::INVALID_ARGUMENT
+    );
+
+    // 3. Zero-initialized bn_host_v1 with valid header must not dereference NULL fn slots.
+    let zeroed = ZeroedHost {
+        abi_version: ABI_VERSION,
+        size: u32::try_from(size_of::<bn_host_v1>()).unwrap_or(0),
+        slots: [0; 32],
+    };
+    let mut report2 = empty_report();
+    let ctx2 = make_ctx((&raw const zeroed).cast::<bn_host_v1>(), &raw mut report2);
+    let mut handle: u64 = 9;
+    assert_eq!(
+        bn_log_logger_new(
+            &raw const ctx2,
+            c"app".as_ptr(),
+            c"JSON".as_ptr(),
+            c"NULL".as_ptr(),
+            &raw mut handle
+        ),
+        codes::INVALID_ARGUMENT
+    );
+    assert_eq!(handle, 0);
+
+    // 4. Oversized format (> 4096 B) must produce a truncated non-empty report
+    //    readable by bn_abi::bounded_text (<= 4095 payload bytes).
+    let long_fmt = std::ffi::CString::new("X".repeat(5000)).unwrap_or_default();
+    let host3 = minimal_host_table();
+    let mut report3 = empty_report();
+    let ctx3 = make_ctx(&raw const host3, &raw mut report3);
+    let mut handle3: u64 = 9;
+    assert_eq!(
+        bn_log_logger_new(
+            &raw const ctx3,
+            c"app".as_ptr(),
+            long_fmt.as_ptr(),
+            c"NULL".as_ptr(),
+            &raw mut handle3
+        ),
+        codes::INVALID_ARGUMENT
+    );
+    let msg = read_cstr(report3.message);
+    assert!(
+        !msg.is_empty() && msg.len() <= 4095,
+        "truncated report message must fit bn_abi::bounded_text: len={}",
+        msg.len()
+    );
+    #[allow(
+        unsafe_code,
+        reason = "test verifies bn_abi::bounded_text reads the report"
+    )]
+    // SAFETY: `report3.message` is a valid NUL-terminated CString written by bn_log.
+    let bounded = unsafe { bn_abi::bounded_text(report3.message) };
+    assert_eq!(bounded.as_deref(), Some(msg.as_str()));
 }

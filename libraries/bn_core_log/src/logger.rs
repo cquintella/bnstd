@@ -66,18 +66,22 @@ pub enum Destination {
     File(String),
 }
 
+/// Maximum byte length of a file destination path.
+const DESTINATION_MAX_BYTES: usize = 4096;
+
 impl Destination {
     /// The destination `text` names: `"CONSOLE"`, `"NULL"`, or a file path.
     ///
     /// # Errors
     ///
-    /// `InvalidString` for an empty text.
+    /// `InvalidString` for an empty text or a path exceeding
+    /// [`DESTINATION_MAX_BYTES`].
     pub(crate) fn from_text(text: &str) -> Result<Self, LogFailure> {
-        if text.is_empty() {
+        if text.is_empty() || text.len() > DESTINATION_MAX_BYTES {
             return Err(LogFailure::InvalidString {
                 what: catalog::text("what.destination"),
-                len: 0,
-                max: usize::MAX,
+                len: text.len(),
+                max: DESTINATION_MAX_BYTES,
             });
         }
         Ok(if text == catalog::text("destination.console") {
@@ -329,6 +333,11 @@ impl Logger {
         check_values(provided)?;
         if level > self.minimum || self.destination == Destination::Null {
             return Ok(());
+        }
+        if message.len() > crate::MAX_RECORD_BYTES {
+            return Err(LogFailure::RecordSerialization(
+                crate::RECORD_TOO_LONG.to_owned(),
+            ));
         }
         let record = Record::with_timestamp(
             sink.timestamp(),
