@@ -55,6 +55,15 @@ impl StringValue {
         Ok(Self::from_checked_arc(Arc::from(text)))
     }
 
+    /// Builds a `StringValue` from an already-allocated host string without
+    /// rejecting sizes above [`MAX_STRING_BYTES`]. Subsequent operations that
+    /// produce new strings or return to the host (`concat`, `low_caps`,
+    /// `hi_caps`, `ToString`) still enforce [`MAX_STRING_BYTES`].
+    #[must_use]
+    pub fn from_host_bounded(text: &str) -> Self {
+        Self::from_checked_arc(Arc::from(text))
+    }
+
     /// Builds a `StringValue` from an owned `String`, rejecting inputs larger
     /// than [`MAX_STRING_BYTES`].
     ///

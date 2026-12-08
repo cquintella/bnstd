@@ -37,6 +37,19 @@ impl TokenizerState {
         })
     }
 
+    /// Builds a tokenizer from host-allocated strings without rejecting inputs
+    /// larger than [`crate::MAX_STRING_BYTES`]; an empty `sep` still finishes
+    /// immediately (fail-closed).
+    #[must_use]
+    pub fn from_host_unbounded(text: &str, sep: &str) -> Self {
+        Self {
+            text: Arc::from(text),
+            sep: Box::from(sep),
+            byte_pos: 0,
+            done: sep.is_empty(),
+        }
+    }
+
     /// Creates a tokenizer sharing `text` in O(1) without copying its bytes.
     ///
     /// # Errors
