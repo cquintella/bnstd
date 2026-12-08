@@ -1,29 +1,38 @@
 # Basic Next standard libraries
 
-This repository starts the extraction of the standard libraries from the
-language core. BNString is implemented entirely in Basic Next and lives in
-`modules/bn/BNString.bn`. Native code is reserved for integration or a measured
-need; current native implementations are inventoried before migration.
+This repository holds the extracted Basic Next standard-library modules (`modules/bn/*.bn`), their native ABI binding descriptors (`modules/bn/*.binding`), and their isolated Rust provider libraries (`libraries/`).
 
-The transitional `bni-stdlib` binary builds against a sibling `basicnext`
-checkout and supplies its ABI-backed libraries through the public driver
-composition interface. Other native libraries still live in the core workspace;
-their internal dependencies are not a stable public SDK.
+## `BNString` (ABI 0 / `binding 2`)
 
-Build the core prerequisites from its checkout with
-`bash scripts/build-test-prereqs.sh`, then run `cargo test --locked` here.
-Tests include an independently composed BNLog call, a core-only Cargo graph,
-source ownership and BNString interpreted/native execution from an installed
-home. Tests require the core's `bnc` and runtime archive; `BN_COMPILER` overrides
-the compiler path when required.
+`BNString` is the reference migrated standard library on the Basic Next 0.7 native library ABI (`binding 2`, `abi 0`, `HOST.NativeHandle`):
 
-Stage an installation with `bash scripts/stage-home.sh <core-root> <home>`.
-It combines remaining core modules and extracted source modules under
-`share/bn/modules/bn`; set `BN_HOME` to that home when running examples.
-The stage operation handles module files only; it is not a complete installer
-for native libraries or runtime archives.
+- `modules/bn/BNString.bn` and `modules/bn/BNString.binding`: public Basic Next contract (`String`, `Tokenizer`, `ToNumber`) backed by bodyless native members and `ALLOCATION_TOO_LARGE` stop declarations.
+- `libraries/bn_core_string`: pure safe Rust core (`#![forbid(unsafe_code)]`, zero `basicnext` dependencies) implementing immutable UTF-8 strings, bounded 16 MiB operations, linear-time tokenization, and strict decimal literal parsing (`ToNumber` returning `INTEGER`, `INT64`, `FLOAT`, or `NA`).
+- `libraries/bn_string`: isolated `rlib` / `staticlib` / `cdylib` ABI-0 provider (`bn_string_library_info` + C ABI exports) with zero runtime dependencies on `basicnext/` and zero `bn_rt_*` symbols; every `STRING` allocation and ARC handle passes through `bn_host_v1`.
 
-`inventory/members.tsv` tracks declarations still in the core;
-`inventory/migrated-members.tsv` tracks extracted declarations. Their tests
-cover the entire current standard-module surface across both repositories.
-`inventory/assets.txt` records the original asset paths for migration tracing.
+## `BNMath`
+
+`BNMath` lives in `modules/bn/BNMath.bn` and `libraries/bn_math`. Classic `VAL(text AS STRING) AS FLOAT` moved to the Basic Next language core (alongside `STR` and `LEN`) and is no longer exported by `BNMath`.
+
+## Building and testing
+
+Build the core prerequisites from the sibling `basicnext/` checkout first:
+
+```sh
+(cd ../basicnext && bash scripts/build-test-prereqs.sh)
+```
+
+Build and test the isolated `BNString` crates (debug + release `staticlib` and `cdylib`, isolation gate, 3-mode parity across `bni`, static `bnc`, and `bnc --dynamic-libraries`, dynamic loader security checks, and linear-time performance checks):
+
+```sh
+cargo build -p bn_string
+cargo build -p bn_string --release
+cargo test -p bn_core_string -p bn_string
+cargo test -p bn_string --release --test performance
+```
+
+## Staging and inventory
+
+Stage module files with `bash scripts/stage-home.sh <core-root> <home>`. It combines remaining core modules and extracted source modules under `share/bn/modules/bn`; set `BN_HOME` to that home when running examples. For dynamically loaded native providers (`bni run` and `bnc --dynamic-libraries`), place the built shared object under an authorized `<root>/<os>-<arch>/` directory listed in `host.libraries.native_roots` in `bnconfig.toml`.
+
+`inventory/members.tsv` tracks declarations still in the core; `inventory/migrated-members.tsv` tracks extracted declarations. `inventory/assets.txt` records the original asset paths for migration tracing.

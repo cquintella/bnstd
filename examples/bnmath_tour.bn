@@ -1,0 +1,82 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+// Tour of official BNMath (modules/bn/BNMath.bn) alongside core VAL/STR/LEN.
+// Note: VAL and STR live in the language core (not BNMath).
+
+IMPORT BNMath AS Math
+
+FUNCTION CheckInteger(label AS STRING, expected AS INTEGER, got AS INTEGER) AS VOID
+    IF expected = got THEN
+        PRINT "PASS  ", label, "  expected=", expected, "  got=", got
+    ELSE
+        PRINT "FAIL  ", label, "  expected=", expected, "  got=", got
+    END IF
+END FUNCTION
+
+FUNCTION CheckInt64(label AS STRING, expected AS INT64, got AS INT64) AS VOID
+    IF expected = got THEN
+        PRINT "PASS  ", label, "  expected=", expected, "  got=", got
+    ELSE
+        PRINT "FAIL  ", label, "  expected=", expected, "  got=", got
+    END IF
+END FUNCTION
+
+FUNCTION CheckFloat(label AS STRING, expected AS FLOAT, got AS FLOAT) AS VOID
+    IF expected IS NAN AND got IS NAN THEN
+        PRINT "PASS  ", label, "  expected=NAN  got=NAN"
+    ELSE IF expected = got THEN
+        PRINT "PASS  ", label, "  expected=", expected, "  got=", got
+    ELSE
+        PRINT "FAIL  ", label, "  expected=", expected, "  got=", got
+    END IF
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    // Core conversions pair with BNMath calculations.
+    CheckFloat("VAL(\" 3.14\")", 3.14, VAL(" 3.14"))
+    PRINT "STR(Pi)=", STR(Math.Pi), "  LEN=", LEN(STR(Math.Pi))
+
+    // Scalar math and rounding.
+    CheckInteger("ABS(-5)", 5, Math.ABS(-5))
+    CheckInteger("MIN(2, 9)", 2, Math.MIN(2, 9))
+    CheckInteger("MAX(2, 9)", 9, Math.MAX(2, 9))
+    CheckFloat("FLOOR(2.7)", 2.0, Math.FLOOR(2.7))
+    CheckFloat("CEIL(2.1)", 3.0, Math.CEIL(2.1))
+    CheckFloat("ROUND(3.14159, 2)", 3.14, Math.ROUND(3.14159, 2))
+    CheckFloat("SQRT(81.0)", 9.0, Math.SQRT(81.0))
+    CheckFloat("POW(2.0, 3.0)", 8.0, Math.POW(2.0, 3.0))
+    CheckFloat("HYPOT(3.0, 4.0)", 5.0, Math.HYPOT(3.0, 4.0))
+    CheckFloat("FMA(2.0, 3.0, 4.0)", 10.0, Math.FMA(2.0, 3.0, 4.0))
+
+    // Integer divisors and angle helpers.
+    CheckInt64("Gcd(48, 18)", 6, Math.Gcd(48, 18))
+    CheckInt64("Lcm(12, 18)", 36, Math.Lcm(12, 18))
+    CheckFloat("SIN(DegreeToRad(90.0))", 1.0, Math.SIN(Math.DegreeToRad(90.0)))
+
+    // Vector reductions and descriptive statistics.
+    LET samples AS FLOAT[4] = [1.0, 2.0, 2.0, 5.0]
+    CheckFloat("MIN(samples)", 1.0, Math.MIN(samples))
+    CheckFloat("MAX(samples)", 5.0, Math.MAX(samples))
+    CheckFloat("Sum(samples)", 10.0, Math.Sum(samples))
+    CheckFloat("Product(samples)", 20.0, Math.Product(samples))
+    CheckFloat("MEAN(samples)", 2.5, Math.MEAN(samples))
+    CheckFloat("MEDIAN(samples)", 2.0, Math.MEDIAN(samples))
+    CheckFloat("RANGE(samples)", 4.0, Math.RANGE(samples))
+
+    LET mode AS FLOAT OR NA = Math.MODE(samples)
+    IF mode IS FLOAT THEN
+        CheckFloat("MODE(samples)", 2.0, mode)
+    ELSE
+        PRINT "FAIL  MODE(samples) returned NA"
+    END IF
+
+    // Limits and temporal extraction.
+    CheckInteger("Limits.MAX_INTEGER", 2147483647, Math.Limits.MAX_INTEGER)
+    LET epoch AS TIMESTAMP = Timestamp.Parse("1970-01-01T00:00:00.000Z")
+    PRINT "INFO  TODATE(epoch)=", Math.TODATE(epoch), "  TOTIME(epoch)=", Math.TOTIME(epoch)
+
+    PRINT "=== bnmath_tour complete ==="
+END FUNCTION

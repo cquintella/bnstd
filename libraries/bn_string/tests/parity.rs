@@ -34,12 +34,22 @@ HiCaps=   HELLO,WORLD,BN
 Unicode LowCaps= ação
 Unicode HiCaps= AÇÃO
 Unicode HiCaps eszett= STRASSE
+CharAt(1)= ç
+Concat= ação!
 Contains world?  TRUE
+IndexOf world= 8
 Trimmed= hello,world,bn
+ToNumber(42): INTEGER 42
+ToNumber(3000000000): INT64 3000000000
+ToNumber(10.0): FLOAT 10.0
+ToNumber(-1.5e-2): FLOAT -0.015
+ToNumber(padded): NA
+Trim().ToNumber(): FLOAT 10.0
 Tokens:
   [ hello ]
   [ world ]
   [ bn ]
+After Reset first= hello
 empty sep -> NULL (ok)
 ";
     assert_three_way_parity("tour", &tour_source, expected);
