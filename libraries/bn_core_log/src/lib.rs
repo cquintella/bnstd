@@ -6,17 +6,10 @@
 //! `BNLog` core: levels, record serialization, sensitive key redaction,
 //! error representations, records and the logger.
 
-#![allow(
-    clippy::panic,
-    clippy::expect_used,
-    clippy::string_slice,
-    clippy::let_underscore_must_use,
-    clippy::allow_attributes_without_reason,
-    unreachable_pub,
-    reason = "DEC-55 tier 3"
-)]
+#![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 pub mod catalog;
 pub mod codes;
@@ -28,6 +21,8 @@ mod logger;
 pub use logger::{Destination, Imports, LogSink, Logger, Operation, TIMEOUT_MAX_MS};
 mod records;
 pub use records::{Apache, Event, http_client_access};
+pub mod time;
+pub mod wire;
 
 const MAX_RECORD_BYTES: usize = 64 * 1024;
 const RECORD_TOO_LONG: &str = "serialized log record exceeds 64 KiB";
@@ -138,10 +133,11 @@ pub struct Record {
 }
 
 impl Record {
-    /// Builds a record from timestamp, label, level, message, context and provided fields.
+    /// Builds a record from timestamp, host, label, level, message, context and provided fields.
     #[must_use]
     pub(crate) fn with_timestamp<'a>(
         timestamp: String,
+        host: String,
         label: &str,
         level: Level,
         message: &str,
@@ -160,7 +156,7 @@ impl Record {
             level,
             message: message.to_owned(),
             fields,
-            host: bn_abi::machine_host(),
+            host,
             process: std::process::id(),
         }
     }
@@ -174,14 +170,27 @@ impl Record {
     /// the limit is checked while building, so an oversized record is never
     /// built whole.
     pub fn line(&self, format: Format) -> Result<String, &'static str> {
-        let record = self.without_queries();
         let mut line = Line::default();
-        match format {
-            Format::Json => record.json(&mut line)?,
-            Format::Syslog => record.syslog(&mut line)?,
-            Format::Apache => record.apache(&mut line)?,
+        let needs_strip = ["apache.path", "apache.referrer"].into_iter().any(|key| {
+            self.fields
+                .get(catalog::text(key))
+                .is_some_and(|value| value.contains('?'))
+        });
+        if needs_strip {
+            let record = self.without_queries();
+            record.render(format, &mut line)?;
+        } else {
+            self.render(format, &mut line)?;
         }
         Ok(line.text)
+    }
+
+    fn render(&self, format: Format, line: &mut Line) -> Result<(), &'static str> {
+        match format {
+            Format::Json => self.json(line),
+            Format::Syslog => self.syslog(line),
+            Format::Apache => self.apache(line),
+        }
     }
 
     /// The record with the query of `http.path` and `http.referrer` removed: a
@@ -229,7 +238,7 @@ impl Record {
         let nil = catalog::text("syslog.nil");
         let priority = SYSLOG_FACILITY_USER * 8 + self.level.syslog_severity();
         line.push(&format!("<{priority}>1 "))?;
-        let valid_time = bn_core_text::temporal::parse_rfc3339(&self.timestamp).is_some();
+        let valid_time = crate::time::parse_rfc3339(&self.timestamp).is_some();
         line.push(if valid_time { &self.timestamp } else { nil })?;
         line.push(" ")?;
         line.push(syslog_header(&self.host, 255).unwrap_or(nil))?;
@@ -275,7 +284,7 @@ impl Record {
         line.push(" ")?;
         line.push(absent)?;
         line.push(" [")?;
-        line.push(&apache_time(&self.timestamp).unwrap_or_else(|| absent.to_owned()))?;
+        line.push(&crate::time::apache_time(&self.timestamp).unwrap_or_else(|| absent.to_owned()))?;
         line.push("] \"")?;
         line.quoted(if request.is_empty() { absent } else { &request })?;
         line.push("\" ")?;
@@ -337,7 +346,10 @@ struct Line {
 
 impl Line {
     fn push(&mut self, part: &str) -> Result<(), &'static str> {
-        if self.text.len() + part.len() > MAX_RECORD_BYTES {
+        let Some(new_len) = self.text.len().checked_add(part.len()) else {
+            return Err(RECORD_TOO_LONG);
+        };
+        if new_len > MAX_RECORD_BYTES {
             return Err(RECORD_TOO_LONG);
         }
         self.text.push_str(part);
@@ -359,7 +371,10 @@ impl Line {
                 '\r' => self.push("\\r")?,
                 '\t' => self.push("\\t")?,
                 character if character.is_control() => {
-                    self.push(&format!("\\u{:04x}", u32::from(character)))?;
+                    let mut escaped = String::with_capacity(6);
+                    if write!(escaped, "\\u{:04x}", u32::from(character)).is_ok() {
+                        self.push(&escaped)?;
+                    }
                 }
                 character => self.push_char(character)?,
             }
@@ -389,7 +404,10 @@ impl Line {
                 '\\' => self.push("\\\\")?,
                 character if character.is_control() => {
                     for byte in character.encode_utf8(&mut [0; 4]).bytes() {
-                        self.push(&format!("\\x{byte:02x}"))?;
+                        let mut escaped = String::with_capacity(4);
+                        if write!(escaped, "\\x{byte:02x}").is_ok() {
+                            self.push(&escaped)?;
+                        }
                     }
                 }
                 character => self.push_char(character)?,
@@ -397,24 +415,6 @@ impl Line {
         }
         Ok(())
     }
-}
-
-/// `dd/Mon/yyyy:HH:MM:SS +0000` of an RFC 3339 record time.
-fn apache_time(timestamp: &str) -> Option<String> {
-    let (days, millis) =
-        bn_core_text::civil::split(bn_core_text::temporal::parse_rfc3339(timestamp)?)?;
-    let date = bn_core_text::civil::civil_from_days(days);
-    let month = catalog::words("apache.month").nth(usize::try_from(date.month).ok()? - 1)?;
-    let seconds = millis / 1000;
-    Some(format!(
-        "{:02}/{month}/{:04}:{:02}:{:02}:{:02} {}",
-        date.day,
-        date.year,
-        seconds / 3600,
-        seconds / 60 % 60,
-        seconds % 60,
-        catalog::text("apache.zone"),
-    ))
 }
 
 /// Whether a field key is never written (bnlog.md, "Formats"): lower-cased
@@ -443,7 +443,7 @@ fn sensitive_segments(normalized: &str) -> bool {
     let names = catalog::words("sensitive.exact").collect::<Vec<_>>();
     for start in 0..segments.len() {
         let mut joined = String::new();
-        for (offset, segment) in segments[start..].iter().enumerate() {
+        for (offset, segment) in segments.get(start..).unwrap_or_default().iter().enumerate() {
             if offset != 0 {
                 joined.push('_');
             }
@@ -478,6 +478,7 @@ mod tests {
         let provided = BTreeMap::from([("route".to_owned(), "/users".to_owned())]);
         let record = Record::with_timestamp(
             "2026-10-08T12:00:00.000Z".into(),
+            "web01".into(),
             "web",
             Level::Info,
             "hit",

@@ -3,21 +3,12 @@ name = "bn_core_log"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Basic Next logging core: levels, records, JSON redaction, and transport dispatcher"
+description = "Basic Next logging core: levels, records, JSON/SYSLOG/APACHE serialization, redaction, and wire decoding"
 license.workspace = true
 publish = false
 
 [lib]
 path = "src/lib.rs"
-
-[build-dependencies]
-bn_catalog_build = { path = "../../../basicnext/crates/bn_catalog_build" }
-
-[dependencies]
-bn_abi = { path = "../../../basicnext/crates/bn_abi" }
-bn_catalog = { path = "../../../basicnext/crates/bn_catalog" }
-bn_core_text = { path = "../../../basicnext/crates/bn_core_text" }
-bn_types = { path = "../../../basicnext/crates/bn_types" }
 
 [lints]
 workspace = true

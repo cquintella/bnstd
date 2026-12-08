@@ -172,7 +172,7 @@ fn bound_field(value: &str) -> String {
     while !value.is_char_boundary(end) {
         end -= 1;
     }
-    value[..end].to_owned()
+    value.get(..end).unwrap_or(value).to_owned()
 }
 
 #[cfg(test)]

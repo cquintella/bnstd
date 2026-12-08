@@ -3,46 +3,40 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! `BNLog` contract names and texts, from this library's own catalog
-//! (`catalog/bnlog.txt`, one `key = value` per line), generated at build
-//! time with the core's generator. Code refers to a key; the value lives
-//! only in the data file.
+//! `BNLog` contract names and texts from `catalog/bnlog.txt`, compiled into
+//! `bn_core_log` at build time with zero core dependencies.
 
-/// The generated constants (one per entry) and entry table.
+/// The generated entry table from `catalog/bnlog.txt`.
 pub mod generated {
     include!(concat!(env!("OUT_DIR"), "/catalog.rs"));
 }
 
-/// The domain of this catalog.
-const DOMAIN: &str = "bnlog";
-
-/// The value of `key`.
-///
-/// # Panics
-///
-/// When the catalog has no such entry: a defect of the caller, caught by
-/// `every_used_key_is_in_the_data_file` and `tests/gates/catalog_keys.rs`.
+/// Returns the catalog value for `key`, or `""` if unknown (all keys are
+/// verified against `catalog/bnlog.txt` by unit tests).
 #[must_use]
 pub fn text(key: &str) -> &'static str {
-    let index = generated::ENTRIES
-        .binary_search_by(|(domain, entry, _)| (*domain, *entry).cmp(&(DOMAIN, key)))
-        .unwrap_or_else(|_| panic!("{DOMAIN}:{key}"));
-    generated::ENTRIES[index].2
+    generated::ENTRIES
+        .binary_search_by_key(&key, |(entry, _)| *entry)
+        .map_or("", |index| generated::ENTRIES[index].1)
 }
 
-/// The text of `key` with each `{name}` replaced by its value.
+/// Replaces each `{name}` placeholder in `text(key)` with its formatted value.
 #[must_use]
 pub fn fill(key: &str, values: &[(&str, &dyn std::fmt::Display)]) -> String {
-    bn_catalog::format(text(key), values)
+    let mut rendered = text(key).to_owned();
+    for (name, value) in values {
+        let placeholder = format!("{{{name}}}");
+        rendered = rendered.replace(&placeholder, &value.to_string());
+    }
+    rendered
 }
 
-/// The whitespace-separated words of `key`.
+/// Returns the whitespace-separated words of `text(key)`.
 pub fn words(key: &str) -> impl Iterator<Item = &'static str> {
     text(key).split_whitespace()
 }
 
-/// Every key the crate reads; `catalog_keys_match_the_data_file` checks the
-/// data file holds each (`tests/catalog_keys.rs` checks the whole file).
+/// Every key the crate reads; verified against `catalog/bnlog.txt` in tests.
 #[cfg(test)]
 pub(crate) const KEYS: &[&str] = &[
     "format.json",
@@ -69,6 +63,7 @@ pub(crate) const KEYS: &[&str] = &[
     "error.apache_level.message",
     "error.apache_level.cause",
     "error.capability.cause",
+    "error.panic.cause",
     "what.label",
     "what.destination",
     "what.field_value",
@@ -86,6 +81,7 @@ pub(crate) const KEYS: &[&str] = &[
     "event.user",
     "event.detail",
     "event.code",
+    "op.logger.panic",
     "op.logger.error",
     "op.logger.warn",
     "op.logger.info",
@@ -104,24 +100,24 @@ pub(crate) const KEYS: &[&str] = &[
 
 #[cfg(test)]
 mod tests {
-    use super::KEYS;
+    use super::{KEYS, generated, text};
 
     #[test]
     fn catalog_keys_match_the_data_file() {
-        let mut expected = KEYS.to_vec();
-        expected.sort_unstable();
-        let source = super::generated::FILES
-            .iter()
-            .find(|(domain, _)| *domain == super::DOMAIN)
-            .map(|(_, contents)| *contents)
-            .unwrap_or_default();
-        let mut found: Vec<&str> = bn_catalog::parse(source)
-            .into_iter()
-            .map(|(key, _)| key)
-            .collect();
+        let mut found: Vec<&str> = Vec::new();
+        for line in generated::RAW_CATALOG.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            if let Some((key, _)) = trimmed.split_once('=') {
+                found.push(key.trim());
+            }
+        }
         found.sort_unstable();
-        for key in &expected {
+        for key in KEYS {
             assert!(found.contains(key), "bnlog.txt lacks {key}");
+            assert!(!text(key).is_empty(), "empty value for {key}");
         }
     }
 }

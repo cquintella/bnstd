@@ -25,6 +25,11 @@ pub const TIMEOUT_MAX_MS: i128 = 60_000;
 pub trait LogSink {
     /// The record's RFC 3339 timestamp.
     fn timestamp(&self) -> String;
+    /// Machine hostname for SYSLOG `HOSTNAME` (RFC 5424). Empty when
+    /// unavailable (rendered as `-`).
+    fn hostname(&self) -> String {
+        String::new()
+    }
     /// Writes one line (without its newline) to the console.
     ///
     /// # Errors
@@ -327,21 +332,25 @@ impl Logger {
         }
         let record = Record::with_timestamp(
             sink.timestamp(),
+            sink.hostname(),
             &self.label,
             level,
             message,
             defaults,
             provided,
         );
-        let line = record
+        let mut line = record
             .line(self.format)
             .map_err(|error| LogFailure::RecordSerialization(error.to_string()))?;
         let written = match &self.destination {
             Destination::Console => sink.console(&line),
-            Destination::File(path) => sink.open_append(Path::new(path)).and_then(|mut file| {
-                file.write_all(line.as_bytes())?;
-                file.write_all(b"\n")
-            }),
+            Destination::File(path) => {
+                // Append '\n' before writing so the entire line lands in one
+                // atomic O_APPEND write call under concurrent writers.
+                line.push('\n');
+                sink.open_append(Path::new(path))
+                    .and_then(|mut file| file.write_all(line.as_bytes()))
+            }
             Destination::Null => Ok(()),
         };
         written.map_err(|error| LogFailure::IoFailed(error.to_string()))
