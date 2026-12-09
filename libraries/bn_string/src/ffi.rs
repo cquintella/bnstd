@@ -305,7 +305,9 @@ pub extern "C" fn bn_string_string_native_char_at(
         let Some(scalar) = current.char_at(index) else {
             return BN_OK;
         };
-        let Some(host_str) = alloc_host_string(ctx_ref, &scalar) else {
+        let mut utf8_buf = [0u8; 4];
+        let scalar_str = scalar.encode_utf8(&mut utf8_buf);
+        let Some(host_str) = alloc_host_string(ctx_ref, scalar_str) else {
             return BN_OK;
         };
         if !write_string_out(out, host_str) || !write_na_out(is_na, 0) {
@@ -407,6 +409,38 @@ pub extern "C" fn bn_string_string_trim(ctx: *const bn_ctx, handle: u64) -> u64 
         };
         let trimmed = current.trim_ascii();
         register_arc_payload(ctx_ref, STRING_CLASS, trimmed, bn_string_string_destroy).unwrap_or(0)
+    })
+}
+
+/// Zero-copy `BNString.String.Tokenizer(sep)`: shares the underlying `Arc<str>`
+/// buffer in O(1) without copying the string bytes.
+#[allow(unsafe_code, reason = "C ABI exported symbol")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_string_string_native_tokenizer(
+    ctx: *const bn_ctx,
+    handle: u64,
+    sep: *const c_char,
+) -> u64 {
+    guard_ctx(ctx, 0, |ctx| {
+        let Some(ctx_ref) = ctx else {
+            return 0;
+        };
+        let Some(current) = resolve_arc_ref::<StringValue>(ctx_ref, handle, STRING_CLASS) else {
+            return 0;
+        };
+        let Some(delimiter) = read_host_string(ctx_ref, sep) else {
+            return 0;
+        };
+        let Ok(state) = TokenizerState::from_shared(current.shared_text(), delimiter) else {
+            return 0;
+        };
+        register_arc_payload(
+            ctx_ref,
+            TOKENIZER_CLASS,
+            Mutex::new(state),
+            bn_string_tokenizer_destroy,
+        )
+        .unwrap_or(0)
     })
 }
 

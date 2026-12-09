@@ -35,6 +35,7 @@ const REQUIRED_EXPORTS: &[&str] = &[
     "bn_string_string_contains",
     "bn_string_string_native_index_of",
     "bn_string_string_trim",
+    "bn_string_string_native_tokenizer",
     "bn_string_string_native_number_kind",
     "bn_string_string_native_number_int32",
     "bn_string_string_native_number_int64",

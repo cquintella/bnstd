@@ -66,6 +66,16 @@ impl StringValue {
         Ok(Self::from_checked_arc(Arc::from(text)))
     }
 
+    /// Builds a `StringValue` from a pre-validated `Arc<str>` with known
+    /// `scalar_len` and `is_ascii` flags, avoiding redundant rescans.
+    const fn from_parts(text: Arc<str>, scalar_len: usize, is_ascii: bool) -> Self {
+        Self {
+            text,
+            scalar_len,
+            is_ascii,
+        }
+    }
+
     fn from_checked_arc(text: Arc<str>) -> Self {
         let is_ascii = text.is_ascii();
         let scalar_len = if is_ascii {
@@ -73,11 +83,7 @@ impl StringValue {
         } else {
             text.chars().count()
         };
-        Self {
-            text,
-            scalar_len,
-            is_ascii,
-        }
+        Self::from_parts(text, scalar_len, is_ascii)
     }
 
     /// Borrows the underlying UTF-8 text (embedded U+0000 preserved).
@@ -109,7 +115,7 @@ impl StringValue {
     }
 
     /// Unicode lowercase (`str::to_lowercase`), checking the expanded UTF-8
-    /// byte length against [`MAX_STRING_BYTES`] before allocating.
+    /// byte length against [`MAX_STRING_BYTES`] incrementally in one pass.
     ///
     /// # Errors
     ///
@@ -121,11 +127,15 @@ impl StringValue {
                 return Ok(self.clone());
             }
             check_byte_limit(self.text.len())?;
-            return Ok(Self::from_checked_arc(Arc::from(
-                self.text.to_ascii_lowercase(),
-            )));
+            return Ok(Self::from_parts(
+                Arc::from(self.text.to_ascii_lowercase()),
+                self.scalar_len,
+                true,
+            ));
         }
         let mut total_bytes: usize = 0;
+        let mut scalar_len: usize = 0;
+        let mut is_ascii = true;
         for ch in self.text.chars() {
             for mapped in ch.to_lowercase() {
                 total_bytes =
@@ -136,13 +146,17 @@ impl StringValue {
                             max: MAX_STRING_BYTES,
                         })?;
                 check_byte_limit(total_bytes)?;
+                scalar_len += 1;
+                is_ascii &= mapped.is_ascii();
             }
         }
-        Self::from_owned(self.text.to_lowercase())
+        let lowered = self.text.to_lowercase();
+        check_byte_limit(lowered.len())?;
+        Ok(Self::from_parts(Arc::from(lowered), scalar_len, is_ascii))
     }
 
     /// Unicode uppercase (`str::to_uppercase`), checking the expanded UTF-8
-    /// byte length against [`MAX_STRING_BYTES`] before allocating.
+    /// byte length against [`MAX_STRING_BYTES`] incrementally in one pass.
     ///
     /// # Errors
     ///
@@ -154,42 +168,49 @@ impl StringValue {
                 return Ok(self.clone());
             }
             check_byte_limit(self.text.len())?;
-            return Ok(Self::from_checked_arc(Arc::from(
-                self.text.to_ascii_uppercase(),
-            )));
+            return Ok(Self::from_parts(
+                Arc::from(self.text.to_ascii_uppercase()),
+                self.scalar_len,
+                true,
+            ));
         }
-        let mut total_bytes: usize = 0;
+        let mut out = String::with_capacity(self.text.len());
+        let mut scalar_len: usize = 0;
+        let mut is_ascii = true;
         for ch in self.text.chars() {
             for mapped in ch.to_uppercase() {
-                total_bytes =
-                    total_bytes
+                let next_len =
+                    out.len()
                         .checked_add(mapped.len_utf8())
                         .ok_or(StringLimitError {
                             requested: usize::MAX,
                             max: MAX_STRING_BYTES,
                         })?;
-                check_byte_limit(total_bytes)?;
+                check_byte_limit(next_len)?;
+                out.push(mapped);
+                scalar_len += 1;
+                is_ascii &= mapped.is_ascii();
             }
         }
-        Self::from_owned(self.text.to_uppercase())
+        Ok(Self::from_parts(Arc::from(out), scalar_len, is_ascii))
     }
 
     /// One Unicode scalar at 0-based `index`, or `None` if out of bounds.
     #[must_use]
-    pub fn char_at(&self, index: i32) -> Option<String> {
+    pub fn char_at(&self, index: i32) -> Option<char> {
         let position = usize::try_from(index).ok()?;
         if position >= self.scalar_len {
             return None;
         }
         if self.is_ascii {
             let byte = *self.text.as_bytes().get(position)?;
-            return Some(char::from(byte).to_string());
+            return Some(char::from(byte));
         }
-        self.text.chars().nth(position).map(|ch| ch.to_string())
+        self.text.chars().nth(position)
     }
 
     /// Concatenates `other` onto this string, checking [`MAX_STRING_BYTES`]
-    /// before allocating.
+    /// before allocating and updating cached metadata without rescanning `self`.
     ///
     /// # Errors
     ///
@@ -208,10 +229,20 @@ impl StringValue {
         if other.is_empty() {
             return Ok(self.clone());
         }
+        let other_is_ascii = other.is_ascii();
+        let other_scalars = if other_is_ascii {
+            other.len()
+        } else {
+            other.chars().count()
+        };
         let mut combined = String::with_capacity(total);
         combined.push_str(&self.text);
         combined.push_str(other);
-        Ok(Self::from_checked_arc(Arc::from(combined)))
+        Ok(Self::from_parts(
+            Arc::from(combined),
+            self.scalar_len + other_scalars,
+            self.is_ascii && other_is_ascii,
+        ))
     }
 
     /// Substring membership test (`""` is always contained).
@@ -237,7 +268,8 @@ impl StringValue {
     }
 
     /// Strips leading and trailing ASCII space/tab/LF/CR (codes 32, 9, 10, 13)
-    /// as specified in `bnstring.md`.
+    /// as specified in `bnstring.md`, updating `scalar_len` in O(1) since every
+    /// stripped byte is a single ASCII scalar.
     #[must_use]
     pub fn trim_ascii(&self) -> Self {
         let trimmed = self
@@ -246,7 +278,10 @@ impl StringValue {
         if trimmed.len() == self.text.len() {
             return self.clone();
         }
-        Self::from_checked_arc(Arc::from(trimmed))
+        let removed_ascii = self.text.len().saturating_sub(trimmed.len());
+        let scalar_len = self.scalar_len.saturating_sub(removed_ascii);
+        let is_ascii = self.is_ascii || trimmed.is_ascii();
+        Self::from_parts(Arc::from(trimmed), scalar_len, is_ascii)
     }
 
     /// Strict decimal numeric literal parse (`ToNumber`).

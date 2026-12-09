@@ -167,6 +167,45 @@ FALSE
 }
 
 #[test]
+fn string_tokenizer_survives_source_release_and_matches_all_modes() {
+    let program = "\
+IMPORT BNString AS S
+
+FUNCTION Start() AS VOID
+    LET src AS S.String = NEW S.String(\"um,dois,três,\")
+    LET tok AS S.Tokenizer OR NULL = src.Tokenizer(\",\")
+    LET emptyTok AS S.Tokenizer OR NULL = src.Tokenizer(\"\")
+    PRINT emptyTok IS NULL
+    RELEASE src
+    IF tok IS S.Tokenizer THEN
+        WHILE TRUE
+            LET item AS STRING OR EOF = tok.Next()
+            IF item IS STRING THEN
+                PRINT \"[\" + item + \"]\"
+            ELSE
+                EXIT WHILE
+            END IF
+        END WHILE
+        tok.Reset()
+        LET again AS STRING OR EOF = tok.Next()
+        IF again IS STRING THEN
+            PRINT \"again:\" + again
+        END IF
+    END IF
+END FUNCTION
+";
+    let expected = "\
+TRUE
+[um]
+[dois]
+[três]
+[]
+again:um
+";
+    assert_three_way_parity("zero-copy-tok", program, expected);
+}
+
+#[test]
 fn unicode_embedded_nul_trim_tokenizer_edge_cases_and_arc_release_match() {
     let program = "\
 IMPORT BNString AS S

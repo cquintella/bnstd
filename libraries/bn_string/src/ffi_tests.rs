@@ -23,9 +23,9 @@ use crate::abi_types::{
 use super::{
     bn_string_native_to_number_kind, bn_string_string_concat, bn_string_string_destroy,
     bn_string_string_hi_caps, bn_string_string_is_empty, bn_string_string_len,
-    bn_string_string_low_caps, bn_string_string_native_char_at, bn_string_string_new,
-    bn_string_string_to_string, bn_string_tokenizer_destroy, bn_string_tokenizer_native_next,
-    bn_string_tokenizer_reset,
+    bn_string_string_low_caps, bn_string_string_native_char_at, bn_string_string_native_tokenizer,
+    bn_string_string_new, bn_string_string_to_string, bn_string_tokenizer_destroy,
+    bn_string_tokenizer_native_next, bn_string_tokenizer_reset,
 };
 
 extern "C" fn stub_allows(_: *mut c_void, _: *const c_char) -> i32 {
@@ -645,4 +645,84 @@ fn misaligned_arc_payloads_and_zeroed_host_slots_fail_closed() {
     assert_eq!(bn_string_string_new(&raw const ctx2, ptr::null()), 0);
     assert_eq!(bn_string_string_len(&raw const ctx2, 1), 0);
     assert_eq!(bn_string_string_is_empty(&raw const ctx2, 1), 0);
+    assert_eq!(
+        bn_string_string_native_tokenizer(&raw const ctx2, 1, ptr::null()),
+        0
+    );
+}
+
+#[test]
+fn string_native_tokenizer_shares_arc_zero_copy_with_source_string() {
+    struct CaptureHost {
+        source: StringValue,
+        captured: *mut c_void,
+    }
+
+    extern "C" fn resolve_source(ctx: *mut c_void, handle: u64, _: *const c_char) -> *mut c_void {
+        if handle != 1 {
+            return ptr::null_mut();
+        }
+        #[allow(unsafe_code, reason = "test host context dereference")]
+        // SAFETY: test passes a live CaptureHost pointer in host_context.
+        let host = unsafe { &mut *ctx.cast::<CaptureHost>() };
+        (&raw mut host.source).cast::<c_void>()
+    }
+
+    extern "C" fn comma_bytes(
+        _: *mut c_void,
+        _: *const c_char,
+        out_bytes: *mut *const u8,
+        out_len: *mut u64,
+    ) -> i32 {
+        write_bytes_len(out_bytes, out_len, b",".as_ptr(), 1);
+        BN_OK
+    }
+
+    extern "C" fn capture_register(
+        ctx: *mut c_void,
+        _: *const c_char,
+        payload: *mut c_void,
+        _: Option<BnLibraryDestructor>,
+    ) -> u64 {
+        #[allow(unsafe_code, reason = "test host context dereference")]
+        // SAFETY: test passes a live CaptureHost pointer in host_context.
+        let host = unsafe { &mut *ctx.cast::<CaptureHost>() };
+        host.captured = payload;
+        77
+    }
+
+    let mut state = CaptureHost {
+        source: StringValue::new("alpha,beta,gamma").unwrap_or_else(|_| unreachable!()),
+        captured: ptr::null_mut(),
+    };
+    let mut host = minimal_host_table();
+    host.arc_resolve = resolve_source;
+    host.string_bytes = comma_bytes;
+    host.arc_register = capture_register;
+    let mut report = empty_report();
+    let mut ctx = make_ctx(&raw const host, &raw mut report);
+    ctx.host_context = (&raw mut state).cast::<c_void>();
+
+    let tok_handle = bn_string_string_native_tokenizer(&raw const ctx, 1, ptr::null());
+    assert_eq!(tok_handle, 77, "zero-copy tokenizer registered");
+    assert!(!state.captured.is_null(), "captured tokenizer payload");
+
+    #[allow(
+        unsafe_code,
+        reason = "test reclaims captured Mutex<TokenizerState> box"
+    )]
+    // SAFETY: `capture_register` captured the Box::into_raw pointer created by bn_string.
+    let boxed = unsafe { Box::from_raw(state.captured.cast::<std::sync::Mutex<TokenizerState>>()) };
+    let mut tok = boxed
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let first_ptr = tok.next_token().map(str::as_ptr);
+    assert_eq!(
+        first_ptr,
+        Some(state.source.as_str().as_ptr()),
+        "token slice must point directly into StringValue's shared Arc<str> buffer (zero-copy)"
+    );
+    assert_eq!(tok.next_token(), Some("beta"));
+    assert_eq!(tok.next_token(), Some("gamma"));
+    assert_eq!(tok.next_token(), None);
 }

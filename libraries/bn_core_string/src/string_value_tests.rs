@@ -30,10 +30,10 @@ fn unicode_scalar_length_char_at_and_index_of() {
     assert!(!text.is_empty(), "non-empty text is not empty");
     assert_eq!(text.scalar_len(), 6, "scalar length counts Unicode scalars");
     assert_eq!(text.char_at(-1), None, "negative index is out of bounds");
-    assert_eq!(text.char_at(0).as_deref(), Some("a"), "scalar 0");
-    assert_eq!(text.char_at(1).as_deref(), Some("ç"), "scalar 1");
-    assert_eq!(text.char_at(4).as_deref(), Some("😀"), "scalar 4");
-    assert_eq!(text.char_at(5).as_deref(), Some("z"), "scalar 5");
+    assert_eq!(text.char_at(0), Some('a'), "scalar 0");
+    assert_eq!(text.char_at(1), Some('ç'), "scalar 1");
+    assert_eq!(text.char_at(4), Some('😀'), "scalar 4");
+    assert_eq!(text.char_at(5), Some('z'), "scalar 5");
     assert_eq!(text.char_at(6), None, "index == len is out of bounds");
 
     assert_eq!(text.index_of(""), Some(0), "empty needle matches at 0");
@@ -54,11 +54,7 @@ fn unicode_scalar_length_char_at_and_index_of() {
 fn ascii_fast_paths_and_embedded_nul() {
     let ascii = make("a\0b\0c");
     assert_eq!(ascii.scalar_len(), 5, "embedded NUL counts as scalar");
-    assert_eq!(
-        ascii.char_at(1).as_deref(),
-        Some("\0"),
-        "char_at returns NUL"
-    );
+    assert_eq!(ascii.char_at(1), Some('\0'), "char_at returns NUL");
     assert_eq!(ascii.index_of("\0c"), Some(3), "index_of finds NUL pattern");
     assert_eq!(ascii.as_str(), "a\0b\0c", "as_str preserves embedded NUL");
 

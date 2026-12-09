@@ -17,9 +17,6 @@ workspace = true
 [dependencies]
 bn_core_log = { path = "../bn_core_log" }
 
-[target.'cfg(unix)'.dependencies]
-rustix = { version = "1.1", features = ["system"] }
-
 [build-dependencies]
 bn_thunk_build = { path = "../../../basicnext/crates/bn_thunk_build" }
 

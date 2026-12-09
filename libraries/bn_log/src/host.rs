@@ -397,20 +397,64 @@ pub(crate) fn record_error(
 // HostSink: LogSink backed by validated bn_host_v1 slots
 // ---------------------------------------------------------------------------
 
-/// Machine host name for RFC 5424 SYSLOG `HOSTNAME`, matching
-/// `bn_abi::machine_host()` without depending on `bn_abi` at run time.
+/// Maximum hostname buffer size for POSIX `gethostname`: RFC 5424 caps
+/// `HOSTNAME` at 255 octets, plus 1 byte for a guaranteed NUL terminator.
+#[cfg(all(unix, not(target_os = "wasi")))]
+const HOSTNAME_BUFFER_BYTES: usize = 256;
+
+/// Machine host name for RFC 5424 SYSLOG `HOSTNAME`, queried via POSIX
+/// `gethostname` (Unix) or `COMPUTERNAME` (Windows).
+#[cfg(all(unix, not(target_os = "wasi")))]
+#[allow(
+    unsafe_code,
+    reason = "POSIX C ABI: queries machine hostname into a fixed stack buffer"
+)]
 fn machine_hostname() -> String {
-    #[cfg(all(unix, not(target_os = "wasi")))]
-    let name = rustix::system::uname()
-        .nodename()
-        .to_str()
+    use std::ffi::c_int;
+
+    unsafe extern "C" {
+        fn gethostname(name: *mut c_char, len: usize) -> c_int;
+    }
+
+    let mut buffer = [0_u8; HOSTNAME_BUFFER_BYTES];
+    // SAFETY: `buffer` is writable for `HOSTNAME_BUFFER_BYTES` bytes.
+    let status = unsafe { gethostname(buffer.as_mut_ptr().cast::<c_char>(), buffer.len()) };
+    if status != 0 {
+        return String::new();
+    }
+    // POSIX does not guarantee NUL-termination when the hostname is truncated.
+    if let Some(last) = buffer.last_mut() {
+        *last = 0;
+    }
+    let end = buffer
+        .iter()
+        .position(|&byte| byte == 0)
+        .unwrap_or(buffer.len());
+    let Some(bytes) = buffer.get(..end) else {
+        return String::new();
+    };
+    std::str::from_utf8(bytes)
         .ok()
-        .map(str::to_owned);
-    #[cfg(windows)]
-    let name = std::env::var("COMPUTERNAME").ok();
-    #[cfg(not(any(windows, all(unix, not(target_os = "wasi")))))]
-    let name: Option<String> = None;
-    name.filter(|name| !name.is_empty()).unwrap_or_default()
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_default()
+}
+
+/// Machine host name for RFC 5424 SYSLOG `HOSTNAME`, queried via
+/// `COMPUTERNAME` (Windows).
+#[cfg(windows)]
+fn machine_hostname() -> String {
+    std::env::var("COMPUTERNAME")
+        .ok()
+        .filter(|name| !name.is_empty())
+        .unwrap_or_default()
+}
+
+/// Machine host name fallback on platforms without POSIX `gethostname` or
+/// Windows `COMPUTERNAME`.
+#[cfg(not(any(windows, all(unix, not(target_os = "wasi")))))]
+fn machine_hostname() -> String {
+    String::new()
 }
 
 /// Validated `bn_host_v1` sink for one ABI call.

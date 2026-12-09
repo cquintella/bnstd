@@ -5,11 +5,10 @@
 
 //! Isolated C ABI provider for `BNLog` on Basic Next ABI 0 (`binding 2`).
 //!
-//! At run time this crate depends only on `bn_core_log` (plus `rustix` on Unix
-//! for RFC 5424 `HOSTNAME`), defining or importing zero `bn_rt_*` or host-owned
-//! ABI symbols. Every `STRING` read, ARC handle lifecycle, console/file write,
-//! capability check, and timestamp passes through `bn_host_v1` in the call's
-//! [`abi_types::bn_ctx`].
+//! At run time this crate depends only on `bn_core_log`, defining or importing
+//! zero `bn_rt_*` or host-owned ABI symbols. Every `STRING` read, ARC handle
+//! lifecycle, console/file write, capability check, and timestamp passes
+//! through `bn_host_v1` in the call's [`abi_types::bn_ctx`].
 
 mod abi_types;
 mod ffi;
