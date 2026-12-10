@@ -398,81 +398,57 @@ fn abi_types_layout_matches_bn_abi_exactly() {
         bn_abi::HOST_STRING_MAX_BYTES,
         "HOST_STRING_MAX_BYTES matches"
     );
-    assert_eq!(
-        size_of::<bn_ctx>(),
-        size_of::<bn_abi::bn_ctx>(),
-        "bn_ctx size"
-    );
-    assert_eq!(
-        align_of::<bn_ctx>(),
-        align_of::<bn_abi::bn_ctx>(),
-        "bn_ctx align"
-    );
-    assert_eq!(
-        size_of::<bn_report>(),
-        size_of::<bn_abi::bn_report>(),
-        "bn_report size"
-    );
-    assert_eq!(
-        align_of::<bn_report>(),
-        align_of::<bn_abi::bn_report>(),
-        "bn_report align"
-    );
-    assert_eq!(
-        size_of::<bn_host_v1>(),
-        size_of::<bn_abi::bn_host_v1>(),
-        "bn_host_v1 size"
-    );
-    assert_eq!(
-        align_of::<bn_host_v1>(),
-        align_of::<bn_abi::bn_host_v1>(),
-        "bn_host_v1 align"
-    );
-    assert_eq!(
-        size_of::<bn_library_info>(),
-        size_of::<bn_abi::bn_library_info>(),
-        "bn_library_info size"
-    );
-    assert_eq!(
-        offset_of!(bn_ctx, host),
-        offset_of!(bn_abi::bn_ctx, host),
-        "bn_ctx.host offset"
-    );
-    assert_eq!(
-        offset_of!(bn_ctx, host_context),
-        offset_of!(bn_abi::bn_ctx, host_context),
-        "bn_ctx.host_context offset"
-    );
-    assert_eq!(
-        offset_of!(bn_ctx, report),
-        offset_of!(bn_abi::bn_ctx, report),
-        "bn_ctx.report offset"
-    );
-    assert_eq!(
-        offset_of!(bn_host_v1, arc_register),
-        offset_of!(bn_abi::bn_host_v1, arc_register),
-        "bn_host_v1.arc_register offset"
-    );
-    assert_eq!(
-        offset_of!(bn_host_v1, arc_resolve),
-        offset_of!(bn_abi::bn_host_v1, arc_resolve),
-        "bn_host_v1.arc_resolve offset"
-    );
-    assert_eq!(
-        offset_of!(bn_host_v1, string_bytes),
-        offset_of!(bn_abi::bn_host_v1, string_bytes),
-        "bn_host_v1.string_bytes offset"
-    );
-    assert_eq!(
-        offset_of!(bn_host_v1, string_new),
-        offset_of!(bn_abi::bn_host_v1, string_new),
-        "bn_host_v1.string_new offset"
-    );
-    assert_eq!(
-        offset_of!(bn_host_v1, string_release),
-        offset_of!(bn_abi::bn_host_v1, string_release),
-        "bn_host_v1.string_release offset"
-    );
+    macro_rules! assert_layout {
+        ($ty:ident { $($field:ident),+ $(,)? }) => {
+            assert_eq!(size_of::<$ty>(), size_of::<bn_abi::$ty>(), concat!(stringify!($ty), " size"));
+            assert_eq!(align_of::<$ty>(), align_of::<bn_abi::$ty>(), concat!(stringify!($ty), " alignment"));
+            $(assert_eq!(
+                offset_of!($ty, $field),
+                offset_of!(bn_abi::$ty, $field),
+                concat!(stringify!($ty), ".", stringify!($field), " offset")
+            );)+
+        };
+    }
+
+    assert_layout!(bn_ctx {
+        abi_version,
+        size,
+        host,
+        host_context,
+        copy,
+        report
+    });
+    assert_layout!(bn_report {
+        code,
+        operation,
+        message,
+        cause
+    });
+    assert_layout!(bn_library_info {
+        abi_version,
+        interface_hash
+    });
+    assert_layout!(bn_host_v1 {
+        abi_version,
+        size,
+        allows,
+        console_write,
+        console_flush,
+        file_open_append,
+        file_write,
+        file_close,
+        timestamp_ms,
+        invoke,
+        arc_register,
+        arc_resolve,
+        arc_retain,
+        arc_release,
+        string_bytes,
+        string_new,
+        string_release,
+        file_open,
+        file_read,
+    });
 }
 
 #[test]

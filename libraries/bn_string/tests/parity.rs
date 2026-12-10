@@ -368,7 +368,7 @@ FUNCTION Start() AS VOID
         i = i + 1
     END WHILE
     LET at_limit AS S.String = NEW S.String(text)
-    PRINT \"at-limit\", at_limit.Len()
+    PRINT \"at-limit\", at_limit.Len(), LEN(at_limit.ToString())
     PRINT \"before-constructor\"
     LET value AS S.String = NEW S.String(text + \"x\")
     PRINT value.Len()
@@ -377,7 +377,42 @@ END FUNCTION
     assert_three_way_stop(
         "constructor-limit",
         program,
-        "at-limit 16777216\nbefore-constructor\n",
+        "at-limit 16777216 16777216\nbefore-constructor\n",
         "ALLOCATION_TOO_LARGE",
     );
+}
+
+#[test]
+fn unicode_case_expansion_stops_at_the_host_limit_on_all_modes() {
+    for (label, scalar, method) in [
+        ("lowercase-limit", 'İ', "LowCaps"),
+        ("uppercase-limit", 'ΐ', "HiCaps"),
+    ] {
+        // Both seed scalars occupy two UTF-8 bytes and their mappings expand.
+        let seed = scalar.to_string().repeat(16);
+        let program = format!(
+            "\
+IMPORT BNString AS S
+
+FUNCTION Start() AS VOID
+    LET text AS STRING = \"{seed}\"
+    LET i AS INTEGER = 0
+    WHILE i < 19
+        text = text + text
+        i = i + 1
+    END WHILE
+    LET value AS S.String = NEW S.String(text)
+    PRINT \"before-case\", value.Len()
+    LET converted AS S.String = value.{method}()
+    PRINT converted.Len()
+END FUNCTION
+"
+        );
+        assert_three_way_stop(
+            label,
+            &program,
+            "before-case 8388608\n",
+            "ALLOCATION_TOO_LARGE",
+        );
+    }
 }
