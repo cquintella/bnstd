@@ -156,6 +156,43 @@ fn make_ctx(host: *const bn_host_v1, report: *mut bn_report) -> bn_ctx {
 }
 
 #[test]
+#[allow(
+    unsafe_code,
+    reason = "reads a provider-owned static diagnostic in the FFI regression"
+)]
+fn str_err_1_invalid_handle_stops_instead_of_reporting_absence_or_allocation() {
+    let host = minimal_host_table();
+    let mut report = empty_report();
+    let ctx = make_ctx(&raw const host, &raw mut report);
+    let mut handle = 7_u64;
+    assert_eq!(
+        bn_string_string_low_caps(&raw const ctx, 99, &raw mut handle),
+        BN_STOP
+    );
+    assert_eq!(handle, 0);
+    // SAFETY: the provider report points to a static NUL-terminated diagnostic.
+    let message = unsafe { CStr::from_ptr(report.message) }
+        .to_str()
+        .unwrap_or_default();
+    assert_eq!(message, "LIBRARY_CONTRACT_BROKEN");
+
+    let mut out = ptr::null_mut();
+    let mut is_na = 0_u8;
+    assert_eq!(
+        bn_string_string_native_char_at(&raw const ctx, 99, 0, &raw mut out, &raw mut is_na),
+        BN_STOP
+    );
+    assert!(out.is_null());
+    assert_eq!(is_na, 1);
+    assert_eq!(
+        bn_string_tokenizer_native_next(&raw const ctx, 99, &raw mut out, &raw mut is_na),
+        BN_STOP
+    );
+    assert!(out.is_null());
+    assert_eq!(is_na, 1);
+}
+
+#[test]
 fn str_abi_1_successful_call_clears_previous_report() {
     let mut report = bn_report {
         code: BN_STOP,
@@ -220,8 +257,8 @@ fn truncated_host_table_and_wrong_abi_are_refused() {
         .to_str()
         .unwrap_or_default();
     assert_eq!(
-        message, "ALLOCATION_TOO_LARGE",
-        "stop diagnostic names ALLOCATION_TOO_LARGE"
+        message, "LIBRARY_CONTRACT_BROKEN",
+        "truncated ABI table is a contract failure"
     );
 
     // Unsupported ABI version
@@ -398,12 +435,85 @@ fn write_bytes_len(out_bytes: *mut *const u8, out_len: *mut u64, ptr_val: *const
     }
 }
 
+extern "C" fn invalid_utf8_bytes(
+    _: *mut c_void,
+    _: *const c_char,
+    out_bytes: *mut *const u8,
+    out_len: *mut u64,
+) -> i32 {
+    write_bytes_len(out_bytes, out_len, b"\xff".as_ptr(), 1);
+    BN_OK
+}
+
+extern "C" fn over_limit_string_bytes(
+    _: *mut c_void,
+    _: *const c_char,
+    out_bytes: *mut *const u8,
+    out_len: *mut u64,
+) -> i32 {
+    write_bytes_len(
+        out_bytes,
+        out_len,
+        b"x".as_ptr(),
+        u64::try_from(HOST_STRING_MAX_BYTES + 1).unwrap_or(u64::MAX),
+    );
+    BN_OK
+}
+
 struct CountingHost {
     arc_registrations: AtomicUsize,
     string_allocs: AtomicUsize,
     string_payload: StringValue,
     empty_string_payload: StringValue,
     tokenizer_payload: std::sync::Mutex<TokenizerState>,
+}
+
+#[test]
+#[allow(
+    unsafe_code,
+    reason = "reads static diagnostics from the provider report"
+)]
+fn str_err_1_invalid_utf8_and_allocation_limit_have_different_diagnostics() {
+    let mut state = CountingHost {
+        arc_registrations: AtomicUsize::new(0),
+        string_allocs: AtomicUsize::new(0),
+        string_payload: StringValue::new("hello").unwrap_or_else(|_| unreachable!()),
+        empty_string_payload: StringValue::new("").unwrap_or_else(|_| unreachable!()),
+        tokenizer_payload: std::sync::Mutex::new(
+            TokenizerState::new("a,b", ",").unwrap_or_else(|_| unreachable!()),
+        ),
+    };
+    let mut host = minimal_host_table();
+    host.arc_resolve = resolve_counting_payload;
+    let mut report = empty_report();
+    let mut ctx = make_ctx(&raw const host, &raw mut report);
+    ctx.host_context = (&raw mut state).cast::<c_void>();
+    let mut out = 7_u64;
+
+    host.string_bytes = invalid_utf8_bytes;
+    ctx.host = &raw const host;
+    assert_eq!(
+        bn_string_string_concat(&raw const ctx, 1, ptr::null(), &raw mut out),
+        BN_STOP
+    );
+    assert_eq!(out, 0);
+    // SAFETY: `record_stop` publishes a static NUL-terminated diagnostic.
+    let invalid = unsafe { CStr::from_ptr(report.message) }
+        .to_str()
+        .unwrap_or_default();
+    assert_eq!(invalid, "LIBRARY_CONTRACT_BROKEN");
+
+    host.string_bytes = over_limit_string_bytes;
+    ctx.host = &raw const host;
+    assert_eq!(
+        bn_string_string_concat(&raw const ctx, 1, ptr::null(), &raw mut out),
+        BN_STOP
+    );
+    // SAFETY: `record_stop` publishes a static NUL-terminated diagnostic.
+    let oversized = unsafe { CStr::from_ptr(report.message) }
+        .to_str()
+        .unwrap_or_default();
+    assert_eq!(oversized, "ALLOCATION_TOO_LARGE");
 }
 
 extern "C" fn count_register(
@@ -577,19 +687,19 @@ fn null_out_pointers_never_allocate_register_or_advance_tokenizer() {
     let mut is_na: u8 = 0;
     assert_eq!(
         bn_string_string_native_char_at(&raw const ctx, 1, 0, &raw mut out_str, ptr::null_mut()),
-        BN_OK
+        BN_STOP
     );
     assert_eq!(
         bn_string_string_native_char_at(&raw const ctx, 1, 0, ptr::null_mut(), &raw mut is_na),
-        BN_OK
+        BN_STOP
     );
     assert_eq!(
         bn_string_tokenizer_native_next(&raw const ctx, 2, &raw mut out_str, ptr::null_mut()),
-        BN_OK
+        BN_STOP
     );
     assert_eq!(
         bn_string_tokenizer_native_next(&raw const ctx, 2, ptr::null_mut(), &raw mut is_na),
-        BN_OK
+        BN_STOP
     );
 
     assert_eq!(

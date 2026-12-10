@@ -14,11 +14,11 @@ use std::ptr;
 
 use crate::abi_types::{
     ABI_VERSION, BN_OK, BN_STOP, BnArcRegister, BnArcRelease, BnArcResolve, BnLibraryDestructor,
-    BnStringBytes, BnStringNew, BnStringRelease, HOST_STRING_MAX_BYTES, bn_ctx, bn_host_v1,
-    host_table_has_slot,
+    BnStringBytes, BnStringNew, HOST_STRING_MAX_BYTES, bn_ctx, bn_host_v1, host_table_has_slot,
 };
 
 pub const DIAG_ALLOCATION_TOO_LARGE: &CStr = c"ALLOCATION_TOO_LARGE";
+pub const DIAG_LIBRARY_CONTRACT_BROKEN: &CStr = c"LIBRARY_CONTRACT_BROKEN";
 const EMPTY_CSTR: &CStr = c"";
 
 #[must_use]
@@ -43,8 +43,6 @@ const SLOT_ARC_RESOLVE: usize = offset_of!(bn_host_v1, arc_resolve) + size_of::<
 const SLOT_ARC_RELEASE: usize = offset_of!(bn_host_v1, arc_release) + size_of::<BnArcRelease>();
 const SLOT_STRING_BYTES: usize = offset_of!(bn_host_v1, string_bytes) + size_of::<BnStringBytes>();
 const SLOT_STRING_NEW: usize = offset_of!(bn_host_v1, string_new) + size_of::<BnStringNew>();
-const SLOT_STRING_RELEASE: usize =
-    offset_of!(bn_host_v1, string_release) + size_of::<BnStringRelease>();
 
 /// Validated non-null raw host table pointer and opaque host context for one
 /// ABI call. Keeping `host` as a raw pointer avoids materializing `&bn_host_v1`
@@ -164,40 +162,63 @@ pub unsafe fn read_host_slot<F: Copy>(host: *const bn_host_v1, byte_offset: usiz
     Some(unsafe { slot_bytes.cast::<F>().read() })
 }
 
+/// Failure while reading a host-owned string.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HostStringFailure {
+    /// Invalid callback, buffer, encoding or ABI layout.
+    Contract,
+    /// The host string exceeds the declared allocation bound.
+    TooLarge,
+}
+
 /// Borrows the exact UTF-8 slice of a host `STRING` argument via
 /// `bn_host_v1::string_bytes`, enforcing [`HOST_STRING_MAX_BYTES`] before
 /// creating any slice.
+///
+/// # Errors
+///
+/// Returns `Contract` for an invalid ABI result or UTF-8 and `TooLarge` for
+/// a host string beyond the declared byte bound.
 #[allow(
     unsafe_code,
     reason = "C ABI: reads validated string_bytes slot and constructs a bounded UTF-8 slice"
 )]
-#[must_use]
-pub fn read_host_string(ctx: &bn_ctx, text: *const c_char) -> Option<&str> {
-    let view = host_view(ctx, SLOT_STRING_BYTES)?;
+pub fn read_host_string_checked(
+    ctx: &bn_ctx,
+    text: *const c_char,
+) -> Result<&str, HostStringFailure> {
+    let view = host_view(ctx, SLOT_STRING_BYTES).ok_or(HostStringFailure::Contract)?;
     // SAFETY: `host_view` verified `host` is aligned and covers `SLOT_STRING_BYTES`.
     let string_bytes: BnStringBytes =
-        unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, string_bytes)) }?;
+        unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, string_bytes)) }
+            .ok_or(HostStringFailure::Contract)?;
     let mut bytes: *const u8 = ptr::null();
     let mut byte_len: u64 = 0;
     let status = string_bytes(view.host_context, text, &raw mut bytes, &raw mut byte_len);
     if status != BN_OK {
-        return None;
+        return Err(HostStringFailure::Contract);
     }
-    let count = usize::try_from(byte_len).ok()?;
+    let count = usize::try_from(byte_len).map_err(|_| HostStringFailure::TooLarge)?;
     if count > HOST_STRING_MAX_BYTES {
-        return None;
+        return Err(HostStringFailure::TooLarge);
     }
     if count == 0 {
-        return Some("");
+        return Ok("");
     }
     if bytes.is_null() {
-        return None;
+        return Err(HostStringFailure::Contract);
     }
     // SAFETY: `string_bytes` returned `BN_OK`, `bytes` is non-null, and
     // `count <= HOST_STRING_MAX_BYTES <= isize::MAX` valid UTF-8 bytes are
     // borrowed for this call.
     let slice = unsafe { std::slice::from_raw_parts(bytes, count) };
-    std::str::from_utf8(slice).ok()
+    std::str::from_utf8(slice).map_err(|_| HostStringFailure::Contract)
+}
+
+/// Reads a host string when the caller does not need the failure category.
+#[must_use]
+pub fn read_host_string(ctx: &bn_ctx, text: *const c_char) -> Option<&str> {
+    read_host_string_checked(ctx, text).ok()
 }
 
 /// Registers a boxed payload in the host's core ARC table. Drops the payload
@@ -425,28 +446,6 @@ pub fn alloc_host_string(ctx: &bn_ctx, text: &str) -> Option<*mut c_char> {
         return None;
     }
     Some(out)
-}
-
-/// Releases a host-allocated `STRING` via `bn_host_v1::string_release` on
-/// cleanup paths so no allocated `STRING` can leak.
-#[allow(
-    unsafe_code,
-    reason = "C ABI: reads validated string_release slot to reclaim a host string"
-)]
-pub fn release_host_string(ctx: &bn_ctx, value: *mut c_char) {
-    if value.is_null() {
-        return;
-    }
-    let Some(view) = host_view(ctx, SLOT_STRING_RELEASE) else {
-        return;
-    };
-    // SAFETY: `host_view` verified `host` is aligned and covers `SLOT_STRING_RELEASE`.
-    let Some(string_release): Option<BnStringRelease> =
-        (unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, string_release)) })
-    else {
-        return;
-    };
-    let _ = string_release(view.host_context, value);
 }
 
 /// Records a `BN_STOP` diagnostic directly in `(*ctx).report` using static C
