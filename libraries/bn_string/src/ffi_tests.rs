@@ -10,7 +10,7 @@
 use std::ffi::{CStr, c_char, c_void};
 use std::mem::{align_of, offset_of, size_of};
 use std::ptr;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use bn_abi::HOST_ERR_INVALID_INPUT;
 use bn_core_string::{StringValue, TokenizerState};
@@ -737,6 +737,195 @@ fn null_out_pointers_never_allocate_register_or_advance_tokenizer() {
         0,
         "unknown handle fails closed to 0"
     );
+}
+
+#[test]
+fn str_token_1_failed_host_allocation_preserves_next_token() {
+    let mut state = CountingHost {
+        arc_registrations: AtomicUsize::new(0),
+        string_allocs: AtomicUsize::new(0),
+        string_payload: StringValue::new("hello").unwrap_or_else(|_| unreachable!()),
+        empty_string_payload: StringValue::new("").unwrap_or_else(|_| unreachable!()),
+        tokenizer_payload: std::sync::Mutex::new(
+            TokenizerState::new("a,b", ",").unwrap_or_else(|_| unreachable!()),
+        ),
+    };
+    let mut host = minimal_host_table();
+    host.arc_resolve = resolve_counting_payload;
+    let mut report = empty_report();
+    let mut ctx = make_ctx(&raw const host, &raw mut report);
+    ctx.host_context = (&raw mut state).cast::<c_void>();
+    let mut out = ptr::null_mut();
+    let mut is_na = 0_u8;
+    assert_eq!(
+        bn_string_tokenizer_native_next(&raw const ctx, 2, &raw mut out, &raw mut is_na),
+        BN_STOP,
+        "failed string_new must stop"
+    );
+    assert!(out.is_null());
+    assert_eq!(is_na, 1);
+    assert_eq!(
+        state
+            .tokenizer_payload
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .next_token(),
+        Some("a"),
+        "failed allocation must leave the token available"
+    );
+}
+
+struct LockProbeHost {
+    tokenizer: std::sync::Mutex<TokenizerState>,
+    callback_unlocked: AtomicBool,
+}
+
+#[allow(unsafe_code, reason = "FFI regression reads its live host context")]
+extern "C" fn resolve_lock_probe(context: *mut c_void, _: u64, _: *const c_char) -> *mut c_void {
+    // SAFETY: the test keeps LockProbeHost alive for the entire native call.
+    let host = unsafe { &*context.cast::<LockProbeHost>() };
+    (&raw const host.tokenizer).cast_mut().cast::<c_void>()
+}
+
+#[allow(unsafe_code, reason = "FFI regression inspects its live host context")]
+extern "C" fn probe_string_new(
+    context: *mut c_void,
+    _: *const u8,
+    _: i64,
+    _: *mut *mut c_char,
+) -> i32 {
+    // SAFETY: the test keeps LockProbeHost alive for the entire native call.
+    let host = unsafe { &*context.cast::<LockProbeHost>() };
+    host.callback_unlocked
+        .store(host.tokenizer.try_lock().is_ok(), Ordering::SeqCst);
+    HOST_ERR_INVALID_INPUT
+}
+
+#[test]
+fn str_token_1_host_callback_runs_without_tokenizer_lock() {
+    let mut state = LockProbeHost {
+        tokenizer: std::sync::Mutex::new(
+            TokenizerState::new("a,b", ",").unwrap_or_else(|_| unreachable!()),
+        ),
+        callback_unlocked: AtomicBool::new(false),
+    };
+    let mut host = minimal_host_table();
+    host.arc_resolve = resolve_lock_probe;
+    host.string_new = probe_string_new;
+    let mut report = empty_report();
+    let mut ctx = make_ctx(&raw const host, &raw mut report);
+    ctx.host_context = (&raw mut state).cast::<c_void>();
+    let mut out = ptr::null_mut();
+    let mut is_na = 0_u8;
+    assert_eq!(
+        bn_string_tokenizer_native_next(&raw const ctx, 2, &raw mut out, &raw mut is_na),
+        BN_STOP
+    );
+    assert!(state.callback_unlocked.load(Ordering::SeqCst));
+    assert_eq!(
+        state
+            .tokenizer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .next_token(),
+        Some("a")
+    );
+}
+
+struct ResettingHost {
+    tokenizer: std::sync::Mutex<TokenizerState>,
+    allocations: AtomicUsize,
+    releases: AtomicUsize,
+}
+
+#[allow(unsafe_code, reason = "FFI regression reads its live host context")]
+extern "C" fn resolve_resetting_host(
+    context: *mut c_void,
+    _: u64,
+    _: *const c_char,
+) -> *mut c_void {
+    // SAFETY: the test keeps ResettingHost alive for the entire native call.
+    let host = unsafe { &*context.cast::<ResettingHost>() };
+    (&raw const host.tokenizer).cast_mut().cast::<c_void>()
+}
+
+#[allow(unsafe_code, reason = "FFI regression allocates a real C string")]
+extern "C" fn resetting_string_new(
+    context: *mut c_void,
+    bytes: *const u8,
+    length: i64,
+    out: *mut *mut c_char,
+) -> i32 {
+    // SAFETY: the test keeps ResettingHost alive for the entire native call.
+    let host = unsafe { &*context.cast::<ResettingHost>() };
+    let Ok(count) = usize::try_from(length) else {
+        return HOST_ERR_INVALID_INPUT;
+    };
+    if bytes.is_null() || out.is_null() || count > HOST_STRING_MAX_BYTES {
+        return HOST_ERR_INVALID_INPUT;
+    }
+    // SAFETY: the provider passes `count` readable bytes from its live token.
+    let text = unsafe { std::slice::from_raw_parts(bytes, count) };
+    let Ok(value) = std::ffi::CString::new(text) else {
+        return HOST_ERR_INVALID_INPUT;
+    };
+    if host.allocations.fetch_add(1, Ordering::SeqCst) == 0 {
+        host.tokenizer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .reset();
+    }
+    // SAFETY: `out` is a valid writable slot supplied by the provider.
+    unsafe { *out = value.into_raw() };
+    BN_OK
+}
+
+#[allow(unsafe_code, reason = "FFI regression releases the allocated C string")]
+extern "C" fn resetting_string_release(context: *mut c_void, value: *mut c_char) -> i32 {
+    // SAFETY: the test keeps ResettingHost alive for the entire native call.
+    let host = unsafe { &*context.cast::<ResettingHost>() };
+    if value.is_null() {
+        return HOST_ERR_INVALID_INPUT;
+    }
+    // SAFETY: `value` came from CString::into_raw in resetting_string_new.
+    drop(unsafe { std::ffi::CString::from_raw(value) });
+    host.releases.fetch_add(1, Ordering::SeqCst);
+    BN_OK
+}
+
+#[test]
+#[allow(
+    unsafe_code,
+    reason = "FFI regression reads and releases a host-owned C string"
+)]
+fn str_token_1_reset_during_allocation_retries_and_releases_old_token() {
+    let mut tokenizer = TokenizerState::new("a,b", ",").unwrap_or_else(|_| unreachable!());
+    assert_eq!(tokenizer.next_token(), Some("a"));
+    let mut state = ResettingHost {
+        tokenizer: std::sync::Mutex::new(tokenizer),
+        allocations: AtomicUsize::new(0),
+        releases: AtomicUsize::new(0),
+    };
+    let mut host = minimal_host_table();
+    host.arc_resolve = resolve_resetting_host;
+    host.string_new = resetting_string_new;
+    host.string_release = resetting_string_release;
+    let mut report = empty_report();
+    let mut ctx = make_ctx(&raw const host, &raw mut report);
+    ctx.host_context = (&raw mut state).cast::<c_void>();
+    let mut out = ptr::null_mut();
+    let mut is_na = 1_u8;
+    assert_eq!(
+        bn_string_tokenizer_native_next(&raw const ctx, 2, &raw mut out, &raw mut is_na),
+        BN_OK
+    );
+    assert_eq!(is_na, 0);
+    // SAFETY: the host callback allocated a valid NUL-terminated CString.
+    assert_eq!(unsafe { CStr::from_ptr(out) }.to_str(), Ok("a"));
+    assert_eq!(state.allocations.load(Ordering::SeqCst), 2);
+    assert_eq!(state.releases.load(Ordering::SeqCst), 1);
+    assert_eq!(resetting_string_release(ctx.host_context, out), BN_OK);
+    assert_eq!(state.releases.load(Ordering::SeqCst), 2);
 }
 
 #[test]

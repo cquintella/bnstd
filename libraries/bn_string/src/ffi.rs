@@ -25,7 +25,8 @@ use crate::abi_types::{BN_OK, BN_STOP, bn_ctx};
 use crate::host::{
     DIAG_ALLOCATION_TOO_LARGE, DIAG_LIBRARY_CONTRACT_BROKEN, HostStringFailure, alloc_host_string,
     destroy_arc_payload, is_valid_out_ptr, read_host_string, read_host_string_checked, record_stop,
-    register_arc_payload, resolve_arc_ref, with_validated_ctx, write_handle_out,
+    register_arc_payload, release_host_string, resolve_arc_ref, with_validated_ctx,
+    write_handle_out,
 };
 
 /// Qualified ARC class name for `BNString.String`.
@@ -41,6 +42,9 @@ const NUMBER_KIND_FLOAT64: i32 = 3;
 
 /// Sentinel returned by `NativeIndexOf` when the needle is not found.
 const INDEX_NOT_FOUND: i32 = -1;
+
+/// Bounded retries after a concurrent Reset or Next changes the cursor.
+const TOKEN_COMMIT_RETRIES: usize = 16;
 
 fn guard<T>(fallback: T, body: impl FnOnce() -> T) -> T {
     catch_unwind(AssertUnwindSafe(body)).unwrap_or(fallback)
@@ -587,16 +591,32 @@ pub extern "C" fn bn_string_tokenizer_native_next(
         else {
             return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
         };
-        let mut state = mutex.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(token) = state.next_token() else {
-            return BN_OK;
-        };
-        let Some(host_str) = alloc_host_string(ctx_ref, token) else {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
-        };
-        let _ = write_string_out(out, host_str);
-        let _ = write_na_out(is_na, 0);
-        BN_OK
+        for _ in 0..TOKEN_COMMIT_RETRIES {
+            let preview = {
+                let state = mutex.lock().unwrap_or_else(PoisonError::into_inner);
+                state.preview()
+            };
+            let Some(preview) = preview else {
+                return BN_OK;
+            };
+            let Some(token) = preview.text() else {
+                return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
+            };
+            let Some(host_str) = alloc_host_string(ctx_ref, token) else {
+                return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
+            };
+            let committed = {
+                let mut state = mutex.lock().unwrap_or_else(PoisonError::into_inner);
+                state.commit(&preview)
+            };
+            if committed {
+                let _ = write_string_out(out, host_str);
+                let _ = write_na_out(is_na, 0);
+                return BN_OK;
+            }
+            release_host_string(ctx_ref, host_str);
+        }
+        record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN)
     })
 }
 

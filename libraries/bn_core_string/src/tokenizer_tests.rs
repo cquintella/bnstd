@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-use std::sync::Arc;
+use std::sync::{Arc, Barrier, Mutex, PoisonError};
 
 use super::TokenizerState;
 use crate::StringValue;
@@ -106,4 +106,94 @@ fn from_shared_shares_arc_zero_copy() {
         "StringValue, local handle, and TokenizerState share one Arc<str>"
     );
     assert_eq!(collect_all(&mut tok), vec!["x", "y", "z"], "shared tokens");
+}
+
+#[test]
+fn str_token_1_concurrent_reset_invalidates_pending_preview() {
+    let mut initial = TokenizerState::new("a,b", ",").unwrap_or_else(|_| unreachable!());
+    assert_eq!(initial.next_token(), Some("a"));
+    let state = Arc::new(Mutex::new(initial));
+    let before_reset = Arc::new(Barrier::new(2));
+    let after_reset = Arc::new(Barrier::new(2));
+
+    std::thread::scope(|scope| {
+        let state_for_next = Arc::clone(&state);
+        let first = Arc::clone(&before_reset);
+        let second = Arc::clone(&after_reset);
+        let pending = scope.spawn(move || {
+            let preview = state_for_next
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .preview()
+                .unwrap_or_else(|| unreachable!());
+            assert_eq!(preview.text(), Some("b"));
+            first.wait();
+            second.wait();
+            state_for_next
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .commit(&preview)
+        });
+        before_reset.wait();
+        state.lock().unwrap_or_else(PoisonError::into_inner).reset();
+        after_reset.wait();
+        assert!(!pending.join().unwrap_or_else(|_| unreachable!()));
+    });
+    assert_eq!(
+        state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .next_token(),
+        Some("a"),
+        "Reset makes the first field available again"
+    );
+}
+
+#[test]
+fn str_token_1_concurrent_next_commits_one_preview_only() {
+    let state = Arc::new(Mutex::new(
+        TokenizerState::new("a,b", ",").unwrap_or_else(|_| unreachable!()),
+    ));
+    let selected = Arc::new(Barrier::new(2));
+    std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for _ in 0..2 {
+            let state = Arc::clone(&state);
+            let selected = Arc::clone(&selected);
+            handles.push(scope.spawn(move || {
+                let preview = state
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .preview()
+                    .unwrap_or_else(|| unreachable!());
+                selected.wait();
+                let committed = state
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .commit(&preview);
+                (preview.text().map(str::to_owned), committed)
+            }));
+        }
+        let outcomes: Vec<_> = handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap_or_else(|_| unreachable!()))
+            .collect();
+        assert_eq!(
+            outcomes.iter().filter(|(_, committed)| *committed).count(),
+            1
+        );
+        assert!(
+            outcomes
+                .iter()
+                .all(|(text, _)| text.as_deref() == Some("a"))
+        );
+    });
+    assert_eq!(
+        state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .next_token(),
+        Some("b"),
+        "only the committed preview advances the cursor"
+    );
 }

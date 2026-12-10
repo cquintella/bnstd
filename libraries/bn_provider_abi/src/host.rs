@@ -14,7 +14,8 @@ use std::ptr;
 
 use crate::abi_types::{
     ABI_VERSION, BN_OK, BN_STOP, BnArcRegister, BnArcRelease, BnArcResolve, BnLibraryDestructor,
-    BnStringBytes, BnStringNew, HOST_STRING_MAX_BYTES, bn_ctx, bn_host_v1, host_table_has_slot,
+    BnStringBytes, BnStringNew, BnStringRelease, HOST_STRING_MAX_BYTES, bn_ctx, bn_host_v1,
+    host_table_has_slot,
 };
 
 pub const DIAG_ALLOCATION_TOO_LARGE: &CStr = c"ALLOCATION_TOO_LARGE";
@@ -43,6 +44,8 @@ const SLOT_ARC_RESOLVE: usize = offset_of!(bn_host_v1, arc_resolve) + size_of::<
 const SLOT_ARC_RELEASE: usize = offset_of!(bn_host_v1, arc_release) + size_of::<BnArcRelease>();
 const SLOT_STRING_BYTES: usize = offset_of!(bn_host_v1, string_bytes) + size_of::<BnStringBytes>();
 const SLOT_STRING_NEW: usize = offset_of!(bn_host_v1, string_new) + size_of::<BnStringNew>();
+const SLOT_STRING_RELEASE: usize =
+    offset_of!(bn_host_v1, string_release) + size_of::<BnStringRelease>();
 
 /// Validated non-null raw host table pointer and opaque host context for one
 /// ABI call. Keeping `host` as a raw pointer avoids materializing `&bn_host_v1`
@@ -446,6 +449,27 @@ pub fn alloc_host_string(ctx: &bn_ctx, text: &str) -> Option<*mut c_char> {
         return None;
     }
     Some(out)
+}
+
+/// Releases a host-owned string created before a concurrent cursor change.
+#[allow(
+    unsafe_code,
+    reason = "C ABI: invokes a validated host string_release slot"
+)]
+pub fn release_host_string(ctx: &bn_ctx, value: *mut c_char) {
+    if value.is_null() {
+        return;
+    }
+    let Some(view) = host_view(ctx, SLOT_STRING_RELEASE) else {
+        return;
+    };
+    // SAFETY: the validated table covers the string_release slot.
+    let Some(release): Option<BnStringRelease> =
+        (unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, string_release)) })
+    else {
+        return;
+    };
+    let _ = release(view.host_context, value);
 }
 
 /// Records a `BN_STOP` diagnostic directly in `(*ctx).report` using static C

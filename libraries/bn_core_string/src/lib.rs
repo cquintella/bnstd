@@ -17,7 +17,7 @@ mod tokenizer;
 
 pub use number_parse::{ParsedNumber, parse_number};
 pub use string_value::{MAX_STRING_BYTES, StringLimitError, StringValue};
-pub use tokenizer::TokenizerState;
+pub use tokenizer::{TokenPreview, TokenizerState};
 
 /// Returns the longest UTF-8 prefix no longer than `max_bytes`.
 #[must_use]
