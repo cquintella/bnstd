@@ -137,7 +137,11 @@ impl StringValue {
         let lowered = self.text.to_lowercase();
         check_byte_limit(lowered.len())?;
         let is_ascii = lowered.is_ascii();
-        let scalar_len = if is_ascii { lowered.len() } else { lowered.chars().count() };
+        let scalar_len = if is_ascii {
+            lowered.len()
+        } else {
+            lowered.chars().count()
+        };
         Ok(Self::from_parts(Arc::from(lowered), scalar_len, is_ascii))
     }
 
@@ -163,10 +167,13 @@ impl StringValue {
         let mut total_bytes: usize = 0;
         for ch in self.text.chars() {
             for mapped in ch.to_uppercase() {
-                total_bytes = total_bytes.checked_add(mapped.len_utf8()).ok_or(StringLimitError {
-                    requested: usize::MAX,
-                    max: MAX_STRING_BYTES,
-                })?;
+                total_bytes =
+                    total_bytes
+                        .checked_add(mapped.len_utf8())
+                        .ok_or(StringLimitError {
+                            requested: usize::MAX,
+                            max: MAX_STRING_BYTES,
+                        })?;
                 check_byte_limit(total_bytes)?;
             }
         }
