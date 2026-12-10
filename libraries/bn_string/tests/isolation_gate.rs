@@ -7,7 +7,7 @@
 //!
 //! Verifies that:
 //! - `bn_core_string` has zero `basicnext` dependencies and forbids `unsafe`;
-//! - `bn_string` depends at run time only on `bn_abi` and `bn_core_string`;
+//! - `bn_string` depends at run time only on `bn_core_string`;
 //! - neither `libbn_string.a` nor the shared object defines or imports any
 //!   `bn_rt_*` symbol;
 //! - every required `bn_string_*` entry point and `bn_string_library_info` is
@@ -16,6 +16,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+#[allow(dead_code, reason = "shared integration harness")]
+mod harness;
 
 const REQUIRED_EXPORTS: &[&str] = &[
     "bn_string_library_info",
@@ -80,24 +83,17 @@ fn static_lib_name() -> &'static str {
 }
 
 fn ensure_artifacts_built(profile_dir: &Path) -> (PathBuf, PathBuf) {
-    let static_lib = profile_dir.join(static_lib_name());
-    let shared_lib = profile_dir.join(shared_lib_name());
-    if !static_lib.is_file() || !shared_lib.is_file() {
-        let mut cmd = Command::new("cargo");
-        cmd.arg("build")
-            .arg("--manifest-path")
-            .arg(bnstd_root().join("Cargo.toml"))
-            .arg("-p")
-            .arg("bn_string");
-        if profile_dir.ends_with("release") {
-            cmd.arg("--release");
-        }
-        let status = cmd.status();
-        assert!(
-            status.is_ok_and(|s| s.success()),
-            "cargo build -p bn_string must succeed"
-        );
-    }
+    let (static_lib, shared_lib) = harness::ensure_bn_string_built();
+    assert_eq!(
+        static_lib,
+        profile_dir.join(static_lib_name()),
+        "static artifact profile"
+    );
+    assert_eq!(
+        shared_lib,
+        profile_dir.join(shared_lib_name()),
+        "shared artifact profile"
+    );
     assert!(
         static_lib.is_file(),
         "static archive missing at {}",
@@ -147,9 +143,13 @@ fn runtime_manifests_stay_isolated_from_basicnext_internals() {
     }
 }
 
-#[cfg(unix)]
 fn nm_output(path: &Path, dynamic_only: bool, is_archive: bool) -> String {
-    let mut cmd = Command::new("nm");
+    let tool = if Command::new("llvm-nm").arg("--version").output().is_ok() {
+        "llvm-nm"
+    } else {
+        "nm"
+    };
+    let mut cmd = Command::new(tool);
     if dynamic_only {
         cmd.arg("-g");
     }
@@ -178,17 +178,43 @@ fn nm_output(path: &Path, dynamic_only: bool, is_archive: bool) -> String {
     stdout
 }
 
+#[cfg(windows)]
+fn coff_output(path: &Path, option: &str) -> String {
+    let output = Command::new("llvm-readobj")
+        .arg(option)
+        .arg(path)
+        .output()
+        .unwrap_or_else(|error| unreachable!("run llvm-readobj: {error}"));
+    assert!(
+        output.status.success(),
+        "llvm-readobj failed for {}: {}",
+        path.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
 #[test]
-fn built_static_and_shared_artifacts_have_zero_bn_rt_symbols_and_all_exports() {
+fn str_test_1_built_artifacts_have_zero_bn_rt_symbols_and_all_exports() {
     let profile = target_profile_dir();
     let (static_lib, shared_lib) = ensure_artifacts_built(&profile);
 
-    #[cfg(unix)]
     {
         for (label, path, is_archive) in [
             ("staticlib", &static_lib, true),
             ("cdylib", &shared_lib, false),
         ] {
+            #[cfg(windows)]
+            let symbols = if is_archive {
+                nm_output(path, false, true)
+            } else {
+                format!(
+                    "{}\n{}",
+                    coff_output(path, "--coff-imports"),
+                    coff_output(path, "--coff-exports")
+                )
+            };
+            #[cfg(not(windows))]
             let symbols = nm_output(path, false, is_archive);
             for line in symbols.lines() {
                 assert!(
@@ -198,19 +224,27 @@ fn built_static_and_shared_artifacts_have_zero_bn_rt_symbols_and_all_exports() {
                     "{label} must not define or import core runtime/host-owned ABI symbols: {line}"
                 );
             }
+            #[cfg(windows)]
+            let exported = if is_archive {
+                nm_output(path, true, true)
+            } else {
+                coff_output(path, "--coff-exports")
+            };
+            #[cfg(not(windows))]
             let exported = nm_output(path, true, is_archive);
             for required in REQUIRED_EXPORTS {
                 assert!(
-                    exported.contains(required),
+                    exported.lines().any(|line| {
+                        let mut fields = line.split_whitespace().rev();
+                        let symbol = fields.next().unwrap_or_default();
+                        let kind = fields.next().unwrap_or_default();
+                        (symbol == *required || symbol.strip_prefix('_') == Some(*required))
+                            && (kind != "U")
+                    }),
                     "{label} ({}) missing required export `{required}`",
                     path.display()
                 );
             }
         }
-    }
-
-    #[cfg(not(unix))]
-    {
-        let _ = (&static_lib, &shared_lib, REQUIRED_EXPORTS);
     }
 }

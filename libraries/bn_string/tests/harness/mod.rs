@@ -24,7 +24,14 @@ impl ScratchDir {
         let path =
             std::env::temp_dir().join(format!("bn-string-{label}-{}-{id}", std::process::id()));
         drop(fs::remove_dir_all(&path));
-        let created = fs::create_dir_all(&path);
+        #[allow(unused_mut, reason = "Unix sets creation mode")]
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt as _;
+            builder.mode(0o700);
+        }
+        let created = builder.create(&path);
         assert!(created.is_ok(), "create scratch dir {}", path.display());
         set_owner_only_mode(&path);
         Self { path }
@@ -49,7 +56,11 @@ pub(crate) fn set_owner_only_mode(path: &Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        drop(fs::set_permissions(path, fs::Permissions::from_mode(0o755)));
+        assert!(
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).is_ok(),
+            "set private permissions on {}",
+            path.display()
+        );
     }
     #[cfg(not(unix))]
     {
@@ -142,22 +153,30 @@ pub(crate) fn ensure_bn_string_built() -> (PathBuf, PathBuf) {
     let profile = bnstd_profile_dir();
     let static_lib = profile.join(static_lib_name());
     let shared_lib = profile.join(shared_lib_name());
-    if !static_lib.is_file() || !shared_lib.is_file() {
-        let mut cmd = Command::new("cargo");
-        cmd.arg("build")
-            .arg("--manifest-path")
-            .arg(bnstd_root().join("Cargo.toml"))
-            .arg("-p")
-            .arg("bn_string");
-        if profile.ends_with("release") {
-            cmd.arg("--release");
-        }
-        let status = cmd.status();
-        assert!(
-            status.is_ok_and(|s| s.success()),
-            "cargo build -p bn_string failed"
-        );
+    let mut cmd = Command::new("cargo");
+    cmd.arg("build")
+        .arg("--manifest-path")
+        .arg(bnstd_root().join("Cargo.toml"))
+        .arg("-p")
+        .arg("bn_string");
+    if profile.ends_with("release") {
+        cmd.arg("--release");
     }
+    let status = cmd.status();
+    assert!(
+        status.is_ok_and(|s| s.success()),
+        "cargo build -p bn_string failed"
+    );
+    assert!(
+        static_lib.is_file(),
+        "static library missing: {}",
+        static_lib.display()
+    );
+    assert!(
+        shared_lib.is_file(),
+        "shared library missing: {}",
+        shared_lib.display()
+    );
     (static_lib, shared_lib)
 }
 

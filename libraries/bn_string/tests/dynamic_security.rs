@@ -17,9 +17,11 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use harness::{
-    ScratchDir, bni_bin, bnstd_root, compile_bnc_dynamic, dyn_target_dir, ensure_bn_string_built,
-    run_executable, set_owner_only_mode, shared_lib_name, stage_dynamic_root,
+    ScratchDir, bni_bin, bnstd_root, compile_bnc_dynamic, ensure_bn_string_built, run_executable,
+    stage_dynamic_root,
 };
+#[cfg(unix)]
+use harness::{dyn_target_dir, set_owner_only_mode, shared_lib_name};
 
 const SIMPLE_PROGRAM: &str = "\
 IMPORT BNString AS S
@@ -95,10 +97,40 @@ fn check_hash_mismatch(dir: &ScratchDir, modules: &Path, source: &Path, valid_cf
     );
     let interp_hash = run_bni_with_env(dir.path(), &tampered_modules, source, valid_cfg, None);
     assert_refused("bni hash mismatch", &interp_hash);
+    assert!(
+        String::from_utf8_lossy(&interp_hash.stderr).contains("interface hash does not match"),
+        "bni must report a real interface hash mismatch: {}",
+        String::from_utf8_lossy(&interp_hash.stderr)
+    );
+    let executable = dir.join(format!("hash_app{}", std::env::consts::EXE_SUFFIX));
+    let build = Command::new(harness::bnc_bin())
+        .current_dir(dir.path())
+        .env("BN_RT_LIB", harness::bn_rt_archive())
+        .env_remove("BN_LIBRARY_PATH")
+        .arg("--module-path")
+        .arg(&tampered_modules)
+        .arg("--dynamic-libraries")
+        .arg(source)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap_or_else(|error| unreachable!("run bnc for hash mismatch: {error}"));
+    assert!(
+        build.status.success(),
+        "bnc: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let native_hash = run_executable(&executable, dir.path(), Some(valid_cfg));
+    assert_refused("bnc hash mismatch", &native_hash);
+    assert!(
+        String::from_utf8_lossy(&native_hash.stderr).contains("interface hash does not match"),
+        "bnc must report a real interface hash mismatch: {}",
+        String::from_utf8_lossy(&native_hash.stderr)
+    );
 }
 
 #[test]
-fn bni_check_succeeds_without_shared_object_and_runtime_enforces_loader_security() {
+fn str_test_1_runtime_enforces_loader_security() {
     let (_static_lib, shared_lib) = ensure_bn_string_built();
     let dir = ScratchDir::new("dyn-security");
     let source = dir.join("main.bn");
