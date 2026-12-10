@@ -20,6 +20,50 @@ use harness::{
     ensure_bn_string_built, run_bni, run_executable, stage_dynamic_root,
 };
 
+fn assert_three_way_stop(name: &str, program: &str, stdout: &str, diagnostic: &str) {
+    let (static_lib, shared_lib) = ensure_bn_string_built();
+    let dir = ScratchDir::new(name);
+    let source = dir.join("main.bn");
+    assert!(fs::write(&source, program).is_ok(), "write program");
+    let (config, _dest) = stage_dynamic_root(&dir, &shared_lib);
+
+    let interpreted = run_bni(&source, dir.path(), &config);
+    let static_exe = dir.join(format!("static{}", std::env::consts::EXE_SUFFIX));
+    let static_dir = static_lib.parent().unwrap_or_else(|| Path::new("."));
+    let static_build = compile_bnc_static(&source, &static_exe, static_dir);
+    assert!(
+        static_build.status.success(),
+        "static compile: {}",
+        String::from_utf8_lossy(&static_build.stderr)
+    );
+    let native = run_executable(&static_exe, dir.path(), None);
+    let dynamic_exe = dir.join(format!("dynamic{}", std::env::consts::EXE_SUFFIX));
+    let dynamic_build = compile_bnc_dynamic(&source, &dynamic_exe);
+    assert!(
+        dynamic_build.status.success(),
+        "dynamic compile: {}",
+        String::from_utf8_lossy(&dynamic_build.stderr)
+    );
+    let dynamic = run_executable(&dynamic_exe, dir.path(), Some(&config));
+    for (mode, output) in [
+        ("bni", interpreted),
+        ("bnc static", native),
+        ("bnc dynamic", dynamic),
+    ] {
+        assert!(!output.status.success(), "{mode} must stop");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            stdout,
+            "{mode} prior output"
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(diagnostic),
+            "{mode} diagnostic: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
 #[test]
 fn bnstring_tour_example_matches_across_all_three_execution_modes() {
     let tour_path = bnstd_root().join("examples/bnstring_tour.bn");
@@ -301,69 +345,37 @@ FUNCTION Start() AS VOID
     PRINT boom.Len()
 END FUNCTION
 ";
-    let (static_lib, shared_lib) = ensure_bn_string_built();
-    let dir = ScratchDir::new("limit-stop");
-    let source = dir.join("limit.bn");
-    assert!(fs::write(&source, program).is_ok(), "write limit.bn");
-    let (config, _dest) = stage_dynamic_root(&dir, &shared_lib);
-
-    let bni_out = run_bni(&source, dir.path(), &config);
-    assert!(!bni_out.status.success(), "bni must stop past 16 MiB");
-    assert_eq!(
-        String::from_utf8_lossy(&bni_out.stdout),
+    assert_three_way_stop(
+        "limit-stop",
+        program,
         "before-limit 16777216\n",
-        "bni keeps output printed before stop"
+        "ALLOCATION_TOO_LARGE",
     );
-    let bni_err = String::from_utf8_lossy(&bni_out.stderr);
-    assert!(
-        bni_err.contains("ALLOCATION_TOO_LARGE"),
-        "bni must report ALLOCATION_TOO_LARGE, got:\n{bni_err}"
-    );
+}
 
-    let static_exe = dir.join(format!("limit_static{}", std::env::consts::EXE_SUFFIX));
-    let static_dir = static_lib.parent().unwrap_or_else(|| Path::new("."));
-    let static_build = compile_bnc_static(&source, &static_exe, static_dir);
-    assert!(
-        static_build.status.success(),
-        "static bnc failed: {}",
-        String::from_utf8_lossy(&static_build.stderr)
-    );
-    let static_out = run_executable(&static_exe, dir.path(), None);
-    assert!(
-        !static_out.status.success(),
-        "static bnc must stop past 16 MiB"
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&static_out.stdout),
-        "before-limit 16777216\n",
-        "static bnc keeps output printed before stop"
-    );
-    let static_err = String::from_utf8_lossy(&static_out.stderr);
-    assert!(
-        static_err.contains("ALLOCATION_TOO_LARGE"),
-        "static bnc must report ALLOCATION_TOO_LARGE, got:\n{static_err}"
-    );
+#[test]
+fn str_construct_2_oversized_constructor_stops_on_all_modes() {
+    let program = "\
+IMPORT BNString AS S
 
-    let dyn_exe = dir.join(format!("limit_dyn{}", std::env::consts::EXE_SUFFIX));
-    let dyn_build = compile_bnc_dynamic(&source, &dyn_exe);
-    assert!(
-        dyn_build.status.success(),
-        "dynamic bnc failed: {}",
-        String::from_utf8_lossy(&dyn_build.stderr)
-    );
-    let dyn_out = run_executable(&dyn_exe, dir.path(), Some(&config));
-    assert!(
-        !dyn_out.status.success(),
-        "dynamic bnc must stop past 16 MiB"
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&dyn_out.stdout),
-        "before-limit 16777216\n",
-        "dynamic bnc keeps output printed before stop"
-    );
-    let dyn_err = String::from_utf8_lossy(&dyn_out.stderr);
-    assert!(
-        dyn_err.contains("ALLOCATION_TOO_LARGE"),
-        "dynamic bnc must report ALLOCATION_TOO_LARGE, got:\n{dyn_err}"
+FUNCTION Start() AS VOID
+    LET text AS STRING = \"aaaaaaaaaaaaaaaa\"
+    LET i AS INTEGER = 0
+    WHILE i < 20
+        text = text + text
+        i = i + 1
+    END WHILE
+    LET at_limit AS S.String = NEW S.String(text)
+    PRINT \"at-limit\", at_limit.Len()
+    PRINT \"before-constructor\"
+    LET value AS S.String = NEW S.String(text + \"x\")
+    PRINT value.Len()
+END FUNCTION
+";
+    assert_three_way_stop(
+        "constructor-limit",
+        program,
+        "at-limit 16777216\nbefore-constructor\n",
+        "ALLOCATION_TOO_LARGE",
     );
 }

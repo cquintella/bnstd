@@ -20,13 +20,13 @@ use std::sync::{Mutex, PoisonError};
 
 use bn_core_string::{ParsedNumber, StringValue, TokenizerState, parse_number};
 
-use crate::abi_types::{BN_OK, BN_STOP, bn_ctx};
+use crate::abi_types::{BN_OK, BN_STOP, BnLibraryDestructor, bn_ctx};
 
 use crate::host::{
     DIAG_ALLOCATION_TOO_LARGE, DIAG_LIBRARY_CONTRACT_BROKEN, HostStringFailure, alloc_host_string,
     destroy_arc_payload, is_valid_out_ptr, read_host_string, read_host_string_checked, record_stop,
-    register_arc_payload, release_host_string, resolve_arc_ref, with_validated_ctx,
-    write_handle_out,
+    register_arc_payload, release_arc_handle, release_host_string, resolve_arc_ref,
+    with_validated_ctx, write_handle_out,
 };
 
 /// Qualified ARC class name for `BNString.String`.
@@ -71,6 +71,47 @@ const fn number_kind(parsed: ParsedNumber) -> i32 {
         ParsedNumber::Int64(_) => NUMBER_KIND_INT64,
         ParsedNumber::Float64(_) => NUMBER_KIND_FLOAT64,
     }
+}
+
+fn read_string_for_stop(ctx: &bn_ctx, text: *const c_char) -> Result<&str, &'static CStr> {
+    read_host_string_checked(ctx, text).map_err(|failure| match failure {
+        HostStringFailure::TooLarge => DIAG_ALLOCATION_TOO_LARGE,
+        HostStringFailure::Contract => DIAG_LIBRARY_CONTRACT_BROKEN,
+    })
+}
+
+#[allow(
+    unsafe_code,
+    reason = "C ABI: clears a validated caller-owned handle slot"
+)]
+fn handle_call_context(ctx: Option<&bn_ctx>, out: *mut u64) -> Result<&bn_ctx, i32> {
+    // SAFETY: write_handle_out checks the slot for null and alignment.
+    if !unsafe { write_handle_out(out, 0) } {
+        return Err(record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN));
+    }
+    ctx.ok_or_else(|| record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN))
+}
+
+#[allow(
+    unsafe_code,
+    reason = "C ABI: publishes a registered handle through a validated slot"
+)]
+fn publish_handle<T>(
+    ctx: &bn_ctx,
+    class: &'static CStr,
+    payload: T,
+    destructor: BnLibraryDestructor,
+    out: *mut u64,
+) -> i32 {
+    let Some(handle) = register_arc_payload(ctx, class, payload, destructor) else {
+        return record_stop(Some(ctx), DIAG_LIBRARY_CONTRACT_BROKEN);
+    };
+    // SAFETY: every caller cleared and validated `out` before allocating.
+    if !unsafe { write_handle_out(out, handle) } {
+        release_arc_handle(ctx, handle);
+        return record_stop(Some(ctx), DIAG_LIBRARY_CONTRACT_BROKEN);
+    }
+    BN_OK
 }
 
 #[allow(
@@ -184,18 +225,24 @@ pub extern "C" fn bn_string_string_destroy(payload: *mut c_void) {
 
 #[allow(unsafe_code, reason = "C ABI exported symbol")]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_string_string_new(ctx: *const bn_ctx, text: *const c_char) -> u64 {
-    guard_ctx(ctx, 0, |ctx| {
-        let Some(ctx_ref) = ctx else {
-            return 0;
+pub extern "C" fn bn_string_string_new(
+    ctx: *const bn_ctx,
+    text: *const c_char,
+    out: *mut u64,
+) -> i32 {
+    guard_ctx(ctx, BN_STOP, |ctx| {
+        let ctx_ref = match handle_call_context(ctx, out) {
+            Ok(ctx_ref) => ctx_ref,
+            Err(status) => return status,
         };
-        let Some(slice) = read_host_string(ctx_ref, text) else {
-            return 0;
+        let slice = match read_string_for_stop(ctx_ref, text) {
+            Ok(slice) => slice,
+            Err(diag) => return record_stop(ctx, diag),
         };
         let Ok(value) = StringValue::new(slice) else {
-            return 0;
+            return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
         };
-        register_arc_payload(ctx_ref, STRING_CLASS, value, bn_string_string_destroy).unwrap_or(0)
+        publish_handle(ctx_ref, STRING_CLASS, value, bn_string_string_destroy, out)
     })
 }
 
@@ -227,12 +274,9 @@ pub extern "C" fn bn_string_string_is_empty(ctx: *const bn_ctx, handle: u64) -> 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_string_string_low_caps(ctx: *const bn_ctx, handle: u64, out: *mut u64) -> i32 {
     guard_ctx(ctx, BN_STOP, |ctx| {
-        // SAFETY: the ABI caller provides a writable output slot; the helper checks alignment.
-        if !unsafe { write_handle_out(out, 0) } {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
-        }
-        let Some(ctx_ref) = ctx else {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
+        let ctx_ref = match handle_call_context(ctx, out) {
+            Ok(ctx_ref) => ctx_ref,
+            Err(status) => return status,
         };
         let Some(current) = resolve_arc_ref::<StringValue>(ctx_ref, handle, STRING_CLASS) else {
             return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
@@ -240,14 +284,13 @@ pub extern "C" fn bn_string_string_low_caps(ctx: *const bn_ctx, handle: u64, out
         let Ok(lowered) = current.low_caps() else {
             return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
         };
-        let Some(new_handle) =
-            register_arc_payload(ctx_ref, STRING_CLASS, lowered, bn_string_string_destroy)
-        else {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
-        };
-        // SAFETY: the ABI caller provides a writable output slot; the helper checks alignment.
-        let _ = unsafe { write_handle_out(out, new_handle) };
-        BN_OK
+        publish_handle(
+            ctx_ref,
+            STRING_CLASS,
+            lowered,
+            bn_string_string_destroy,
+            out,
+        )
     })
 }
 
@@ -255,12 +298,9 @@ pub extern "C" fn bn_string_string_low_caps(ctx: *const bn_ctx, handle: u64, out
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_string_string_hi_caps(ctx: *const bn_ctx, handle: u64, out: *mut u64) -> i32 {
     guard_ctx(ctx, BN_STOP, |ctx| {
-        // SAFETY: the ABI caller provides a writable output slot; the helper checks alignment.
-        if !unsafe { write_handle_out(out, 0) } {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
-        }
-        let Some(ctx_ref) = ctx else {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
+        let ctx_ref = match handle_call_context(ctx, out) {
+            Ok(ctx_ref) => ctx_ref,
+            Err(status) => return status,
         };
         let Some(current) = resolve_arc_ref::<StringValue>(ctx_ref, handle, STRING_CLASS) else {
             return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
@@ -268,14 +308,13 @@ pub extern "C" fn bn_string_string_hi_caps(ctx: *const bn_ctx, handle: u64, out:
         let Ok(uppered) = current.hi_caps() else {
             return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
         };
-        let Some(new_handle) =
-            register_arc_payload(ctx_ref, STRING_CLASS, uppered, bn_string_string_destroy)
-        else {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
-        };
-        // SAFETY: the ABI caller provides a writable output slot; the helper checks alignment.
-        let _ = unsafe { write_handle_out(out, new_handle) };
-        BN_OK
+        publish_handle(
+            ctx_ref,
+            STRING_CLASS,
+            uppered,
+            bn_string_string_destroy,
+            out,
+        )
     })
 }
 
@@ -323,36 +362,21 @@ pub extern "C" fn bn_string_string_concat(
     out: *mut u64,
 ) -> i32 {
     guard_ctx(ctx, BN_STOP, |ctx| {
-        // SAFETY: the ABI caller provides a writable output slot; the helper checks alignment.
-        if !unsafe { write_handle_out(out, 0) } {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
-        }
-        let Some(ctx_ref) = ctx else {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
+        let ctx_ref = match handle_call_context(ctx, out) {
+            Ok(ctx_ref) => ctx_ref,
+            Err(status) => return status,
         };
         let Some(current) = resolve_arc_ref::<StringValue>(ctx_ref, handle, STRING_CLASS) else {
             return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
         };
-        let suffix = match read_host_string_checked(ctx_ref, other) {
+        let suffix = match read_string_for_stop(ctx_ref, other) {
             Ok(value) => value,
-            Err(HostStringFailure::TooLarge) => {
-                return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
-            }
-            Err(HostStringFailure::Contract) => {
-                return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
-            }
+            Err(diag) => return record_stop(ctx, diag),
         };
         let Ok(joined) = current.concat(suffix) else {
             return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
         };
-        let Some(new_handle) =
-            register_arc_payload(ctx_ref, STRING_CLASS, joined, bn_string_string_destroy)
-        else {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
-        };
-        // SAFETY: the ABI caller provides a writable output slot; the helper checks alignment.
-        let _ = unsafe { write_handle_out(out, new_handle) };
-        BN_OK
+        publish_handle(ctx_ref, STRING_CLASS, joined, bn_string_string_destroy, out)
     })
 }
 
@@ -400,16 +424,23 @@ pub extern "C" fn bn_string_string_native_index_of(
 
 #[allow(unsafe_code, reason = "C ABI exported symbol")]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_string_string_trim(ctx: *const bn_ctx, handle: u64) -> u64 {
-    guard_ctx(ctx, 0, |ctx| {
-        let Some(ctx_ref) = ctx else {
-            return 0;
+pub extern "C" fn bn_string_string_trim(ctx: *const bn_ctx, handle: u64, out: *mut u64) -> i32 {
+    guard_ctx(ctx, BN_STOP, |ctx| {
+        let ctx_ref = match handle_call_context(ctx, out) {
+            Ok(ctx_ref) => ctx_ref,
+            Err(status) => return status,
         };
         let Some(current) = resolve_arc_ref::<StringValue>(ctx_ref, handle, STRING_CLASS) else {
-            return 0;
+            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
         };
         let trimmed = current.trim_ascii();
-        register_arc_payload(ctx_ref, STRING_CLASS, trimmed, bn_string_string_destroy).unwrap_or(0)
+        publish_handle(
+            ctx_ref,
+            STRING_CLASS,
+            trimmed,
+            bn_string_string_destroy,
+            out,
+        )
     })
 }
 
@@ -421,27 +452,30 @@ pub extern "C" fn bn_string_string_native_tokenizer(
     ctx: *const bn_ctx,
     handle: u64,
     sep: *const c_char,
-) -> u64 {
-    guard_ctx(ctx, 0, |ctx| {
-        let Some(ctx_ref) = ctx else {
-            return 0;
+    out: *mut u64,
+) -> i32 {
+    guard_ctx(ctx, BN_STOP, |ctx| {
+        let ctx_ref = match handle_call_context(ctx, out) {
+            Ok(ctx_ref) => ctx_ref,
+            Err(status) => return status,
         };
         let Some(current) = resolve_arc_ref::<StringValue>(ctx_ref, handle, STRING_CLASS) else {
-            return 0;
+            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
         };
-        let Some(delimiter) = read_host_string(ctx_ref, sep) else {
-            return 0;
+        let delimiter = match read_string_for_stop(ctx_ref, sep) {
+            Ok(delimiter) => delimiter,
+            Err(diag) => return record_stop(ctx, diag),
         };
         let Ok(state) = TokenizerState::from_shared(current.shared_text(), delimiter) else {
-            return 0;
+            return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
         };
-        register_arc_payload(
+        publish_handle(
             ctx_ref,
             TOKENIZER_CLASS,
             Mutex::new(state),
             bn_string_tokenizer_destroy,
+            out,
         )
-        .unwrap_or(0)
     })
 }
 
@@ -533,27 +567,31 @@ pub extern "C" fn bn_string_tokenizer_new(
     ctx: *const bn_ctx,
     text: *const c_char,
     sep: *const c_char,
-) -> u64 {
-    guard_ctx(ctx, 0, |ctx| {
-        let Some(ctx_ref) = ctx else {
-            return 0;
+    out: *mut u64,
+) -> i32 {
+    guard_ctx(ctx, BN_STOP, |ctx| {
+        let ctx_ref = match handle_call_context(ctx, out) {
+            Ok(ctx_ref) => ctx_ref,
+            Err(status) => return status,
         };
-        let Some(source) = read_host_string(ctx_ref, text) else {
-            return 0;
+        let source = match read_string_for_stop(ctx_ref, text) {
+            Ok(source) => source,
+            Err(diag) => return record_stop(ctx, diag),
         };
-        let Some(delimiter) = read_host_string(ctx_ref, sep) else {
-            return 0;
+        let delimiter = match read_string_for_stop(ctx_ref, sep) {
+            Ok(delimiter) => delimiter,
+            Err(diag) => return record_stop(ctx, diag),
         };
         let Ok(state) = TokenizerState::new(source, delimiter) else {
-            return 0;
+            return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
         };
-        register_arc_payload(
+        publish_handle(
             ctx_ref,
             TOKENIZER_CLASS,
             Mutex::new(state),
             bn_string_tokenizer_destroy,
+            out,
         )
-        .unwrap_or(0)
     })
 }
 

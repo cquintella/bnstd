@@ -7,9 +7,9 @@
 //! unsupported ABI version, null destructors, and `ALLOCATION_TOO_LARGE` stop
 //! reporting without touching `bn_rt`.
 
-use std::ffi::{CStr, c_char, c_void};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
+use std::ffi::{CStr, c_char, c_void};
 use std::mem::{align_of, offset_of, size_of};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -26,8 +26,9 @@ use super::{
     bn_string_native_to_number_kind, bn_string_string_concat, bn_string_string_destroy,
     bn_string_string_hi_caps, bn_string_string_is_empty, bn_string_string_len,
     bn_string_string_low_caps, bn_string_string_native_char_at, bn_string_string_native_tokenizer,
-    bn_string_string_new, bn_string_string_to_string, bn_string_tokenizer_destroy,
-    bn_string_tokenizer_native_next, bn_string_tokenizer_reset,
+    bn_string_string_new, bn_string_string_to_string, bn_string_string_trim,
+    bn_string_tokenizer_destroy, bn_string_tokenizer_native_next, bn_string_tokenizer_new,
+    bn_string_tokenizer_reset,
 };
 
 struct AllocationProbe;
@@ -47,9 +48,12 @@ fn observe_allocation(bytes: usize) {
     });
 }
 
+#[allow(
+    unsafe_code,
+    reason = "test-only allocator measures real allocation requests"
+)]
 // SAFETY: every allocation operation delegates unchanged to the thread-safe
 // system allocator; the probe only records a thread-local requested size.
-#[allow(unsafe_code, reason = "test-only allocator measures real allocation requests")]
 unsafe impl GlobalAlloc for AllocationProbe {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         observe_allocation(layout.size());
@@ -82,7 +86,10 @@ fn str_case_1_uppercase_never_requests_an_oversized_allocation() {
     TRACK_ALLOCATION.with(|tracking| tracking.set(false));
     assert!(upper.is_ok(), "the expanded string fits within 16 MiB");
     let largest = LARGEST_ALLOCATION.try_with(Cell::get).unwrap_or(usize::MAX);
-    assert!(largest <= HOST_STRING_MAX_BYTES, "largest single allocation was {largest} bytes");
+    assert!(
+        largest <= HOST_STRING_MAX_BYTES,
+        "largest single allocation was {largest} bytes"
+    );
 }
 
 extern "C" fn stub_allows(_: *mut c_void, _: *const c_char) -> i32 {
@@ -284,12 +291,13 @@ fn null_context_and_null_destructors_never_panic() {
         0,
         "null ctx returns NA kind"
     );
-    assert_eq!(
-        bn_string_string_new(ptr::null(), ptr::null()),
-        0,
-        "null ctx returns handle 0"
-    );
     let mut handle: u64 = 99;
+    assert_eq!(
+        bn_string_string_new(ptr::null(), ptr::null(), &raw mut handle),
+        BN_STOP
+    );
+    assert_eq!(handle, 0, "null ctx clears the constructor output");
+    handle = 99;
     let status = bn_string_string_concat(ptr::null(), 1, ptr::null(), &raw mut handle);
     assert_eq!(status, BN_STOP, "null ctx concat fails closed with BN_STOP");
     assert_eq!(handle, 0, "handle cleared on refusal");
@@ -330,14 +338,43 @@ fn truncated_host_table_and_wrong_abi_are_refused() {
 }
 
 #[test]
-fn failed_arc_registration_drops_payload_and_returns_zero() {
+fn str_construct_2_failed_arc_registration_stops_without_publishing_a_handle() {
     let host = minimal_host_table();
     let mut report = empty_report();
     let ctx = make_ctx(&raw const host, &raw mut report);
-    let handle = bn_string_string_new(&raw const ctx, ptr::null());
+    let mut handle = 99_u64;
+    assert_eq!(
+        bn_string_string_new(&raw const ctx, ptr::null(), &raw mut handle),
+        BN_STOP
+    );
+    assert_eq!(handle, 0, "registration failure clears the output handle");
+    assert_eq!(report.code, BN_STOP, "registration failure is reported");
+
+    handle = 99;
+    assert_eq!(
+        bn_string_tokenizer_new(&raw const ctx, ptr::null(), ptr::null(), &raw mut handle),
+        BN_STOP
+    );
     assert_eq!(
         handle, 0,
-        "arc_register returning 0 yields handle 0 cleanly"
+        "tokenizer registration failure clears the handle"
+    );
+
+    handle = 99;
+    assert_eq!(
+        bn_string_string_trim(&raw const ctx, 1, &raw mut handle),
+        BN_STOP
+    );
+    assert_eq!(handle, 0, "invalid receiver does not publish Trim output");
+
+    handle = 99;
+    assert_eq!(
+        bn_string_string_native_tokenizer(&raw const ctx, 1, ptr::null(), &raw mut handle),
+        BN_STOP
+    );
+    assert_eq!(
+        handle, 0,
+        "invalid receiver does not publish Tokenizer output"
     );
 }
 
@@ -695,11 +732,12 @@ fn oversized_string_bytes_lengths_are_rejected_before_slicing() {
     let mut host_over = minimal_host_table();
     host_over.string_bytes = over_limit_bytes;
     let ctx_over = make_ctx(&raw const host_over, &raw mut report);
+    let mut handle = 99_u64;
     assert_eq!(
-        bn_string_string_new(&raw const ctx_over, ptr::null()),
-        0,
-        "host string > HOST_STRING_MAX_BYTES rejected at construction"
+        bn_string_string_new(&raw const ctx_over, ptr::null(), &raw mut handle),
+        BN_STOP
     );
+    assert_eq!(handle, 0, "oversized constructor clears handle");
 }
 
 #[test]
@@ -1019,13 +1057,20 @@ fn misaligned_arc_payloads_and_zeroed_host_slots_fail_closed() {
     };
     let mut report2 = empty_report();
     let ctx2 = make_ctx((&raw const zeroed).cast::<bn_host_v1>(), &raw mut report2);
-    assert_eq!(bn_string_string_new(&raw const ctx2, ptr::null()), 0);
+    let mut handle = 99_u64;
+    assert_eq!(
+        bn_string_string_new(&raw const ctx2, ptr::null(), &raw mut handle),
+        BN_STOP
+    );
+    assert_eq!(handle, 0);
     assert_eq!(bn_string_string_len(&raw const ctx2, 1), 0);
     assert_eq!(bn_string_string_is_empty(&raw const ctx2, 1), 0);
+    handle = 99;
     assert_eq!(
-        bn_string_string_native_tokenizer(&raw const ctx2, 1, ptr::null()),
-        0
+        bn_string_string_native_tokenizer(&raw const ctx2, 1, ptr::null(), &raw mut handle),
+        BN_STOP
     );
+    assert_eq!(handle, 0);
 }
 
 #[test]
@@ -1080,7 +1125,11 @@ fn string_native_tokenizer_shares_arc_zero_copy_with_source_string() {
     let mut ctx = make_ctx(&raw const host, &raw mut report);
     ctx.host_context = (&raw mut state).cast::<c_void>();
 
-    let tok_handle = bn_string_string_native_tokenizer(&raw const ctx, 1, ptr::null());
+    let mut tok_handle = 0_u64;
+    assert_eq!(
+        bn_string_string_native_tokenizer(&raw const ctx, 1, ptr::null(), &raw mut tok_handle),
+        BN_OK
+    );
     assert_eq!(tok_handle, 77, "zero-copy tokenizer registered");
     assert!(!state.captured.is_null(), "captured tokenizer payload");
 
