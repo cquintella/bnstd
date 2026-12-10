@@ -8,6 +8,8 @@
 //! reporting without touching `bn_rt`.
 
 use std::ffi::{CStr, c_char, c_void};
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::mem::{align_of, offset_of, size_of};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -27,6 +29,61 @@ use super::{
     bn_string_string_new, bn_string_string_to_string, bn_string_tokenizer_destroy,
     bn_string_tokenizer_native_next, bn_string_tokenizer_reset,
 };
+
+struct AllocationProbe;
+
+thread_local! {
+    static TRACK_ALLOCATION: Cell<bool> = const { Cell::new(false) };
+    static LARGEST_ALLOCATION: Cell<usize> = const { Cell::new(0) };
+}
+
+fn observe_allocation(bytes: usize) {
+    let _tracking_result = TRACK_ALLOCATION.try_with(|tracking| {
+        if tracking.get() {
+            let _largest_result = LARGEST_ALLOCATION.try_with(|largest| {
+                largest.set(largest.get().max(bytes));
+            });
+        }
+    });
+}
+
+// SAFETY: every allocation operation delegates unchanged to the thread-safe
+// system allocator; the probe only records a thread-local requested size.
+#[allow(unsafe_code, reason = "test-only allocator measures real allocation requests")]
+unsafe impl GlobalAlloc for AllocationProbe {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        observe_allocation(layout.size());
+        // SAFETY: forwards the exact layout supplied by the allocator caller.
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: forwards the original pointer and layout to System.
+        unsafe { System.dealloc(ptr, layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        observe_allocation(new_size);
+        // SAFETY: forwards the original allocation and requested size to System.
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATION_PROBE: AllocationProbe = AllocationProbe;
+
+#[test]
+fn str_case_1_uppercase_never_requests_an_oversized_allocation() {
+    let input = "\u{0390}".repeat(5 * 1024 * 1024 / 2);
+    let value = StringValue::new(&input).unwrap_or_else(|_| unreachable!());
+    LARGEST_ALLOCATION.with(|largest| largest.set(0));
+    TRACK_ALLOCATION.with(|tracking| tracking.set(true));
+    let upper = value.hi_caps();
+    TRACK_ALLOCATION.with(|tracking| tracking.set(false));
+    assert!(upper.is_ok(), "the expanded string fits within 16 MiB");
+    let largest = LARGEST_ALLOCATION.try_with(Cell::get).unwrap_or(usize::MAX);
+    assert!(largest <= HOST_STRING_MAX_BYTES, "largest single allocation was {largest} bytes");
+}
 
 extern "C" fn stub_allows(_: *mut c_void, _: *const c_char) -> i32 {
     0

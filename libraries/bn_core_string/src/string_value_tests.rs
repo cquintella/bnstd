@@ -91,6 +91,26 @@ fn unicode_case_mapping_matches_spec() {
 }
 
 #[test]
+fn str_case_1_contextual_lowercase_and_metadata_match_stored_text() {
+    let lower = make("ΟΣ").low_caps().expect("lowercase within limit");
+    assert_eq!(lower.as_str(), "ος", "final sigma uses its word-final form");
+    assert_eq!(lower.scalar_len(), i32::try_from(lower.as_str().chars().count()).unwrap());
+    assert_eq!(lower.is_ascii, lower.as_str().is_ascii());
+
+    let upper = make("straße").hi_caps().expect("uppercase within limit");
+    assert_eq!(upper.scalar_len(), i32::try_from(upper.as_str().chars().count()).unwrap());
+    assert_eq!(upper.is_ascii, upper.as_str().is_ascii());
+
+    let trimmed = make(" \tÉ\r ").trim_ascii();
+    assert_eq!(trimmed.as_str(), "É");
+    assert_eq!(trimmed.is_ascii, trimmed.as_str().is_ascii());
+
+    let expandable = "\u{0130}".repeat(MAX_STRING_BYTES / 2);
+    let value = make(&expandable);
+    assert!(value.low_caps().is_err(), "lowercase expansion past 16 MiB is rejected");
+}
+
+#[test]
 fn trim_strips_only_ascii_space_tab_lf_cr() {
     let text = make(" \t\n\r hello \r\n\t ");
     assert_eq!(
