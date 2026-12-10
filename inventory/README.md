@@ -8,13 +8,13 @@ code is required. Before ABI migration, prefer BN bodies; a native performance
 justification needs measurements. OS calls, cryptography providers and foreign
 interfaces retain native integration where the language cannot provide it.
 
-BNString and BNGraphics are source-only. They need modules and fixtures, not
-archives, catalogs, thunks or native providers. BNString's primary STRING
-operations remain language/runtime operations.
+BNString uses `bn_core_string` and the isolated ABI 0 `bn_string` provider,
+with `binding 2` thunks and a native archive. BNGraphics remains source-only.
+Primary `STRING` operations remain language/runtime operations.
 
 | Module | Current implementation | Contract | Native package / dependencies |
 | --- | --- | --- | --- |
-| BNString | BN | module and modules README | none |
+| BNString | BN bodies and native ABI 0 | bnstring.md and BNString.binding | bn_core_string; bn_string |
 | BNGraphics | BN constants | bngraphics.md | none |
 | BNLog | native ABI | bnlog.md | bn_core_log; bn_stdlib/log_abi |
 | BNWeb | native/provider | bnweb.md | bn_web; bn_lib_web; Log, Crypto, Dispatch, Compress |
@@ -27,7 +27,7 @@ operations remain language/runtime operations.
 | BNSqlite | native/provider | bnsqlite.md | bn_core_sqlite; bn_stdlib/sqlite*; bn_sqlite (NativeProvider) |
 | BNFfi | native/provider | bnffi.md | bn_stdlib/ffi*; bn_lib_ffi |
 
-Contracts currently reside in the core's language/0.6 tree. Native package
+Contracts currently reside in the core's language/0.7 tree. Native package
 names above are migration ownership, not an SDK allowlist. All associated
 catalog domains, exported error constants, diagnostics, third-party dependencies,
 fixtures and integration tests move with their module. The asset inventory

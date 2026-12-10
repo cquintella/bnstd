@@ -1,22 +1,25 @@
 module	declaration	owner	implementation	rationale
-BNString	EXPORT CLASS Tokenizer	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION CONSTRUCTOR(text AS STRING, sep AS STRING)	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC STATIC FUNCTION New(text AS STRING, sep AS STRING) AS Tokenizer OR NULL	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION Reset() AS VOID	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION Next() AS STRING OR EOF	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	EXPORT CLASS String	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION CONSTRUCTOR(s AS STRING)	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION Len() AS INTEGER	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION Length() AS INTEGER	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION LowCaps() AS String	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION HiCaps() AS String	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION CharAt(i AS INTEGER) AS STRING OR NULL	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION Concat(other AS STRING) AS String	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION Contains(needle AS STRING) AS BOOLEAN	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION IndexOf(needle AS STRING) AS INTEGER OR NA	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION Trim() AS String	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION Tokenizer(sep AS STRING) AS Tokenizer OR NULL	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNString	PUBLIC FUNCTION ToString() AS STRING	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
+BNString	EXPORT FUNCTION ToNumber(text AS STRING) AS INTEGER OR INT64 OR FLOAT OR NA	bnstandardlibs	BN	BN body backed by the native ABI 0 provider
+BNString	EXPORT CLASS Tokenizer	bnstandardlibs	declaration	HOST.NativeHandle class backed by bn_string
+BNString	PUBLIC FUNCTION CONSTRUCTOR(text AS STRING, sep AS STRING)	bnstandardlibs	native-current	ABI 0 constructor in bn_string
+BNString	PUBLIC STATIC FUNCTION New(text AS STRING, sep AS STRING) AS Tokenizer OR NULL	bnstandardlibs	BN	BN body backed by the native ABI 0 provider
+BNString	PUBLIC FUNCTION Reset() AS VOID	bnstandardlibs	native-current	ABI 0 member in bn_string
+BNString	PUBLIC FUNCTION Next() AS STRING OR EOF	bnstandardlibs	BN	BN body backed by the native ABI 0 provider
+BNString	EXPORT CLASS String	bnstandardlibs	declaration	HOST.NativeHandle class backed by bn_string
+BNString	PUBLIC FUNCTION CONSTRUCTOR(s AS STRING)	bnstandardlibs	native-current	ABI 0 constructor in bn_string
+BNString	PUBLIC FUNCTION Len() AS INTEGER	bnstandardlibs	native-current	ABI 0 member in bn_string
+BNString	PUBLIC FUNCTION Length() AS INTEGER	bnstandardlibs	native-current	ABI 0 member in bn_string
+BNString	PUBLIC FUNCTION IsEmpty() AS BOOLEAN	bnstandardlibs	native-current	ABI 0 member in bn_string
+BNString	PUBLIC FUNCTION LowCaps() AS String	bnstandardlibs	native-current	ABI 0 member in bn_string
+BNString	PUBLIC FUNCTION HiCaps() AS String	bnstandardlibs	native-current	ABI 0 member in bn_string
+BNString	PUBLIC FUNCTION CharAt(i AS INTEGER) AS STRING OR NULL	bnstandardlibs	BN	BN body backed by the native ABI 0 provider
+BNString	PUBLIC FUNCTION Concat(other AS STRING) AS String	bnstandardlibs	native-current	ABI 0 member in bn_string
+BNString	PUBLIC FUNCTION Contains(needle AS STRING) AS BOOLEAN	bnstandardlibs	native-current	ABI 0 member in bn_string
+BNString	PUBLIC FUNCTION IndexOf(needle AS STRING) AS INTEGER OR NA	bnstandardlibs	BN	BN body backed by the native ABI 0 provider
+BNString	PUBLIC FUNCTION Trim() AS String	bnstandardlibs	native-current	ABI 0 member in bn_string
+BNString	PUBLIC FUNCTION Tokenizer(sep AS STRING) AS Tokenizer OR NULL	bnstandardlibs	BN	BN body backed by the native ABI 0 provider
+BNString	PUBLIC FUNCTION ToNumber() AS INTEGER OR INT64 OR FLOAT OR NA	bnstandardlibs	BN	BN body backed by the native ABI 0 provider
+BNString	PUBLIC FUNCTION ToString() AS STRING	bnstandardlibs	native-current	ABI 0 member in bn_string
 BNWeb	EXPORT CONST INVALID_ARGUMENT AS INTEGER = 1	bnstandardlibs	declaration	Preserve the existing exported type or constant
 BNWeb	EXPORT CONST NOT_FOUND AS INTEGER = 2	bnstandardlibs	declaration	Preserve the existing exported type or constant
 BNWeb	EXPORT CONST OUT_OF_RANGE AS INTEGER = 3	bnstandardlibs	declaration	Preserve the existing exported type or constant

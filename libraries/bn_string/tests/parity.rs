@@ -65,7 +65,7 @@ fn assert_three_way_stop(name: &str, program: &str, stdout: &str, diagnostic: &s
 }
 
 #[test]
-fn bnstring_tour_example_matches_across_all_three_execution_modes() {
+fn str_doc_1_bnstring_tour_example_matches_across_all_three_execution_modes() {
     let tour_path = bnstd_root().join("examples/bnstring_tour.bn");
     let tour_source = fs::read_to_string(&tour_path).unwrap_or_default();
     assert!(!tour_source.is_empty(), "read examples/bnstring_tour.bn");
@@ -73,6 +73,8 @@ fn bnstring_tour_example_matches_across_all_three_execution_modes() {
     let expected = "\
 Len= 18
 Length= 18
+IsEmpty(empty)= TRUE
+IsEmpty(nonempty)= FALSE
 LowCaps=   hello,world,bn  
 HiCaps=   HELLO,WORLD,BN  
 Unicode LowCaps= ação
