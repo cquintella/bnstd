@@ -1,0 +1,13 @@
+[package]
+name = "bn_provider_abi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bn_core_string = { path = "../bn_core_string" }

@@ -10,8 +10,9 @@
 //! lifecycle, console/file write, capability check, and timestamp passes
 //! through `bn_host_v1` in the call's [`abi_types::bn_ctx`].
 
-mod abi_types;
+use bn_provider_abi::abi_types;
 mod ffi;
+#[path = "host_sink.rs"]
 mod host;
 
 pub use abi_types::{bn_ctx, bn_host_v1, bn_library_info, bn_report};

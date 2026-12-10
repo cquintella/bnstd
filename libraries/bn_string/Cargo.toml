@@ -16,6 +16,7 @@ workspace = true
 
 [dependencies]
 bn_core_string = { path = "../bn_core_string" }
+bn_provider_abi = { path = "../bn_provider_abi" }
 
 [build-dependencies]
 bn_thunk_build = { path = "../../../basicnext/crates/bn_thunk_build" }

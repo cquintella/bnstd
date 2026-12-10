@@ -12,3 +12,6 @@ path = "src/lib.rs"
 
 [lints]
 workspace = true
+
+[dependencies]
+bn_core_string = { path = "../bn_core_string" }

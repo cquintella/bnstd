@@ -18,3 +18,13 @@ mod tokenizer;
 pub use number_parse::{ParsedNumber, parse_number};
 pub use string_value::{MAX_STRING_BYTES, StringLimitError, StringValue};
 pub use tokenizer::TokenizerState;
+
+/// Returns the longest UTF-8 prefix no longer than `max_bytes`.
+#[must_use]
+pub fn bounded_utf8_prefix(text: &str, max_bytes: usize) -> &str {
+    let mut end = text.len().min(max_bytes);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.get(..end).unwrap_or("")
+}

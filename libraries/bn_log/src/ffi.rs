@@ -8,6 +8,11 @@
 //! Every entry point is guarded with [`std::panic::catch_unwind`] so no panic
 //! can unwind across the C ABI boundary.
 
+#![allow(
+    clippy::not_unsafe_ptr_arg_deref,
+    reason = "C ABI callers own output slots"
+)]
+
 use std::ffi::{CStr, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Mutex, PoisonError};
@@ -19,28 +24,10 @@ use crate::host::{
     HostSink, clear_report, destroy_arc_payload, read_host_string, record_error,
     register_arc_payload, release_arc_handle, resolve_arc_ref, with_validated_ctx,
 };
+use bn_provider_abi::host::write_handle_out;
 
 /// Qualified ARC class name for `BNLog.Logger`.
 const LOGGER_ARC_CLASS: &CStr = c"BNLog.Logger";
-
-fn is_valid_out_ptr<T>(out: *mut T) -> bool {
-    !out.is_null() && out.is_aligned()
-}
-
-#[allow(
-    unsafe_code,
-    reason = "C ABI: writes handle result into caller-provided aligned out pointer"
-)]
-fn write_handle_out(out: *mut u64, handle: u64) -> bool {
-    if !is_valid_out_ptr(out) {
-        return false;
-    }
-    // SAFETY: `out` was checked non-null and aligned, and is owned by the caller.
-    unsafe {
-        *out = handle;
-    }
-    true
-}
 
 fn failed(ctx: Option<&bn_ctx>, operation: &str, failure: &LogFailure) -> i32 {
     record_error(
@@ -52,22 +39,29 @@ fn failed(ctx: Option<&bn_ctx>, operation: &str, failure: &LogFailure) -> i32 {
     )
 }
 
+#[allow(unsafe_code, reason = "C ABI: validates a call-scoped context")]
 fn guard(ctx: *const bn_ctx, body: impl FnOnce(Option<&bn_ctx>) -> i32) -> i32 {
     match catch_unwind(AssertUnwindSafe(|| {
-        with_validated_ctx(ctx, |ctx_ref| {
-            clear_report(ctx_ref);
-            body(ctx_ref)
-        })
+        // SAFETY: the ABI caller keeps its context alive for this native call.
+        unsafe {
+            with_validated_ctx(ctx, |ctx_ref| {
+                clear_report(ctx_ref);
+                body(ctx_ref)
+            })
+        }
     })) {
         Ok(status) => status,
         Err(_) => catch_unwind(AssertUnwindSafe(|| {
-            with_validated_ctx(ctx, |ctx_ref| {
-                failed(
-                    ctx_ref,
-                    catalog::text("op.logger.panic"),
-                    &LogFailure::Unavailable(catalog::text("error.panic.cause")),
-                )
-            })
+            // SAFETY: the ABI caller keeps its context alive for this native call.
+            unsafe {
+                with_validated_ctx(ctx, |ctx_ref| {
+                    failed(
+                        ctx_ref,
+                        catalog::text("op.logger.panic"),
+                        &LogFailure::Unavailable(catalog::text("error.panic.cause")),
+                    )
+                })
+            }
         }))
         .unwrap_or(bn_core_log::codes::UNAVAILABLE),
     }
@@ -117,7 +111,8 @@ pub extern "C" fn bn_log_logger_new(
 ) -> i32 {
     guard(ctx, |ctx| {
         let op = Operation::New.name();
-        if !write_handle_out(out, 0) {
+        // SAFETY: the ABI caller provides a writable output slot; the helper checks alignment.
+        if !unsafe { write_handle_out(out, 0) } {
             return failed(ctx, op, &LogFailure::InvalidHandle);
         }
         let Some(ctx_ref) = ctx else {
@@ -153,7 +148,8 @@ pub extern "C" fn bn_log_logger_new(
         ) else {
             return failed(ctx, op, &LogFailure::InvalidHandle);
         };
-        if !write_handle_out(out, handle) {
+        // SAFETY: the ABI caller provides a writable output slot; the helper checks alignment.
+        if !unsafe { write_handle_out(out, handle) } {
             release_arc_handle(ctx_ref, handle);
             return failed(ctx, op, &LogFailure::InvalidHandle);
         }

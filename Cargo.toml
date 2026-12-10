@@ -21,6 +21,7 @@ members = [
     "libraries/bn_sqlite",
     "libraries/bn_core_string",
     "libraries/bn_string",
+    "libraries/bn_provider_abi",
     "libraries/bn_core_data",
     "libraries/bn_data",
     "libraries/bn_std",

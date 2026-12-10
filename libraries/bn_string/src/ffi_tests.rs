@@ -156,6 +156,27 @@ fn make_ctx(host: *const bn_host_v1, report: *mut bn_report) -> bn_ctx {
 }
 
 #[test]
+fn str_abi_1_successful_call_clears_previous_report() {
+    let mut report = bn_report {
+        code: BN_STOP,
+        operation: c"old operation".as_ptr().cast_mut(),
+        message: c"old message".as_ptr().cast_mut(),
+        cause: c"old cause".as_ptr().cast_mut(),
+    };
+    let host = minimal_host_table();
+    let ctx = make_ctx(&raw const host, &raw mut report);
+    let _ = bn_string_native_to_number_kind(&raw const ctx, ptr::null());
+    assert_eq!(
+        report.code, BN_OK,
+        "old report code must not survive a new call"
+    );
+    assert!(
+        report.operation.is_null() && report.message.is_null() && report.cause.is_null(),
+        "old report text must not survive a new call"
+    );
+}
+
+#[test]
 fn null_context_and_null_destructors_never_panic() {
     bn_string_string_destroy(ptr::null_mut());
     bn_string_tokenizer_destroy(ptr::null_mut());

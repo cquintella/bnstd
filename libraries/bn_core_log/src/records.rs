@@ -161,14 +161,7 @@ fn header_name_ok(name: &str) -> bool {
 }
 
 fn bound_field(value: &str) -> String {
-    if value.len() <= FIELD_VALUE_MAX_BYTES {
-        return value.to_owned();
-    }
-    let mut end = FIELD_VALUE_MAX_BYTES;
-    while !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    value.get(..end).unwrap_or(value).to_owned()
+    bn_core_string::bounded_utf8_prefix(value, FIELD_VALUE_MAX_BYTES).to_owned()
 }
 
 #[cfg(test)]

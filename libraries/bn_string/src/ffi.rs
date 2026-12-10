@@ -8,6 +8,11 @@
 //! Every entry point is guarded with [`std::panic::catch_unwind`] so no panic
 //! can unwind across the C ABI boundary.
 
+#![allow(
+    clippy::not_unsafe_ptr_arg_deref,
+    reason = "C ABI callers own output slots"
+)]
+
 use std::ffi::{CStr, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
@@ -18,9 +23,9 @@ use bn_core_string::{ParsedNumber, StringValue, TokenizerState, parse_number};
 use crate::abi_types::{BN_OK, BN_STOP, bn_ctx};
 
 use crate::host::{
-    DIAG_ALLOCATION_TOO_LARGE, alloc_host_string, destroy_arc_payload, read_host_string,
-    record_stop, register_arc_payload, release_arc_handle, release_host_string, resolve_arc_ref,
-    with_validated_ctx,
+    DIAG_ALLOCATION_TOO_LARGE, alloc_host_string, destroy_arc_payload, is_valid_out_ptr,
+    read_host_string, record_stop, register_arc_payload, release_arc_handle, release_host_string,
+    resolve_arc_ref, with_validated_ctx, write_handle_out,
 };
 
 /// Qualified ARC class name for `BNString.String`.
@@ -41,8 +46,18 @@ fn guard<T>(fallback: T, body: impl FnOnce() -> T) -> T {
     catch_unwind(AssertUnwindSafe(body)).unwrap_or(fallback)
 }
 
+#[allow(unsafe_code, reason = "C ABI: validates a call-scoped context")]
 fn guard_ctx<T>(ctx: *const bn_ctx, fallback: T, body: impl FnOnce(Option<&bn_ctx>) -> T) -> T {
-    catch_unwind(AssertUnwindSafe(|| with_validated_ctx(ctx, body))).unwrap_or(fallback)
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: the ABI caller keeps its context alive for this native call.
+        unsafe {
+            with_validated_ctx(ctx, |ctx_ref| {
+                crate::host::clear_report(ctx_ref);
+                body(ctx_ref)
+            })
+        }
+    }))
+    .unwrap_or(fallback)
 }
 
 const fn number_kind(parsed: ParsedNumber) -> i32 {
@@ -52,25 +67,6 @@ const fn number_kind(parsed: ParsedNumber) -> i32 {
         ParsedNumber::Int64(_) => NUMBER_KIND_INT64,
         ParsedNumber::Float64(_) => NUMBER_KIND_FLOAT64,
     }
-}
-
-fn is_valid_out_ptr<T>(out: *mut T) -> bool {
-    !out.is_null() && out.is_aligned()
-}
-
-#[allow(
-    unsafe_code,
-    reason = "C ABI: writes handle result into caller-provided aligned out pointer"
-)]
-fn write_handle_out(out: *mut u64, handle: u64) -> bool {
-    if !is_valid_out_ptr(out) {
-        return false;
-    }
-    // SAFETY: `out` was checked non-null and aligned, and is an ABI out-slot owned by the caller.
-    unsafe {
-        *out = handle;
-    }
-    true
 }
 
 #[allow(
@@ -227,7 +223,8 @@ pub extern "C" fn bn_string_string_is_empty(ctx: *const bn_ctx, handle: u64) -> 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_string_string_low_caps(ctx: *const bn_ctx, handle: u64, out: *mut u64) -> i32 {
     guard_ctx(ctx, BN_STOP, |ctx| {
-        if !write_handle_out(out, 0) {
+        // SAFETY: the ABI caller provides a writable output slot; the helper checks alignment.
+        if !unsafe { write_handle_out(out, 0) } {
             return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
         }
         let Some(ctx_ref) = ctx else {
@@ -244,7 +241,8 @@ pub extern "C" fn bn_string_string_low_caps(ctx: *const bn_ctx, handle: u64, out
         else {
             return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
         };
-        if !write_handle_out(out, new_handle) {
+        // SAFETY: the ABI caller provides a writable output slot; the helper checks alignment.
+        if !unsafe { write_handle_out(out, new_handle) } {
             release_arc_handle(ctx_ref, new_handle);
             return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
         }
@@ -256,7 +254,8 @@ pub extern "C" fn bn_string_string_low_caps(ctx: *const bn_ctx, handle: u64, out
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_string_string_hi_caps(ctx: *const bn_ctx, handle: u64, out: *mut u64) -> i32 {
     guard_ctx(ctx, BN_STOP, |ctx| {
-        if !write_handle_out(out, 0) {
+        // SAFETY: the ABI caller provides a writable output slot; the helper checks alignment.
+        if !unsafe { write_handle_out(out, 0) } {
             return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
         }
         let Some(ctx_ref) = ctx else {
@@ -273,7 +272,8 @@ pub extern "C" fn bn_string_string_hi_caps(ctx: *const bn_ctx, handle: u64, out:
         else {
             return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
         };
-        if !write_handle_out(out, new_handle) {
+        // SAFETY: the ABI caller provides a writable output slot; the helper checks alignment.
+        if !unsafe { write_handle_out(out, new_handle) } {
             release_arc_handle(ctx_ref, new_handle);
             return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
         }
@@ -327,7 +327,8 @@ pub extern "C" fn bn_string_string_concat(
     out: *mut u64,
 ) -> i32 {
     guard_ctx(ctx, BN_STOP, |ctx| {
-        if !write_handle_out(out, 0) {
+        // SAFETY: the ABI caller provides a writable output slot; the helper checks alignment.
+        if !unsafe { write_handle_out(out, 0) } {
             return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
         }
         let Some(ctx_ref) = ctx else {
@@ -347,7 +348,8 @@ pub extern "C" fn bn_string_string_concat(
         else {
             return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
         };
-        if !write_handle_out(out, new_handle) {
+        // SAFETY: the ABI caller provides a writable output slot; the helper checks alignment.
+        if !unsafe { write_handle_out(out, new_handle) } {
             release_arc_handle(ctx_ref, new_handle);
             return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
         }

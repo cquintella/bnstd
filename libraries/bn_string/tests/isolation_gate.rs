@@ -137,10 +137,16 @@ fn runtime_manifests_stay_isolated_from_basicnext_internals() {
         }
         let dep = trimmed.split('=').next().map(str::trim).unwrap_or_default();
         assert!(
-            dep == "bn_core_string",
-            "bn_string runtime dependency `{dep}` violates SDK isolation (only bn_core_string allowed)"
+            matches!(dep, "bn_core_string" | "bn_provider_abi"),
+            "bn_string runtime dependency `{dep}` violates SDK isolation"
         );
     }
+    let abi_manifest =
+        fs::read_to_string(root.join("libraries/bn_provider_abi/Cargo.toml")).unwrap_or_default();
+    assert!(
+        !abi_manifest.contains("basicnext"),
+        "shared provider ABI must not depend on basicnext"
+    );
 }
 
 fn nm_output(path: &Path, dynamic_only: bool, is_archive: bool) -> String {

@@ -13,25 +13,26 @@
 use std::ffi::{c_char, c_void};
 use std::io;
 
-pub(crate) const ABI_VERSION: u32 = 0;
-pub(crate) const BN_OK: i32 = 0;
-pub(crate) const HOST_STRING_MAX_BYTES: usize = 16 * 1024 * 1024;
-pub(crate) const HOST_TRANSFER_MAX_BYTES: usize = 1024 * 1024;
+pub const ABI_VERSION: u32 = 0;
+pub const BN_OK: i32 = 0;
+pub const BN_STOP: i32 = 3;
+pub const HOST_STRING_MAX_BYTES: usize = 16 * 1024 * 1024;
+pub const HOST_TRANSFER_MAX_BYTES: usize = 1024 * 1024;
 
-pub(crate) const HOST_ERR_NOT_FOUND: i32 = -1;
-pub(crate) const HOST_ERR_PERMISSION_DENIED: i32 = -2;
-pub(crate) const HOST_ERR_INVALID_INPUT: i32 = -3;
-pub(crate) const HOST_ERR_ALREADY_EXISTS: i32 = -4;
-pub(crate) const HOST_ERR_IS_A_DIRECTORY: i32 = -5;
-pub(crate) const HOST_ERR_BROKEN_PIPE: i32 = -6;
-pub(crate) const HOST_ERR_TIMED_OUT: i32 = -7;
-pub(crate) const HOST_ERR_INTERRUPTED: i32 = -8;
-pub(crate) const HOST_ERR_WRITE_ZERO: i32 = -9;
+pub const HOST_ERR_NOT_FOUND: i32 = -1;
+pub const HOST_ERR_PERMISSION_DENIED: i32 = -2;
+pub const HOST_ERR_INVALID_INPUT: i32 = -3;
+pub const HOST_ERR_ALREADY_EXISTS: i32 = -4;
+pub const HOST_ERR_IS_A_DIRECTORY: i32 = -5;
+pub const HOST_ERR_BROKEN_PIPE: i32 = -6;
+pub const HOST_ERR_TIMED_OUT: i32 = -7;
+pub const HOST_ERR_INTERRUPTED: i32 = -8;
+pub const HOST_ERR_WRITE_ZERO: i32 = -9;
 
 /// Reconstructs an [`io::Error`] from a `bn_host_v1` callback status code,
 /// matching `bn_abi::io_error_from_host_status`.
 #[must_use]
-pub(crate) fn io_error_from_host_status(status: i32, default_kind: io::ErrorKind) -> io::Error {
+pub fn io_error_from_host_status(status: i32, default_kind: io::ErrorKind) -> io::Error {
     let kind = match status {
         HOST_ERR_NOT_FOUND => io::ErrorKind::NotFound,
         HOST_ERR_PERMISSION_DENIED => io::ErrorKind::PermissionDenied,
@@ -65,26 +66,25 @@ pub struct bn_library_info {
     pub interface_hash: [u8; 32],
 }
 
-pub(crate) type BnAllows = extern "C" fn(*mut c_void, *const c_char) -> i32;
-pub(crate) type BnConsoleWrite = extern "C" fn(*mut c_void, *const u8, i64) -> i32;
-pub(crate) type BnConsoleFlush = extern "C" fn(*mut c_void) -> i32;
-pub(crate) type BnFileOpenAppend = extern "C" fn(*mut c_void, *const c_char, *mut u64) -> i32;
-pub(crate) type BnFileWrite = extern "C" fn(*mut c_void, u64, *const u8, i64) -> i32;
-pub(crate) type BnFileClose = extern "C" fn(*mut c_void, u64) -> i32;
-pub(crate) type BnTimestampMs = extern "C" fn(*mut c_void) -> i64;
-pub(crate) type BnInvoke = extern "C" fn(*mut c_void, u64, *const u64, i64) -> i32;
-pub(crate) type BnLibraryDestructor = extern "C" fn(*mut c_void);
-pub(crate) type BnArcRegister =
+pub type BnAllows = extern "C" fn(*mut c_void, *const c_char) -> i32;
+pub type BnConsoleWrite = extern "C" fn(*mut c_void, *const u8, i64) -> i32;
+pub type BnConsoleFlush = extern "C" fn(*mut c_void) -> i32;
+pub type BnFileOpenAppend = extern "C" fn(*mut c_void, *const c_char, *mut u64) -> i32;
+pub type BnFileWrite = extern "C" fn(*mut c_void, u64, *const u8, i64) -> i32;
+pub type BnFileClose = extern "C" fn(*mut c_void, u64) -> i32;
+pub type BnTimestampMs = extern "C" fn(*mut c_void) -> i64;
+pub type BnInvoke = extern "C" fn(*mut c_void, u64, *const u64, i64) -> i32;
+pub type BnLibraryDestructor = extern "C" fn(*mut c_void);
+pub type BnArcRegister =
     extern "C" fn(*mut c_void, *const c_char, *mut c_void, Option<BnLibraryDestructor>) -> u64;
-pub(crate) type BnArcResolve = extern "C" fn(*mut c_void, u64, *const c_char) -> *mut c_void;
-pub(crate) type BnArcRetain = extern "C" fn(*mut c_void, u64) -> i32;
-pub(crate) type BnArcRelease = extern "C" fn(*mut c_void, u64) -> i32;
-pub(crate) type BnStringBytes =
-    extern "C" fn(*mut c_void, *const c_char, *mut *const u8, *mut u64) -> i32;
-pub(crate) type BnStringNew = extern "C" fn(*mut c_void, *const u8, i64, *mut *mut c_char) -> i32;
-pub(crate) type BnStringRelease = extern "C" fn(*mut c_void, *mut c_char) -> i32;
-pub(crate) type BnFileOpen = extern "C" fn(*mut c_void, *const c_char, i32, *mut u64) -> i32;
-pub(crate) type BnFileRead = extern "C" fn(*mut c_void, u64, *mut u8, i64, *mut i64) -> i32;
+pub type BnArcResolve = extern "C" fn(*mut c_void, u64, *const c_char) -> *mut c_void;
+pub type BnArcRetain = extern "C" fn(*mut c_void, u64) -> i32;
+pub type BnArcRelease = extern "C" fn(*mut c_void, u64) -> i32;
+pub type BnStringBytes = extern "C" fn(*mut c_void, *const c_char, *mut *const u8, *mut u64) -> i32;
+pub type BnStringNew = extern "C" fn(*mut c_void, *const u8, i64, *mut *mut c_char) -> i32;
+pub type BnStringRelease = extern "C" fn(*mut c_void, *mut c_char) -> i32;
+pub type BnFileOpen = extern "C" fn(*mut c_void, *const c_char, i32, *mut u64) -> i32;
+pub type BnFileRead = extern "C" fn(*mut c_void, u64, *mut u8, i64, *mut i64) -> i32;
 
 #[allow(non_camel_case_types, reason = "C ABI struct name")]
 #[repr(C)]
@@ -124,10 +124,6 @@ pub struct bn_ctx {
 }
 
 #[must_use]
-pub(crate) const fn host_table_has_slot(
-    host_abi_version: u32,
-    host_size: u32,
-    slot_end: usize,
-) -> bool {
+pub const fn host_table_has_slot(host_abi_version: u32, host_size: u32, slot_end: usize) -> bool {
     host_abi_version == ABI_VERSION && (host_size as usize) >= slot_end
 }
