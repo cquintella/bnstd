@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use super::{MAX_STRING_BYTES, StringLimitError, StringValue};
-use crate::ParsedNumber;
+use crate::{CaseMapping, ParsedNumber};
 
 fn make(text: &str) -> StringValue {
     match StringValue::new(text) {
@@ -58,9 +58,9 @@ fn ascii_fast_paths_and_embedded_nul() {
     assert_eq!(ascii.index_of("\0c"), Some(3), "index_of finds NUL pattern");
     assert_eq!(ascii.as_str(), "a\0b\0c", "as_str preserves embedded NUL");
 
-    let lower = match ascii.low_caps() {
+    let lower = match ascii.map_case(CaseMapping::Lower) {
         Ok(value) => value,
-        Err(error) => unreachable!("ascii low_caps failed: {error:?}"),
+        Err(error) => unreachable!("ascii lowercase failed: {error:?}"),
     };
     assert!(
         Arc::ptr_eq(&ascii.shared_text(), &lower.shared_text()),
@@ -70,21 +70,21 @@ fn ascii_fast_paths_and_embedded_nul() {
 
 #[test]
 fn unicode_case_mapping_matches_spec() {
-    let upper = match make("ação").hi_caps() {
+    let upper = match make("ação").map_case(CaseMapping::Upper) {
         Ok(value) => value,
-        Err(error) => unreachable!("hi_caps failed: {error:?}"),
+        Err(error) => unreachable!("uppercase failed: {error:?}"),
     };
     assert_eq!(upper.as_str(), "AÇÃO", "Portuguese uppercase");
 
-    let lower = match upper.low_caps() {
+    let lower = match upper.map_case(CaseMapping::Lower) {
         Ok(value) => value,
-        Err(error) => unreachable!("low_caps failed: {error:?}"),
+        Err(error) => unreachable!("lowercase failed: {error:?}"),
     };
     assert_eq!(lower.as_str(), "ação", "Portuguese lowercase");
 
-    let eszett = match make("straße").hi_caps() {
+    let eszett = match make("straße").map_case(CaseMapping::Upper) {
         Ok(value) => value,
-        Err(error) => unreachable!("eszett hi_caps failed: {error:?}"),
+        Err(error) => unreachable!("eszett uppercase failed: {error:?}"),
     };
     assert_eq!(eszett.as_str(), "STRASSE", "eszett expands to SS");
     assert_eq!(eszett.scalar_len(), 7, "expanded scalar length updates");
@@ -92,7 +92,9 @@ fn unicode_case_mapping_matches_spec() {
 
 #[test]
 fn str_case_1_contextual_lowercase_and_metadata_match_stored_text() {
-    let lower = make("ΟΣ").low_caps().expect("lowercase within limit");
+    let lower = make("ΟΣ")
+        .map_case(CaseMapping::Lower)
+        .expect("lowercase within limit");
     assert_eq!(lower.as_str(), "ος", "final sigma uses its word-final form");
     assert_eq!(
         lower.scalar_len(),
@@ -100,7 +102,9 @@ fn str_case_1_contextual_lowercase_and_metadata_match_stored_text() {
     );
     assert_eq!(lower.is_ascii, lower.as_str().is_ascii());
 
-    let upper = make("straße").hi_caps().expect("uppercase within limit");
+    let upper = make("straße")
+        .map_case(CaseMapping::Upper)
+        .expect("uppercase within limit");
     assert_eq!(
         upper.scalar_len(),
         i32::try_from(upper.as_str().chars().count()).unwrap()
@@ -114,7 +118,7 @@ fn str_case_1_contextual_lowercase_and_metadata_match_stored_text() {
     let expandable = "\u{0130}".repeat(MAX_STRING_BYTES / 2);
     let value = make(&expandable);
     assert!(
-        value.low_caps().is_err(),
+        value.map_case(CaseMapping::Lower).is_err(),
         "lowercase expansion past 16 MiB is rejected"
     );
 }
@@ -164,7 +168,7 @@ fn concat_and_constructor_enforce_max_string_bytes() {
     let expandable = "\u{0390}".repeat(MAX_STRING_BYTES / 4);
     let value = make(&expandable);
     assert!(
-        value.hi_caps().is_err(),
+        value.map_case(CaseMapping::Upper).is_err(),
         "Unicode uppercase expansion past 16 MiB returns limit error"
     );
 }
@@ -191,4 +195,73 @@ fn to_number_delegates_strict_parser() {
         ParsedNumber::Na,
         "untrimmed literal is NA"
     );
+}
+
+#[test]
+fn str_case_3_one_mapping_routine_measures_text_and_metadata() {
+    let cases = [
+        (CaseMapping::Lower, "ΟΔΟΣ", "οδος", 4, false),
+        (CaseMapping::Lower, "İ", "i\u{307}", 2, false),
+        (CaseMapping::Lower, "ÁGUA", "água", 4, false),
+        (CaseMapping::Upper, "straße", "STRASSE", 7, true),
+        (CaseMapping::Upper, "bn 0.7", "BN 0.7", 6, true),
+    ];
+    for (mapping, input, expected, scalars, ascii) in cases {
+        let mapped = mapping
+            .apply(input, input.is_ascii())
+            .expect("mapping within limit");
+        assert_eq!(mapped.text, expected, "{mapping:?} {input}");
+        assert_eq!(mapped.scalar_len, scalars, "{mapping:?} {input} scalars");
+        assert_eq!(mapped.is_ascii, ascii, "{mapping:?} {input} ascii");
+    }
+    let over = "İ".repeat(MAX_STRING_BYTES / 2);
+    assert!(CaseMapping::Lower.apply(&over, false).is_err());
+    assert!(CaseMapping::Lower.leaves_unchanged("bn", true));
+    assert!(!CaseMapping::Upper.leaves_unchanged("bn", true));
+}
+
+#[test]
+fn str_case_3_exact_capacity_mapping_equals_the_standard_library() {
+    let samples = [
+        "ΟΔΟΣ",
+        "ΟΔΟΣ ΚΑΙ",
+        "Σ",
+        "ΑΣ",
+        "ΑΣΑ",
+        "ΑΣ'",
+        "Α'Σ",
+        "ΑΣ.Β",
+        "Α\u{301}Σ",
+        "ΑΣ\u{301}",
+        "ΑΣ\u{301}Β",
+        "1Σ",
+        "ǅΣ",
+        "ΑΣ1",
+        "ΑΣΣ",
+        "ΣΑΣ ΣΑΣ.",
+        "Ação İSTANBUL ΟΣ",
+        "straße ǆ ᾈ ﬀ",
+        "\u{0}ΑΣ\u{0}",
+    ];
+    for sample in samples {
+        for (mapping, expected) in [
+            (CaseMapping::Lower, sample.to_lowercase()),
+            (CaseMapping::Upper, sample.to_uppercase()),
+        ] {
+            let mapped = mapping
+                .apply(sample, sample.is_ascii())
+                .expect("mapping within limit");
+            assert_eq!(mapped.text, expected, "{mapping:?} {sample:?}");
+            assert_eq!(
+                mapped.text.capacity(),
+                expected.len(),
+                "{mapping:?} {sample:?} capacity"
+            );
+            assert_eq!(
+                mapped.scalar_len,
+                expected.chars().count(),
+                "{mapping:?} {sample:?}"
+            );
+        }
+    }
 }

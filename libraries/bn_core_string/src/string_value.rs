@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use crate::case_mapping::CaseMapping;
 use crate::number_parse::{ParsedNumber, parse_number};
 
 /// Maximum UTF-8 byte length accepted for a `BNString` value, matching
@@ -103,91 +104,26 @@ impl StringValue {
         self.scalar_len == 0
     }
 
-    /// Unicode lowercase (`str::to_lowercase`), including contextual mappings.
+    /// Unicode default case mapping (`ToLower`/`ToUpper`); unchanged ASCII
+    /// text shares this value.
     ///
     /// # Errors
     ///
     /// Returns [`StringLimitError`] if Unicode expansion exceeds
     /// [`MAX_STRING_BYTES`].
-    pub fn low_caps(&self) -> Result<Self, StringLimitError> {
-        if self.is_ascii {
-            if !self.text.bytes().any(|byte| byte.is_ascii_uppercase()) {
-                return Ok(self.clone());
-            }
-            check_byte_limit(self.text.len())?;
-            return Ok(Self::from_parts(
-                Arc::from(self.text.to_ascii_lowercase()),
-                self.scalar_len,
-                true,
-            ));
+    pub fn map_case(&self, mapping: CaseMapping) -> Result<Self, StringLimitError> {
+        if mapping.leaves_unchanged(&self.text, self.is_ascii) {
+            return Ok(self.clone());
         }
-        let mut total_bytes: usize = 0;
-        for ch in self.text.chars() {
-            for mapped in ch.to_lowercase() {
-                total_bytes =
-                    total_bytes
-                        .checked_add(mapped.len_utf8())
-                        .ok_or(StringLimitError {
-                            requested: usize::MAX,
-                            max: MAX_STRING_BYTES,
-                        })?;
-                check_byte_limit(total_bytes)?;
-            }
-        }
-        let lowered = self.text.to_lowercase();
-        check_byte_limit(lowered.len())?;
-        let is_ascii = lowered.is_ascii();
-        let scalar_len = if is_ascii {
-            lowered.len()
-        } else {
-            lowered.chars().count()
-        };
-        Ok(Self::from_parts(Arc::from(lowered), scalar_len, is_ascii))
-    }
-
-    /// Unicode uppercase, sizing the output before allocation so capacity
-    /// growth never requests more than [`MAX_STRING_BYTES`].
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StringLimitError`] if Unicode expansion exceeds
-    /// [`MAX_STRING_BYTES`].
-    pub fn hi_caps(&self) -> Result<Self, StringLimitError> {
-        if self.is_ascii {
-            if !self.text.bytes().any(|byte| byte.is_ascii_lowercase()) {
-                return Ok(self.clone());
-            }
-            check_byte_limit(self.text.len())?;
-            return Ok(Self::from_parts(
-                Arc::from(self.text.to_ascii_uppercase()),
-                self.scalar_len,
-                true,
-            ));
-        }
-        let mut total_bytes: usize = 0;
-        for ch in self.text.chars() {
-            for mapped in ch.to_uppercase() {
-                total_bytes =
-                    total_bytes
-                        .checked_add(mapped.len_utf8())
-                        .ok_or(StringLimitError {
-                            requested: usize::MAX,
-                            max: MAX_STRING_BYTES,
-                        })?;
-                check_byte_limit(total_bytes)?;
-            }
-        }
-        let mut out = String::with_capacity(total_bytes);
-        let mut scalar_len: usize = 0;
-        let mut is_ascii = true;
-        for ch in self.text.chars() {
-            for mapped in ch.to_uppercase() {
-                out.push(mapped);
-                scalar_len += 1;
-                is_ascii &= mapped.is_ascii();
-            }
-        }
-        Ok(Self::from_parts(Arc::from(out), scalar_len, is_ascii))
+        let mapped = mapping.apply(&self.text, self.is_ascii)?;
+        // `Arc<str>` needs its counters before the bytes, so this copy is the
+        // one allocation beyond the mapped `String`; both are bounded by
+        // MAX_STRING_BYTES.
+        Ok(Self::from_parts(
+            Arc::from(mapped.text),
+            mapped.scalar_len,
+            mapped.is_ascii,
+        ))
     }
 
     /// One Unicode scalar at 0-based `index`, or `None` if out of bounds.

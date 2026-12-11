@@ -38,7 +38,7 @@ fn a_source_only_library_runs_from_the_installed_home_on_both_backends() {
         String::from_utf8_lossy(&staged.stderr)
     );
     let source = scratch.join("main.bn");
-    fs::write(&source, "IMPORT BNString AS S\nFUNCTION Start() AS VOID\n    LET text AS S.String = NEW S.String(\"ação\")\n    PRINT text.HiCaps().ToString()\nEND FUNCTION\n").expect("real source fixture");
+    fs::write(&source, "IMPORT BNString AS S\nFUNCTION Start() AS VOID\n    LET text AS S.String = NEW S.String(\"ação\")\n    PRINT text.ToUpper().ToString()\nEND FUNCTION\n").expect("real source fixture");
     let interpreted = Command::new(env!("CARGO_BIN_EXE_bni-stdlib"))
         .current_dir(scratch.path())
         .env("BN_HOME", &home)

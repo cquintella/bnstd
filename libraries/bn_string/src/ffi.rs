@@ -18,7 +18,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::sync::{Mutex, PoisonError};
 
-use bn_core_string::{ParsedNumber, StringValue, TokenizerState, parse_number};
+use bn_core_string::{CaseMapping, ParsedNumber, StringValue, TokenizerState, parse_number};
 
 use crate::abi_types::{BN_OK, BN_STOP, BnLibraryDestructor, bn_ctx};
 
@@ -142,6 +142,58 @@ fn write_na_out(is_na: *mut u8, flag: u8) -> bool {
         *is_na = flag;
     }
     true
+}
+
+// ---------------------------------------------------------------------------
+// Module-level case mapping
+// ---------------------------------------------------------------------------
+
+fn map_text_case(
+    ctx: *const bn_ctx,
+    text: *const c_char,
+    out: *mut *mut c_char,
+    mapping: CaseMapping,
+) -> i32 {
+    guard_ctx(ctx, BN_STOP, |ctx| {
+        if !write_string_out(out, ptr::null_mut()) {
+            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
+        }
+        let Some(ctx_ref) = ctx else {
+            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
+        };
+        let slice = match read_string_for_stop(ctx_ref, text) {
+            Ok(slice) => slice,
+            Err(diag) => return record_stop(ctx, diag),
+        };
+        let Ok(mapped) = mapping.apply(slice, slice.is_ascii()) else {
+            return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
+        };
+        let Some(host_str) = alloc_host_string(ctx_ref, &mapped.text) else {
+            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
+        };
+        let _ = write_string_out(out, host_str);
+        BN_OK
+    })
+}
+
+#[allow(unsafe_code, reason = "C ABI exported symbol")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_string_to_lower(
+    ctx: *const bn_ctx,
+    text: *const c_char,
+    out: *mut *mut c_char,
+) -> i32 {
+    map_text_case(ctx, text, out, CaseMapping::Lower)
+}
+
+#[allow(unsafe_code, reason = "C ABI exported symbol")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_string_to_upper(
+    ctx: *const bn_ctx,
+    text: *const c_char,
+    out: *mut *mut c_char,
+) -> i32 {
+    map_text_case(ctx, text, out, CaseMapping::Upper)
 }
 
 // ---------------------------------------------------------------------------
@@ -270,9 +322,7 @@ pub extern "C" fn bn_string_string_is_empty(ctx: *const bn_ctx, handle: u64) -> 
     })
 }
 
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_string_low_caps(ctx: *const bn_ctx, handle: u64, out: *mut u64) -> i32 {
+fn map_handle_case(ctx: *const bn_ctx, handle: u64, out: *mut u64, mapping: CaseMapping) -> i32 {
     guard_ctx(ctx, BN_STOP, |ctx| {
         let ctx_ref = match handle_call_context(ctx, out) {
             Ok(ctx_ref) => ctx_ref,
@@ -281,41 +331,23 @@ pub extern "C" fn bn_string_string_low_caps(ctx: *const bn_ctx, handle: u64, out
         let Some(current) = resolve_arc_ref::<StringValue>(ctx_ref, handle, STRING_CLASS) else {
             return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
         };
-        let Ok(lowered) = current.low_caps() else {
+        let Ok(mapped) = current.map_case(mapping) else {
             return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
         };
-        publish_handle(
-            ctx_ref,
-            STRING_CLASS,
-            lowered,
-            bn_string_string_destroy,
-            out,
-        )
+        publish_handle(ctx_ref, STRING_CLASS, mapped, bn_string_string_destroy, out)
     })
 }
 
 #[allow(unsafe_code, reason = "C ABI exported symbol")]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_string_string_hi_caps(ctx: *const bn_ctx, handle: u64, out: *mut u64) -> i32 {
-    guard_ctx(ctx, BN_STOP, |ctx| {
-        let ctx_ref = match handle_call_context(ctx, out) {
-            Ok(ctx_ref) => ctx_ref,
-            Err(status) => return status,
-        };
-        let Some(current) = resolve_arc_ref::<StringValue>(ctx_ref, handle, STRING_CLASS) else {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
-        };
-        let Ok(uppered) = current.hi_caps() else {
-            return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
-        };
-        publish_handle(
-            ctx_ref,
-            STRING_CLASS,
-            uppered,
-            bn_string_string_destroy,
-            out,
-        )
-    })
+pub extern "C" fn bn_string_string_to_lower(ctx: *const bn_ctx, handle: u64, out: *mut u64) -> i32 {
+    map_handle_case(ctx, handle, out, CaseMapping::Lower)
+}
+
+#[allow(unsafe_code, reason = "C ABI exported symbol")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_string_string_to_upper(ctx: *const bn_ctx, handle: u64, out: *mut u64) -> i32 {
+    map_handle_case(ctx, handle, out, CaseMapping::Upper)
 }
 
 #[allow(unsafe_code, reason = "C ABI exported symbol")]

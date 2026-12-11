@@ -11,10 +11,12 @@
 
 #![forbid(unsafe_code)]
 
+mod case_mapping;
 mod number_parse;
 mod string_value;
 mod tokenizer;
 
+pub use case_mapping::{CaseMapping, MappedText};
 pub use number_parse::{ParsedNumber, parse_number};
 pub use string_value::{MAX_STRING_BYTES, StringLimitError, StringValue};
 pub use tokenizer::{TokenPreview, TokenizerState};

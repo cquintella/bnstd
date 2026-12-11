@@ -28,7 +28,7 @@ IMPORT BNString AS S
 
 FUNCTION Start() AS VOID
     LET s AS S.String = NEW S.String(\"ok\")
-    PRINT s.HiCaps().ToString()
+    PRINT s.ToUpper().ToString()
 END FUNCTION
 ";
 

@@ -75,11 +75,13 @@ Len= 18
 Length= 18
 IsEmpty(empty)= TRUE
 IsEmpty(nonempty)= FALSE
-LowCaps=   hello,world,bn  
-HiCaps=   HELLO,WORLD,BN  
-Unicode LowCaps= ação
-Unicode HiCaps= AÇÃO
-Unicode HiCaps eszett= STRASSE
+ToLower=[  hello,world,bn  ]
+ToUpper=[  HELLO,WORLD,BN  ]
+Unicode ToLower= ação
+Unicode ToUpper= AÇÃO
+Unicode ToUpper eszett= STRASSE
+S.ToLower= οδος
+S.ToUpper= ÁGUA
 CharAt(1)= ç
 Concat= ação!
 Contains world?  TRUE
@@ -385,8 +387,8 @@ END FUNCTION
 #[test]
 fn unicode_case_expansion_stops_at_the_host_limit_on_all_modes() {
     for (label, scalar, method) in [
-        ("lowercase-limit", 'İ', "LowCaps"),
-        ("uppercase-limit", 'ΐ', "HiCaps"),
+        ("lowercase-limit", 'İ', "ToLower"),
+        ("uppercase-limit", 'ΐ', "ToUpper"),
     ] {
         // Both seed scalars occupy two UTF-8 bytes and their mappings expand.
         let seed = scalar.to_string().repeat(16);
@@ -413,6 +415,82 @@ END FUNCTION
             &program,
             "before-case 8388608\n",
             "ALLOCATION_TOO_LARGE",
+        );
+    }
+}
+
+#[test]
+fn str_case_3_module_and_instance_case_mapping_match_on_all_modes() {
+    let program = "\
+IMPORT BNString AS S
+
+FUNCTION Start() AS VOID
+    PRINT S.ToLower(\"ÁGUA ΟΔΟΣ\")
+    PRINT S.ToUpper(\"straße\")
+    PRINT LEN(S.ToLower(\"İ\"))
+    PRINT S.ToLower(\"\")
+    PRINT S.ToUpper(\"bn 0.7\")
+    LET s AS S.String = NEW S.String(\"Ação ΟΣ\")
+    PRINT s.ToLower().ToString()
+    PRINT s.ToUpper().ToString()
+    PRINT s.ToUpper().Len()
+END FUNCTION
+";
+    let expected = "água οδος\nSTRASSE\n2\n\nBN 0.7\nação ος\nAÇÃO ΟΣ\n7\n";
+    assert_three_way_parity("str-case-3-mapping", program, expected);
+}
+
+#[test]
+fn str_case_3_module_case_mapping_stops_at_the_host_limit_on_all_modes() {
+    for (label, scalar, function) in [
+        ("module-lowercase-limit", 'İ', "ToLower"),
+        ("module-uppercase-limit", 'ΐ', "ToUpper"),
+    ] {
+        // Both seed scalars occupy two UTF-8 bytes and their mappings expand.
+        let seed = scalar.to_string().repeat(16);
+        let program = format!(
+            "\
+IMPORT BNString AS S
+
+FUNCTION Start() AS VOID
+    LET text AS STRING = \"{seed}\"
+    LET i AS INTEGER = 0
+    WHILE i < 19
+        text = text + text
+        i = i + 1
+    END WHILE
+    PRINT \"before-case\", LEN(text)
+    LET converted AS STRING = S.{function}(text)
+    PRINT LEN(converted)
+END FUNCTION
+"
+        );
+        assert_three_way_stop(
+            label,
+            &program,
+            "before-case 8388608\n",
+            "ALLOCATION_TOO_LARGE",
+        );
+    }
+}
+
+#[test]
+fn str_case_3_former_method_names_do_not_resolve() {
+    let (_static_lib, shared_lib) = ensure_bn_string_built();
+    for method in ["LowCaps", "HiCaps"] {
+        let dir = ScratchDir::new(&format!("str-case-3-{method}"));
+        let source = dir.join("main.bn");
+        let program = format!(
+            "IMPORT BNString AS S\n\nFUNCTION Start() AS VOID\n    LET s AS S.String = NEW S.String(\"Ab\")\n    PRINT s.{method}().ToString()\nEND FUNCTION\n"
+        );
+        assert!(fs::write(&source, program).is_ok(), "write program");
+        let (config, _dest) = stage_dynamic_root(&dir, &shared_lib);
+        let output = run_bni(&source, dir.path(), &config);
+        assert!(!output.status.success(), "{method} must not resolve");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(method) && !stderr.contains("ALLOCATION_TOO_LARGE"),
+            "{method} diagnostic: {stderr}"
         );
     }
 }

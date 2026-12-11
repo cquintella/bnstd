@@ -1,5 +1,7 @@
 module	declaration	owner	implementation	rationale
 BNString	EXPORT FUNCTION ToNumber(text AS STRING) AS INTEGER OR INT64 OR FLOAT OR NA	bnstandardlibs	BN	BN body backed by the native ABI 0 provider
+BNString	EXPORT FUNCTION ToLower(text AS STRING) AS STRING	bnstandardlibs	native-current	ABI 0 module function in bn_string
+BNString	EXPORT FUNCTION ToUpper(text AS STRING) AS STRING	bnstandardlibs	native-current	ABI 0 module function in bn_string
 BNString	EXPORT CLASS Tokenizer	bnstandardlibs	declaration	HOST.NativeHandle class backed by bn_string
 BNString	PUBLIC FUNCTION CONSTRUCTOR(text AS STRING, sep AS STRING)	bnstandardlibs	native-current	ABI 0 constructor in bn_string
 BNString	PUBLIC STATIC FUNCTION New(text AS STRING, sep AS STRING) AS Tokenizer OR NULL	bnstandardlibs	BN	BN body backed by the native ABI 0 provider
@@ -10,8 +12,8 @@ BNString	PUBLIC FUNCTION CONSTRUCTOR(s AS STRING)	bnstandardlibs	native-current	
 BNString	PUBLIC FUNCTION Len() AS INTEGER	bnstandardlibs	native-current	ABI 0 member in bn_string
 BNString	PUBLIC FUNCTION Length() AS INTEGER	bnstandardlibs	native-current	ABI 0 member in bn_string
 BNString	PUBLIC FUNCTION IsEmpty() AS BOOLEAN	bnstandardlibs	native-current	ABI 0 member in bn_string
-BNString	PUBLIC FUNCTION LowCaps() AS String	bnstandardlibs	native-current	ABI 0 member in bn_string
-BNString	PUBLIC FUNCTION HiCaps() AS String	bnstandardlibs	native-current	ABI 0 member in bn_string
+BNString	PUBLIC FUNCTION ToLower() AS String	bnstandardlibs	native-current	ABI 0 member in bn_string
+BNString	PUBLIC FUNCTION ToUpper() AS String	bnstandardlibs	native-current	ABI 0 member in bn_string
 BNString	PUBLIC FUNCTION CharAt(i AS INTEGER) AS STRING OR NULL	bnstandardlibs	BN	BN body backed by the native ABI 0 provider
 BNString	PUBLIC FUNCTION Concat(other AS STRING) AS String	bnstandardlibs	native-current	ABI 0 member in bn_string
 BNString	PUBLIC FUNCTION Contains(needle AS STRING) AS BOOLEAN	bnstandardlibs	native-current	ABI 0 member in bn_string

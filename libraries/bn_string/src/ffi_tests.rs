@@ -25,14 +25,14 @@ use crate::abi_types::{
 use super::{
     bn_string_native_to_float, bn_string_native_to_int32, bn_string_native_to_int64,
     bn_string_native_to_number_kind, bn_string_string_concat, bn_string_string_contains,
-    bn_string_string_destroy, bn_string_string_hi_caps, bn_string_string_is_empty,
-    bn_string_string_len, bn_string_string_length, bn_string_string_low_caps,
-    bn_string_string_native_char_at, bn_string_string_native_index_of,
+    bn_string_string_destroy, bn_string_string_is_empty, bn_string_string_len,
+    bn_string_string_length, bn_string_string_native_char_at, bn_string_string_native_index_of,
     bn_string_string_native_number_float, bn_string_string_native_number_int32,
     bn_string_string_native_number_int64, bn_string_string_native_number_kind,
-    bn_string_string_native_tokenizer, bn_string_string_new, bn_string_string_to_string,
-    bn_string_string_trim, bn_string_tokenizer_destroy, bn_string_tokenizer_native_next,
-    bn_string_tokenizer_new, bn_string_tokenizer_reset,
+    bn_string_string_native_tokenizer, bn_string_string_new, bn_string_string_to_lower,
+    bn_string_string_to_string, bn_string_string_to_upper, bn_string_string_trim,
+    bn_string_to_lower, bn_string_to_upper, bn_string_tokenizer_destroy,
+    bn_string_tokenizer_native_next, bn_string_tokenizer_new, bn_string_tokenizer_reset,
 };
 
 struct AllocationProbe;
@@ -86,9 +86,26 @@ fn str_case_1_uppercase_never_requests_an_oversized_allocation() {
     let value = StringValue::new(&input).unwrap_or_else(|_| unreachable!());
     LARGEST_ALLOCATION.with(|largest| largest.set(0));
     TRACK_ALLOCATION.with(|tracking| tracking.set(true));
-    let upper = value.hi_caps();
+    let upper = value.map_case(bn_core_string::CaseMapping::Upper);
     TRACK_ALLOCATION.with(|tracking| tracking.set(false));
     assert!(upper.is_ok(), "the expanded string fits within 16 MiB");
+    let largest = LARGEST_ALLOCATION.try_with(Cell::get).unwrap_or(usize::MAX);
+    assert!(
+        largest <= HOST_STRING_MAX_BYTES,
+        "largest single allocation was {largest} bytes"
+    );
+}
+
+#[test]
+fn str_case_3_lowercase_never_requests_an_oversized_allocation() {
+    // İ is two bytes and lowercases to three: 10 MiB of input maps to 15 MiB.
+    let input = "\u{0130}".repeat(5 * 1024 * 1024);
+    let value = StringValue::new(&input).unwrap_or_else(|_| unreachable!());
+    LARGEST_ALLOCATION.with(|largest| largest.set(0));
+    TRACK_ALLOCATION.with(|tracking| tracking.set(true));
+    let lower = value.map_case(bn_core_string::CaseMapping::Lower);
+    TRACK_ALLOCATION.with(|tracking| tracking.set(false));
+    assert!(lower.is_ok(), "the expanded string fits within 16 MiB");
     let largest = LARGEST_ALLOCATION.try_with(Cell::get).unwrap_or(usize::MAX);
     assert!(
         largest <= HOST_STRING_MAX_BYTES,
@@ -234,7 +251,7 @@ fn str_err_1_invalid_handle_stops_instead_of_reporting_absence_or_allocation() {
     let ctx = make_ctx(&raw const host, &raw mut report);
     let mut handle = 7_u64;
     assert_eq!(
-        bn_string_string_low_caps(&raw const ctx, 99, &raw mut handle),
+        bn_string_string_to_lower(&raw const ctx, 99, &raw mut handle),
         BN_STOP
     );
     assert_eq!(handle, 0);
@@ -470,7 +487,7 @@ fn truncated_ctx_and_misaligned_pointers_fail_closed() {
     let short_ptr = (&raw const short).cast::<bn_ctx>();
     let mut handle: u64 = 42;
     assert_eq!(
-        bn_string_string_low_caps(short_ptr, 1, &raw mut handle),
+        bn_string_string_to_lower(short_ptr, 1, &raw mut handle),
         BN_STOP,
         "truncated bn_ctx rejected safely without reading report OOB"
     );
@@ -485,7 +502,7 @@ fn truncated_ctx_and_misaligned_pointers_fail_closed() {
     );
     let misaligned_u64 = ptr::without_provenance_mut::<u64>(1);
     assert_eq!(
-        bn_string_string_hi_caps(short_ptr, 1, misaligned_u64),
+        bn_string_string_to_upper(short_ptr, 1, misaligned_u64),
         BN_STOP,
         "misaligned out handle pointer rejected"
     );
@@ -742,11 +759,11 @@ fn null_out_pointers_never_allocate_register_or_advance_tokenizer() {
     ctx.host_context = (&raw mut counting).cast::<c_void>();
 
     assert_eq!(
-        bn_string_string_low_caps(&raw const ctx, 1, ptr::null_mut()),
+        bn_string_string_to_lower(&raw const ctx, 1, ptr::null_mut()),
         BN_STOP
     );
     assert_eq!(
-        bn_string_string_hi_caps(&raw const ctx, 1, ptr::null_mut()),
+        bn_string_string_to_upper(&raw const ctx, 1, ptr::null_mut()),
         BN_STOP
     );
     assert_eq!(
@@ -1410,8 +1427,8 @@ fn handle_returning_exports_reject_null_ctx_out_and_handles() {
     ctx.host_context = (&raw mut state).cast::<c_void>();
 
     let null_ctx_calls: [fn(*mut u64) -> i32; 5] = [
-        |o| bn_string_string_low_caps(ptr::null(), 1, o),
-        |o| bn_string_string_hi_caps(ptr::null(), 1, o),
+        |o| bn_string_string_to_lower(ptr::null(), 1, o),
+        |o| bn_string_string_to_upper(ptr::null(), 1, o),
         |o| bn_string_string_trim(ptr::null(), 1, o),
         |o| bn_string_string_native_tokenizer(ptr::null(), 1, ptr::null(), o),
         |o| bn_string_tokenizer_new(ptr::null(), ptr::null(), ptr::null(), o),
@@ -1425,8 +1442,8 @@ fn handle_returning_exports_reject_null_ctx_out_and_handles() {
     let misaligned_u64 = ptr::without_provenance_mut::<u64>(1);
     let out_calls: [fn(&bn_ctx, *mut u64) -> i32; 7] = [
         |c, o| bn_string_string_new(c, ptr::null(), o),
-        |c, o| bn_string_string_low_caps(c, 1, o),
-        |c, o| bn_string_string_hi_caps(c, 1, o),
+        |c, o| bn_string_string_to_lower(c, 1, o),
+        |c, o| bn_string_string_to_upper(c, 1, o),
         |c, o| bn_string_string_concat(c, 1, ptr::null(), o),
         |c, o| bn_string_string_trim(c, 1, o),
         |c, o| bn_string_string_native_tokenizer(c, 1, ptr::null(), o),
@@ -1440,8 +1457,8 @@ fn handle_returning_exports_reject_null_ctx_out_and_handles() {
     }
 
     let handle_calls: [fn(&bn_ctx, u64, *mut u64) -> i32; 5] = [
-        |c, h, o| bn_string_string_low_caps(c, h, o),
-        |c, h, o| bn_string_string_hi_caps(c, h, o),
+        |c, h, o| bn_string_string_to_lower(c, h, o),
+        |c, h, o| bn_string_string_to_upper(c, h, o),
         |c, h, o| bn_string_string_trim(c, h, o),
         |c, h, o| bn_string_string_concat(c, h, ptr::null(), o),
         |c, h, o| bn_string_string_native_tokenizer(c, h, ptr::null(), o),
@@ -1516,8 +1533,8 @@ fn handle_returning_exports_distinguish_utf8_and_limit_failures() {
     ctx.host_context = (&raw mut expanding).cast::<c_void>();
 
     let limit_calls: [fn(&bn_ctx, *mut u64) -> i32; 3] = [
-        |c, o| bn_string_string_low_caps(c, 1, o),
-        |c, o| bn_string_string_hi_caps(c, 2, o),
+        |c, o| bn_string_string_to_lower(c, 1, o),
+        |c, o| bn_string_string_to_upper(c, 2, o),
         |c, o| bn_string_string_concat(c, 3, ptr::null(), o),
     ];
     for call in limit_calls {
@@ -1658,4 +1675,42 @@ fn tokenizer_next_retry_exhaustion_stops_and_releases_strings() {
         super::TOKEN_COMMIT_RETRIES,
         "every uncommitted host string must be released on retry exhaustion"
     );
+}
+
+#[test]
+fn str_case_3_module_case_exports_fail_closed_on_negative_inputs() {
+    let host = minimal_host_table();
+    let mut report = empty_report();
+    let ctx = make_ctx(&raw const host, &raw mut report);
+    let misaligned_str = ptr::without_provenance_mut::<*mut c_char>(1);
+    let exports: [extern "C" fn(*const bn_ctx, *const c_char, *mut *mut c_char) -> i32; 2] =
+        [bn_string_to_lower, bn_string_to_upper];
+    for export in exports {
+        let mut out_str: *mut c_char = ptr::without_provenance_mut::<c_char>(8);
+        assert_eq!(
+            export(ptr::null(), c"Ab".as_ptr(), &raw mut out_str),
+            BN_STOP
+        );
+        assert!(out_str.is_null());
+
+        assert_eq!(
+            export(&raw const ctx, c"Ab".as_ptr(), misaligned_str),
+            BN_STOP
+        );
+        assert_eq!(report_message(&report), "LIBRARY_CONTRACT_BROKEN");
+
+        assert_eq!(
+            export(&raw const ctx, c"Ab".as_ptr(), ptr::null_mut()),
+            BN_STOP
+        );
+        assert_eq!(report_message(&report), "LIBRARY_CONTRACT_BROKEN");
+
+        out_str = ptr::without_provenance_mut::<c_char>(8);
+        assert_eq!(
+            export(&raw const ctx, ptr::null(), &raw mut out_str),
+            BN_STOP
+        );
+        assert!(out_str.is_null());
+        assert_eq!(report_message(&report), "LIBRARY_CONTRACT_BROKEN");
+    }
 }
