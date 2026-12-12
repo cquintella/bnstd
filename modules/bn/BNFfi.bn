@@ -1,7 +1,7 @@
 // BNFfi 0.6 external-module interface.
 // Native libffi and dynamic loader bindings for foreign C calls.
 
-// Error codes (language/0.6/bnffi.md).
+// Error codes (language/0.7/bnffi.md).
 EXPORT CONST INVALID_ARGUMENT AS INTEGER = 1
 EXPORT CONST LIBRARY_NOT_FOUND AS INTEGER = 2
 EXPORT CONST LIBRARY_LOAD_FAILED AS INTEGER = 3

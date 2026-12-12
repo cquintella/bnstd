@@ -5,7 +5,7 @@ IMPORT BNLog AS Log
 IMPORT BNDispatch AS Dispatch
 IMPORT BNCrypto AS Crypto
 
-// Error codes (language/0.6/bnweb.md "Errors").
+// Error codes (language/0.7/bnweb.md "Errors").
 EXPORT CONST INVALID_ARGUMENT AS INTEGER = 1
 EXPORT CONST NOT_FOUND AS INTEGER = 2
 EXPORT CONST OUT_OF_RANGE AS INTEGER = 3

@@ -2,7 +2,7 @@
 // Native SQLite3 C driver provides embedded database operations.
 IMPORT BNData AS Data
 
-// Error codes (language/0.6/bnsqlite.md "Errors").
+// Error codes (language/0.7/bnsqlite.md "Errors").
 EXPORT CONST FILE_NOT_FOUND AS INTEGER = 1
 EXPORT CONST ACCESS_DENIED AS INTEGER = 2
 EXPORT CONST POLICY_DENIED AS INTEGER = 3

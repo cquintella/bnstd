@@ -6,7 +6,7 @@
 // while the ticket remains opaque. AWAIT preserves the worker result type at
 // the call site and reports timeout, cancellation, and task failure as Error.
 
-// Error codes (language/0.6/bndispatch.md "Errors").
+// Error codes (language/0.7/bndispatch.md "Errors").
 EXPORT CONST INVALID_ARGUMENT AS INTEGER = 1
 EXPORT CONST TIMEOUT AS INTEGER = 2
 EXPORT CONST CLOSED AS INTEGER = 3
