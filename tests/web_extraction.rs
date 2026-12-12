@@ -21,9 +21,15 @@ fn bnweb_is_owned_and_runs_from_the_external_distribution() {
         assert!(!core.join(path).exists(), "core still owns {path}");
         assert!(library.join(path).exists(), "library is missing {path}");
     }
+    // The library owns its contract; the core language definition does not
+    // carry it.
     assert!(
-        core.join("language/0.6/bnweb.md").exists(),
-        "core must own the language contract"
+        library.join("language/0.7/bnweb.md").exists(),
+        "the library must own its contract"
+    );
+    assert!(
+        !core.join("language/0.7/bnweb.md").exists(),
+        "the core still carries the library contract"
     );
     let scratch = support::TestDir::new("web-extraction").expect("fresh scratch directory");
     let home = scratch.join("home");

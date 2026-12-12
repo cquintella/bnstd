@@ -67,7 +67,7 @@ fn executes_bngraphics_exported_color_constants_on_both_backends() {
 
 #[test]
 fn every_color_constant_in_spec_matches_module() {
-    let spec = fs::read_to_string("../basicnext/language/0.6/bngraphics.md")
+    let spec = fs::read_to_string(workspace_root().join("language/0.7/bngraphics.md"))
         .expect("read bngraphics.md contract");
     let module = fs::read_to_string(workspace_root().join("modules/bn/BNGraphics.bn"))
         .expect("read BNGraphics.bn module");

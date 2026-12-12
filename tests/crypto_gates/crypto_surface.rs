@@ -13,7 +13,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 
-const CONTRACT: &str = "../basicnext/language/0.6/bncrypto.md";
+const CONTRACT: &str = "language/0.7/bncrypto.md";
 const MODULE: &str = "modules/bn/BNCrypto.bn";
 const TOUR: &str = "examples/bncrypto_tour.bn";
 
