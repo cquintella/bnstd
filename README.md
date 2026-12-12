@@ -2,6 +2,10 @@
 
 This repository holds the extracted Basic Next standard-library modules (`modules/bn/*.bn`), their native ABI binding descriptors (`modules/bn/*.binding`), and their isolated Rust provider libraries (`libraries/`).
 
+## Normative contracts
+
+Each library's API and behaviour are a versioned contract owned by this repository: `language/0.7/<library>.md` is its normative home, and `modules/bn/<Library>.bn` its module. The Basic Next language specification (`basicnext/language/0.7/`) defines syntax, types, execution and native-library integration; it cites these contracts only for integration, and a library contract never defines a core-language rule. Until the contracts move into `language/0.7/` here, their current text is in `basicnext/language/0.7/` (`bn*.md`, `math.md`).
+
 ## `BNString` (ABI 0 / `binding 2`)
 
 `BNString` is the reference migrated standard library on the Basic Next 0.7 native library ABI (`binding 2`, `abi 0`, `HOST.NativeHandle`):
