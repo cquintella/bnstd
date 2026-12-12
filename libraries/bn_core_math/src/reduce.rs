@@ -14,7 +14,7 @@ pub enum Reduction {
     Na,
 }
 
-/// A descriptive statistic of `BNMath` (math.md, "Descriptive statistics"),
+/// A descriptive statistic of `BNMath` (bnmath.md, "Descriptive statistics"),
 /// named by its `BNMath` member. The native ABI passes it as a code from
 /// `bn_types::numeric_abi`, which the runtime turns back into a name.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -130,7 +130,7 @@ pub fn reduce_f64(statistic: Statistic, values: &[f64]) -> Reduction {
 
 /// One statistic of `values`, which hold no `NAN`. `MEAN`, `VARIANCE`,
 /// `STDEV` and `RANGE` read the values in index order without a copy; the
-/// order statistics sort a copy (math.md, "Order, summation and overflow").
+/// order statistics sort a copy (bnmath.md, "Order, summation and overflow").
 fn reduce_numbers<T: Copy + Into<f64>>(statistic: Statistic, values: &[T]) -> Reduction {
     match statistic {
         Statistic::Mean => Reduction::Float(mean(values)),
@@ -194,7 +194,7 @@ const POPULATION_CORRECTION: usize = 0;
 /// The variance with divisor `n - correction`: `NAN` unless `n` exceeds
 /// `correction`, or with an infinite value; otherwise the corrected
 /// two-pass algorithm, and `INF` when any of its sums overflows, as `MEAN`
-/// (math.md, "Order, summation and overflow").
+/// (bnmath.md, "Order, summation and overflow").
 fn variance<T: Copy + Into<f64>>(values: &[T], correction: usize) -> f64 {
     if values.len() <= correction || values.iter().any(|value| (*value).into().is_infinite()) {
         return f64::NAN;
@@ -296,7 +296,7 @@ fn upper_hinge(sorted: &[f64]) -> f64 {
 
 /// The unique most frequent value of `sorted` (ascending, no `NAN`), or
 /// `NA` on a tie, in one pass over its runs of equal values. Equality is
-/// FLOAT `==`, so `-0.0` and `0.0` are one run (math.md: "counts exact FLOAT
+/// FLOAT `==`, so `-0.0` and `0.0` are one run (bnmath.md: "counts exact FLOAT
 /// equality"); a run is represented by its first value.
 #[allow(clippy::float_cmp)] // exact FLOAT equality is the MODE contract
 fn mode_of_sorted(sorted: &[f64]) -> Reduction {
@@ -325,7 +325,7 @@ fn mode_of_sorted(sorted: &[f64]) -> Reduction {
     }
 }
 
-/// `BNMath.Quantile` of `INTEGER` values (math.md, R type 7).
+/// `BNMath.Quantile` of `INTEGER` values (bnmath.md, R type 7).
 #[must_use]
 pub fn quantile(values: &[i32], p: f64) -> f64 {
     quantile_of(values, p)

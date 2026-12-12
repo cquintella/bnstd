@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Student's t (math.md, "Student's t").
+//! Student's t (bnmath.md, "Student's t").
 
 #![allow(clippy::excessive_precision)] // 28-digit series, rounded to binary64 by the parser
 #![allow(clippy::float_cmp)] // infinities and exact zeros are the contract
@@ -102,7 +102,7 @@ fn cumulative_and_pvalue_match_the_series() {
 #[test]
 fn quantiles_invert_the_cumulative_value_and_negate() {
     // (p, df). For p > 0.5 the quantile inverts StudentT. The lower tail
-    // is the exact negation, which is what math.md requires. R 4.5.1
+    // is the exact negation, which is what bnmath.md requires. R 4.5.1
     // `qt(0.99, 1)` differs by 51 units; `qt(0.025, 1)` is not the
     // negation of `qt(0.975, 1)`.
     let upper = [

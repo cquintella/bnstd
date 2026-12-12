@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Student's t (math.md, "Student's t"): the cumulative distribution, the
+//! Student's t (bnmath.md, "Student's t"): the cumulative distribution, the
 //! two-tailed p-value and the quantile.
 //!
 //! Every step is `+`, `−`, `×`, `÷` or a square root. Nothing here calls
@@ -619,7 +619,7 @@ pub fn student_t_pvalue(t: f64, df: f64) -> f64 {
         return far_tail_pvalue(t, df);
     }
     // `t²` has fallen off the magnitude of `df`, so the beta argument
-    // rounds to 1 and the distribution is the normal limit (math.md).
+    // rounds to 1 and the distribution is the normal limit (bnmath.md).
     if x >= 1.0 {
         return if t == 0.0 {
             1.0
@@ -652,7 +652,7 @@ fn far_tail_pvalue(t: f64, df: f64) -> f64 {
 }
 
 /// A beta whose terms overflow is the normal limit of the distribution
-/// (math.md, "Student's t").
+/// (bnmath.md, "Student's t").
 fn or_normal_limit(beta: f64, t: f64) -> f64 {
     if beta.is_nan() {
         2.0 * normal_cdf(-t.abs())
@@ -681,7 +681,7 @@ pub fn student_t_cdf(t: f64, df: f64) -> f64 {
 }
 
 /// Inverse of [`student_t_cdf`] on `(0, 1)`. `0` is `-INF`, `1` is `INF`,
-/// `0.5` is `0.0` (math.md).
+/// `0.5` is `0.0` (bnmath.md).
 #[must_use]
 pub fn student_t_quantile(probability: f64, df: f64) -> f64 {
     if probability.is_nan() || df.is_nan() || (df <= 0.0 && !normal_limit(df)) {

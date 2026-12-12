@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! The shape of a distribution for `BNMath`: `Skewness`, `Kurtosis` and
-//! their population forms (math.md, "Descriptive statistics"; BDFL
+//! their population forms (bnmath.md, "Descriptive statistics"; BDFL
 //! decision, 2026-10-27: type 2, G1 and the excess G2, as Excel `SKEW` and
 //! `KURT`, and type 1, g1 and g2, for the population forms).
 

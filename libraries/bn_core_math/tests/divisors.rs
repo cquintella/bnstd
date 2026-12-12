@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! `BNMath.Gcd` / `Lcm` (math.md, "Integer divisors"): exact on the whole
+//! `BNMath.Gcd` / `Lcm` (bnmath.md, "Integer divisors"): exact on the whole
 //! `INT64` range, the bounds included.
 
 #![allow(

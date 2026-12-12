@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! Statistics of two vectors for `BNMath`: `Covariance` and `Correlation`
-//! (math.md, "Descriptive statistics", and its overflow rules),
+//! (bnmath.md, "Descriptive statistics", and its overflow rules),
 //! on the corrected two-pass kernel of `VARIANCE`.
 
 use crate::binary64::CompensatedSum;

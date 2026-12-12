@@ -418,7 +418,7 @@ fn a_bnmath_stop_leaves_the_hosting_session_running() {
 }
 
 /// One value of every numeric type, for the polymorphic `BNMath` forms
-/// (math.md, "Integer and general numeric functions").
+/// (bnmath.md, "Integer and general numeric functions").
 const EVERY_NUMERIC_TYPE: &str = "    LET b AS BYTE = 7
     LET i8 AS INT8 = -7
     LET i16 AS INT16 = -300
@@ -461,7 +461,7 @@ fn abs_and_sign_keep_every_numeric_type_on_both_backends() {
 }
 
 /// `ABS(-INF)` is `INF`, `NAN` propagates, and `SIGN` keeps the sign of a
-/// zero (math.md), for `FLOAT` and `FLOAT32`; tested with `IS`, not by text.
+/// zero (bnmath.md), for `FLOAT` and `FLOAT32`; tested with `IS`, not by text.
 #[test]
 fn abs_and_sign_follow_ieee_754_on_both_backends() {
     let source = r#"IMPORT BNMath AS Math
@@ -563,7 +563,7 @@ fn scalar_min_of_a_signed_and_an_unsigned_operand_is_refused_on_both_backends() 
 }
 
 /// One-argument `MIN`/`MAX` of a vector of every numeric element type return
-/// the element type; `NAN` in the data propagates (math.md, "Descriptive
+/// the element type; `NAN` in the data propagates (bnmath.md, "Descriptive
 /// statistics"). The empty vector is in `every_bnmath_stop_...`.
 #[test]
 fn vector_min_and_max_keep_every_element_type_on_both_backends() {
@@ -613,7 +613,7 @@ max nan: nan
 
 /// A `UINT64` above `2^63` crosses to a typed member as its bits on both
 /// backends: `ABS`, `SIGN` and the promoted `MIN`/`MAX` keep the exact value
-/// (math.md, "Integer and general numeric functions").
+/// (bnmath.md, "Integer and general numeric functions").
 #[test]
 fn uint64_above_two_to_the_63_keeps_its_value_on_both_backends() {
     let source = r#"IMPORT BNMath AS Math

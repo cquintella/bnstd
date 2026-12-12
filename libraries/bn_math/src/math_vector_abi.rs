@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! Native `BNMath` statistics over a vector or region of any integer or
-//! floating element type (math.md, "Descriptive statistics"). `bnc` passes
+//! floating element type (bnmath.md, "Descriptive statistics"). `bnc` passes
 //! the element and statistic codes of `bn_types::numeric_abi`; the elements
 //! are read at their own width and the one rule of `bn_core_math` applies.
 
@@ -21,7 +21,7 @@ pub(crate) enum Elements {
 }
 
 impl Elements {
-    /// Integers become `FLOAT` element by element (math.md).
+    /// Integers become `FLOAT` element by element (bnmath.md).
     #[allow(clippy::cast_precision_loss)] // the specified conversion to FLOAT
     pub(crate) fn into_floats(self) -> Vec<f64> {
         match self {
@@ -104,7 +104,7 @@ pub extern "C" fn bn_rt_math_vector_mode(
     }
 }
 
-/// `Sum` of the vector (math.md, "Algebraic reductions").
+/// `Sum` of the vector (bnmath.md, "Algebraic reductions").
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_math_vector_sum(
@@ -119,7 +119,7 @@ pub extern "C" fn bn_rt_math_vector_sum(
     bn_core_math::sum(&elements.into_floats())
 }
 
-/// `Product` of the vector (math.md, "Algebraic reductions").
+/// `Product` of the vector (bnmath.md, "Algebraic reductions").
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_math_vector_product(
@@ -134,7 +134,7 @@ pub extern "C" fn bn_rt_math_vector_product(
     bn_core_math::product(&elements.into_floats())
 }
 
-/// `Quantile` of the vector at `p`, R type 7 (math.md); the elements are
+/// `Quantile` of the vector at `p`, R type 7 (bnmath.md); the elements are
 /// read at their own width and widened to `FLOAT`.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
@@ -189,7 +189,7 @@ vector_stat_export!(bn_rt_math_vector_pskewness, Statistic::PopulationSkewness);
 vector_stat_export!(bn_rt_math_vector_pkurtosis, Statistic::PopulationKurtosis);
 
 /// `Covariance`, `Correlation` or `Dot` of two vectors of any numeric
-/// element types (math.md); different lengths stop the program with
+/// element types (bnmath.md); different lengths stop the program with
 /// `VECTOR_LENGTH_MISMATCH`, which the host prints at the call.
 #[allow(unsafe_code)]
 fn association(

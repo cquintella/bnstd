@@ -75,12 +75,12 @@ EXPORT FUNCTION ATAN2(y AS FLOAT, x AS FLOAT) AS FLOAT
 END FUNCTION
 
 // The attributes Pi and Euler are the binary64 values nearest to pi and e
-// (math.md, "Mathematical constants"). DegreeToRad and RadToDegree are one
+// (bnmath.md, "Mathematical constants"). DegreeToRad and RadToDegree are one
 // multiplication by the binary64 ratio Pi / 180 or 180 / Pi.
 EXPORT CONST Pi AS FLOAT = 3.141592653589793
 EXPORT CONST Euler AS FLOAT = 2.718281828459045
 
-// Gcd and Lcm accept any integer type whose values fit INT64 (math.md,
+// Gcd and Lcm accept any integer type whose values fit INT64 (bnmath.md,
 // "Integer divisors"); a result outside INT64 is NUMERIC_OVERFLOW.
 EXPORT FUNCTION Gcd(a AS INT64, b AS INT64) AS INT64
     LET x AS INT64 = a
@@ -239,7 +239,7 @@ EXPORT CLASS Limits
     PUBLIC STATIC MIN_UINT64 AS UINT64 = 0
     // The floating limits below are written 0.0 because the language has no
     // exponent literal (0.6.ebnf); the compiler folds every one of them to its
-    // IEEE 754 value (math.md, "Range constants").
+    // IEEE 754 value (bnmath.md, "Range constants").
     PUBLIC STATIC MAX_FLOAT32 AS FLOAT32 = 0.0
     PUBLIC STATIC MIN_FLOAT32 AS FLOAT32 = 0.0
     PUBLIC STATIC MIN_POSITIVE_FLOAT32 AS FLOAT32 = 0.0

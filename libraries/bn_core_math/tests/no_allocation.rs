@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! `MEAN`, `VARIANCE`, `STDEV` and `RANGE` read their values in place and
-//! allocate nothing (math.md, "Order, summation and overflow"). A counting
+//! allocate nothing (bnmath.md, "Order, summation and overflow"). A counting
 //! global allocator proves it; its `unsafe` is the
 //! test-only use Carlos approved on 2026-10-26.
 
@@ -120,7 +120,7 @@ fn the_reductions_without_a_sort_allocate_nothing() {
     }
 }
 
-/// `Sum`, `Product` and `Dot` walk the slices and allocate nothing (math.md,
+/// `Sum`, `Product` and `Dot` walk the slices and allocate nothing (bnmath.md,
 /// "Algebraic reductions").
 #[test]
 fn algebraic_reductions_allocate_nothing() {

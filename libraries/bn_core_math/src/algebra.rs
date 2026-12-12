@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! `BNMath.Sum`, `Product` and `Dot` (math.md, "Algebraic reductions").
+//! `BNMath.Sum`, `Product` and `Dot` (bnmath.md, "Algebraic reductions").
 //!
 //! The walk is in index order and allocates nothing. `Sum` and `Dot` reuse
 //! the Neumaier sum of the descriptive statistics.
@@ -14,13 +14,13 @@ use crate::binary64::CompensatedSum;
 
 /// The compensated sum. An empty slice is `0.0`. Any `NAN` is `NAN`.
 /// Infinities of both signs are `NAN`; otherwise an infinity wins. A finite
-/// sum that overflows keeps that infinity (math.md).
+/// sum that overflows keeps that infinity (bnmath.md).
 #[must_use]
 pub fn sum(values: &[f64]) -> f64 {
     reduce_with_infinities(values.iter().copied())
 }
 
-/// The product (math.md). An empty slice is `1.0`. Whether the product is
+/// The product (bnmath.md). An empty slice is `1.0`. Whether the product is
 /// zero, infinite or finite does not depend on order: each finite factor is
 /// split into a magnitude in `[1, 2)` and a power of two, the powers are
 /// added, and the magnitudes are multiplied in index order.
@@ -73,7 +73,7 @@ pub fn product(values: &[f64]) -> f64 {
 ///
 /// # Errors
 ///
-/// `LengthMismatch` when the vectors have different lengths (math.md,
+/// `LengthMismatch` when the vectors have different lengths (bnmath.md,
 /// `VECTOR_LENGTH_MISMATCH`).
 pub fn dot(left: &[f64], right: &[f64]) -> Result<f64, LengthMismatch> {
     if left.len() != right.len() {

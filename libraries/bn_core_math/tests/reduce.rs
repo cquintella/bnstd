@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! `BNMath` descriptive statistics (math.md, "Descriptive statistics"):
+//! `BNMath` descriptive statistics (bnmath.md, "Descriptive statistics"):
 //! the one implementation both backends call.
 
 #![allow(clippy::float_cmp)] // Exact values are the contract.
@@ -94,7 +94,7 @@ fn statistic_names_round_trip() {
     assert_eq!(Statistic::from_name("AVERAGE"), None);
 }
 
-/// MODE straight from math.md: count each value by exact FLOAT equality;
+/// MODE straight from bnmath.md: count each value by exact FLOAT equality;
 /// a NAN anywhere is NAN; empty or a tie for the highest count is NA.
 fn mode_by_definition(values: &[f64]) -> Reduction {
     if values.iter().any(|value| value.is_nan()) {
@@ -202,7 +202,7 @@ fn float_of(statistic: Statistic, values: &[f64]) -> f64 {
     }
 }
 
-/// math.md "Order, summation and overflow": `MEAN` is a
+/// bnmath.md "Order, summation and overflow": `MEAN` is a
 /// Neumaier sum in index order over `n`; non-finite values are resolved
 /// first, and an overflowing sum is `±INF`, never `NaN`.
 #[test]
@@ -237,7 +237,7 @@ fn variance_is_a_corrected_two_pass_in_index_order() {
     assert_eq!(float_of(Statistic::Variance, &[max, -max]), f64::INFINITY);
     assert_eq!(float_of(Statistic::Variance, &[-max, max]), f64::INFINITY);
     assert_eq!(float_of(Statistic::Stdev, &[max, -max]), f64::INFINITY);
-    // The mean of [MAX, MAX] overflows, so the variance is INF (math.md: the
+    // The mean of [MAX, MAX] overflows, so the variance is INF (bnmath.md: the
     // derived rule decided (b) on 2026-10-26), though its true value is 0.
     assert_eq!(float_of(Statistic::Variance, &[max, max]), f64::INFINITY);
     let shifted = [1e9 + 4.0, 1e9 + 7.0, 1e9 + 13.0, 1e9 + 16.0];
@@ -316,7 +316,7 @@ fn stdev_of_nist_numacc_is_the_exact_value_of_the_data() {
 
 /// `PStdev` on NIST `NumAcc1`–`NumAcc4` is within one unit in the last place of the
 /// exact population value of the binary64 data (`bc`, 60 digits): the same
-/// kernel as `STDEV` with divisor `n` (math.md); the variance and its
+/// kernel as `STDEV` with divisor `n` (bnmath.md); the variance and its
 /// `SQRT` round once each, so `NumAcc4` lands one unit above. `NumAcc1` is
 /// `sqrt(2/3)`.
 #[test]

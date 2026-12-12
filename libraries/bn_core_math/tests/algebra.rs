@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! `Sum`, `Product` and `Dot` (math.md, "Algebraic reductions").
+//! `Sum`, `Product` and `Dot` (bnmath.md, "Algebraic reductions").
 
 #![allow(clippy::float_cmp)] // exact totals are the contract
 #![allow(

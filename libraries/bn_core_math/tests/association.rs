@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! `BNMath.Covariance` / `Correlation` (math.md): R 4.5.1 values, the `NAN`
+//! `BNMath.Covariance` / `Correlation` (bnmath.md): R 4.5.1 values, the `NAN`
 //! cases, the length check, and the overflow rules decided on 2026-10-27.
 
 #![allow(clippy::float_cmp, reason = "exact values are the contract")]

@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! The typed members that serve the polymorphic `BNMath` forms (math.md,
+//! The typed members that serve the polymorphic `BNMath` forms (bnmath.md,
 //! "Integer and general numeric functions"): `ABS`, `SIGN`, the two-argument
 //! `MIN`/`MAX` and their one-vector form, one export per numeric type. The
 //! frontend picks the member from the argument types; each member keeps its

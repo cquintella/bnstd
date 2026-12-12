@@ -70,7 +70,7 @@ pub fn round_ties_even(value: f64, digits: f64) -> f64 {
 }
 
 /// The binary64 value of π / 180, the one factor `BNMath.DegreeToRad` multiplies by
-/// (math.md, "Angle conversions"): a fixed ratio keeps the result identical
+/// (bnmath.md, "Angle conversions"): a fixed ratio keeps the result identical
 /// on every backend and platform.
 pub const RADIANS_PER_DEGREE: f64 = std::f64::consts::PI / 180.0;
 
@@ -91,7 +91,7 @@ pub fn radians_to_degrees(radians: f64) -> f64 {
 
 /// `BNMath.Gcd` as a magnitude: the greatest common divisor of `|a|` and
 /// `|b|` (Euclid). It is at most `2^63`, `Gcd(MIN_INT64, 0)`, so it always
-/// fits `u64`; the caller reports a result above `MAX_INT64` (math.md,
+/// fits `u64`; the caller reports a result above `MAX_INT64` (bnmath.md,
 /// "Integer divisors").
 #[must_use]
 pub fn gcd_magnitude(a: i64, b: i64) -> u64 {

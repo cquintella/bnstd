@@ -5,7 +5,7 @@
 
 // Conformance: DataFrame Min and Max use the BNMath NAN rule (bndata.md,
 // "Statistics on a column": "the same algorithms and NAN / NA rules as
-// BNMath"; math.md: "NAN in the data propagates").
+// BNMath"; bnmath.md: "NAN in the data propagates").
 // Expected output: min-max-nan.expected, by hand:
 //   [3.0, -1.0, 2.0] -> Min -1.0, Max 3.0, as BNMath.MIN / MAX;
 //   [1.0, NAN, 3.0]  -> NAN for Min, Max and BNMath.MIN;

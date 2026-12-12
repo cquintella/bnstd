@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! `Skewness`, `Kurtosis`, `PSkewness`, `PKurtosis` (math.md; BDFL decision,
+//! `Skewness`, `Kurtosis`, `PSkewness`, `PKurtosis` (bnmath.md; BDFL decision,
 //! 2026-10-27: type 2 G1 and G2, type 1 g1 and g2). The data are exact, so
 //! `bc` gives the exact values; R's e1071 1.7 agrees within a few units,
 //! except that it cancels digits in the kurtosis (`-0.21200000000000019`
