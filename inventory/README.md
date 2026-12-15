@@ -9,13 +9,14 @@ justification needs measurements. OS calls, cryptography providers and foreign
 interfaces retain native integration where the language cannot provide it.
 
 BNString uses `bn_core_string` and the isolated ABI 0 `bn_string` provider,
-with `binding 2` thunks and a native archive. BNGraphics remains source-only.
+with `binding 2` thunks and a native archive. BNPallet and BNGraphics remain source-only.
 Primary `STRING` operations remain language/runtime operations.
 
 | Module | Current implementation | Contract | Native package / dependencies |
 | --- | --- | --- | --- |
 | BNString | BN bodies and native ABI 0 | bnstring.md and BNString.binding | bn_core_string; bn_string |
-| BNGraphics | BN constants | bngraphics.md | none |
+| BNPallet | BN constants (148 CSS Color 4 sRGB values) | bnpallet.md | none |
+| BNGraphics | BN source module (`EXPORT IMPORT BNPallet AS Color`) | bngraphics.md | none |
 | BNLog | native ABI | bnlog.md | bn_core_log; bn_stdlib/log_abi |
 | BNWeb | native/provider | bnweb.md | bn_web; bn_lib_web; Log, Crypto, Dispatch, Compress |
 | BNCrypto | native/provider | bncrypto.md | bn_stdlib/crypto*; bn_lib_crypto |
