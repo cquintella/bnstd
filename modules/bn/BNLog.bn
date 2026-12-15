@@ -3,42 +3,33 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-// BNLog — official standard library module on the Basic Next 0.7 native
-// library ABI (HOST.NativeHandle + binding 2).
-// Spec: language/0.7/bnlog.md ("API (0.6.5)").
+// BNLog — lean pure Basic Next logging module (language/0.7/bnlog.md).
 
-// Error codes (language/0.7/bnlog.md "Errors").
-EXPORT CONST INVALID_ARGUMENT AS INTEGER = 1
-EXPORT CONST DUPLICATE AS INTEGER = 2
-EXPORT CONST LIMIT AS INTEGER = 3
-EXPORT CONST CLOSED AS INTEGER = 4
-EXPORT CONST IO_FAILED AS INTEGER = 5
-EXPORT CONST CAPABILITY_REQUIRED AS INTEGER = 6
-EXPORT CONST TIMEOUT AS INTEGER = 7
-EXPORT CONST UNAVAILABLE AS INTEGER = 8
+IMPORT HOST.Clock AS Clock
+IMPORT HOST.FileSystem AS FS
+IMPORT HOST.Net AS Net
+
+EXPORT CONST FORMAT_SYSLOG AS INTEGER = 1
+EXPORT CONST FORMAT_APACHE AS INTEGER = 2
+EXPORT CONST PIPE_STDOUT AS INTEGER = 1
+EXPORT CONST PIPE_STDERR AS INTEGER = 2
+
+CONST MAX_RECORD_BYTES AS INTEGER = 65536
+CONST SYSLOG_FACILITY_USER AS INTEGER = 1
+CONST SYSLOG_HOST_MAX_BYTES AS INTEGER = 255
+CONST SYSLOG_APP_MAX_BYTES AS INTEGER = 48
 
 EXPORT CLASS Level
-    PUBLIC STATIC ERROR AS INTEGER = 0
-    PUBLIC STATIC WARN AS INTEGER = 1
-    PUBLIC STATIC INFO AS INTEGER = 2
-    PUBLIC STATIC HTTP AS INTEGER = 3
-    PUBLIC STATIC VERBOSE AS INTEGER = 4
-    PUBLIC STATIC DEBUG AS INTEGER = 5
-    PUBLIC STATIC SILLY AS INTEGER = 6
+    PUBLIC STATIC EMERG AS INTEGER = 0
+    PUBLIC STATIC ALERT AS INTEGER = 1
+    PUBLIC STATIC CRIT AS INTEGER = 2
+    PUBLIC STATIC ERROR AS INTEGER = 3
+    PUBLIC STATIC WARN AS INTEGER = 4
+    PUBLIC STATIC NOTICE AS INTEGER = 5
+    PUBLIC STATIC INFO AS INTEGER = 6
+    PUBLIC STATIC DEBUG AS INTEGER = 7
 END CLASS
 
-// The fields of an application record; a field left at "" or 0 takes the
-// logger's default (SetDefaults) or is absent.
-EXPORT STRUCT Event
-    service AS STRING
-    request_id AS STRING
-    route AS STRING
-    user AS STRING
-    detail AS STRING
-    code AS INTEGER
-END STRUCT
-
-// The fields of an access record (Apache Combined Log Format).
 EXPORT STRUCT Apache
     remote AS STRING
     method AS STRING
@@ -50,72 +41,725 @@ EXPORT STRUCT Apache
     agent AS STRING
 END STRUCT
 
-FUNCTION PackField(value AS STRING) AS STRING
-    RETURN STR(SIZEOF(value)) + ":" + value
+STRUCT UtcParts
+    valid AS BOOLEAN
+    year AS INTEGER
+    month AS INTEGER
+    day AS INTEGER
+    hour AS INTEGER
+    minute AS INTEGER
+    second AS INTEGER
+END STRUCT
+
+FUNCTION CodeOf(ch AS STRING) AS INTEGER
+    LET code AS INTEGER OR Error = ASC(ch)
+    IF code IS INTEGER THEN
+        RETURN code
+    END IF
+    RETURN -1
 END FUNCTION
 
-FUNCTION PackEvent(event AS Event) AS STRING
-    RETURN PackField(event.service) + PackField(event.request_id) + PackField(event.route) + PackField(event.user) + PackField(event.detail) + PackField(STR(event.code))
+FUNCTION ClampLevel(level AS INTEGER) AS INTEGER
+    IF level < Level.EMERG THEN
+        RETURN Level.EMERG
+    END IF
+    IF level > Level.DEBUG THEN
+        RETURN Level.DEBUG
+    END IF
+    RETURN level
 END FUNCTION
 
-FUNCTION PackApache(request AS Apache) AS STRING
-    RETURN PackField(request.remote) + PackField(request.method) + PackField(request.path) + PackField(request.protocol) + PackField(STR(request.status)) + PackField(STR(request.bytes)) + PackField(request.referrer) + PackField(request.agent)
+FUNCTION IsControlCode(code AS INTEGER) AS BOOLEAN
+    IF code >= 0 AND code <= 31 THEN
+        RETURN TRUE
+    END IF
+    IF code = 127 THEN
+        RETURN TRUE
+    END IF
+    IF code >= 128 AND code <= 159 THEN
+        RETURN TRUE
+    END IF
+    RETURN FALSE
 END FUNCTION
 
-EXPORT CLASS Logger EXTENDS HOST.NativeHandle
-    PRIVATE FUNCTION CONSTRUCTOR()
+FUNCTION IsWhitespaceCode(code AS INTEGER) AS BOOLEAN
+    IF code = 32 OR (code >= 9 AND code <= 13) OR code = 133 OR code = 160 THEN
+        RETURN TRUE
+    END IF
+    IF code = 5760 OR (code >= 8192 AND code <= 8202) THEN
+        RETURN TRUE
+    END IF
+    IF code = 8232 OR code = 8233 OR code = 8239 OR code = 8287 OR code = 12288 THEN
+        RETURN TRUE
+    END IF
+    RETURN FALSE
+END FUNCTION
+
+FUNCTION SanitizeSyslogHeader(value AS STRING, maxBytes AS INTEGER) AS STRING
+    LET bytes AS INTEGER = SIZEOF(value)
+    IF bytes = 0 OR bytes > maxBytes THEN
+        RETURN "-"
+    END IF
+    FOR EACH ch IN value
+        LET code AS INTEGER = CodeOf(ch)
+        IF code < 33 OR code > 126 THEN
+            RETURN "-"
+        END IF
+    END FOR
+    RETURN value
+END FUNCTION
+
+FUNCTION IsLeapYear(year AS INTEGER) AS BOOLEAN
+    RETURN (year % 4 = 0 AND year % 100 <> 0) OR (year % 400 = 0)
+END FUNCTION
+
+FUNCTION DaysInMonth(year AS INTEGER, month AS INTEGER) AS INTEGER
+    IF month = 1 OR month = 3 OR month = 5 OR month = 7 OR month = 8 OR month = 10 OR month = 12 THEN
+        RETURN 31
+    END IF
+    IF month = 4 OR month = 6 OR month = 9 OR month = 11 THEN
+        RETURN 30
+    END IF
+    IF month = 2 THEN
+        IF IsLeapYear(year) THEN
+            RETURN 29
+        END IF
+        RETURN 28
+    END IF
+    RETURN 0
+END FUNCTION
+
+FUNCTION ParseDigits(text AS STRING, startIdx AS INTEGER, count AS INTEGER) AS INTEGER
+    LET result AS INTEGER = 0
+    FOR i = 0 TO count - 1
+        LET code AS INTEGER = CodeOf(text[startIdx + i])
+        IF code < 48 OR code > 57 THEN
+            RETURN -1
+        END IF
+        result = result * 10 + (code - 48)
+    END FOR
+    RETURN result
+END FUNCTION
+
+FUNCTION ParseRfc3339Utc(ts AS STRING) AS UtcParts
+    LET invalid AS UtcParts
+    LET n AS INTEGER = LEN(ts)
+    IF n < 20 OR n <> SIZEOF(ts) THEN
+        RETURN invalid
+    END IF
+    IF ts[4] <> "-" OR ts[7] <> "-" OR (ts[10] <> "T" AND ts[10] <> "t") OR ts[13] <> ":" OR ts[16] <> ":" THEN
+        RETURN invalid
+    END IF
+
+    LET year AS INTEGER = ParseDigits(ts, 0, 4)
+    LET month AS INTEGER = ParseDigits(ts, 5, 2)
+    LET day AS INTEGER = ParseDigits(ts, 8, 2)
+    LET hour AS INTEGER = ParseDigits(ts, 11, 2)
+    LET minute AS INTEGER = ParseDigits(ts, 14, 2)
+    LET second AS INTEGER = ParseDigits(ts, 17, 2)
+    IF year < 0 OR month < 1 OR month > 12 THEN
+        RETURN invalid
+    END IF
+    LET maxDay AS INTEGER = DaysInMonth(year, month)
+    IF day < 1 OR day > maxDay OR hour < 0 OR hour > 23 OR minute < 0 OR minute > 59 OR second < 0 OR second > 59 THEN
+        RETURN invalid
+    END IF
+
+    LET pos AS INTEGER = 19
+    IF pos < n AND ts[pos] = "." THEN
+        pos = pos + 1
+        LET fracStart AS INTEGER = pos
+        WHILE pos < n
+            LET d AS INTEGER = CodeOf(ts[pos])
+            IF d < 48 OR d > 57 THEN
+                EXIT WHILE
+            END IF
+            pos = pos + 1
+        END WHILE
+        IF pos = fracStart THEN
+            RETURN invalid
+        END IF
+    END IF
+
+    IF pos >= n THEN
+        RETURN invalid
+    END IF
+
+    LET offsetMinutes AS INTEGER = 0
+    LET tz AS STRING = ts[pos]
+    IF tz = "Z" OR tz = "z" THEN
+        IF pos + 1 <> n THEN
+            RETURN invalid
+        END IF
+    ELSE IF tz = "+" OR tz = "-" THEN
+        IF pos + 6 <> n OR ts[pos + 3] <> ":" THEN
+            RETURN invalid
+        END IF
+        LET offHour AS INTEGER = ParseDigits(ts, pos + 1, 2)
+        LET offMin AS INTEGER = ParseDigits(ts, pos + 4, 2)
+        IF offHour < 0 OR offHour > 23 OR offMin < 0 OR offMin > 59 THEN
+            RETURN invalid
+        END IF
+        offsetMinutes = offHour * 60 + offMin
+        IF tz = "-" THEN
+            offsetMinutes = -offsetMinutes
+        END IF
+    ELSE
+        RETURN invalid
+    END IF
+
+    LET totalMin AS INTEGER = hour * 60 + minute - offsetMinutes
+    LET utcYear AS INTEGER = year
+    LET utcMonth AS INTEGER = month
+    LET utcDay AS INTEGER = day
+    IF totalMin < 0 THEN
+        totalMin = totalMin + 1440
+        utcDay = utcDay - 1
+        IF utcDay < 1 THEN
+            utcMonth = utcMonth - 1
+            IF utcMonth < 1 THEN
+                utcMonth = 12
+                utcYear = utcYear - 1
+            END IF
+            utcDay = DaysInMonth(utcYear, utcMonth)
+        END IF
+    ELSE IF totalMin >= 1440 THEN
+        totalMin = totalMin - 1440
+        utcDay = utcDay + 1
+        IF utcDay > DaysInMonth(utcYear, utcMonth) THEN
+            utcDay = 1
+            utcMonth = utcMonth + 1
+            IF utcMonth > 12 THEN
+                utcMonth = 1
+                utcYear = utcYear + 1
+            END IF
+        END IF
+    END IF
+
+    IF utcYear < 0 OR utcYear > 9999 THEN
+        RETURN invalid
+    END IF
+
+    LET ok AS UtcParts
+    ok.valid = TRUE
+    ok.year = utcYear
+    ok.month = utcMonth
+    ok.day = utcDay
+    ok.hour = totalMin DIV 60
+    ok.minute = totalMin % 60
+    ok.second = second
+    RETURN ok
+END FUNCTION
+
+FUNCTION Pad2(value AS INTEGER) AS STRING
+    IF value < 10 THEN
+        RETURN "0" + STR(value)
+    END IF
+    RETURN STR(value)
+END FUNCTION
+
+FUNCTION Pad4(value AS INTEGER) AS STRING
+    IF value < 10 THEN
+        RETURN "000" + STR(value)
+    END IF
+    IF value < 100 THEN
+        RETURN "00" + STR(value)
+    END IF
+    IF value < 1000 THEN
+        RETURN "0" + STR(value)
+    END IF
+    RETURN STR(value)
+END FUNCTION
+
+FUNCTION MonthAbbr(month AS INTEGER) AS STRING
+    IF month < 1 OR month > 12 THEN
+        RETURN "Jan"
+    END IF
+    LET table AS STRING = "JanFebMarAprMayJunJulAugSepOctNovDec"
+    LET base AS INTEGER = (month - 1) * 3
+    RETURN table[base] + table[base + 1] + table[base + 2]
+END FUNCTION
+
+FUNCTION FormatApacheTime(ts AS STRING) AS STRING
+    LET utc AS UtcParts = ParseRfc3339Utc(ts)
+    IF NOT utc.valid THEN
+        RETURN "-"
+    END IF
+    RETURN Pad2(utc.day) + "/" + MonthAbbr(utc.month) + "/" + Pad4(utc.year) + ":" + Pad2(utc.hour) + ":" + Pad2(utc.minute) + ":" + Pad2(utc.second) + " +0000"
+END FUNCTION
+
+FUNCTION HexByte(byteVal AS INTEGER) AS STRING
+    LET digits AS STRING = "0123456789abcdef"
+    LET hi AS INTEGER = (byteVal DIV 16) % 16
+    LET lo AS INTEGER = byteVal % 16
+    RETURN digits[hi] + digits[lo]
+END FUNCTION
+
+FUNCTION EscapeControlHex(code AS INTEGER) AS STRING
+    IF code < 0 THEN
+        RETURN ""
+    END IF
+    IF code < 128 THEN
+        RETURN "\\x" + HexByte(code)
+    END IF
+    LET b0 AS INTEGER = 192 + (code DIV 64)
+    LET b1 AS INTEGER = 128 + (code % 64)
+    RETURN "\\x" + HexByte(b0) + "\\x" + HexByte(b1)
+END FUNCTION
+
+FUNCTION SanitizeSyslogMsg(value AS STRING) AS STRING
+    LET out AS STRING = ""
+    FOR EACH ch IN value
+        LET code AS INTEGER = CodeOf(ch)
+        IF code = 10 OR code = 13 OR code = 9 THEN
+            out = out + " "
+        ELSE IF IsControlCode(code) THEN
+            out = out + "?"
+        ELSE
+            out = out + ch
+        END IF
+    END FOR
+    RETURN out
+END FUNCTION
+
+FUNCTION StripUrlSecrets(url AS STRING) AS STRING
+    LET out AS STRING = ""
+    FOR EACH ch IN url
+        IF ch = "?" OR ch = "#" THEN
+            RETURN out
+        END IF
+        out = out + ch
+    END FOR
+    RETURN out
+END FUNCTION
+
+FUNCTION EscapeApacheUnquoted(value AS STRING) AS STRING
+    IF SIZEOF(value) = 0 THEN
+        RETURN "-"
+    END IF
+    LET out AS STRING = ""
+    FOR EACH ch IN value
+        LET code AS INTEGER = CodeOf(ch)
+        IF IsControlCode(code) OR IsWhitespaceCode(code) THEN
+            out = out + "?"
+        ELSE
+            out = out + ch
+        END IF
+    END FOR
+    RETURN out
+END FUNCTION
+
+FUNCTION EscapeApacheQuoted(value AS STRING) AS STRING
+    IF SIZEOF(value) = 0 THEN
+        RETURN "-"
+    END IF
+    LET out AS STRING = ""
+    FOR EACH ch IN value
+        IF ch = "\"" THEN
+            out = out + "\\\""
+        ELSE IF ch = "\\" THEN
+            out = out + "\\\\"
+        ELSE
+            LET code AS INTEGER = CodeOf(ch)
+            IF IsControlCode(code) THEN
+                out = out + EscapeControlHex(code)
+            ELSE
+                out = out + ch
+            END IF
+        END IF
+    END FOR
+    RETURN out
+END FUNCTION
+
+FUNCTION CapUtf8Bytes(text AS STRING, maxBytes AS INTEGER) AS STRING
+    IF SIZEOF(text) <= maxBytes THEN
+        RETURN text
+    END IF
+    LET out AS STRING = ""
+    LET used AS INTEGER = 0
+    FOR EACH ch IN text
+        LET chBytes AS INTEGER = SIZEOF(ch)
+        IF used + chBytes > maxBytes THEN
+            RETURN out
+        END IF
+        out = out + ch
+        used = used + chBytes
+    END FOR
+    RETURN out
+END FUNCTION
+
+FUNCTION CurrentTimestamp() AS STRING
+    RETURN Timestamp.Format(Clock.Now())
+END FUNCTION
+
+FUNCTION FillUtf8Bytes(text AS STRING, buffer AS POINTER TO BYTE[]) AS INTEGER
+    LET idx AS INTEGER = 0
+    FOR EACH ch IN text
+        LET code AS INTEGER = CodeOf(ch)
+        IF code < 0 THEN
+            CONTINUE FOR
+        END IF
+        IF code <= 127 THEN
+            buffer[idx] = code AS BYTE
+            idx = idx + 1
+        ELSE IF code <= 2047 THEN
+            buffer[idx] = (192 + (code DIV 64)) AS BYTE
+            buffer[idx + 1] = (128 + (code % 64)) AS BYTE
+            idx = idx + 2
+        ELSE IF code <= 65535 THEN
+            buffer[idx] = (224 + (code DIV 4096)) AS BYTE
+            buffer[idx + 1] = (128 + ((code DIV 64) % 64)) AS BYTE
+            buffer[idx + 2] = (128 + (code % 64)) AS BYTE
+            idx = idx + 3
+        ELSE
+            buffer[idx] = (240 + (code DIV 262144)) AS BYTE
+            buffer[idx + 1] = (128 + ((code DIV 4096) % 64)) AS BYTE
+            buffer[idx + 2] = (128 + ((code DIV 64) % 64)) AS BYTE
+            buffer[idx + 3] = (128 + (code % 64)) AS BYTE
+            idx = idx + 4
+        END IF
+    END FOR
+    RETURN idx
+END FUNCTION
+
+FUNCTION SendUdpLine(socket AS Net.UDPSocket, endpoint AS Net.Endpoint, line AS STRING) AS VOID OR Error
+    LET byteLen AS INTEGER = SIZEOF(line)
+    IF byteLen = 0 THEN
+        RETURN
+    END IF
+    LET buf AS POINTER TO BYTE[] = NEW BYTE[byteLen]
+    LET count AS INTEGER = FillUtf8Bytes(line, buf)
+    LET sent AS INT32 OR Error = socket.SendTo(endpoint, buf, count)
+    IF sent IS Error THEN
+        RETURN sent
+    END IF
+    RETURN
+END FUNCTION
+
+FUNCTION WriteTcpLine(stream AS Net.TCPStream, line AS STRING) AS VOID OR Error
+    LET lineBytes AS INTEGER = SIZEOF(line)
+    LET total AS INTEGER = lineBytes + 1
+    LET buf AS POINTER TO BYTE[] = NEW BYTE[total]
+    LET count AS INTEGER = FillUtf8Bytes(line, buf)
+    buf[count] = 10 AS BYTE
+    LET fullLen AS INTEGER = count + 1
+    LET offset AS INTEGER = 0
+    WHILE offset < fullLen
+        LET remaining AS INTEGER = fullLen - offset
+        LET sent AS INT32 OR Error = 0
+        IF offset = 0 THEN
+            sent = stream.Write(buf, remaining)
+        ELSE
+            LET sliceBuf AS POINTER TO BYTE[] = NEW BYTE[remaining]
+            FOR i = 0 TO remaining - 1
+                sliceBuf[i] = buf[offset + i]
+            END FOR
+            sent = stream.Write(sliceBuf, remaining)
+        END IF
+        IF sent IS Error THEN
+            RETURN sent
+        END IF
+        IF sent <= 0 THEN
+            EXIT WHILE
+        END IF
+        offset = offset + sent
+    END WHILE
+    RETURN
+END FUNCTION
+
+EXPORT FUNCTION FormatSyslog(level AS INTEGER, timestamp AS STRING, hostname AS STRING, appName AS STRING, message AS STRING) AS STRING
+    LET clamped AS INTEGER = ClampLevel(level)
+    LET pri AS INTEGER = SYSLOG_FACILITY_USER * 8 + clamped
+    LET utc AS UtcParts = ParseRfc3339Utc(timestamp)
+    LET tsOut AS STRING = "-"
+    IF utc.valid THEN
+        tsOut = timestamp
+    END IF
+    LET hostOut AS STRING = SanitizeSyslogHeader(hostname, SYSLOG_HOST_MAX_BYTES)
+    LET appOut AS STRING = SanitizeSyslogHeader(appName, SYSLOG_APP_MAX_BYTES)
+    LET header AS STRING = "<" + STR(pri) + ">1 " + tsOut + " " + hostOut + " " + appOut + " - - - "
+    LET maxMsgBytes AS INTEGER = MAX_RECORD_BYTES - SIZEOF(header)
+    IF maxMsgBytes <= 0 THEN
+        RETURN CapUtf8Bytes(header, MAX_RECORD_BYTES)
+    END IF
+    LET cleanMsg AS STRING = CapUtf8Bytes(SanitizeSyslogMsg(message), maxMsgBytes)
+    RETURN header + cleanMsg
+END FUNCTION
+
+EXPORT FUNCTION FormatApache(timestamp AS STRING, request AS Apache) AS STRING
+    LET remoteOut AS STRING = EscapeApacheUnquoted(request.remote)
+    LET timeOut AS STRING = FormatApacheTime(timestamp)
+
+    LET reqLine AS STRING = ""
+    IF SIZEOF(request.method) > 0 THEN
+        reqLine = request.method
+    END IF
+    LET cleanPath AS STRING = StripUrlSecrets(request.path)
+    IF SIZEOF(cleanPath) > 0 THEN
+        IF SIZEOF(reqLine) > 0 THEN
+            reqLine = reqLine + " "
+        END IF
+        reqLine = reqLine + cleanPath
+    END IF
+    IF SIZEOF(request.protocol) > 0 THEN
+        IF SIZEOF(reqLine) > 0 THEN
+            reqLine = reqLine + " "
+        END IF
+        reqLine = reqLine + request.protocol
+    END IF
+    LET reqOut AS STRING = EscapeApacheQuoted(reqLine)
+
+    LET statusOut AS STRING = "-"
+    IF request.status > 0 THEN
+        statusOut = STR(request.status)
+    END IF
+    LET bytesOut AS STRING = "-"
+    IF request.bytes > 0 THEN
+        bytesOut = STR(request.bytes)
+    END IF
+    LET refOut AS STRING = EscapeApacheQuoted(StripUrlSecrets(request.referrer))
+    LET agentOut AS STRING = EscapeApacheQuoted(request.agent)
+
+    LET line AS STRING = remoteOut + " - - [" + timeOut + "] \"" + reqOut + "\" " + statusOut + " " + bytesOut + " \"" + refOut + "\" \"" + agentOut + "\""
+    RETURN CapUtf8Bytes(line, MAX_RECORD_BYTES)
+END FUNCTION
+
+CLASS LogTarget
+    PUBLIC FUNCTION CONSTRUCTOR()
         RETURN
     END FUNCTION
 
-    PUBLIC STATIC FUNCTION New(label AS STRING, format AS STRING, destination AS STRING) AS Logger OR Error
-
-    PRIVATE FUNCTION NativeWrite(level AS INTEGER, message AS STRING, fields AS STRING) AS VOID OR Error
-    PRIVATE FUNCTION NativeAccess(fields AS STRING) AS VOID OR Error
-    PRIVATE FUNCTION NativeSetDefaults(fields AS STRING) AS VOID OR Error
-    PRIVATE FUNCTION NativeSetAccessDefaults(fields AS STRING) AS VOID OR Error
-
-    PUBLIC FUNCTION Error(message AS STRING, event AS Event) AS VOID OR Error
-        RETURN SELF.NativeWrite(Level.ERROR, message, PackEvent(event))
+    PUBLIC FUNCTION WriteLine(line AS STRING) AS VOID OR Error
+        RETURN
     END FUNCTION
 
-    PUBLIC FUNCTION Warn(message AS STRING, event AS Event) AS VOID OR Error
-        RETURN SELF.NativeWrite(Level.WARN, message, PackEvent(event))
+    PUBLIC FUNCTION Close() AS VOID OR Error
+        RETURN
+    END FUNCTION
+END CLASS
+
+CLASS FileTarget EXTENDS LogTarget
+    PRIVATE file AS FS.File
+
+    PUBLIC FUNCTION CONSTRUCTOR(file AS FS.File)
+        SELF.file = file
     END FUNCTION
 
-    PUBLIC FUNCTION Info(message AS STRING, event AS Event) AS VOID OR Error
-        RETURN SELF.NativeWrite(Level.INFO, message, PackEvent(event))
+    PUBLIC OVERRIDE FUNCTION WriteLine(line AS STRING) AS VOID OR Error
+        RETURN SELF.file.WriteLine(line)
     END FUNCTION
 
-    PUBLIC FUNCTION Http(message AS STRING, event AS Event) AS VOID OR Error
-        RETURN SELF.NativeWrite(Level.HTTP, message, PackEvent(event))
+    PUBLIC OVERRIDE FUNCTION Close() AS VOID OR Error
+        RETURN SELF.file.Close()
+    END FUNCTION
+END CLASS
+
+CLASS PipeTarget EXTENDS LogTarget
+    PRIVATE stream AS INTEGER
+    PRIVATE closed AS BOOLEAN = FALSE
+
+    PUBLIC FUNCTION CONSTRUCTOR(stream AS INTEGER)
+        SELF.stream = stream
     END FUNCTION
 
-    PUBLIC FUNCTION Verbose(message AS STRING, event AS Event) AS VOID OR Error
-        RETURN SELF.NativeWrite(Level.VERBOSE, message, PackEvent(event))
+    PUBLIC OVERRIDE FUNCTION WriteLine(line AS STRING) AS VOID OR Error
+        IF SELF.closed THEN
+            RETURN
+        END IF
+        IF SELF.stream = PIPE_STDERR THEN
+            EPRINT line
+        ELSE
+            PRINT line
+        END IF
+        RETURN
     END FUNCTION
 
-    PUBLIC FUNCTION Debug(message AS STRING, event AS Event) AS VOID OR Error
-        RETURN SELF.NativeWrite(Level.DEBUG, message, PackEvent(event))
+    PUBLIC OVERRIDE FUNCTION Close() AS VOID OR Error
+        SELF.closed = TRUE
+        RETURN
+    END FUNCTION
+END CLASS
+
+CLASS UdpTarget EXTENDS LogTarget
+    PRIVATE sock AS Net.UDPSocket
+    PRIVATE endpoint AS Net.Endpoint
+
+    PUBLIC FUNCTION CONSTRUCTOR(sock AS Net.UDPSocket, endpoint AS Net.Endpoint)
+        SELF.sock = sock
+        SELF.endpoint = endpoint
     END FUNCTION
 
-    PUBLIC FUNCTION Silly(message AS STRING, event AS Event) AS VOID OR Error
-        RETURN SELF.NativeWrite(Level.SILLY, message, PackEvent(event))
+    PUBLIC OVERRIDE FUNCTION WriteLine(line AS STRING) AS VOID OR Error
+        RETURN SendUdpLine(SELF.sock, SELF.endpoint, line)
+    END FUNCTION
+
+    PUBLIC OVERRIDE FUNCTION Close() AS VOID OR Error
+        RETURN SELF.sock.Close()
+    END FUNCTION
+END CLASS
+
+CLASS TcpTarget EXTENDS LogTarget
+    PRIVATE stream AS Net.TCPStream
+
+    PUBLIC FUNCTION CONSTRUCTOR(stream AS Net.TCPStream)
+        SELF.stream = stream
+    END FUNCTION
+
+    PUBLIC OVERRIDE FUNCTION WriteLine(line AS STRING) AS VOID OR Error
+        RETURN WriteTcpLine(SELF.stream, line)
+    END FUNCTION
+
+    PUBLIC OVERRIDE FUNCTION Close() AS VOID OR Error
+        RETURN SELF.stream.Close()
+    END FUNCTION
+END CLASS
+
+EXPORT CLASS Logger
+    PRIVATE appName AS STRING = ""
+    PRIVATE hostname AS STRING = ""
+    PRIVATE format AS INTEGER = FORMAT_SYSLOG
+    PRIVATE minimum AS INTEGER = Level.INFO
+    PRIVATE filePath AS STRING = ""
+    PRIVATE closed AS BOOLEAN = FALSE
+    PRIVATE target AS LogTarget = NEW LogTarget()
+
+    PRIVATE FUNCTION CONSTRUCTOR(target AS LogTarget, appName AS STRING, hostname AS STRING, format AS INTEGER, filePath AS STRING)
+        SELF.target = target
+        SELF.appName = appName
+        SELF.hostname = hostname
+        IF format = FORMAT_APACHE THEN
+            SELF.format = FORMAT_APACHE
+        ELSE
+            SELF.format = FORMAT_SYSLOG
+        END IF
+        SELF.filePath = filePath
+    END FUNCTION
+
+    PUBLIC STATIC FUNCTION ToFile(appName AS STRING, hostname AS STRING, format AS INTEGER, path AS STRING) AS Logger OR Error
+        LET opened AS FS.File OR Error = FS.Open(path, FS.APPEND)
+        IF opened IS Error THEN
+            RETURN opened
+        END IF
+        LET target AS LogTarget = NEW FileTarget(opened)
+        RETURN NEW Logger(target, appName, hostname, format, path)
+    END FUNCTION
+
+    PUBLIC STATIC FUNCTION ToPipe(appName AS STRING, hostname AS STRING, format AS INTEGER, stream AS INTEGER) AS Logger
+        LET selected AS INTEGER = PIPE_STDOUT
+        IF stream = PIPE_STDERR THEN
+            selected = PIPE_STDERR
+        END IF
+        LET target AS LogTarget = NEW PipeTarget(selected)
+        RETURN NEW Logger(target, appName, hostname, format, "")
+    END FUNCTION
+
+    PUBLIC STATIC FUNCTION ToSyslogUDP(appName AS STRING, hostname AS STRING, endpoint AS Net.Endpoint) AS Logger OR Error
+        LET bindText AS STRING = "0.0.0.0"
+        IF endpoint.Address().IsIPv6() THEN
+            bindText = "::"
+        END IF
+        LET bindAddr AS Net.Address OR Error = Net.Address.Parse(bindText)
+        IF bindAddr IS Error THEN
+            RETURN bindAddr
+        END IF
+        LET bindEp AS Net.Endpoint OR Error = Net.Endpoint.Create(bindAddr, 0)
+        IF bindEp IS Error THEN
+            RETURN bindEp
+        END IF
+        LET sock AS Net.UDPSocket OR Error = Net.UDPBind(bindEp)
+        IF sock IS Error THEN
+            RETURN sock
+        END IF
+        LET target AS LogTarget = NEW UdpTarget(sock, endpoint)
+        RETURN NEW Logger(target, appName, hostname, FORMAT_SYSLOG, "")
+    END FUNCTION
+
+    PUBLIC STATIC FUNCTION ToSyslogTCP(appName AS STRING, hostname AS STRING, endpoint AS Net.Endpoint, timeoutMs AS INTEGER) AS Logger OR Error
+        LET conn AS Net.TCPStream OR Error = Net.TCPConnect(endpoint, timeoutMs)
+        IF conn IS Error THEN
+            RETURN conn
+        END IF
+        LET target AS LogTarget = NEW TcpTarget(conn)
+        RETURN NEW Logger(target, appName, hostname, FORMAT_SYSLOG, "")
+    END FUNCTION
+
+    PUBLIC FUNCTION Log(level AS INTEGER, message AS STRING) AS VOID OR Error
+        IF SELF.format = FORMAT_APACHE THEN
+            RETURN
+        END IF
+        LET clamped AS INTEGER = ClampLevel(level)
+        IF NOT SELF.closed AND clamped > SELF.minimum THEN
+            RETURN
+        END IF
+        LET ts AS STRING = CurrentTimestamp()
+        LET line AS STRING = FormatSyslog(clamped, ts, SELF.hostname, SELF.appName, message)
+        RETURN SELF.target.WriteLine(line)
+    END FUNCTION
+
+    PUBLIC FUNCTION Emerg(message AS STRING) AS VOID OR Error
+        RETURN SELF.Log(Level.EMERG, message)
+    END FUNCTION
+
+    PUBLIC FUNCTION Alert(message AS STRING) AS VOID OR Error
+        RETURN SELF.Log(Level.ALERT, message)
+    END FUNCTION
+
+    PUBLIC FUNCTION Crit(message AS STRING) AS VOID OR Error
+        RETURN SELF.Log(Level.CRIT, message)
+    END FUNCTION
+
+    PUBLIC FUNCTION Error(message AS STRING) AS VOID OR Error
+        RETURN SELF.Log(Level.ERROR, message)
+    END FUNCTION
+
+    PUBLIC FUNCTION Warn(message AS STRING) AS VOID OR Error
+        RETURN SELF.Log(Level.WARN, message)
+    END FUNCTION
+
+    PUBLIC FUNCTION Notice(message AS STRING) AS VOID OR Error
+        RETURN SELF.Log(Level.NOTICE, message)
+    END FUNCTION
+
+    PUBLIC FUNCTION Info(message AS STRING) AS VOID OR Error
+        RETURN SELF.Log(Level.INFO, message)
+    END FUNCTION
+
+    PUBLIC FUNCTION Debug(message AS STRING) AS VOID OR Error
+        RETURN SELF.Log(Level.DEBUG, message)
     END FUNCTION
 
     PUBLIC FUNCTION Access(request AS Apache) AS VOID OR Error
-        RETURN SELF.NativeAccess(PackApache(request))
+        IF NOT SELF.closed AND Level.INFO > SELF.minimum THEN
+            RETURN
+        END IF
+        LET ts AS STRING = CurrentTimestamp()
+        LET accessLine AS STRING = FormatApache(ts, request)
+        IF SELF.format = FORMAT_APACHE THEN
+            RETURN SELF.target.WriteLine(accessLine)
+        END IF
+        LET syslogLine AS STRING = FormatSyslog(Level.INFO, ts, SELF.hostname, SELF.appName, accessLine)
+        RETURN SELF.target.WriteLine(syslogLine)
     END FUNCTION
 
-    PUBLIC FUNCTION SetLevel(minimum AS INTEGER) AS VOID OR Error
-
-    PUBLIC FUNCTION SetDefaults(defaults AS Event) AS VOID OR Error
-        RETURN SELF.NativeSetDefaults(PackEvent(defaults))
+    PUBLIC FUNCTION SetLevel(minimum AS INTEGER) AS VOID
+        SELF.minimum = ClampLevel(minimum)
+        RETURN
     END FUNCTION
 
-    PUBLIC FUNCTION SetAccessDefaults(defaults AS Apache) AS VOID OR Error
-        RETURN SELF.NativeSetAccessDefaults(PackApache(defaults))
+    PUBLIC FUNCTION Close() AS VOID OR Error
+        SELF.closed = TRUE
+        RETURN SELF.target.Close()
     END FUNCTION
 
-    PUBLIC FUNCTION Flush(timeoutMs AS INTEGER) AS VOID OR Error
-    PUBLIC FUNCTION Close(timeoutMs AS INTEGER) AS VOID OR Error
+    PUBLIC FUNCTION AppName() AS STRING
+        RETURN SELF.appName
+    END FUNCTION
+
+    PUBLIC FUNCTION Format() AS INTEGER
+        RETURN SELF.format
+    END FUNCTION
+
+    PUBLIC FUNCTION FilePath() AS STRING
+        RETURN SELF.filePath
+    END FUNCTION
 END CLASS

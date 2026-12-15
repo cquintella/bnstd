@@ -1,8 +1,0 @@
-# BNLog binding descriptor (binding 2, ABI 0).
-# All native symbols (`bn_log_logger_*`) and the ARC destructor
-# (`bn_log_logger_destroy`) are derived from BNLog.bn.
-binding	2
-abi	0
-archive	bn_log
-uses	Console
-uses	FileSystem
