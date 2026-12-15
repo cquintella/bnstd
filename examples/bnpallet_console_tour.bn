@@ -1,0 +1,40 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+// BNPallet + BNGraphics.Color + HOST.Console tour.
+// Run in an interactive terminal (TTY):
+//   bni run --module-path modules/bn examples/bnpallet_console_tour.bn
+
+IMPORT BNPallet AS Color
+IMPORT BNGraphics AS Graphics
+IMPORT HOST.Console AS Console
+
+FUNCTION Start() AS VOID
+    Console.HideCursor()
+    Console.Cls(Color.MIDNIGHTBLUE)
+    Console.SetForeground(Color.WHITE)
+
+    LET cols AS INTEGER = Console.NumCols()
+    LET rows AS INTEGER = Console.NumRows()
+    LET colors AS INTEGER = Console.NumColors()
+
+    LET banner AS STRING = "BNPallet + HOST.Console"
+    LET col AS INTEGER = (cols - LEN(banner)) DIV 2 + 1
+    IF col < 1 THEN
+        col = 1
+    END IF
+
+    LET sameColor AS BOOLEAN = Color.REBECCAPURPLE = Graphics.Color.REBECCAPURPLE
+    Console.PrintAt(col, 2, banner, Color.GOLD)
+    Console.PrintAt(2, 4, "Window: " + STR(cols) + "x" + STR(rows) + " | Colors: " + STR(colors), Color.CYAN)
+    Console.PrintAt(2, 5, "Re-exported color match: " + (sameColor AS STRING), Graphics.Color.LIGHTGREEN)
+    Console.Flush()
+
+    LET sampled AS STRING = Console.ReadAt(col, 2)
+    Console.PrintAt(2, 7, "ReadAt banner start: " + sampled, Color.YELLOW)
+    Console.ShowCursor()
+    Console.Flush()
+    PRINT
+END FUNCTION
