@@ -5,7 +5,7 @@
 
 //! Consolidated static library archive `libbn_std.a` bundling all migrated
 //! standard libraries (`bn_crypto`, `bn_json`, `bn_compress`, `bn_sqlite`,
-//! `bn_data`, `bn_web`, `bn_log`).
+//! `bn_data`, `bn_web`).
 
 #![allow(
     unused_imports,
@@ -19,7 +19,6 @@ pub use bn_data as data;
 pub use bn_dispatch as dispatch;
 pub use bn_ffi as ffi;
 pub use bn_json as json;
-pub use bn_log as log;
 pub use bn_math as math;
 pub use bn_sqlite as sqlite;
 pub use bn_web as web;

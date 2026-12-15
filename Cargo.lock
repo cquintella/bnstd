@@ -594,16 +594,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bn_log"
-version = "0.6.14"
-dependencies = [
- "bn_abi",
- "bn_core_log",
- "bn_provider_abi",
- "bn_thunk_build",
-]
-
-[[package]]
 name = "bn_lsp"
 version = "0.7.4"
 dependencies = [
@@ -728,7 +718,6 @@ dependencies = [
  "bn_dispatch",
  "bn_ffi",
  "bn_json",
- "bn_log",
  "bn_math",
  "bn_sqlite",
  "bn_web",
@@ -818,7 +807,6 @@ dependencies = [
  "bn_ir",
  "bn_json",
  "bn_llvm",
- "bn_log",
  "bn_lsp",
  "bn_math",
  "bn_rt",

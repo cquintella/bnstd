@@ -16,13 +16,13 @@ Each library's API and behaviour are a versioned contract owned by this reposito
 - `libraries/bn_core_string`: pure safe Rust core (`#![forbid(unsafe_code)]`, zero `basicnext` dependencies) implementing immutable UTF-8 strings, bounded 16 MiB operations, linear-time tokenization, and strict decimal literal parsing (`ToNumber` returning `INTEGER`, `INT64`, `FLOAT`, or `NA`).
 - `libraries/bn_string`: isolated `rlib` / `staticlib` / `cdylib` ABI-0 provider (`bn_string_library_info` + C ABI exports) with zero runtime dependencies on `basicnext/` and zero `bn_rt_*` symbols; every `STRING` allocation and ARC handle passes through `bn_host_v1`.
 
-## `BNLog` (ABI 0 / `binding 2`)
+## `BNLog` (pure Basic Next)
 
-`BNLog` is migrated onto the Basic Next 0.7 native library ABI (`binding 2`, `abi 0`, `HOST.NativeHandle`):
+`BNLog` is implemented in pure Basic Next (`modules/bn/BNLog.bn`, contract `language/0.7/bnlog.md`) over `HOST.Clock`, `HOST.FileSystem`, `HOST.Net`, and standard streams (`PRINT`/`EPRINT`):
 
-- `modules/bn/BNLog.bn` and `modules/bn/BNLog.binding`: public Basic Next contract (`Logger`, `Level`, `Event`, `Apache`, error constants) with `PRIVATE FUNCTION CONSTRUCTOR()` (rejecting `NEW Log.Logger()` statically with `PRIVATE_ACCESS`), `uses Console` and `uses FileSystem` capability declarations, and lossless length-prefixed record framing across ABI 0.
-- `libraries/bn_core_log`: pure safe Rust core (`#![forbid(unsafe_code)]`, zero `basicnext` or external dependencies) implementing JSON Lines, RFC 5424 SYSLOG, and Apache Combined formatting, sensitive-key redaction, query/fragment stripping, atomic single-write line framing, and RFC 3339 timestamps.
-- `libraries/bn_log`: isolated `rlib` / `staticlib` / `cdylib` ABI-0 provider (`bn_log_library_info` + 9 `extern "C"` exports) with zero runtime dependencies on `basicnext/` and zero `bn_rt_*` symbols; console/file I/O, host policy checks, ARC handles, and thread-local `bn_report` error payloads pass through `bn_host_v1`.
+- Supports the 8 standard RFC 5424 levels (`Level.EMERG`..`Level.DEBUG`), `FORMAT_SYSLOG` (RFC 5424), and `FORMAT_APACHE` (Apache Combined Log Format with query/fragment URL redaction).
+- Destinations: `Logger.ToFile` (regular files and named pipes), `Logger.ToPipe` (`PIPE_STDOUT`/`PIPE_STDERR`), `Logger.ToSyslogUDP`, and `Logger.ToSyslogTCP`.
+- `libraries/bn_core_log` holds the pure-BN parity suite (`tests/log_pure.rs`) and legacy formatting helpers retained temporarily for `bn_web`.
 
 ## `BNMath`
 
@@ -36,14 +36,13 @@ Build the core prerequisites from the sibling `basicnext/` checkout first:
 (cd ../basicnext && bash scripts/build-test-prereqs.sh)
 ```
 
-Build and test the isolated `BNString` and `BNLog` crates (debug + release `staticlib` and `cdylib`, isolation gate, 3-mode parity across `bni`, static `bnc`, and `bnc --dynamic-libraries`, dynamic loader security checks, performance, and concurrent logging checks):
+Build and test the isolated `BNString` and pure-BN `BNLog` suites:
 
 ```sh
-cargo build -p bn_string -p bn_log
-cargo build -p bn_string -p bn_log --release
-cargo test -p bn_core_string -p bn_string -p bn_core_log -p bn_log
+cargo build -p bn_string
+cargo build -p bn_string --release
+cargo test -p bn_core_string -p bn_string -p bn_core_log
 cargo test -p bn_string --release --test performance
-cargo test -p bn_log --release --test concurrency
 ```
 
 ## Staging and inventory

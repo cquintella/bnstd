@@ -1,5 +1,4 @@
-// BNLog tour: a logger per format and destination, records from Log.Event
-// and Log.Apache, defaults, levels, flush and close.
+// BNLog tour: lean pure-BN logging to pipe and file in SYSLOG and APACHE formats.
 // Author: Carlos Quintella
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -13,89 +12,56 @@ FUNCTION Fail(step AS STRING, err AS Error) AS VOID
 END FUNCTION
 
 FUNCTION Start() AS VOID
-    LET path AS STRING = "/tmp/basicnext-bnlog-tour.jsonl"
+    LET path AS STRING = "bnlog-tour.log"
+    IF LEN(HOST.Args) > 1 THEN
+        path = HOST.Args[1]
+    END IF
 
-    PRINT "=== BNLog tour: JSON to the console ==="
-    LET app AS Log.Logger OR Error = Log.Logger.New("tour", "JSON", "CONSOLE")
-    IF app IS Error THEN
-        Fail("New console", app)
+    PRINT "=== BNLog tour: SYSLOG to stdout pipe ==="
+    LET pipeLog AS Log.Logger = Log.Logger.ToPipe("tour", "local", Log.FORMAT_SYSLOG, Log.PIPE_STDOUT)
+    LET wrotePipe AS VOID OR Error = pipeLog.Info("hello-pipe")
+    // DEBUG is below the default minimum (INFO): filtered out.
+    LET filtered AS VOID OR Error = pipeLog.Debug("not-written")
+    pipeLog.SetLevel(Log.Level.WARN)
+    LET warned AS VOID OR Error = pipeLog.Warn("warn-pipe")
+    LET closedPipe AS VOID OR Error = pipeLog.Close()
+    IF wrotePipe IS Error OR filtered IS Error OR warned IS Error OR closedPipe IS Error THEN
+        PRINT "FAIL  pipe logger"
         RETURN
     END IF
-    // Every record of this logger names its service unless it sets one.
-    LET defaults AS Log.Event
-    defaults.service = "bnlog-tour"
-    LET kept AS VOID OR Error = app.SetDefaults(defaults)
-    IF kept IS Error THEN
-        Fail("SetDefaults", kept)
-        RETURN
-    END IF
-    LET event AS Log.Event
-    event.user = "ana"
-    event.code = 200
-    LET wrote AS VOID OR Error = app.Info("hello-console", event)
-    IF wrote IS Error THEN
-        Fail("Info", wrote)
-        RETURN
-    END IF
-    // DEBUG is below the default minimum (INFO): not written.
-    LET hidden AS VOID OR Error = app.Debug("not written", event)
-    PRINT "PASS  console Info, Debug filtered: ", hidden IS Error
 
-    PRINT "=== BNLog tour: an Apache access log ==="
-    LET web AS Log.Logger OR Error = Log.Logger.New("web", "APACHE", "CONSOLE")
-    IF web IS Error THEN
-        Fail("New apache", web)
+    PRINT "=== BNLog tour: APACHE access log to a file ==="
+    LET fileLog AS Log.Logger OR Error = Log.Logger.ToFile("web", "local", Log.FORMAT_APACHE, path)
+    IF fileLog IS Error THEN
+        Fail("ToFile", fileLog)
         RETURN
     END IF
     LET request AS Log.Apache
     request.remote = "127.0.0.1"
     request.method = "GET"
-    request.path = "/tour"
+    request.path = "/tour?token=secret#frag"
     request.protocol = "HTTP/1.1"
     request.status = 200
     request.bytes = 12
-    LET line AS VOID OR Error = web.Access(request)
-    IF line IS Error THEN
-        Fail("Access", line)
+    LET wroteAccess AS VOID OR Error = fileLog.Access(request)
+    LET closedFile AS VOID OR Error = fileLog.Close()
+    IF wroteAccess IS Error OR closedFile IS Error THEN
+        PRINT "FAIL  file access record"
         RETURN
     END IF
-    PRINT "PASS  access line"
 
-    PRINT "=== BNLog tour: JSON to a file ==="
-    LET file AS Log.Logger OR Error = Log.Logger.New("tour", "JSON", path)
-    IF file IS Error THEN
-        Fail("New file", file)
-        RETURN
-    END IF
-    LET wroteFile AS VOID OR Error = file.Warn("hello-file", event)
-    LET flushed AS VOID OR Error = file.Flush(1000)
-    LET closed AS VOID OR Error = file.Close(1000)
-    IF wroteFile IS Error OR flushed IS Error OR closed IS Error THEN
-        PRINT "FAIL  file record"
-        RETURN
-    END IF
-    PRINT "PASS  file Warn, Flush, Close  path=", path
-
-    PRINT "=== BNLog tour: read back JSON line ==="
     LET inn AS FS.File OR Error = FS.Open(path, FS.READ)
     IF inn IS Error THEN
         Fail("Open log file", inn)
         RETURN
     END IF
-    LET first AS STRING OR EOF OR Error = inn.ReadLine()
-    IF first IS Error THEN
-        Fail("ReadLine log", first)
-    ELSE IF first IS EOF THEN
-        PRINT "FAIL  expected at least one JSON line"
+    LET line AS STRING OR EOF OR Error = inn.ReadLine()
+    IF line IS STRING THEN
+        PRINT "PASS  apache line logged"
     ELSE
-        PRINT "PASS  log line  ", first
+        PRINT "FAIL  expected apache line"
     END IF
     inn.Close()
-    RELEASE inn
-    LET done AS VOID OR Error = app.Close(1000)
-    IF done IS Error THEN
-        Fail("Close console", done)
-        RETURN
-    END IF
+    FS.DeleteFile(path)
     PRINT "PASS  BNLog tour complete"
 END FUNCTION

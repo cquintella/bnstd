@@ -475,8 +475,6 @@ libraries/bn_json/src/json_abi.rs	identifier	BNJson.Json.SetJson
 libraries/bn_json/src/json_abi.rs	identifier	BNJson.Json.SetJsonAt
 libraries/bn_json/src/json_abi.rs	identifier	BNJson.Json.Stringify
 libraries/bn_json/src/lib.rs	identifier	BNJson
-libraries/bn_log/src/lib.rs	identifier	BNLog
-libraries/bn_log/src/lib.rs	identifier	BNLog.Logger
 libraries/bn_math/src/lib.rs	identifier	BNMath
 libraries/bn_sqlite/src/lib.rs	identifier	BNSqlite
 libraries/bn_sqlite/src/sqlite_abi.rs	identifier	BNSqlite.Connection

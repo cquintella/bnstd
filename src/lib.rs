@@ -7,7 +7,6 @@ use std::{path::Path, sync::Arc};
 pub fn register(providers: &mut Providers) {
     bn_distribution::register(providers);
     providers.register(bn_web::LIBRARY_NAME, Arc::new(web_library));
-    providers.register(bn_log::log_library_name(), Arc::new(log_library));
     providers.register(bn_crypto::LIBRARY_NAME, Arc::new(crypto_library));
     providers.register(bn_json::LIBRARY_NAME, Arc::new(json_library));
     providers.register(bn_compress::LIBRARY_NAME, Arc::new(compress_library));
@@ -16,17 +15,6 @@ pub fn register(providers: &mut Providers) {
     providers.register(bn_math::LIBRARY_NAME, Arc::new(math_library));
     providers.register(bn_dispatch::LIBRARY_NAME, Arc::new(dispatch_library));
     providers.register(bn_ffi::LIBRARY_NAME, Arc::new(ffi_library));
-}
-
-/// The log library, served by the thunks of its descriptor.
-fn log_library() -> Box<dyn bn_interp::provider::Provider> {
-    native_library(
-        bn_log::log_library_name(),
-        bn_log::log_binding_path(),
-        bn_log::log_binding_text(),
-        bn_log::library_thunk,
-        bn_log::struct_layout,
-    )
 }
 
 /// BNData, served by the thunks of its descriptor.

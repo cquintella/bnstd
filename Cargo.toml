@@ -11,7 +11,6 @@ description = "Basic Next standard library distribution and migration inventory"
 members = [
     "libraries/bn_web",
     "libraries/bn_core_log",
-    "libraries/bn_log",
     "libraries/bn_crypto",
     "libraries/bn_core_json",
     "libraries/bn_json",
@@ -106,7 +105,6 @@ bn_interp = { path = "../basicnext/crates/bn_interp" }
 bn_interpret_driver = { path = "../basicnext/crates/bn_interpret_driver" }
 bn_ir = { path = "../basicnext/crates/bn_ir" }
 bn_json = { path = "libraries/bn_json" }
-bn_log = { path = "libraries/bn_log" }
 bn_math = { path = "libraries/bn_math" }
 bn_sqlite = { path = "libraries/bn_sqlite" }
 bn_source = { path = "../basicnext/crates/bn_source" }
