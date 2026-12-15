@@ -24,6 +24,10 @@ Each library's API and behaviour are a versioned contract owned by this reposito
 - Destinations: `Logger.ToFile` (regular files and named pipes), `Logger.ToPipe` (`PIPE_STDOUT`/`PIPE_STDERR`), `Logger.ToSyslogUDP`, and `Logger.ToSyslogTCP`.
 - `libraries/bn_core_log` holds the pure-BN parity suite (`tests/log_pure.rs`) and legacy formatting helpers retained temporarily for `bn_web`.
 
+## `BNPallet` and `BNGraphics` (pure Basic Next)
+
+`BNPallet` (`modules/bn/BNPallet.bn`, contract `language/0.7/bnpallet.md`) is a source-only module exporting the 148 CSS Color Module Level 4 named sRGB colors as `UINT32` (`0x00RRGGBB`) constants, directly compatible with `HOST.Console` color methods (`Cls(color)`, `SetForeground(color)`, `PrintAt(col, row, text, color)`). `BNGraphics` (`modules/bn/BNGraphics.bn`, contract `language/0.7/bngraphics.md`) imports and re-exports `BNPallet` as `Color` (`EXPORT IMPORT BNPallet AS Color`).
+
 ## `BNMath`
 
 `BNMath` lives in `modules/bn/BNMath.bn` and `libraries/bn_math`. Classic `VAL(text AS STRING) AS FLOAT` moved to the Basic Next language core (alongside `STR` and `LEN`) and is no longer exported by `BNMath`.
@@ -36,13 +40,14 @@ Build the core prerequisites from the sibling `basicnext/` checkout first:
 (cd ../basicnext && bash scripts/build-test-prereqs.sh)
 ```
 
-Build and test the isolated `BNString` and pure-BN `BNLog` suites:
+Build and test the isolated `BNString`, pure-BN `BNLog`, and `BNPallet`/`BNGraphics` suites:
 
 ```sh
 cargo build -p bn_string
 cargo build -p bn_string --release
 cargo test -p bn_core_string -p bn_string -p bn_core_log
 cargo test -p bn_string --release --test performance
+bash scripts/test-pallet.sh
 ```
 
 ## Staging and inventory
