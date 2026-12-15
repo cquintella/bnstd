@@ -80,8 +80,18 @@ while IFS= read -r name; do
 done < "$HOME_DIR/mod_consts.txt"
 grep -Fxq 'EXPORT IMPORT BNPallet AS Color' "$BNSTD_ROOT/modules/bn/BNGraphics.bn"
 
-BN_HOME="$HOME_DIR" "$BNI" run "$BNSTD_ROOT/tests/fixtures/bngraphics.bn" > "$HOME_DIR/bni_gfx.out" 2>/dev/null
-BN_HOME="$HOME_DIR" BN_RT_LIB="$BN_RT_LIB" "$BNC" "$BNSTD_ROOT/tests/fixtures/bngraphics.bn" -o "$HOME_DIR/gfx_bin" 2>/dev/null
+BN_HOME="$HOME_DIR" "$BNI" run "$BNSTD_ROOT/tests/fixtures/bngraphics.bn" > "$HOME_DIR/bni_gfx.out" 2> "$HOME_DIR/bni_gfx.err"
+if [ -s "$HOME_DIR/bni_gfx.err" ]; then
+    echo "test-pallet.sh: unexpected bni stderr on bngraphics.bn:" >&2
+    cat "$HOME_DIR/bni_gfx.err" >&2
+    exit 1
+fi
+BN_HOME="$HOME_DIR" BN_RT_LIB="$BN_RT_LIB" "$BNC" "$BNSTD_ROOT/tests/fixtures/bngraphics.bn" -o "$HOME_DIR/gfx_bin" 2> "$HOME_DIR/bnc_gfx.err"
+if [ -s "$HOME_DIR/bnc_gfx.err" ]; then
+    echo "test-pallet.sh: unexpected bnc stderr on bngraphics.bn:" >&2
+    cat "$HOME_DIR/bnc_gfx.err" >&2
+    exit 1
+fi
 "$HOME_DIR/gfx_bin" > "$HOME_DIR/bnc_gfx.out"
 diff -u "$HOME_DIR/bni_gfx.out" "$HOME_DIR/bnc_gfx.out"
 if [ "$(cat "$HOME_DIR/bni_gfx.out")" != "255 16711680 6697881" ]; then
@@ -110,7 +120,12 @@ FUNCTION Start() AS VOID
 END FUNCTION
 EOF
 
-BN_HOME="$HOME_DIR" BN_RT_LIB="$BN_RT_LIB" "$BNC" "$HOME_DIR/console_pallet.bn" -o "$HOME_DIR/cp_bin" 2>/dev/null
+BN_HOME="$HOME_DIR" BN_RT_LIB="$BN_RT_LIB" "$BNC" "$HOME_DIR/console_pallet.bn" -o "$HOME_DIR/cp_bin" 2> "$HOME_DIR/bnc_cp.err"
+if [ -s "$HOME_DIR/bnc_cp.err" ]; then
+    echo "test-pallet.sh: unexpected bnc stderr on console_pallet.bn:" >&2
+    cat "$HOME_DIR/bnc_cp.err" >&2
+    exit 1
+fi
 
 if [ "$(uname -s)" = "Darwin" ]; then
     env -u NO_COLOR COLORTERM=truecolor TERM=xterm-256color BN_HOME="$HOME_DIR" \
@@ -120,10 +135,13 @@ if [ "$(uname -s)" = "Darwin" ]; then
         script -q /dev/null /bin/sh -c 'stty rows 24 cols 80 -echoctl 2>/dev/null; exec "$@"' -- \
         "$HOME_DIR/cp_bin" > "$HOME_DIR/bnc_pty.out"
 else
+    q_bni=$(printf '%q' "$BNI")
+    q_src=$(printf '%q' "$HOME_DIR/console_pallet.bn")
+    q_bin=$(printf '%q' "$HOME_DIR/cp_bin")
     env -u NO_COLOR COLORTERM=truecolor TERM=xterm-256color BN_HOME="$HOME_DIR" \
-        script -q -e -c "stty rows 24 cols 80 -echoctl 2>/dev/null; exec '$BNI' run '$HOME_DIR/console_pallet.bn'" /dev/null > "$HOME_DIR/bni_pty.out"
+        script -q -e -c "stty rows 24 cols 80 -echoctl 2>/dev/null; exec $q_bni run $q_src" /dev/null > "$HOME_DIR/bni_pty.out"
     env -u NO_COLOR COLORTERM=truecolor TERM=xterm-256color \
-        script -q -e -c "stty rows 24 cols 80 -echoctl 2>/dev/null; exec '$HOME_DIR/cp_bin'" /dev/null > "$HOME_DIR/bnc_pty.out"
+        script -q -e -c "stty rows 24 cols 80 -echoctl 2>/dev/null; exec $q_bin" /dev/null > "$HOME_DIR/bnc_pty.out"
 fi
 
 for out_file in "$HOME_DIR/bni_pty.out" "$HOME_DIR/bnc_pty.out"; do
