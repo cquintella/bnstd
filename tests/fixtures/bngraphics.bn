@@ -1,5 +1,6 @@
-IMPORT BNGraphics AS Color
+IMPORT BNPallet AS Color
+IMPORT BNGraphics AS Graphics
 
 FUNCTION Start() AS VOID
-    PRINT Color.BLUE, Color.RED, Color.REBECCAPURPLE
+    PRINT Color.BLUE, Graphics.Color.RED, Graphics.Color.REBECCAPURPLE
 END FUNCTION
