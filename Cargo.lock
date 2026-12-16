@@ -242,8 +242,6 @@ dependencies = [
  "bn_catalog_build",
  "bn_core_math",
  "bn_core_text",
- "bn_limits",
- "bn_types",
 ]
 
 [[package]]

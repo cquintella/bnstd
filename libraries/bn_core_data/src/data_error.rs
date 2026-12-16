@@ -53,6 +53,8 @@ pub enum DataFailure {
     RowIndexOutOfRange { row: i64, count: usize },
     /// Column index out of bounds.
     ColumnIndexOutOfRange { column: i64, count: usize },
+    /// A `UINT64` element above the `INT64` maximum for an integer column (B138).
+    IntegerOutOfRange { column: String, value: u64 },
     /// Slice range exceeds frame dimension.
     SliceOutOfRange {
         start: usize,
@@ -96,7 +98,8 @@ impl DataFailure {
 
             Self::RowIndexOutOfRange { .. }
             | Self::ColumnIndexOutOfRange { .. }
-            | Self::SliceOutOfRange { .. } => data::OUT_OF_RANGE,
+            | Self::SliceOutOfRange { .. }
+            | Self::IntegerOutOfRange { .. } => data::OUT_OF_RANGE,
 
             Self::IoFailed(_) => data::IO_FAILED,
 
@@ -162,6 +165,10 @@ impl DataFailure {
             Self::ColumnIndexOutOfRange { column, count } => {
                 format!("column index {column} out of range for frame with {count} columns")
             }
+            Self::IntegerOutOfRange { column, value } => crate::catalog::fill(
+                "column.integer_out_of_range.message",
+                &[("value", value), ("column", column)],
+            ),
             Self::SliceOutOfRange {
                 start,
                 len,
@@ -237,6 +244,9 @@ impl DataFailure {
             }
             Self::SliceOutOfRange { dim, .. } => {
                 format!("the slice bounds must not exceed the frame {dim} count")
+            }
+            Self::IntegerOutOfRange { .. } => {
+                crate::catalog::text("column.integer_out_of_range.cause").into()
             }
             Self::RaggedRow { .. } => {
                 "every row in a CSV file must have the same number of fields".into()

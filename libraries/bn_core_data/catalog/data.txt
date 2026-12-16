@@ -17,3 +17,5 @@ msg.dataframe_handle_was_already_deleted = DataFrame handle was already deleted
 msg.integer_out_of_range = integer out of range
 msg.bndata_dataframe_retain = BNData.DataFrame.Retain
 fill.not_integer.message = FillNA needs a whole number within INTEGER for the INTEGER column "{column}"
+column.integer_out_of_range.message = value {value} for the INTEGER column "{column}" is above the INT64 maximum
+column.integer_out_of_range.cause = an integer column holds INT64 values; a UINT64 element must not exceed 9223372036854775807
