@@ -21,6 +21,5 @@ bn_data = { path = "../bn_data" }
 bn_dispatch = { path = "../bn_dispatch" }
 bn_ffi = { path = "../bn_ffi" }
 bn_json = { path = "../bn_json" }
-bn_math = { path = "../bn_math" }
 bn_sqlite = { path = "../bn_sqlite" }
 bn_web = { path = "../bn_web" }

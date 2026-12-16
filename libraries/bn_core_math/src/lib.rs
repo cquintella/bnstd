@@ -5,8 +5,10 @@
 
 //! Mathematical scalar and statistical reduction core.
 //!
-//! Shared by `bn_lib_math` (interpreter adapter) and `bn_rt` (native runtime C ABI).
-//! Implements safe mathematical functions with exact parity across backends.
+//! Used by the isolated `bn_math` ABI-0 provider; safe code only, with exact
+//! parity across backends.
+
+#![forbid(unsafe_code)]
 
 #![allow(
     clippy::panic,

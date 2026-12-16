@@ -15,6 +15,7 @@ use std::io;
 
 pub const ABI_VERSION: u32 = 0;
 pub const BN_OK: i32 = 0;
+pub const BN_NULL_ARGUMENT: i32 = 1;
 pub const BN_STOP: i32 = 3;
 pub const HOST_STRING_MAX_BYTES: usize = 16 * 1024 * 1024;
 pub const HOST_TRANSFER_MAX_BYTES: usize = 1024 * 1024;

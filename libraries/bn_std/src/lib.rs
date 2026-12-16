@@ -19,7 +19,6 @@ pub use bn_data as data;
 pub use bn_dispatch as dispatch;
 pub use bn_ffi as ffi;
 pub use bn_json as json;
-pub use bn_math as math;
 pub use bn_sqlite as sqlite;
 pub use bn_web as web;
 

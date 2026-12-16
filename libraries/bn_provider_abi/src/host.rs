@@ -13,18 +13,39 @@ use std::mem::{offset_of, size_of};
 use std::ptr;
 
 use crate::abi_types::{
-    ABI_VERSION, BN_OK, BN_STOP, BnArcRegister, BnArcRelease, BnArcResolve, BnLibraryDestructor,
-    BnStringBytes, BnStringNew, BnStringRelease, HOST_STRING_MAX_BYTES, bn_ctx, bn_host_v1,
-    host_table_has_slot,
+    ABI_VERSION, BN_NULL_ARGUMENT, BN_OK, BN_STOP, BnArcRegister, BnArcRelease, BnArcResolve,
+    BnLibraryDestructor, BnStringBytes, BnStringNew, BnStringRelease, HOST_STRING_MAX_BYTES,
+    bn_ctx, bn_host_v1, host_table_has_slot,
 };
 
 pub const DIAG_ALLOCATION_TOO_LARGE: &CStr = c"ALLOCATION_TOO_LARGE";
+pub const DIAG_FORMAT_OUT_OF_RANGE: &CStr = c"FORMAT_OUT_OF_RANGE";
+pub const DIAG_INDEX_OUT_OF_BOUNDS: &CStr = c"INDEX_OUT_OF_BOUNDS";
 pub const DIAG_LIBRARY_CONTRACT_BROKEN: &CStr = c"LIBRARY_CONTRACT_BROKEN";
+pub const DIAG_NUMERIC_OVERFLOW: &CStr = c"NUMERIC_OVERFLOW";
+pub const DIAG_VECTOR_LENGTH_MISMATCH: &CStr = c"VECTOR_LENGTH_MISMATCH";
 const EMPTY_CSTR: &CStr = c"";
+
+/// Prevents any Rust panic from unwinding across an `extern "C"` ABI boundary.
+pub fn guarded<R>(fallback: R, body: impl FnOnce() -> R + std::panic::UnwindSafe) -> R {
+    std::panic::catch_unwind(body).unwrap_or(fallback)
+}
 
 #[must_use]
 pub fn is_valid_out_ptr<T>(out: *mut T) -> bool {
     !out.is_null() && out.is_aligned()
+}
+
+/// # Safety
+/// `out` must be writable for one aligned `T` when non-null and aligned.
+#[allow(unsafe_code, reason = "C ABI: writes a validated aligned out-slot")]
+pub unsafe fn write_out_slot<T>(out: *mut T, value: T) -> i32 {
+    if !is_valid_out_ptr(out) {
+        return BN_NULL_ARGUMENT;
+    }
+    // SAFETY: `out` is validated non-null, aligned, and owned by the caller frame.
+    unsafe { out.write(value) };
+    BN_OK
 }
 
 /// # Safety

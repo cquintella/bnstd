@@ -3,12 +3,13 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-pub use bn_core_math::{Reduction, Statistic, reduce, reduce_f64};
-
 #[cfg(test)]
-#[allow(clippy::float_cmp)]
+#[allow(
+    clippy::float_cmp,
+    reason = "exact binary64 comparison on dyadic test values"
+)]
 mod tests {
-    use super::{Reduction, Statistic, reduce_f64};
+    use bn_core_math::{Reduction, Statistic, reduce_f64};
 
     #[test]
     fn float_reductions_match_the_bnmath_contract() {

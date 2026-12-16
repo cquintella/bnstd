@@ -1,50 +1,53 @@
-#![allow(clippy::not_unsafe_ptr_arg_deref)] // C ABI exports validate nullable out-pointers.
-#![allow(clippy::single_match_else)]
-#![allow(clippy::cast_precision_loss)]
-#![allow(clippy::missing_panics_doc)]
-#![allow(clippy::missing_errors_doc)]
-#![allow(clippy::must_use_candidate)]
 // Author: Carlos Quintella
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Basic Next `BNMath` standard library native runtime implementation.
+//! Isolated C ABI provider for `BNMath` on Basic Next ABI 0 (`binding 2`).
+//!
+//! At run time this crate depends only on `bn_core_math` and `bn_provider_abi`,
+//! defining or importing zero `bn_rt_*` or host-owned ABI symbols.
 
-#![allow(
-    unreachable_pub,
-    clippy::allow_attributes_without_reason,
-    clippy::let_underscore_must_use,
-    clippy::string_slice,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "DEC-55: native"
-)]
+use bn_provider_abi::abi_types;
 
-pub use bn_rt::*;
+mod math_abi;
+mod math_vector_abi;
+mod stats;
+mod typed_abi;
 
-pub mod math;
-pub mod math_abi;
-pub mod math_vector_abi;
-pub mod stats;
-pub mod typed_abi;
+pub use abi_types::{bn_ctx, bn_host_v1, bn_library_info, bn_report};
 
-pub use math_abi::*;
-pub use math_vector_abi::*;
-pub use typed_abi::*;
+pub use math_abi::{
+    bn_math_abs, bn_math_acos, bn_math_asin, bn_math_atan, bn_math_atan2, bn_math_ceil,
+    bn_math_cos, bn_math_exp, bn_math_floor, bn_math_fma, bn_math_hypot, bn_math_log, bn_math_log2,
+    bn_math_log10, bn_math_max, bn_math_min, bn_math_pow, bn_math_round, bn_math_sign, bn_math_sin,
+    bn_math_sqrt, bn_math_student_t, bn_math_student_t_pvalue, bn_math_student_t_quantile,
+    bn_math_tan, bn_math_todate, bn_math_tohour, bn_math_totime, bn_math_totimestamp,
+    bn_math_toweekday, bn_math_trunc,
+};
+pub use math_vector_abi::{
+    bn_math_correlation, bn_math_covariance, bn_math_dot, bn_math_kurtosis, bn_math_mean,
+    bn_math_median, bn_math_mode, bn_math_p_kurtosis, bn_math_p_skewness, bn_math_p_stdev,
+    bn_math_p_variance, bn_math_product, bn_math_quantile, bn_math_quartile1, bn_math_quartile3,
+    bn_math_range, bn_math_skewness, bn_math_stdev, bn_math_sum, bn_math_variance,
+};
+pub use typed_abi::{
+    bn_math_abs_byte, bn_math_abs_float32, bn_math_abs_float64, bn_math_abs_int8,
+    bn_math_abs_int16, bn_math_abs_int32, bn_math_abs_int64, bn_math_abs_uint16,
+    bn_math_abs_uint32, bn_math_abs_uint64, bn_math_max_byte, bn_math_max_byte_vector,
+    bn_math_max_float32, bn_math_max_float32_vector, bn_math_max_float64,
+    bn_math_max_float64_vector, bn_math_max_int8, bn_math_max_int8_vector, bn_math_max_int16,
+    bn_math_max_int16_vector, bn_math_max_int32, bn_math_max_int32_vector, bn_math_max_int64,
+    bn_math_max_int64_vector, bn_math_max_uint16, bn_math_max_uint16_vector, bn_math_max_uint32,
+    bn_math_max_uint32_vector, bn_math_max_uint64, bn_math_max_uint64_vector, bn_math_min_byte,
+    bn_math_min_byte_vector, bn_math_min_float32, bn_math_min_float32_vector, bn_math_min_float64,
+    bn_math_min_float64_vector, bn_math_min_int8, bn_math_min_int8_vector, bn_math_min_int16,
+    bn_math_min_int16_vector, bn_math_min_int32, bn_math_min_int32_vector, bn_math_min_int64,
+    bn_math_min_int64_vector, bn_math_min_uint16, bn_math_min_uint16_vector, bn_math_min_uint32,
+    bn_math_min_uint32_vector, bn_math_min_uint64, bn_math_min_uint64_vector, bn_math_sign_byte,
+    bn_math_sign_float32, bn_math_sign_float64, bn_math_sign_int8, bn_math_sign_int16,
+    bn_math_sign_int32, bn_math_sign_int64, bn_math_sign_uint16, bn_math_sign_uint32,
+    bn_math_sign_uint64,
+};
 
-/// Thunks generated from the BNMath descriptor by the core's shared
-/// generator: the calls `bni` makes into the exports above.
-pub mod thunks {
-    #![allow(unsafe_code, reason = "generated thunks for the exports of this crate")]
-    include!(concat!(env!("OUT_DIR"), "/math_thunks.rs"));
-}
-
-/// The module name a program imports.
-pub const LIBRARY_NAME: &str = "BNMath";
-
-/// The descriptor path a host reports when a thunk does not match.
-pub const BINDING_PATH: &str = "modules/bn/BNMath.binding";
-
-/// The descriptor the thunks were generated from.
-pub const BINDING_TEXT: &str = include_str!("../../../modules/bn/BNMath.binding");
+include!(concat!(env!("OUT_DIR"), "/library_info.rs"));
