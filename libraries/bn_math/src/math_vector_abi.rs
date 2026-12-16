@@ -19,6 +19,11 @@ use bn_provider_abi::host::{
 };
 use bn_provider_abi::numeric::{NumericValues, read_numeric_elements};
 
+/// The `NA` flag of a `FLOAT OR NA` result (value-memory-abi.md).
+const NA_FLAG_SET: u8 = 1;
+/// The flag of a `FLOAT OR NA` result that carries a value.
+const NA_FLAG_CLEAR: u8 = 0;
+
 /// Reads `len` elements of `element` at `ptr` via `bn_provider_abi::numeric`.
 ///
 /// # Safety
@@ -33,7 +38,9 @@ pub(crate) unsafe fn read_elements(
     unsafe { read_numeric_elements(ptr, len, element) }
 }
 
-/// `MODE` of the vector: writes value to `out` and returns `0`, or returns `1` for `NA`.
+/// `MODE` of the vector, `FLOAT OR NA`: status `0` with the value in `out`, or
+/// with `1` in the `na` flag for `NA`. Any other status is a broken contract
+/// the host stops on; it never reads as `NA`.
 #[allow(unsafe_code, reason = "C ABI exported symbol")]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_math_mode(
@@ -42,6 +49,7 @@ pub extern "C" fn bn_math_mode(
     len: i32,
     element: i32,
     out: *mut f64,
+    na: *mut u8,
 ) -> i32 {
     guarded(BN_NULL_ARGUMENT, || {
         // SAFETY: host guarantees `ctx` memory for the duration of this call.
@@ -53,13 +61,17 @@ pub extern "C" fn bn_math_mode(
             return BN_NULL_ARGUMENT;
         };
         let values = elements.into_floats();
-        match bn_core_math::reduce_f64(Statistic::Mode, &values) {
-            Reduction::Na => 1,
-            Reduction::Float(value) => {
-                // SAFETY: `write_out_slot` validates non-null and alignment before writing.
-                unsafe { write_out_slot(out, value) }
-            }
+        let (value, not_available) = match bn_core_math::reduce_f64(Statistic::Mode, &values) {
+            Reduction::Na => (0.0, NA_FLAG_SET),
+            Reduction::Float(value) => (value, NA_FLAG_CLEAR),
+        };
+        // SAFETY: `write_out_slot` validates non-null and alignment before writing.
+        let status = unsafe { write_out_slot(na, not_available) };
+        if status != 0 {
+            return status;
         }
+        // SAFETY: as above.
+        unsafe { write_out_slot(out, value) }
     })
 }
 

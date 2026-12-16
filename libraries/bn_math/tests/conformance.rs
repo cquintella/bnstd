@@ -11,6 +11,7 @@
 #[allow(dead_code, reason = "shared integration harness")]
 mod harness;
 
+use std::fmt::Write as _;
 use std::fs;
 use std::io::Write as _;
 use std::process::{Command, Output, Stdio};
@@ -380,9 +381,11 @@ fn abs_and_sign_keep_every_numeric_type() {
     for name in [
         "b", "i8", "i16", "i32", "i64", "u16", "u32", "u64", "f32", "f64",
     ] {
-        source.push_str(&format!(
-            "    PRINT Math.ABS({name}), TYPEOF(Math.ABS({name})), Math.SIGN({name}), TYPEOF(Math.SIGN({name}))\n"
-        ));
+        writeln!(
+            source,
+            "    PRINT Math.ABS({name}), TYPEOF(Math.ABS({name})), Math.SIGN({name}), TYPEOF(Math.SIGN({name}))"
+        )
+        .expect("write to a String");
     }
     source.push_str("END FUNCTION\n");
     assert_three_way_parity(

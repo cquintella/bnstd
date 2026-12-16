@@ -171,8 +171,9 @@ fn ffi_rejects_invalid_elements_null_ptrs_negative_lengths_and_records_stops() {
             "quantile bad elem"
         );
         let mut out = 0.0_f64;
+        let mut na = 0_u8;
         assert_eq!(
-            bn_math_mode(&raw const ctx, ptr, 4, bad_elem, &raw mut out),
+            bn_math_mode(&raw const ctx, ptr, 4, bad_elem, &raw mut out, &raw mut na),
             BN_NULL_ARGUMENT,
             "mode bad elem"
         );
@@ -194,16 +195,32 @@ fn ffi_rejects_invalid_elements_null_ptrs_negative_lengths_and_records_stops() {
 
     // Null pointer with positive len or negative len must fail cleanly without dereferencing.
     let mut f_out = 0.0_f64;
+    let mut na = 0_u8;
     assert_eq!(
-        bn_math_mode(&raw const ctx, ptr::null(), -1, 3, &raw mut f_out),
+        bn_math_mode(
+            &raw const ctx,
+            ptr::null(),
+            -1,
+            3,
+            &raw mut f_out,
+            &raw mut na
+        ),
         BN_NULL_ARGUMENT,
         "mode negative len"
     );
     assert_eq!(
-        bn_math_mode(&raw const ctx, ptr::null(), 4, 3, &raw mut f_out),
+        bn_math_mode(
+            &raw const ctx,
+            ptr::null(),
+            4,
+            3,
+            &raw mut f_out,
+            &raw mut na
+        ),
         BN_NULL_ARGUMENT,
         "mode null ptr positive len"
     );
+    assert_eq!(na, 0, "a broken contract never reads as NA");
     assert!(
         bn_math_sum(&raw const ctx, ptr::null(), i32::MIN, 3).is_nan(),
         "sum negative len"
@@ -371,5 +388,50 @@ fn typed_vector_exports_reject_a_mismatched_element_code() {
         bn_math_min_uint64_vector(&raw const ctx, wide_ptr, 3, int64, &raw mut i_out),
         BN_NULL_ARGUMENT,
         "INT64 elements into a UINT64 vector export"
+    );
+}
+
+/// `MODE` is `FLOAT OR NA`: NA comes through the flag with status 0, a value
+/// through `out`; a missing flag slot breaks the contract, never reads as NA.
+#[test]
+fn mode_returns_na_through_its_flag_and_never_through_its_status() {
+    let mut report = empty_report();
+    let ctx = test_ctx(&mut report);
+    let mut f_out = 0.0_f64;
+    let mut na = 0_u8;
+    let tie = [1.0_f64, 2.0];
+    let tie_ptr = tie.as_ptr().cast::<u8>();
+    assert_eq!(
+        bn_math_mode(&raw const ctx, tie_ptr, 2, 9, &raw mut f_out, &raw mut na),
+        0,
+        "mode tie status"
+    );
+    assert_eq!(na, 1, "mode tie is NA through the flag");
+    let single = [4.0_f64, 4.0, 1.0];
+    let mut value_na = 0_u8;
+    assert_eq!(
+        bn_math_mode(
+            &raw const ctx,
+            single.as_ptr().cast::<u8>(),
+            3,
+            9,
+            &raw mut f_out,
+            &raw mut value_na
+        ),
+        0,
+        "mode value status"
+    );
+    assert_eq!((f_out, value_na), (4.0, 0), "mode value");
+    assert_eq!(
+        bn_math_mode(
+            &raw const ctx,
+            tie_ptr,
+            2,
+            9,
+            &raw mut f_out,
+            ptr::null_mut()
+        ),
+        BN_NULL_ARGUMENT,
+        "mode without an NA slot"
     );
 }
