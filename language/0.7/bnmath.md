@@ -312,6 +312,15 @@ Decided (BDFL decision, 2026-10-26). `MEAN`, `VARIANCE`, `STDEV` and
 `RANGE` read the values in index order and neither sort nor copy
 them. Only `MEDIAN`, `QUARTILE1`, `QUARTILE3` and `MODE` sort a copy.
 
+No vector length is too large to read (BDFL decision, 2026-12-16): every
+statistic and reduction reads the host vector in place, and only the sorting
+members (`MEDIAN`, `QUARTILE1`, `QUARTILE3`, `MODE`, `Quantile`) allocate,
+one copy in the vector's own element type. A copy that cannot be allocated
+stops the program with `ALLOCATION_TOO_LARGE` at the call; an empty vector
+or one holding `NAN` gives its result without allocating. No BNMath member
+answers a failure with a value: a broken host contract stops with
+`LIBRARY_CONTRACT_BROKEN`.
+
 - `MEAN` resolves the non-finite values first: any `NAN` gives `NAN`; `INF`
   and `-INF` together give `NAN`; otherwise an `INF` gives `INF` and a
   `-INF` gives `-INF`. With finite values, `MEAN` is the compensated

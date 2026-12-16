@@ -8,6 +8,7 @@
 //! on the corrected two-pass kernel of `VARIANCE`.
 
 use crate::binary64::CompensatedSum;
+use crate::sample::Values;
 
 /// The two vectors of a covariance or correlation differ in length; the
 /// backends report `VECTOR_LENGTH_MISMATCH`.
@@ -33,21 +34,17 @@ struct CoMoments {
 impl CoMoments {
     /// The sums, or `None` when one of them overflows.
     #[allow(clippy::cast_precision_loss)] // n beyond 2^53 values is not addressable
-    fn of(x: &[f64], y: &[f64], scale: f64) -> Option<Self> {
+    fn of(x: impl Values, y: impl Values, scale: f64) -> Option<Self> {
         let count = x.len() as f64;
-        let mean = |values: &[f64]| {
-            let mut sum = CompensatedSum::new();
-            for value in values {
-                sum.add(value * scale);
-            }
-            sum.total() / count
-        };
-        let (mean_x, mean_y) = (mean(x), mean(y));
+        let (mean_x, mean_y) = (
+            scaled_mean(x.clone(), scale, count),
+            scaled_mean(y.clone(), scale, count),
+        );
         if !mean_x.is_finite() || !mean_y.is_finite() {
             return None;
         }
         let mut sums = [(); 5].map(|()| CompensatedSum::new());
-        for (x, y) in x.iter().zip(y) {
+        for (x, y) in x.zip(y) {
             let d = x * scale - mean_x;
             let e = y * scale - mean_y;
             for (sum, term) in sums.iter_mut().zip([d, e, d * e, d * d, e * e]) {
@@ -80,9 +77,18 @@ impl CoMoments {
     }
 }
 
+/// The mean of `values · scale` over `count`, compensated.
+fn scaled_mean(values: impl Values, scale: f64, count: f64) -> f64 {
+    let mut sum = CompensatedSum::new();
+    for value in values {
+        sum.add(value * scale);
+    }
+    sum.total() / count
+}
+
 /// `NAN` unless both vectors hold at least two values, all finite.
-fn defined(x: &[f64], y: &[f64]) -> bool {
-    x.len() >= 2 && x.iter().chain(y).all(|value| value.is_finite())
+fn defined(x: impl Values, y: impl Values) -> bool {
+    x.len() >= 2 && x.chain(y).all(f64::is_finite)
 }
 
 /// `BNMath.Covariance`, the sample covariance (`n - 1`). An overflow is
@@ -97,14 +103,31 @@ fn defined(x: &[f64], y: &[f64]) -> bool {
 ///
 /// Never: values scaled by `2^-540` cannot overflow the sums.
 pub fn covariance(x: &[f64], y: &[f64]) -> Result<f64, LengthMismatch> {
+    covariance_values(x.iter().copied(), y.iter().copied())
+}
+
+/// [`covariance`] of values read in place.
+///
+/// # Errors
+///
+/// `LengthMismatch` when `x` and `y` differ in length.
+///
+/// # Panics
+///
+/// Never: values scaled by `2^-540` cannot overflow the sums.
+#[allow(
+    clippy::expect_used,
+    reason = "proved: values scaled by 2^-540 cannot overflow the sums"
+)]
+pub fn covariance_values(x: impl Values, y: impl Values) -> Result<f64, LengthMismatch> {
     if x.len() != y.len() {
         return Err(LengthMismatch);
     }
-    if !defined(x, y) {
+    if !defined(x.clone(), y.clone()) {
         return Ok(f64::NAN);
     }
     let divisor = |moments: &CoMoments| moments.count - 1.0;
-    if let Some(moments) = CoMoments::of(x, y, 1.0)
+    if let Some(moments) = CoMoments::of(x.clone(), y.clone(), 1.0)
         && moments.co_moment().is_finite()
     {
         return Ok(moments.co_moment() / divisor(&moments));
@@ -128,13 +151,30 @@ pub fn covariance(x: &[f64], y: &[f64]) -> Result<f64, LengthMismatch> {
 ///
 /// Never: values scaled by `2^-540` cannot overflow the sums.
 pub fn correlation(x: &[f64], y: &[f64]) -> Result<f64, LengthMismatch> {
+    correlation_values(x.iter().copied(), y.iter().copied())
+}
+
+/// [`correlation`] of values read in place.
+///
+/// # Errors
+///
+/// `LengthMismatch` when `x` and `y` differ in length.
+///
+/// # Panics
+///
+/// Never: values scaled by `2^-540` cannot overflow the sums.
+#[allow(
+    clippy::expect_used,
+    reason = "proved: values scaled by 2^-540 cannot overflow the sums"
+)]
+pub fn correlation_values(x: impl Values, y: impl Values) -> Result<f64, LengthMismatch> {
     if x.len() != y.len() {
         return Err(LengthMismatch);
     }
-    if !defined(x, y) || constant(x) || constant(y) {
+    if !defined(x.clone(), y.clone()) || constant(x.clone()) || constant(y.clone()) {
         return Ok(f64::NAN);
     }
-    let moments = CoMoments::of(x, y, 1.0)
+    let moments = CoMoments::of(x.clone(), y.clone(), 1.0)
         .filter(|moments| moments.co_moment().is_finite())
         .or_else(|| CoMoments::of(x, y, 2f64.powi(-ASSOCIATION_SCALE_EXPONENT)))
         .expect("scaled values cannot overflow the sums");
@@ -156,6 +196,9 @@ pub fn correlation(x: &[f64], y: &[f64]) -> Result<f64, LengthMismatch> {
 
 /// Whether every value equals the first: the variance is zero.
 #[allow(clippy::float_cmp)] // equal values are exactly equal
-fn constant(values: &[f64]) -> bool {
-    values.iter().all(|value| *value == values[0])
+fn constant(mut values: impl Values) -> bool {
+    let Some(first) = values.next() else {
+        return true;
+    };
+    values.all(|value| value == first)
 }

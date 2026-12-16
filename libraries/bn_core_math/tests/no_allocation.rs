@@ -98,21 +98,21 @@ fn the_reductions_without_a_sort_allocate_nothing() {
     for statistic in ONE_PASS {
         assert_eq!(
             allocations_of(|| {
-                black_box(reduce_f64(statistic, &floats));
+                let _ = black_box(reduce_f64(statistic, &floats));
             }),
             0,
             "{statistic:?} of FLOAT"
         );
         assert_eq!(
             allocations_of(|| {
-                black_box(reduce(statistic, &integers));
+                let _ = black_box(reduce(statistic, &integers));
             }),
             0,
             "{statistic:?} of INTEGER"
         );
         assert_eq!(
             allocations_of(|| {
-                black_box(reduce_f64(statistic, &overflowing));
+                let _ = black_box(reduce_f64(statistic, &overflowing));
             }),
             0,
             "{statistic:?} on the overflow path"
@@ -152,7 +152,7 @@ fn the_counter_sees_the_copy_of_an_order_statistic() {
     let floats = [3.0, 1.0, 2.0];
     assert!(
         allocations_of(|| {
-            black_box(reduce_f64(Statistic::Median, &floats));
+            let _ = black_box(reduce_f64(Statistic::Median, &floats));
         }) > 0
     );
 }

@@ -2,7 +2,8 @@
 # All shapes, default symbols (`bn_math_<member>`) and pure-BN body members
 # (`Gcd`, `Lcm`, `DegreeToRad`, `RadToDegree`, `DegreeToRad_FLOAT32`,
 # `RadToDegree_FLOAT32`) are derived from BNMath.bn; only `stop` contracts
-# are declared explicitly below.
+# are declared below. Every native member has one, so each crosses with a
+# status and a failure is never a value.
 binding	2
 abi	0
 archive	bn_math
@@ -36,3 +37,90 @@ stop	MIN_FLOAT32_VECTOR	INDEX_OUT_OF_BOUNDS
 stop	MAX_FLOAT32_VECTOR	INDEX_OUT_OF_BOUNDS
 stop	MIN_FLOAT64_VECTOR	INDEX_OUT_OF_BOUNDS
 stop	MAX_FLOAT64_VECTOR	INDEX_OUT_OF_BOUNDS
+
+# Order statistics sort one copy of the vector, allocated fallibly.
+stop	MEDIAN	ALLOCATION_TOO_LARGE
+stop	QUARTILE1	ALLOCATION_TOO_LARGE
+stop	QUARTILE3	ALLOCATION_TOO_LARGE
+stop	MODE	ALLOCATION_TOO_LARGE
+stop	Quantile	ALLOCATION_TOO_LARGE
+
+# Every other native member: its failures stop with LIBRARY_CONTRACT_BROKEN,
+# so no member ever answers a failure with a value.
+stop	ABS
+stop	ABS_BYTE
+stop	ABS_FLOAT32
+stop	ABS_FLOAT64
+stop	ABS_UINT16
+stop	ABS_UINT32
+stop	ABS_UINT64
+stop	ACOS
+stop	ASIN
+stop	ATAN
+stop	ATAN2
+stop	CEIL
+stop	COS
+stop	EXP
+stop	FLOOR
+stop	FMA
+stop	HYPOT
+stop	Kurtosis
+stop	LOG
+stop	LOG10
+stop	LOG2
+stop	MAX
+stop	MAX_BYTE
+stop	MAX_FLOAT32
+stop	MAX_FLOAT64
+stop	MAX_INT16
+stop	MAX_INT32
+stop	MAX_INT64
+stop	MAX_INT8
+stop	MAX_UINT16
+stop	MAX_UINT32
+stop	MAX_UINT64
+stop	MEAN
+stop	MIN
+stop	MIN_BYTE
+stop	MIN_FLOAT32
+stop	MIN_FLOAT64
+stop	MIN_INT16
+stop	MIN_INT32
+stop	MIN_INT64
+stop	MIN_INT8
+stop	MIN_UINT16
+stop	MIN_UINT32
+stop	MIN_UINT64
+stop	PKurtosis
+stop	POW
+stop	Product
+stop	PSkewness
+stop	PStdev
+stop	PVariance
+stop	RANGE
+stop	ROUND
+stop	SIGN
+stop	SIGN_BYTE
+stop	SIGN_FLOAT32
+stop	SIGN_FLOAT64
+stop	SIGN_INT16
+stop	SIGN_INT32
+stop	SIGN_INT64
+stop	SIGN_INT8
+stop	SIGN_UINT16
+stop	SIGN_UINT32
+stop	SIGN_UINT64
+stop	SIN
+stop	Skewness
+stop	SQRT
+stop	STDEV
+stop	StudentT
+stop	StudentTPvalue
+stop	StudentTQuantile
+stop	Sum
+stop	TAN
+stop	TOHOUR
+stop	TOTIMESTAMP
+stop	TOWEEKDAY
+stop	TRUNC
+stop	VARIANCE

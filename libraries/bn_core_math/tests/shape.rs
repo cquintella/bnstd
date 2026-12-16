@@ -21,7 +21,17 @@
     reason = "integration tests and test helpers"
 )]
 
-use bn_core_math::{Reduction, Statistic, reduce, reduce_f64};
+use bn_core_math::{Reduction, Statistic};
+
+/// The slice reductions return `Err` only when an order statistic cannot
+/// copy its values, which a test sample never reaches.
+fn reduce(statistic: Statistic, values: &[i32]) -> Reduction {
+    bn_core_math::reduce(statistic, values).expect("a test sample is copied")
+}
+
+fn reduce_f64(statistic: Statistic, values: &[f64]) -> Reduction {
+    bn_core_math::reduce_f64(statistic, values).expect("a test sample is copied")
+}
 
 fn value(statistic: Statistic, values: &[f64]) -> f64 {
     match reduce_f64(statistic, values) {

@@ -13,9 +13,9 @@ use std::mem::{offset_of, size_of};
 use std::ptr;
 
 use crate::abi_types::{
-    ABI_VERSION, BN_NULL_ARGUMENT, BN_OK, BN_STOP, BnArcRegister, BnArcRelease, BnArcResolve,
-    BnLibraryDestructor, BnStringBytes, BnStringNew, BnStringRelease, HOST_STRING_MAX_BYTES,
-    bn_ctx, bn_host_v1, host_table_has_slot,
+    ABI_VERSION, BN_NULL_ARGUMENT, BN_OK, BN_PANICKED, BN_STOP, BnArcRegister, BnArcRelease,
+    BnArcResolve, BnLibraryDestructor, BnStringBytes, BnStringNew, BnStringRelease,
+    HOST_STRING_MAX_BYTES, bn_ctx, bn_host_v1, host_table_has_slot,
 };
 
 pub const DIAG_ALLOCATION_TOO_LARGE: &CStr = c"ALLOCATION_TOO_LARGE";
@@ -26,9 +26,13 @@ pub const DIAG_NUMERIC_OVERFLOW: &CStr = c"NUMERIC_OVERFLOW";
 pub const DIAG_VECTOR_LENGTH_MISMATCH: &CStr = c"VECTOR_LENGTH_MISMATCH";
 const EMPTY_CSTR: &CStr = c"";
 
-/// Prevents any Rust panic from unwinding across an `extern "C"` ABI boundary.
-pub fn guarded<R>(fallback: R, body: impl FnOnce() -> R + std::panic::UnwindSafe) -> R {
-    std::panic::catch_unwind(body).unwrap_or(fallback)
+/// Runs the body of an `extern "C"` export and returns its status; a panic
+/// never unwinds across the boundary and returns [`BN_PANICKED`].
+///
+/// The body returns a status, never a value: a result travels through an
+/// out-slot, so a failure can never be answered with data.
+pub fn guarded(body: impl FnOnce() -> i32 + std::panic::UnwindSafe) -> i32 {
+    std::panic::catch_unwind(body).unwrap_or(BN_PANICKED)
 }
 
 #[must_use]
@@ -514,4 +518,90 @@ pub fn record_stop(ctx: Option<&bn_ctx>, diag_code: &'static CStr) -> i32 {
         }
     }
     BN_STOP
+}
+
+/// What the body of an export produced: its value, or the non-zero status
+/// the host stops on (`BN_STOP` from [`record_stop`], or a broken contract).
+pub type Outcome<T> = Result<T, i32>;
+
+/// The one protocol of an export whose result travels through `out`
+/// (`value-memory-abi.md`, "Native member result statuses"): the out-slot is
+/// checked and initialised first, the context validated and its report
+/// cleared, `body` runs with panics contained, and its value is written to
+/// `out` with status `BN_OK`, or its status returned with `out` holding only
+/// the initial value. A failure is never written as a value.
+///
+/// # Safety
+///
+/// `ctx` must be null or point to a `bn_ctx` readable for this call, and
+/// `out`, when non-null and aligned, must be writable for one `T`.
+#[allow(
+    unsafe_code,
+    reason = "C ABI: the shared export protocol over validated slots"
+)]
+pub unsafe fn export<T: Copy + Default + std::panic::RefUnwindSafe>(
+    ctx: *const bn_ctx,
+    out: *mut T,
+    body: impl FnOnce(Option<&bn_ctx>) -> Outcome<T> + std::panic::UnwindSafe,
+) -> i32 {
+    guarded(|| {
+        // SAFETY: the caller makes a valid `out` writable for one `T`;
+        // `write_out_slot` refuses a null or misaligned one.
+        let status = unsafe { write_out_slot(out, T::default()) };
+        if status != BN_OK {
+            return status;
+        }
+        let run = |ctx_ref: Option<&bn_ctx>| {
+            clear_report(ctx_ref);
+            match body(ctx_ref) {
+                // SAFETY: `out` was validated and written above.
+                Ok(value) => unsafe { write_out_slot(out, value) },
+                Err(status) => status,
+            }
+        };
+        // SAFETY: the caller makes `ctx` readable for this call.
+        unsafe { with_validated_ctx(ctx, run) }
+    })
+}
+
+/// The `NA` flag of a `T OR NA` result that carries `NA`.
+const NA_FLAG_SET: u8 = 1;
+
+/// [`export`] for a `FLOAT OR NA` result: `body` yields `Some(value)` or
+/// `None` for `NA`, which travels through the `na` flag with status `BN_OK`.
+///
+/// # Safety
+///
+/// As [`export`], and `na`, when non-null and aligned, must be writable for
+/// one `u8`.
+#[allow(
+    unsafe_code,
+    reason = "C ABI: the shared export protocol over validated slots"
+)]
+pub unsafe fn export_or_na(
+    ctx: *const bn_ctx,
+    out: *mut f64,
+    na: *mut u8,
+    body: impl FnOnce(Option<&bn_ctx>) -> Outcome<Option<f64>> + std::panic::UnwindSafe,
+) -> i32 {
+    // SAFETY: the caller makes a valid `na` writable for one `u8`;
+    // `write_out_slot` refuses a null or misaligned one.
+    let status = unsafe { write_out_slot(na, 0) };
+    if status != BN_OK {
+        return status;
+    }
+    let value_or_flag = |ctx_ref: Option<&bn_ctx>| {
+        let Some(value) = body(ctx_ref)? else {
+            // SAFETY: `na` was validated and written above.
+            let status = unsafe { write_out_slot(na, NA_FLAG_SET) };
+            return if status == BN_OK {
+                Ok(0.0)
+            } else {
+                Err(status)
+            };
+        };
+        Ok(value)
+    };
+    // SAFETY: the caller upholds `export`'s contract for `ctx` and `out`.
+    unsafe { export(ctx, out, value_or_flag) }
 }

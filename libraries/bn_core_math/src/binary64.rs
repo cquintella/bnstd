@@ -26,7 +26,9 @@ pub(crate) fn decompose(value: f64) -> (f64, i64) {
         return (magnitude, power - i64::from(FRACTION_BITS));
     }
     let bits = value.to_bits();
-    let stored = i64::try_from(bits >> FRACTION_BITS).expect("a positive f64 has no sign bit");
+    // A positive f64 has no sign bit, so the shifted bits are the 11-bit
+    // stored exponent and reinterpret exactly.
+    let stored = (bits >> FRACTION_BITS).cast_signed();
     let magnitude =
         f64::from_bits((bits & FRACTION_MASK) | (EXPONENT_BIAS.unsigned_abs() << FRACTION_BITS));
     (magnitude, stored - EXPONENT_BIAS)

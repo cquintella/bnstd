@@ -525,12 +525,12 @@ pub fn zscore_column<T: Clone>(
     let (mean, stdev) = if numeric.is_empty() {
         (f64::NAN, f64::NAN)
     } else {
-        use bn_core_math::{Reduction, Statistic, reduce_f64};
-        let m = match reduce_f64(Statistic::Mean, &numeric) {
+        use bn_core_math::{Reduction, Statistic};
+        let m = match reduce_column(Statistic::Mean, &numeric) {
             Reduction::Float(val) => val,
             Reduction::Na => f64::NAN,
         };
-        let s = match reduce_f64(Statistic::Stdev, &numeric) {
+        let s = match reduce_column(Statistic::Stdev, &numeric) {
             Reduction::Float(val) => val,
             Reduction::Na => f64::NAN,
         };
@@ -573,7 +573,7 @@ pub fn dataframe_reduce_column<T>(
     method: &str,
     to_f64: impl Fn(&T) -> Result<Option<f64>, DataFailure>,
 ) -> Result<bn_core_math::Reduction, DataFailure> {
-    use bn_core_math::{Reduction, Statistic, reduce_f64};
+    use bn_core_math::{Reduction, Statistic};
     let Some(column) = frame
         .columns
         .iter()
@@ -617,7 +617,20 @@ pub fn dataframe_reduce_column<T>(
             )));
         }
     };
-    Ok(reduce_f64(statistic, &numeric))
+    Ok(reduce_column(statistic, &numeric))
+}
+
+/// A column reduction. `bndata.md` has no rule for a column whose order
+/// statistic cannot copy its values, so this keeps the behaviour the
+/// column buffer itself already has: allocation failure ends the process as
+/// any infallible Rust allocation does. Interim until BNData states the rule.
+fn reduce_column(statistic: bn_core_math::Statistic, values: &[f64]) -> bn_core_math::Reduction {
+    bn_core_math::reduce_f64(statistic, values).unwrap_or_else(|bn_core_math::AllocationFailed| {
+        std::alloc::handle_alloc_error(
+            std::alloc::Layout::array::<f64>(values.len())
+                .unwrap_or(std::alloc::Layout::new::<f64>()),
+        )
+    })
 }
 
 /// Copies typed values from a named column into an output slice using an adapter closure.

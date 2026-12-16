@@ -3,13 +3,20 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Checked numeric vector decoding shared by `bn_math` and `bn_data` across
-//! the Basic Next ABI-0 boundary (`value-memory-abi.md`).
+//! Numeric vectors read in place across the Basic Next ABI-0 boundary
+//! (`value-memory-abi.md`: the callee borrows the buffer for the call and
+//! neither retains nor frees it).
+//!
+//! Invariant: a vector is handed to a provider only as [`Typed`] elements
+//! borrowed for the closure of [`with_elements`], decoded from bytes one
+//! element at a time. Nothing is copied or allocated, so no element count
+//! needs a cap beyond what the ABI types allow (`len: i32`, so at most
+//! `i32::MAX` elements, `16 GiB` of bytes); no typed reference to the host
+//! memory is formed, so its alignment does not matter; every bit pattern is
+//! a valid integer or float, so no element is invalid.
 
-use std::mem::size_of;
-
-/// Hard upper bound on elements read in a single native vector call (DEC-70).
-pub const MAX_NUMERIC_ELEMENTS: usize = 64 * 1024 * 1024;
+use std::fmt;
+use std::marker::PhantomData;
 
 /// Numeric vector element type codes matching `bn_types::numeric_abi::NumericElement`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -62,134 +69,201 @@ impl NumericElement {
     }
 }
 
-/// Decoded elements of a numeric vector: integers exactly, floats widened to `f64`.
-#[derive(Clone, Debug, PartialEq)]
-pub enum NumericValues {
-    Integers(Vec<i128>),
-    Floats(Vec<f64>),
+/// A numeric element type as the host lays it out: native-endian bytes.
+pub trait Native: Copy + fmt::Debug + sealed::Sealed {
+    /// The element's bytes.
+    type Bytes: Copy + 'static;
+    /// The element the bytes encode.
+    fn decode(bytes: Self::Bytes) -> Self;
+    /// `bytes` split into elements; `bytes` holds a whole number of them.
+    fn split(bytes: &[u8]) -> &[Self::Bytes];
 }
 
-impl NumericValues {
-    /// Converts integer elements to `FLOAT` (`f64`) element by element.
-    #[must_use]
-    #[allow(
-        clippy::cast_precision_loss,
-        reason = "BN numeric-vector to FLOAT widening is specified element by element"
-    )]
-    pub fn into_floats(self) -> Vec<f64> {
-        match self {
-            Self::Integers(values) => values.into_iter().map(|value| value as f64).collect(),
-            Self::Floats(values) => values,
+mod sealed {
+    pub trait Sealed {}
+}
+
+macro_rules! native {
+    ($($ty:ty),*) => {$(
+        impl sealed::Sealed for $ty {}
+
+        impl Native for $ty {
+            type Bytes = [u8; size_of::<$ty>()];
+
+            fn decode(bytes: Self::Bytes) -> Self {
+                <$ty>::from_ne_bytes(bytes)
+            }
+
+            fn split(bytes: &[u8]) -> &[Self::Bytes] {
+                bytes.as_chunks::<{ size_of::<$ty>() }>().0
+            }
+        }
+    )*};
+}
+
+native!(u8, i8, i16, u16, i32, u32, i64, u64, f32, f64);
+
+/// The elements of one type, decoded in index order from borrowed bytes.
+pub struct Elements<'a, T: Native> {
+    bytes: std::slice::Iter<'a, T::Bytes>,
+    element: PhantomData<T>,
+}
+
+impl<'a, T: Native> Elements<'a, T> {
+    fn of(bytes: &'a [u8]) -> Self {
+        Self {
+            bytes: T::split(bytes).iter(),
+            element: PhantomData,
         }
     }
 }
 
-/// Reads `len` elements of type `element` starting at `ptr`.
+impl<T: Native> Clone for Elements<'_, T> {
+    fn clone(&self) -> Self {
+        Self {
+            bytes: self.bytes.clone(),
+            element: PhantomData,
+        }
+    }
+}
+
+impl<T: Native> fmt::Debug for Elements<'_, T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Elements")
+            .field("remaining", &self.bytes.len())
+            .finish()
+    }
+}
+
+impl<T: Native> Iterator for Elements<'_, T> {
+    type Item = T;
+
+    fn next(&mut self) -> Option<T> {
+        self.bytes.next().map(|bytes| T::decode(*bytes))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.bytes.size_hint()
+    }
+}
+
+impl<T: Native> ExactSizeIterator for Elements<'_, T> {}
+
+/// A vector's elements in their declared type.
+#[derive(Clone, Debug)]
+pub enum Typed<'a> {
+    Byte(Elements<'a, u8>),
+    Int8(Elements<'a, i8>),
+    Int16(Elements<'a, i16>),
+    Int32(Elements<'a, i32>),
+    Int64(Elements<'a, i64>),
+    UInt16(Elements<'a, u16>),
+    UInt32(Elements<'a, u32>),
+    UInt64(Elements<'a, u64>),
+    Float32(Elements<'a, f32>),
+    Float64(Elements<'a, f64>),
+}
+
+impl<'a> Typed<'a> {
+    fn of(kind: NumericElement, bytes: &'a [u8]) -> Self {
+        match kind {
+            NumericElement::Byte => Self::Byte(Elements::of(bytes)),
+            NumericElement::Int8 => Self::Int8(Elements::of(bytes)),
+            NumericElement::Int16 => Self::Int16(Elements::of(bytes)),
+            NumericElement::Int32 => Self::Int32(Elements::of(bytes)),
+            NumericElement::Int64 => Self::Int64(Elements::of(bytes)),
+            NumericElement::UInt16 => Self::UInt16(Elements::of(bytes)),
+            NumericElement::UInt32 => Self::UInt32(Elements::of(bytes)),
+            NumericElement::UInt64 => Self::UInt64(Elements::of(bytes)),
+            NumericElement::Float32 => Self::Float32(Elements::of(bytes)),
+            NumericElement::Float64 => Self::Float64(Elements::of(bytes)),
+        }
+    }
+
+    /// The number of elements.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Byte(elements) => elements.len(),
+            Self::Int8(elements) => elements.len(),
+            Self::Int16(elements) => elements.len(),
+            Self::Int32(elements) => elements.len(),
+            Self::Int64(elements) => elements.len(),
+            Self::UInt16(elements) => elements.len(),
+            Self::UInt32(elements) => elements.len(),
+            Self::UInt64(elements) => elements.len(),
+            Self::Float32(elements) => elements.len(),
+            Self::Float64(elements) => elements.len(),
+        }
+    }
+
+    /// Whether there are no elements.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// Runs `body` on the `len` elements of type `element` at `ptr`, borrowed
+/// for the call of `body` only.
 ///
-/// Returns `None` if `element` is unknown, `len < 0`, `len > MAX_NUMERIC_ELEMENTS`,
-/// `ptr` is null with `len > 0`, or the total byte span overflows `isize::MAX`.
+/// Returns `None`, without reading, when `element` is no element code,
+/// `len < 0`, `ptr` is null with `len > 0`, or the byte span exceeds
+/// `isize::MAX`. An empty vector never reads `ptr`.
 ///
 /// # Safety
 ///
-/// When `len > 0`, `ptr` must point to at least `len * element.byte_width()`
-/// readable bytes of initialized contiguous elements valid for the duration of
-/// this call.
+/// When `len > 0`, `ptr` must point to `len * element.byte_width()`
+/// initialized bytes that stay readable and unwritten while `body` runs.
 #[allow(
     unsafe_code,
-    reason = "C ABI: reads validated contiguous numeric vector elements with read_unaligned"
+    reason = "C ABI: borrows a validated host vector for the call of `body`"
 )]
-#[must_use]
-pub unsafe fn read_numeric_elements(
+pub unsafe fn with_elements<R>(
     ptr: *const u8,
     len: i32,
     element: i32,
-) -> Option<NumericValues> {
+    body: impl FnOnce(Typed<'_>) -> R,
+) -> Option<R> {
     let kind = NumericElement::from_code(element)?;
     let count = usize::try_from(len).ok()?;
     if count == 0 {
-        return Some(if kind.is_float() {
-            NumericValues::Floats(Vec::new())
-        } else {
-            NumericValues::Integers(Vec::new())
-        });
+        return Some(body(Typed::of(kind, &[])));
     }
-    if ptr.is_null() || count > MAX_NUMERIC_ELEMENTS {
+    if ptr.is_null() {
         return None;
     }
     let total_bytes = count.checked_mul(kind.byte_width())?;
     isize::try_from(total_bytes).ok()?;
-    // SAFETY: caller guarantees `ptr` covers `total_bytes <= isize::MAX` readable bytes.
+    // SAFETY: `ptr` is non-null and, by the caller's contract, covers
+    // `total_bytes <= isize::MAX` initialized bytes that no one writes while
+    // `body` runs; the slice does not outlive `body`.
     let bytes = unsafe { std::slice::from_raw_parts(ptr, total_bytes) };
-
-    macro_rules! read_typed {
-        ($elem:ty) => {{
-            const WIDTH: usize = size_of::<$elem>();
-            let mut out = Vec::new();
-            out.try_reserve_exact(count).ok()?;
-            for chunk in bytes.chunks_exact(WIDTH) {
-                let mut raw = [0_u8; WIDTH];
-                raw.copy_from_slice(chunk);
-                out.push(<$elem>::from_ne_bytes(raw));
-            }
-            out
-        }};
-    }
-
-    macro_rules! read_ints {
-        ($elem:ty) => {{
-            let raw = read_typed!($elem);
-            let mut out = Vec::new();
-            out.try_reserve_exact(raw.len()).ok()?;
-            for value in raw {
-                out.push(i128::from(value));
-            }
-            NumericValues::Integers(out)
-        }};
-    }
-
-    Some(match kind {
-        NumericElement::Byte => read_ints!(u8),
-        NumericElement::Int8 => read_ints!(i8),
-        NumericElement::Int16 => read_ints!(i16),
-        NumericElement::Int32 => read_ints!(i32),
-        NumericElement::Int64 => read_ints!(i64),
-        NumericElement::UInt16 => read_ints!(u16),
-        NumericElement::UInt32 => read_ints!(u32),
-        NumericElement::UInt64 => read_ints!(u64),
-        NumericElement::Float32 => {
-            let raw = read_typed!(f32);
-            let mut out = Vec::new();
-            out.try_reserve_exact(raw.len()).ok()?;
-            for value in raw {
-                out.push(f64::from(value));
-            }
-            NumericValues::Floats(out)
-        }
-        NumericElement::Float64 => NumericValues::Floats(read_typed!(f64)),
-    })
+    Some(body(Typed::of(kind, bytes)))
 }
 
-/// Reads a vector whose declared element type is `expected`: any other
-/// element code is a broken library contract and returns `None`, so a typed
-/// export never reinterprets or truncates another element type.
+/// [`with_elements`] for a vector whose declared element type is
+/// `expected`: any other element code is a broken library contract and
+/// returns `None`, so a typed export never reinterprets another type.
 ///
 /// # Safety
 ///
-/// Same contract as [`read_numeric_elements`].
+/// Same contract as [`with_elements`].
 #[allow(
     unsafe_code,
-    reason = "C ABI: delegates to the audited numeric vector reader"
+    reason = "C ABI: delegates to the audited in-place vector reader"
 )]
-#[must_use]
-pub unsafe fn read_numeric_elements_of(
+pub unsafe fn with_elements_of<R>(
     ptr: *const u8,
     len: i32,
     element: i32,
     expected: NumericElement,
-) -> Option<NumericValues> {
+    body: impl FnOnce(Typed<'_>) -> R,
+) -> Option<R> {
     if NumericElement::from_code(element)? != expected {
         return None;
     }
-    // SAFETY: the caller upholds `read_numeric_elements` preconditions.
-    unsafe { read_numeric_elements(ptr, len, element) }
+    // SAFETY: the caller upholds `with_elements` preconditions.
+    unsafe { with_elements(ptr, len, element, body) }
 }

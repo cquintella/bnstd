@@ -17,10 +17,21 @@
     reason = "integration tests and test helpers"
 )]
 
-use bn_core_math::{
-    Reduction, Statistic, quantile, quantile_f64, reduce_f64, vmax_f64, vmax_i32, vmin_f64,
-    vmin_i32,
-};
+use bn_core_math::{Reduction, Statistic, vmax_f64, vmax_i32, vmin_f64, vmin_i32};
+
+/// The slice reductions return `Err` only when an order statistic cannot
+/// copy its values, which a test sample never reaches.
+fn reduce_f64(statistic: Statistic, values: &[f64]) -> Reduction {
+    bn_core_math::reduce_f64(statistic, values).expect("a test sample is copied")
+}
+
+fn quantile(values: &[i32], p: f64) -> f64 {
+    bn_core_math::quantile(values, p).expect("a test sample is copied")
+}
+
+fn quantile_f64(values: &[f64], p: f64) -> f64 {
+    bn_core_math::quantile_f64(values, p).expect("a test sample is copied")
+}
 
 const EVERY_STATISTIC: [Statistic; 14] = [
     Statistic::Mean,

@@ -9,7 +9,13 @@
     reason = "exact binary64 comparison on dyadic test values"
 )]
 mod tests {
-    use bn_core_math::{Reduction, Statistic, reduce_f64};
+    use bn_core_math::{Reduction, Statistic};
+
+    /// The slice reduction returns `Err` only when an order statistic cannot
+    /// copy its values, which a test sample never reaches.
+    fn reduce_f64(statistic: Statistic, values: &[f64]) -> Reduction {
+        bn_core_math::reduce_f64(statistic, values).expect("a test sample is copied")
+    }
 
     #[test]
     fn float_reductions_match_the_bnmath_contract() {

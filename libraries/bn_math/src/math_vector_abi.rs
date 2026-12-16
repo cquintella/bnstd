@@ -4,43 +4,75 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! Isolated C ABI vector statistics and algebraic reductions for `BNMath`
-//! (`binding 2`, ABI 0).
+//! (`binding 2`, ABI 0). Every vector is read in place; only the order
+//! statistics copy it, fallibly (bnmath.md, "Order, summation and
+//! overflow").
 
 #![allow(
     clippy::not_unsafe_ptr_arg_deref,
     reason = "C ABI callers own output slots"
 )]
 
-use bn_core_math::{Reduction, Statistic};
-use bn_provider_abi::abi_types::{BN_NULL_ARGUMENT, BN_STOP, bn_ctx};
-use bn_provider_abi::host::{
-    DIAG_VECTOR_LENGTH_MISMATCH, clear_report, guarded, record_stop, with_validated_ctx,
-    write_out_slot,
-};
-use bn_provider_abi::numeric::{NumericValues, read_numeric_elements};
+use bn_core_math::{LengthMismatch, Reduction, Statistic};
+use bn_provider_abi::abi_types::{BN_NULL_ARGUMENT, bn_ctx};
+use bn_provider_abi::host::{DIAG_VECTOR_LENGTH_MISMATCH, Outcome, export_or_na, record_stop};
+use bn_provider_abi::numeric::Typed;
 
-/// The `NA` flag of a `FLOAT OR NA` result (value-memory-abi.md).
-const NA_FLAG_SET: u8 = 1;
-/// The flag of a `FLOAT OR NA` result that carries a value.
-const NA_FLAG_CLEAR: u8 = 0;
+use crate::vector::{Floats, allocation_stop, each_typed, read};
 
-/// Reads `len` elements of `element` at `ptr` via `bn_provider_abi::numeric`.
-///
-/// # Safety
-/// Caller upholds the `read_numeric_elements` readable-buffer contract.
-#[allow(unsafe_code, reason = "delegates to audited numeric vector reader")]
-pub(crate) unsafe fn read_elements(
-    ptr: *const u8,
-    len: i32,
-    element: i32,
-) -> Option<NumericValues> {
-    // SAFETY: caller upholds `read_numeric_elements` preconditions.
-    unsafe { read_numeric_elements(ptr, len, element) }
+/// One statistic of the host vector `(ptr, len, element)`.
+#[allow(unsafe_code, reason = "C ABI: reads the host vector for one call")]
+fn statistic(
+    ctx: Option<&bn_ctx>,
+    statistic: Statistic,
+    (ptr, len, element): (*const u8, i32, i32),
+) -> Outcome<Reduction> {
+    let reduce = |typed: Typed<'_>| {
+        Ok(each_typed!(typed, elements => bn_core_math::reduce_elements(statistic, elements)))
+    };
+    // SAFETY: the host passes a readable vector for this call.
+    unsafe { read(ptr, len, element, reduce) }?.map_err(allocation_stop(ctx))
 }
 
-/// `MODE` of the vector, `FLOAT OR NA`: status `0` with the value in `out`, or
-/// with `1` in the `na` flag for `NA`. Any other status is a broken contract
-/// the host stops on; it never reads as `NA`.
+/// A statistic whose result is a `FLOAT`: `NA` is not one of its values, so
+/// it would be a broken contract, never data.
+fn float_statistic(
+    ctx: Option<&bn_ctx>,
+    which: Statistic,
+    vector: (*const u8, i32, i32),
+) -> Outcome<f64> {
+    match statistic(ctx, which, vector)? {
+        Reduction::Float(value) => Ok(value),
+        Reduction::Na => Err(BN_NULL_ARGUMENT),
+    }
+}
+
+macro_rules! vector_stat_export {
+    ($($export:ident => $statistic:expr;)*) => {$(
+        status_export!($export(ptr: *const u8, len: i32, element: i32) -> f64, |ctx| {
+            float_statistic(ctx, $statistic, (ptr, len, element))
+        });
+    )*};
+}
+
+vector_stat_export! {
+    bn_math_mean => Statistic::Mean;
+    bn_math_median => Statistic::Median;
+    bn_math_quartile1 => Statistic::Quartile1;
+    bn_math_quartile3 => Statistic::Quartile3;
+    bn_math_range => Statistic::Range;
+    bn_math_stdev => Statistic::Stdev;
+    bn_math_variance => Statistic::Variance;
+    bn_math_p_variance => Statistic::PopulationVariance;
+    bn_math_p_stdev => Statistic::PopulationStdev;
+    bn_math_skewness => Statistic::Skewness;
+    bn_math_kurtosis => Statistic::Kurtosis;
+    bn_math_p_skewness => Statistic::PopulationSkewness;
+    bn_math_p_kurtosis => Statistic::PopulationKurtosis;
+}
+
+/// `MODE` of the vector, `FLOAT OR NA`: `NA` travels through the `na` flag
+/// with status `0`; any other failure is a non-zero status, never `NA`.
 #[allow(unsafe_code, reason = "C ABI exported symbol")]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_math_mode(
@@ -51,180 +83,109 @@ pub extern "C" fn bn_math_mode(
     out: *mut f64,
     na: *mut u8,
 ) -> i32 {
-    guarded(BN_NULL_ARGUMENT, || {
-        // SAFETY: host guarantees `ctx` memory for the duration of this call.
-        unsafe {
-            with_validated_ctx(ctx, clear_report);
-        }
-        // SAFETY: host guarantees readable vector slice for this call.
-        let Some(elements) = (unsafe { read_elements(ptr, len, element) }) else {
-            return BN_NULL_ARGUMENT;
-        };
-        let values = elements.into_floats();
-        let (value, not_available) = match bn_core_math::reduce_f64(Statistic::Mode, &values) {
-            Reduction::Na => (0.0, NA_FLAG_SET),
-            Reduction::Float(value) => (value, NA_FLAG_CLEAR),
-        };
-        // SAFETY: `write_out_slot` validates non-null and alignment before writing.
-        let status = unsafe { write_out_slot(na, not_available) };
-        if status != 0 {
-            return status;
-        }
-        // SAFETY: as above.
-        unsafe { write_out_slot(out, value) }
-    })
+    let body = move |ctx_ref: Option<&bn_ctx>| {
+        Ok(
+            match statistic(ctx_ref, Statistic::Mode, (ptr, len, element))? {
+                Reduction::Float(value) => Some(value),
+                Reduction::Na => None,
+            },
+        )
+    };
+    // SAFETY: the host passes a readable context, out-slot and flag for this
+    // call.
+    unsafe { export_or_na(ctx, out, na, body) }
 }
 
-/// `Sum` of the vector (`bnmath.md`, "Algebraic reductions").
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_math_sum(_ctx: *const bn_ctx, ptr: *const u8, len: i32, element: i32) -> f64 {
-    guarded(f64::NAN, || {
-        // SAFETY: host guarantees readable vector slice for this call.
-        let Some(elements) = (unsafe { read_elements(ptr, len, element) }) else {
-            return f64::NAN;
-        };
-        bn_core_math::sum(&elements.into_floats())
-    })
+/// A reduction of the vector's `FLOAT` values read in place.
+#[allow(unsafe_code, reason = "C ABI: reads the host vector for one call")]
+fn floats_of(
+    (ptr, len, element): (*const u8, i32, i32),
+    reduction: impl FnOnce(Floats<'_>) -> f64,
+) -> Outcome<f64> {
+    // SAFETY: the host passes a readable vector for this call.
+    unsafe { read(ptr, len, element, |typed| Ok(reduction(Floats(typed)))) }
 }
 
-/// `Product` of the vector (`bnmath.md`, "Algebraic reductions").
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_math_product(
-    _ctx: *const bn_ctx,
-    ptr: *const u8,
-    len: i32,
-    element: i32,
-) -> f64 {
-    guarded(f64::NAN, || {
-        // SAFETY: host guarantees readable vector slice for this call.
-        let Some(elements) = (unsafe { read_elements(ptr, len, element) }) else {
-            return f64::NAN;
-        };
-        bn_core_math::product(&elements.into_floats())
+status_export!(bn_math_sum(ptr: *const u8, len: i32, element: i32) -> f64, |ctx| {
+    floats_of((ptr, len, element), |floats: Floats<'_>| {
+        bn_core_math::sum_values(floats)
     })
-}
+});
+status_export!(bn_math_product(ptr: *const u8, len: i32, element: i32) -> f64, |ctx| {
+    floats_of((ptr, len, element), |floats: Floats<'_>| {
+        bn_core_math::product_values(floats)
+    })
+});
 
 /// `Quantile` of the vector at `probability`, R type 7 (`bnmath.md`).
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_math_quantile(
-    _ctx: *const bn_ctx,
-    ptr: *const u8,
-    len: i32,
-    element: i32,
-    probability: f64,
-) -> f64 {
-    guarded(f64::NAN, || {
-        // SAFETY: host guarantees readable vector slice for this call.
-        let Some(elements) = (unsafe { read_elements(ptr, len, element) }) else {
-            return f64::NAN;
-        };
-        let values = elements.into_floats();
-        bn_core_math::quantile_f64(&values, probability)
-    })
-}
-
-macro_rules! vector_stat_export {
-    ($export:ident, $stat:expr) => {
-        #[allow(unsafe_code, reason = "C ABI exported symbol")]
-        #[unsafe(no_mangle)]
-        pub extern "C" fn $export(
-            _ctx: *const bn_ctx,
-            ptr: *const u8,
-            len: i32,
-            element: i32,
-        ) -> f64 {
-            guarded(f64::NAN, || {
-                // SAFETY: host guarantees readable vector slice for this call.
-                let Some(elements) = (unsafe { read_elements(ptr, len, element) }) else {
-                    return f64::NAN;
-                };
-                let values = elements.into_floats();
-                match bn_core_math::reduce_f64($stat, &values) {
-                    Reduction::Float(value) => value,
-                    Reduction::Na => f64::NAN,
-                }
-            })
-        }
+#[allow(unsafe_code, reason = "C ABI: reads the host vector for one call")]
+fn quantile(ctx: Option<&bn_ctx>, vector: (*const u8, i32, i32), probability: f64) -> Outcome<f64> {
+    let (ptr, len, element) = vector;
+    let at = |typed: Typed<'_>| {
+        Ok(each_typed!(typed, elements => bn_core_math::quantile_elements(elements, probability)))
     };
+    // SAFETY: the host passes a readable vector for this call.
+    unsafe { read(ptr, len, element, at) }?.map_err(allocation_stop(ctx))
 }
 
-vector_stat_export!(bn_math_mean, Statistic::Mean);
-vector_stat_export!(bn_math_median, Statistic::Median);
-vector_stat_export!(bn_math_quartile1, Statistic::Quartile1);
-vector_stat_export!(bn_math_quartile3, Statistic::Quartile3);
-vector_stat_export!(bn_math_range, Statistic::Range);
-vector_stat_export!(bn_math_stdev, Statistic::Stdev);
-vector_stat_export!(bn_math_variance, Statistic::Variance);
-vector_stat_export!(bn_math_p_variance, Statistic::PopulationVariance);
-vector_stat_export!(bn_math_p_stdev, Statistic::PopulationStdev);
-vector_stat_export!(bn_math_skewness, Statistic::Skewness);
-vector_stat_export!(bn_math_kurtosis, Statistic::Kurtosis);
-vector_stat_export!(bn_math_p_skewness, Statistic::PopulationSkewness);
-vector_stat_export!(bn_math_p_kurtosis, Statistic::PopulationKurtosis);
+status_export!(
+    bn_math_quantile(ptr: *const u8, len: i32, element: i32, probability: f64) -> f64,
+    |ctx| quantile(ctx, (ptr, len, element), probability)
+);
 
-#[allow(
-    unsafe_code,
-    reason = "C ABI: validates bn_ctx, reads two numeric vectors, writes validated out-slot"
-)]
-fn association(
-    ctx: *const bn_ctx,
-    statistic: fn(&[f64], &[f64]) -> Result<f64, bn_core_math::LengthMismatch>,
+/// A statistic of two vectors read in place; their lengths must agree.
+#[allow(unsafe_code, reason = "C ABI: reads two host vectors for one call")]
+fn association<F>(
+    ctx: Option<&bn_ctx>,
+    statistic: F,
     x: (*const u8, i32, i32),
     y: (*const u8, i32, i32),
-    out: *mut f64,
-) -> i32 {
-    let body = |ctx_ref: Option<&bn_ctx>| {
-        clear_report(ctx_ref);
-        // SAFETY: host guarantees readable vector slice for this call.
-        let Some(x_el) = (unsafe { read_elements(x.0, x.1, x.2) }) else {
-            return BN_NULL_ARGUMENT;
+) -> Outcome<f64>
+where
+    F: FnOnce(Floats<'_>, Floats<'_>) -> Result<f64, LengthMismatch>,
+{
+    let pair = |x_typed: Typed<'_>| {
+        let with_y = |y_typed: Typed<'_>| {
+            statistic(Floats(x_typed), Floats(y_typed))
+                .map_err(|LengthMismatch| record_stop(ctx, DIAG_VECTOR_LENGTH_MISMATCH))
         };
-        // SAFETY: host guarantees readable vector slice for this call.
-        let Some(y_el) = (unsafe { read_elements(y.0, y.1, y.2) }) else {
-            return BN_NULL_ARGUMENT;
-        };
-        let x_vals = x_el.into_floats();
-        let y_vals = y_el.into_floats();
-        match statistic(&x_vals, &y_vals) {
-            // SAFETY: `write_out_slot` validates non-null and alignment before writing.
-            Ok(value) => unsafe { write_out_slot(out, value) },
-            Err(bn_core_math::LengthMismatch) => record_stop(ctx_ref, DIAG_VECTOR_LENGTH_MISMATCH),
-        }
+        // SAFETY: the host passes a readable vector for this call.
+        unsafe { read(y.0, y.1, y.2, with_y) }
     };
-    // SAFETY: host guarantees `ctx` memory for the duration of this call.
-    unsafe { with_validated_ctx(ctx, body) }
+    // SAFETY: the host passes a readable vector for this call.
+    unsafe { read(x.0, x.1, x.2, pair) }
+}
+
+fn covariance(x: Floats<'_>, y: Floats<'_>) -> Result<f64, LengthMismatch> {
+    bn_core_math::covariance_values(x, y)
+}
+
+fn correlation(x: Floats<'_>, y: Floats<'_>) -> Result<f64, LengthMismatch> {
+    bn_core_math::correlation_values(x, y)
+}
+
+fn dot(x: Floats<'_>, y: Floats<'_>) -> Result<f64, LengthMismatch> {
+    bn_core_math::dot_values(x, y)
 }
 
 macro_rules! association_export {
-    ($export:ident, $statistic:path) => {
-        #[allow(unsafe_code, reason = "C ABI exported symbol")]
-        #[unsafe(no_mangle)]
-        pub extern "C" fn $export(
-            ctx: *const bn_ctx,
-            x_ptr: *const u8,
-            x_len: i32,
-            x_element: i32,
-            y_ptr: *const u8,
-            y_len: i32,
-            y_element: i32,
-            out: *mut f64,
-        ) -> i32 {
-            guarded(BN_STOP, || {
-                association(
-                    ctx,
-                    $statistic,
-                    (x_ptr, x_len, x_element),
-                    (y_ptr, y_len, y_element),
-                    out,
-                )
-            })
-        }
-    };
+    ($($export:ident => $statistic:ident;)*) => {$(
+        status_export!(
+            $export(
+                x_ptr: *const u8,
+                x_len: i32,
+                x_element: i32,
+                y_ptr: *const u8,
+                y_len: i32,
+                y_element: i32
+            ) -> f64,
+            |ctx| association(ctx, $statistic, (x_ptr, x_len, x_element), (y_ptr, y_len, y_element))
+        );
+    )*};
 }
 
-association_export!(bn_math_covariance, bn_core_math::covariance);
-association_export!(bn_math_correlation, bn_core_math::correlation);
-association_export!(bn_math_dot, bn_core_math::dot);
+association_export! {
+    bn_math_covariance => covariance;
+    bn_math_correlation => correlation;
+    bn_math_dot => dot;
+}

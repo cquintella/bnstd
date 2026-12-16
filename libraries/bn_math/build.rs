@@ -45,4 +45,14 @@ fn main() {
          }};\n"
     );
     fs::write(out_dir.join("library_info.rs"), generated).expect("write library_info.rs");
+    // Every export must have the C signature the descriptor makes the
+    // toolchain call: a drifted export fails to build.
+    let checks = bn_thunk_build::provider_signature_checks(
+        &binding,
+        &source,
+        "crate::abi_types::bn_ctx",
+        "crate",
+    )
+    .expect("render BNMath signature checks");
+    fs::write(out_dir.join("signature_checks.rs"), checks).expect("write signature_checks.rs");
 }

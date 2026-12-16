@@ -9,10 +9,7 @@
 //! parity across backends.
 
 #![forbid(unsafe_code)]
-
 #![allow(
-    clippy::panic,
-    clippy::expect_used,
     clippy::string_slice,
     clippy::let_underscore_must_use,
     clippy::allow_attributes_without_reason,
@@ -24,15 +21,19 @@ pub mod algebra;
 pub mod association;
 pub(crate) mod binary64;
 pub mod reduce;
+pub mod sample;
 pub(crate) mod scalar;
 pub(crate) mod shape;
 pub mod student;
 
-pub use algebra::{dot, product, sum};
-pub use association::{LengthMismatch, correlation, covariance};
-pub use reduce::{
-    Reduction, Statistic, quantile, quantile_f64, reduce, reduce_f64, vmax_f64, vmax_i32, vmin_f64,
-    vmin_i32,
+pub use algebra::{dot, dot_values, product, product_values, sum, sum_values};
+pub use association::{
+    LengthMismatch, correlation, correlation_values, covariance, covariance_values,
 };
+pub use reduce::{
+    Reduction, Statistic, quantile, quantile_elements, quantile_f64, reduce, reduce_elements,
+    reduce_f64, vmax_f64, vmax_i32, vmax_values, vmin_f64, vmin_i32, vmin_values,
+};
+pub use sample::{AllocationFailed, Element, Sorted, Values};
 pub use scalar::*;
 pub use student::{student_t_cdf, student_t_pvalue, student_t_quantile};

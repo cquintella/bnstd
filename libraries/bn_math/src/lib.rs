@@ -10,10 +10,32 @@
 
 use bn_provider_abi::abi_types;
 
+/// One export whose result travels through `out` under the shared protocol
+/// (`bn_provider_abi::host::export`): `$body` sees the validated context as
+/// `$ctx` and yields an `Outcome` of the value.
+macro_rules! status_export {
+    ($export:ident ( $($arg:ident : $ty:ty),* ) -> $out:ty, |$ctx:ident| $body:expr) => {
+        #[allow(unsafe_code, reason = "C ABI exported symbol")]
+        #[unsafe(no_mangle)]
+        pub extern "C" fn $export(
+            ctx: *const crate::abi_types::bn_ctx,
+            $($arg: $ty,)*
+            out: *mut $out,
+        ) -> i32 {
+            #[allow(unused_variables, reason = "not every body reads the context")]
+            let body = move |$ctx: Option<&crate::abi_types::bn_ctx>| $body;
+            // SAFETY: the host passes a readable context and an out-slot for
+            // this call.
+            unsafe { bn_provider_abi::host::export(ctx, out, body) }
+        }
+    };
+}
+
 mod math_abi;
 mod math_vector_abi;
 mod stats;
 mod typed_abi;
+mod vector;
 
 pub use abi_types::{bn_ctx, bn_host_v1, bn_library_info, bn_report};
 
@@ -51,3 +73,4 @@ pub use typed_abi::{
 };
 
 include!(concat!(env!("OUT_DIR"), "/library_info.rs"));
+include!(concat!(env!("OUT_DIR"), "/signature_checks.rs"));

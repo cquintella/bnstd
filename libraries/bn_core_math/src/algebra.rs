@@ -11,13 +11,20 @@
 use crate::association::LengthMismatch;
 use crate::binary64;
 use crate::binary64::CompensatedSum;
+use crate::sample::Values;
 
 /// The compensated sum. An empty slice is `0.0`. Any `NAN` is `NAN`.
 /// Infinities of both signs are `NAN`; otherwise an infinity wins. A finite
 /// sum that overflows keeps that infinity (bnmath.md).
 #[must_use]
 pub fn sum(values: &[f64]) -> f64 {
-    reduce_with_infinities(values.iter().copied())
+    sum_values(values.iter().copied())
+}
+
+/// [`sum`] of values read in place.
+#[must_use]
+pub fn sum_values(values: impl Iterator<Item = f64>) -> f64 {
+    reduce_with_infinities(values)
 }
 
 /// The product (bnmath.md). An empty slice is `1.0`. Whether the product is
@@ -26,6 +33,12 @@ pub fn sum(values: &[f64]) -> f64 {
 /// added, and the magnitudes are multiplied in index order.
 #[must_use]
 pub fn product(values: &[f64]) -> f64 {
+    product_values(values.iter().copied())
+}
+
+/// [`product`] of values read in place.
+#[must_use]
+pub fn product_values(values: impl Iterator<Item = f64>) -> f64 {
     let mut negative = false;
     let mut zero = false;
     let mut infinite = false;
@@ -76,12 +89,21 @@ pub fn product(values: &[f64]) -> f64 {
 /// `LengthMismatch` when the vectors have different lengths (bnmath.md,
 /// `VECTOR_LENGTH_MISMATCH`).
 pub fn dot(left: &[f64], right: &[f64]) -> Result<f64, LengthMismatch> {
+    dot_values(left.iter().copied(), right.iter().copied())
+}
+
+/// [`dot`] of values read in place.
+///
+/// # Errors
+///
+/// `LengthMismatch` when the vectors have different lengths.
+pub fn dot_values(left: impl Values, right: impl Values) -> Result<f64, LengthMismatch> {
     if left.len() != right.len() {
         return Err(LengthMismatch);
     }
     // A `NAN` factor makes its product `NAN`, which ends the reduction.
     Ok(reduce_with_infinities(
-        left.iter().zip(right).map(|(left, right)| left * right),
+        left.zip(right).map(|(left, right)| left * right),
     ))
 }
 

@@ -11,9 +11,10 @@ use std::ptr;
 
 use bn_math::{
     bn_ctx, bn_library_info, bn_math_abs_int8, bn_math_abs_int32, bn_math_abs_int64, bn_math_dot,
-    bn_math_max_float32_vector, bn_math_max_float64_vector, bn_math_max_int32_vector, bn_math_mean,
-    bn_math_min_int32_vector, bn_math_min_uint64_vector, bn_math_mode, bn_math_quantile,
-    bn_math_sum, bn_math_todate, bn_math_totime, bn_report,
+    bn_math_max_float32_vector, bn_math_max_float64_vector, bn_math_max_int16_vector,
+    bn_math_max_int32_vector, bn_math_mean, bn_math_median, bn_math_min_int32_vector,
+    bn_math_min_uint64_vector, bn_math_mode, bn_math_quantile, bn_math_sqrt, bn_math_sum,
+    bn_math_todate, bn_math_totime, bn_report,
 };
 use bn_provider_abi::abi_types::{ABI_VERSION, BN_NULL_ARGUMENT, BN_OK, BN_STOP};
 use bn_provider_abi::numeric::NumericElement;
@@ -158,19 +159,23 @@ fn ffi_rejects_invalid_elements_null_ptrs_negative_lengths_and_records_stops() {
     let ctx = test_ctx(&mut report);
 
     for bad_elem in [-1, 10, 9999, i32::MIN, i32::MAX] {
-        assert!(
-            bn_math_sum(&raw const ctx, ptr, 4, bad_elem).is_nan(),
+        let mut out = 0.0_f64;
+        assert_eq!(
+            bn_math_sum(&raw const ctx, ptr, 4, bad_elem, &raw mut out),
+            BN_NULL_ARGUMENT,
             "sum bad elem"
         );
-        assert!(
-            bn_math_mean(&raw const ctx, ptr, 4, bad_elem).is_nan(),
+        assert_eq!(
+            bn_math_mean(&raw const ctx, ptr, 4, bad_elem, &raw mut out),
+            BN_NULL_ARGUMENT,
             "mean bad elem"
         );
-        assert!(
-            bn_math_quantile(&raw const ctx, ptr, 4, bad_elem, 0.5).is_nan(),
+        assert_eq!(
+            bn_math_quantile(&raw const ctx, ptr, 4, bad_elem, 0.5, &raw mut out),
+            BN_NULL_ARGUMENT,
             "quantile bad elem"
         );
-        let mut out = 0.0_f64;
+        assert_eq!(out.to_bits(), 0, "a failure is never written as a value");
         let mut na = 0_u8;
         assert_eq!(
             bn_math_mode(&raw const ctx, ptr, 4, bad_elem, &raw mut out, &raw mut na),
@@ -221,9 +226,15 @@ fn ffi_rejects_invalid_elements_null_ptrs_negative_lengths_and_records_stops() {
         "mode null ptr positive len"
     );
     assert_eq!(na, 0, "a broken contract never reads as NA");
-    assert!(
-        bn_math_sum(&raw const ctx, ptr::null(), i32::MIN, 3).is_nan(),
+    assert_eq!(
+        bn_math_sum(&raw const ctx, ptr::null(), i32::MIN, 3, &raw mut f_out),
+        BN_NULL_ARGUMENT,
         "sum negative len"
+    );
+    assert_eq!(
+        bn_math_sum(&raw const ctx, ptr, 4, 3, ptr::null_mut()),
+        BN_NULL_ARGUMENT,
+        "sum null out slot"
     );
     assert_eq!(
         bn_math_dot(&raw const ctx, ptr, 4, 3, ptr, 4, 3, ptr::null_mut()),
@@ -434,4 +445,59 @@ fn mode_returns_na_through_its_flag_and_never_through_its_status() {
         BN_NULL_ARGUMENT,
         "mode without an NA slot"
     );
+}
+
+/// A member that has a value writes it with status 0; a scalar member with
+/// a NaN argument answers NaN as data (bnmath.md), never as a failure.
+#[test]
+fn scalar_and_vector_members_answer_through_their_out_slot() {
+    let mut report = empty_report();
+    let ctx = test_ctx(&mut report);
+    let mut f_out = 0.0_f64;
+    assert_eq!(bn_math_sqrt(&raw const ctx, 9.0, &raw mut f_out), BN_OK);
+    assert_eq!(f_out.to_bits(), 3.0_f64.to_bits(), "SQRT(9)");
+    assert_eq!(
+        bn_math_sqrt(&raw const ctx, f64::NAN, &raw mut f_out),
+        BN_OK
+    );
+    assert!(f_out.is_nan(), "SQRT(NaN) is NaN data");
+    assert_eq!(
+        bn_math_sqrt(&raw const ctx, 9.0, ptr::null_mut()),
+        BN_NULL_ARGUMENT,
+        "SQRT without an out slot"
+    );
+
+    // An unaligned INT16 vector is read in place.
+    let mut bytes = vec![0_u8];
+    for value in [3_i16, -1, 7] {
+        bytes.extend_from_slice(&value.to_ne_bytes());
+    }
+    let int16 = NumericElement::Int16 as i32;
+    // SAFETY: one byte past the start of a live vector.
+    #[allow(unsafe_code, reason = "an unaligned host vector")]
+    let unaligned = unsafe { bytes.as_ptr().add(1) };
+    assert_eq!(
+        bn_math_sum(&raw const ctx, unaligned, 3, int16, &raw mut f_out),
+        BN_OK
+    );
+    assert_eq!(
+        f_out.to_bits(),
+        9.0_f64.to_bits(),
+        "SUM of an unaligned INT16 vector"
+    );
+    assert_eq!(
+        bn_math_median(&raw const ctx, unaligned, 3, int16, &raw mut f_out),
+        BN_OK
+    );
+    assert_eq!(
+        f_out.to_bits(),
+        3.0_f64.to_bits(),
+        "MEDIAN of an unaligned INT16 vector"
+    );
+    let mut i_out = 0_i64;
+    assert_eq!(
+        bn_math_max_int16_vector(&raw const ctx, unaligned, 3, int16, &raw mut i_out),
+        BN_OK
+    );
+    assert_eq!(i_out, 7, "MAX of an unaligned INT16 vector");
 }

@@ -9,6 +9,7 @@
 //! `KURT`, and type 1, g1 and g2, for the population forms).
 
 use crate::binary64::CompensatedSum;
+use crate::sample::Values;
 
 /// Which estimator of the shape: the sample one (type 2, adjusted for the
 /// sample size) or the population one (type 1).
@@ -42,24 +43,21 @@ impl CentralSums {
     /// the power of two that brings the largest magnitude near 1: exact,
     /// and `d⁴` cannot overflow.
     #[allow(clippy::cast_precision_loss)] // n beyond 2^53 values is not addressable
-    fn of<T: Copy + Into<f64>>(values: &[T]) -> Option<Self> {
-        let largest = values
-            .iter()
-            .map(|value| (*value).into().abs())
-            .reduce(f64::max)?;
+    fn of(values: impl Values) -> Option<Self> {
+        let largest = values.clone().map(f64::abs).reduce(f64::max)?;
         if !largest.is_finite() || largest == 0.0 {
             return None;
         }
         let scale = 2f64.powi(-binary_exponent(largest));
         let count = values.len() as f64;
         let mut total = CompensatedSum::new();
-        for value in values {
-            total.add((*value).into() * scale);
+        for value in values.clone() {
+            total.add(value * scale);
         }
         let mean = total.total() / count;
         let mut sums = [(); 4].map(|()| CompensatedSum::new());
         for value in values {
-            let d = (*value).into() * scale - mean;
+            let d = value * scale - mean;
             let square = d * d;
             for (sum, term) in sums
                 .iter_mut()
@@ -107,7 +105,7 @@ fn binary_exponent(value: f64) -> i32 {
 /// `PSkewness` (g1, type 1); `NAN` below the size, with an infinite value,
 /// or with a zero variance.
 #[allow(clippy::cast_precision_loss)] // n beyond 2^53 values is not addressable
-pub(crate) fn skewness<T: Copy + Into<f64>>(values: &[T], estimator: Estimator) -> f64 {
+pub(crate) fn skewness(values: impl Values, estimator: Estimator) -> f64 {
     if estimator == Estimator::Sample && values.len() < SAMPLE_SKEWNESS_MINIMUM {
         return f64::NAN;
     }
@@ -127,7 +125,7 @@ pub(crate) fn skewness<T: Copy + Into<f64>>(values: &[T], estimator: Estimator) 
 /// `Kurtosis` (the excess G2, type 2: `((n + 1) g2 + 6)(n - 1) /
 /// ((n - 2)(n - 3))`, `n ≥ 4`) or `PKurtosis` (the excess g2, type 1); `NAN`
 /// below the size, with an infinite value, or with a zero variance.
-pub(crate) fn kurtosis<T: Copy + Into<f64>>(values: &[T], estimator: Estimator) -> f64 {
+pub(crate) fn kurtosis(values: impl Values, estimator: Estimator) -> f64 {
     /// The constant term of G2: `(n + 1) g2 + 6`.
     const SAMPLE_KURTOSIS_OFFSET: f64 = 6.0;
     if estimator == Estimator::Sample && values.len() < SAMPLE_KURTOSIS_MINIMUM {
