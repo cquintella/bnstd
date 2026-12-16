@@ -82,7 +82,7 @@ index.
 
 | Method | Meaning |
 | --- | --- |
-| `AddIntegerColumn(name AS STRING, values)` | `values` is any fixed-size `INTEGER` vector. Append an integer column. An integer column holds `INT64`: a `UINT64` element above `9223372036854775807` returns `Data.OUT_OF_RANGE` and the frame is unchanged (BDFL decision, 2026-12-15). |
+| `AddIntegerColumn(name AS STRING, values)` | `values` is any fixed-size `INTEGER` vector. Append an integer column. A vector of another element type (`INT64`, `UINT64`, …) is refused before the program runs (`TYPE_MISMATCH`, BDFL decision, 2026-12-16). |
 | `AddFloatColumn(name AS STRING, values)` | Any fixed-size `FLOAT` vector. |
 | `AddStringColumn(name AS STRING, values)` | Any fixed-size `STRING` vector. |
 | `AddBooleanColumn(name AS STRING, values)` | Any fixed-size `BOOLEAN` vector. |
@@ -226,6 +226,6 @@ Every function and method in `BNData` that returns `T OR Error` yields an
 | `Data.INVALID_ARGUMENT` | 1 | An invalid CSV separator; a negative slice bound; a destination of another length; column length mismatch; row counts differ; duplicate column name or label |
 | `Data.NOT_FOUND` | 2 | A column name that does not exist |
 | `Data.TYPE_MISMATCH` | 3 | A column of another type (or NA where none is allowed); a failed column conversion; column types differ |
-| `Data.OUT_OF_RANGE` | 4 | A row or column index outside the frame; a `UINT64` element above the `INT64` maximum for an integer column |
+| `Data.OUT_OF_RANGE` | 4 | A row or column index outside the frame |
 | `Data.IO_FAILED` | 5 | Reading or writing the CSV file failed (the FS `Error` keeps its own code in `Cause`) |
 | `Data.INVALID_FORMAT` | 6 | Ragged rows or unparsable CSV |

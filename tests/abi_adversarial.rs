@@ -62,14 +62,6 @@ fn c_abi_handles_null_invalid_utf8_and_use_after_release_safely() {
         0
     );
 
-    // BNData: null text, negative limits, unknown handle.
-    let mut df_h = 0_u64;
-    assert_ne!(
-        bn_data::bn_rt_dataframe_read_csv(ctx(), u64::MAX, 0, null_cstr, &raw mut df_h),
-        0
-    );
-    assert_eq!(bn_data::bn_rt_dataframe_row_count(ctx(), u64::MAX), 0);
-
     // BNDispatch: invalid worker count / unknown handles.
     let mut q_h = 0_u64;
     assert_ne!(

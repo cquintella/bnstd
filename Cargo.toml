@@ -96,7 +96,6 @@ bn_core_json = { path = "libraries/bn_core_json" }
 bn_core_log = { path = "libraries/bn_core_log" }
 bn_core_sqlite = { path = "libraries/bn_core_sqlite" }
 bn_crypto = { path = "libraries/bn_crypto" }
-bn_data = { path = "libraries/bn_data" }
 bn_diag = { path = "../basicnext/crates/bn_diag" }
 bn_distribution = { path = "../basicnext/libraries/bn_distribution" }
 bn_dispatch = { path = "libraries/bn_dispatch" }

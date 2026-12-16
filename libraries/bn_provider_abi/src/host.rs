@@ -215,6 +215,27 @@ pub fn read_host_string_checked(
     ctx: &bn_ctx,
     text: *const c_char,
 ) -> Result<&str, HostStringFailure> {
+    read_host_text(ctx, text, HOST_STRING_MAX_BYTES)
+}
+
+/// Borrows the exact UTF-8 slice of a host `STRING` argument for this call,
+/// refusing one longer than `max_bytes`: the bound is the library's own
+/// contract (`BNString` declares 16 MiB, [`HOST_STRING_MAX_BYTES`]; a
+/// library that only borrows the text may pass `usize::MAX`).
+///
+/// # Errors
+///
+/// `Contract` for an invalid ABI result or UTF-8, `TooLarge` past
+/// `max_bytes`.
+#[allow(
+    unsafe_code,
+    reason = "C ABI: reads validated string_bytes slot and constructs a bounded UTF-8 slice"
+)]
+pub fn read_host_text(
+    ctx: &bn_ctx,
+    text: *const c_char,
+    max_bytes: usize,
+) -> Result<&str, HostStringFailure> {
     let view = host_view(ctx, SLOT_STRING_BYTES).ok_or(HostStringFailure::Contract)?;
     // SAFETY: `host_view` verified `host` is aligned and covers `SLOT_STRING_BYTES`.
     let string_bytes: BnStringBytes =
@@ -227,7 +248,7 @@ pub fn read_host_string_checked(
         return Err(HostStringFailure::Contract);
     }
     let count = usize::try_from(byte_len).map_err(|_| HostStringFailure::TooLarge)?;
-    if count > HOST_STRING_MAX_BYTES {
+    if count > max_bytes || isize::try_from(count).is_err() {
         return Err(HostStringFailure::TooLarge);
     }
     if count == 0 {
@@ -237,7 +258,7 @@ pub fn read_host_string_checked(
         return Err(HostStringFailure::Contract);
     }
     // SAFETY: `string_bytes` returned `BN_OK`, `bytes` is non-null, and
-    // `count <= HOST_STRING_MAX_BYTES <= isize::MAX` valid UTF-8 bytes are
+    // `count <= isize::MAX` valid UTF-8 bytes are
     // borrowed for this call.
     let slice = unsafe { std::slice::from_raw_parts(bytes, count) };
     std::str::from_utf8(slice).map_err(|_| HostStringFailure::Contract)
@@ -455,7 +476,18 @@ pub fn record_error(
 )]
 #[must_use]
 pub fn alloc_host_string(ctx: &bn_ctx, text: &str) -> Option<*mut c_char> {
-    if text.len() > HOST_STRING_MAX_BYTES {
+    alloc_host_text(ctx, text, HOST_STRING_MAX_BYTES)
+}
+
+/// Allocates a host-owned `STRING` copying `text`, refusing one longer than
+/// `max_bytes` (the library's own bound, as for [`read_host_text`]).
+#[allow(
+    unsafe_code,
+    reason = "C ABI: reads validated string_new slot and invokes it with a bounded span"
+)]
+#[must_use]
+pub fn alloc_host_text(ctx: &bn_ctx, text: &str, max_bytes: usize) -> Option<*mut c_char> {
+    if text.len() > max_bytes {
         return None;
     }
     let view = host_view(ctx, SLOT_STRING_NEW)?;
@@ -521,15 +553,16 @@ pub fn record_stop(ctx: Option<&bn_ctx>, diag_code: &'static CStr) -> i32 {
 }
 
 /// What the body of an export produced: its value, or the non-zero status
-/// the host stops on (`BN_STOP` from [`record_stop`], or a broken contract).
+/// the host reads as an `Error` or a stop (a status from [`record_error`],
+/// `BN_STOP` from [`record_stop`], or a broken contract).
 pub type Outcome<T> = Result<T, i32>;
 
 /// The one protocol of an export whose result travels through `out`
 /// (`value-memory-abi.md`, "Native member result statuses"): the out-slot is
-/// checked and initialised first, the context validated and its report
+/// checked and set to `initial` first, the context validated and its report
 /// cleared, `body` runs with panics contained, and its value is written to
 /// `out` with status `BN_OK`, or its status returned with `out` holding only
-/// the initial value. A failure is never written as a value.
+/// `initial`. A failure is never written as a value.
 ///
 /// # Safety
 ///
@@ -539,15 +572,16 @@ pub type Outcome<T> = Result<T, i32>;
     unsafe_code,
     reason = "C ABI: the shared export protocol over validated slots"
 )]
-pub unsafe fn export<T: Copy + Default + std::panic::RefUnwindSafe>(
+pub unsafe fn export_with<T: Copy + std::panic::RefUnwindSafe>(
     ctx: *const bn_ctx,
     out: *mut T,
+    initial: T,
     body: impl FnOnce(Option<&bn_ctx>) -> Outcome<T> + std::panic::UnwindSafe,
 ) -> i32 {
     guarded(|| {
         // SAFETY: the caller makes a valid `out` writable for one `T`;
         // `write_out_slot` refuses a null or misaligned one.
-        let status = unsafe { write_out_slot(out, T::default()) };
+        let status = unsafe { write_out_slot(out, initial) };
         if status != BN_OK {
             return status;
         }
@@ -564,25 +598,68 @@ pub unsafe fn export<T: Copy + Default + std::panic::RefUnwindSafe>(
     })
 }
 
-/// The `NA` flag of a `T OR NA` result that carries `NA`.
-const NA_FLAG_SET: u8 = 1;
-
-/// [`export`] for a `FLOAT OR NA` result: `body` yields `Some(value)` or
-/// `None` for `NA`, which travels through the `na` flag with status `BN_OK`.
+/// [`export_with`] whose out-slot starts at `T::default()`.
 ///
 /// # Safety
 ///
-/// As [`export`], and `na`, when non-null and aligned, must be writable for
-/// one `u8`.
+/// As [`export_with`].
 #[allow(
     unsafe_code,
     reason = "C ABI: the shared export protocol over validated slots"
 )]
-pub unsafe fn export_or_na(
+pub unsafe fn export<T: Copy + Default + std::panic::RefUnwindSafe>(
     ctx: *const bn_ctx,
-    out: *mut f64,
+    out: *mut T,
+    body: impl FnOnce(Option<&bn_ctx>) -> Outcome<T> + std::panic::UnwindSafe,
+) -> i32 {
+    // SAFETY: the caller upholds `export_with`'s contract.
+    unsafe { export_with(ctx, out, T::default(), body) }
+}
+
+/// The protocol of an export with no value (`VOID OR Error`): the context
+/// validated and its report cleared, `body` run with panics contained, and
+/// its status returned.
+///
+/// # Safety
+///
+/// `ctx` must be null or point to a `bn_ctx` readable for this call.
+#[allow(unsafe_code, reason = "C ABI: the shared export protocol")]
+pub unsafe fn export_status(
+    ctx: *const bn_ctx,
+    body: impl FnOnce(Option<&bn_ctx>) -> Outcome<()> + std::panic::UnwindSafe,
+) -> i32 {
+    guarded(|| {
+        let run = |ctx_ref: Option<&bn_ctx>| {
+            clear_report(ctx_ref);
+            body(ctx_ref).map_or_else(|status| status, |()| BN_OK)
+        };
+        // SAFETY: the caller makes `ctx` readable for this call.
+        unsafe { with_validated_ctx(ctx, run) }
+    })
+}
+
+/// The `NA` flag of a `T OR NA` result that carries `NA`.
+const NA_FLAG_SET: u8 = 1;
+
+/// [`export_with`] for a result with an `NA` alternative (`FLOAT OR NA`,
+/// `T OR NA OR Error`): `body` yields `Some(value)`, or `None` for `NA`,
+/// which travels through the `na` flag with status `BN_OK` and `out` left at
+/// `initial`.
+///
+/// # Safety
+///
+/// As [`export_with`], and `na`, when non-null and aligned, must be writable
+/// for one `u8`.
+#[allow(
+    unsafe_code,
+    reason = "C ABI: the shared export protocol over validated slots"
+)]
+pub unsafe fn export_or_na_with<T: Copy + std::panic::RefUnwindSafe>(
+    ctx: *const bn_ctx,
+    out: *mut T,
     na: *mut u8,
-    body: impl FnOnce(Option<&bn_ctx>) -> Outcome<Option<f64>> + std::panic::UnwindSafe,
+    initial: T,
+    body: impl FnOnce(Option<&bn_ctx>) -> Outcome<Option<T>> + std::panic::UnwindSafe,
 ) -> i32 {
     // SAFETY: the caller makes a valid `na` writable for one `u8`;
     // `write_out_slot` refuses a null or misaligned one.
@@ -595,13 +672,32 @@ pub unsafe fn export_or_na(
             // SAFETY: `na` was validated and written above.
             let status = unsafe { write_out_slot(na, NA_FLAG_SET) };
             return if status == BN_OK {
-                Ok(0.0)
+                Ok(initial)
             } else {
                 Err(status)
             };
         };
         Ok(value)
     };
-    // SAFETY: the caller upholds `export`'s contract for `ctx` and `out`.
-    unsafe { export(ctx, out, value_or_flag) }
+    // SAFETY: the caller upholds `export_with`'s contract for `ctx` and `out`.
+    unsafe { export_with(ctx, out, initial, value_or_flag) }
+}
+
+/// [`export_or_na_with`] whose out-slot starts at `T::default()`.
+///
+/// # Safety
+///
+/// As [`export_or_na_with`].
+#[allow(
+    unsafe_code,
+    reason = "C ABI: the shared export protocol over validated slots"
+)]
+pub unsafe fn export_or_na<T: Copy + Default + std::panic::RefUnwindSafe>(
+    ctx: *const bn_ctx,
+    out: *mut T,
+    na: *mut u8,
+    body: impl FnOnce(Option<&bn_ctx>) -> Outcome<Option<T>> + std::panic::UnwindSafe,
+) -> i32 {
+    // SAFETY: the caller upholds `export_or_na_with`'s contract.
+    unsafe { export_or_na_with(ctx, out, na, T::default(), body) }
 }

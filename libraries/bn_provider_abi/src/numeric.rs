@@ -267,3 +267,195 @@ pub unsafe fn with_elements_of<R>(
     // SAFETY: the caller upholds `with_elements` preconditions.
     unsafe { with_elements(ptr, len, element, body) }
 }
+
+/// A writable host region (`POINTER TO T[]`) borrowed for one call: its
+/// element type and its elements, stored one at a time, range-checked.
+#[derive(Debug)]
+pub struct Region<'a> {
+    kind: NumericElement,
+    bytes: &'a mut [u8],
+}
+
+impl Region<'_> {
+    /// The element type the host declared for the region.
+    #[must_use]
+    pub const fn kind(&self) -> NumericElement {
+        self.kind
+    }
+
+    /// The number of elements.
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.bytes.len() / self.kind.byte_width()
+    }
+
+    /// Whether the region has no elements.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.bytes.is_empty()
+    }
+
+    /// Stores `value` as element `index` of an integer region. `false` when
+    /// `index` is past the end, the region is not an integer type, or
+    /// `value` does not fit its element type (never a wrapped value).
+    pub fn store_integer(&mut self, index: usize, value: i64) -> bool {
+        macro_rules! store {
+            ($ty:ty) => {
+                <$ty>::try_from(value).is_ok_and(|narrow| self.put(index, &narrow.to_ne_bytes()))
+            };
+        }
+        match self.kind {
+            NumericElement::Byte => store!(u8),
+            NumericElement::Int8 => store!(i8),
+            NumericElement::Int16 => store!(i16),
+            NumericElement::Int32 => store!(i32),
+            NumericElement::Int64 => store!(i64),
+            NumericElement::UInt16 => store!(u16),
+            NumericElement::UInt32 => store!(u32),
+            NumericElement::UInt64 => store!(u64),
+            NumericElement::Float32 | NumericElement::Float64 => false,
+        }
+    }
+
+    /// Stores `value` as element `index` of a floating region; a `FLOAT32`
+    /// element keeps the nearest `FLOAT32` (an overflow is an infinity).
+    /// `false` when `index` is past the end or the region is an integer type.
+    pub fn store_float(&mut self, index: usize, value: f64) -> bool {
+        match self.kind {
+            NumericElement::Float64 => self.put(index, &value.to_ne_bytes()),
+            NumericElement::Float32 => {
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "FLOAT64 to FLOAT32 rounds to the nearest FLOAT32"
+                )]
+                let narrow = value as f32;
+                self.put(index, &narrow.to_ne_bytes())
+            }
+            _ => false,
+        }
+    }
+
+    fn put(&mut self, index: usize, encoded: &[u8]) -> bool {
+        let width = encoded.len();
+        let Some(start) = index.checked_mul(width) else {
+            return false;
+        };
+        let Some(slot) = start
+            .checked_add(width)
+            .and_then(|end| self.bytes.get_mut(start..end))
+        else {
+            return false;
+        };
+        slot.copy_from_slice(encoded);
+        true
+    }
+}
+
+/// Runs `body` on the writable host region `(ptr, len, element)`, or returns
+/// `None`, before writing anything, for a region the host could not have
+/// passed: an unknown element code, a negative length, a null pointer with
+/// elements, or a byte size past `isize::MAX`. An empty region never reads
+/// or writes `ptr`.
+///
+/// # Safety
+///
+/// For a non-zero `len`, `ptr` must be valid for reads and writes of `len`
+/// elements of `element`, and nothing else may access them while `body`
+/// runs (the host lends the region for this call).
+#[allow(
+    unsafe_code,
+    reason = "C ABI: borrows a writable host region for one call"
+)]
+pub unsafe fn with_region<R>(
+    ptr: *mut u8,
+    len: i32,
+    element: i32,
+    body: impl FnOnce(Region<'_>) -> R,
+) -> Option<R> {
+    let kind = NumericElement::from_code(element)?;
+    let count = usize::try_from(len).ok()?;
+    if count == 0 {
+        return Some(body(Region {
+            kind,
+            bytes: &mut [],
+        }));
+    }
+    if ptr.is_null() {
+        return None;
+    }
+    let total_bytes = count.checked_mul(kind.byte_width())?;
+    isize::try_from(total_bytes).ok()?;
+    // SAFETY: `ptr` is non-null and, by the caller's contract, covers
+    // `total_bytes <= isize::MAX` bytes lent to this call alone; a byte slice
+    // has no alignment requirement, and it does not outlive `body`.
+    let bytes = unsafe { std::slice::from_raw_parts_mut(ptr, total_bytes) };
+    Some(body(Region { kind, bytes }))
+}
+
+/// Runs `body` on a host `BOOLEAN[]` vector, one byte per element (non-zero
+/// is `TRUE`), borrowed for this call; `None` for a negative length, a null
+/// pointer with elements or a size past `isize::MAX`.
+///
+/// # Safety
+///
+/// For a non-zero `len`, `ptr` must cover `len` readable bytes that no one
+/// writes while `body` runs.
+#[allow(
+    unsafe_code,
+    reason = "C ABI: borrows a host BOOLEAN vector for one call"
+)]
+pub unsafe fn with_booleans<R>(
+    ptr: *const u8,
+    len: i32,
+    body: impl FnOnce(&[u8]) -> R,
+) -> Option<R> {
+    let count = usize::try_from(len).ok()?;
+    if count == 0 {
+        return Some(body(&[]));
+    }
+    if ptr.is_null() {
+        return None;
+    }
+    isize::try_from(count).ok()?;
+    // SAFETY: `ptr` is non-null and covers `count <= isize::MAX` bytes for
+    // this call by the caller's contract; the slice does not outlive `body`.
+    Some(body(unsafe { std::slice::from_raw_parts(ptr, count) }))
+}
+
+/// Runs `body` on a host `STRING[]` vector, one host `STRING` pointer per
+/// element, borrowed for this call; `None` for a negative length, a null or
+/// misaligned pointer with elements, or a size past `isize::MAX`. Each
+/// element is still read through the host (`host::read_host_text`).
+///
+/// # Safety
+///
+/// For a non-zero `len`, `ptr` must cover `len` readable pointers that no
+/// one writes while `body` runs.
+#[allow(
+    unsafe_code,
+    reason = "C ABI: borrows a host STRING vector for one call"
+)]
+pub unsafe fn with_string_pointers<R>(
+    ptr: *const u8,
+    len: i32,
+    body: impl FnOnce(&[*const std::ffi::c_char]) -> R,
+) -> Option<R> {
+    let count = usize::try_from(len).ok()?;
+    if count == 0 {
+        return Some(body(&[]));
+    }
+    #[allow(
+        clippy::cast_ptr_alignment,
+        reason = "the alignment is checked before any read"
+    )]
+    let pointers = ptr.cast::<*const std::ffi::c_char>();
+    if pointers.is_null() || !pointers.is_aligned() {
+        return None;
+    }
+    count
+        .checked_mul(size_of::<*const std::ffi::c_char>())
+        .and_then(|bytes| isize::try_from(bytes).ok())?;
+    // SAFETY: `pointers` is non-null and aligned, and covers `count` pointers
+    // (at most `isize::MAX` bytes) for this call by the caller's contract.
+    Some(body(unsafe { std::slice::from_raw_parts(pointers, count) }))
+}

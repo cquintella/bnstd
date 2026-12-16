@@ -1,53 +1,23 @@
-#![allow(clippy::not_unsafe_ptr_arg_deref)]
-#![allow(clippy::single_match_else)]
-#![allow(clippy::cast_precision_loss)]
-#![allow(clippy::cast_possible_wrap)]
-#![allow(clippy::missing_panics_doc)]
-#![allow(clippy::missing_errors_doc)]
-#![allow(clippy::must_use_candidate)]
-#![allow(unsafe_code)]
 // Author: Carlos Quintella
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! `BNData` standard library: C ABI exports and native `DataFrame` runtime.
+//! Isolated C ABI provider for `BNData` on Basic Next ABI 0 (`binding 2`).
+//!
+//! At run time this crate depends only on `bn_core_data`, `bn_core_math` and
+//! `bn_provider_abi`, defining or importing zero `bn_rt_*` symbols. A
+//! `DataFrame` is a host ARC handle (`HOST.NativeHandle`).
 
-#![allow(
-    unreachable_pub,
-    clippy::allow_attributes_without_reason,
-    clippy::let_underscore_must_use,
-    clippy::string_slice,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "DEC-55: native"
-)]
+use bn_provider_abi::abi_types;
 
-pub mod dataframe_abi;
-pub mod dataframe_csv;
-pub mod dataframe_na_abi;
-pub mod dataframe_ops;
+mod csv;
+mod frame;
+mod members;
 
-pub use dataframe_abi::*;
-pub use dataframe_na_abi::*;
-pub use dataframe_ops::*;
+pub use abi_types::{bn_ctx, bn_host_v1, bn_library_info, bn_report};
+pub use frame::bn_data_data_frame_destroy;
+pub use members::*;
 
-/// Thunks generated from the BNData descriptor by the core's shared
-/// generator: the calls `bni` makes into the exports above.
-pub mod thunks {
-    #![allow(
-        unsafe_code,
-        clippy::missing_docs_in_private_items,
-        reason = "generated thunks for the exports of this crate"
-    )]
-    include!(concat!(env!("OUT_DIR"), "/data_thunks.rs"));
-}
-
-/// The module name a program imports.
-pub const LIBRARY_NAME: &str = "BNData";
-
-/// The descriptor path a host reports when a thunk does not match.
-pub const BINDING_PATH: &str = "modules/bn/BNData.binding";
-
-/// The descriptor the thunks were generated from.
-pub const BINDING_TEXT: &str = include_str!("../../../modules/bn/BNData.binding");
+include!(concat!(env!("OUT_DIR"), "/library_info.rs"));
+include!(concat!(env!("OUT_DIR"), "/signature_checks.rs"));

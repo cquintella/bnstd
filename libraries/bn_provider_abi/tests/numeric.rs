@@ -104,3 +104,77 @@ fn a_typed_reader_refuses_another_declared_type() {
     assert_eq!(read(4), None, "INT64 code for an INT32 vector");
     assert_eq!(read(6), None, "UINT32 code for an INT32 vector");
 }
+
+#[test]
+fn a_region_stores_range_checked_elements_and_refuses_malformed_regions() {
+    use bn_provider_abi::numeric::with_region;
+    // One leading byte makes the INT16 elements unaligned.
+    let mut bytes = [0_u8; 1 + 2 * 3];
+    let unaligned = bytes[1..].as_mut_ptr();
+    // SAFETY: `unaligned` holds three INT16 elements lent to this call.
+    let stored = unsafe {
+        with_region(unaligned, 3, 2, |mut region| {
+            assert_eq!(region.len(), 3);
+            (
+                region.store_integer(0, -7),
+                region.store_integer(1, i64::from(i16::MAX) + 1),
+                region.store_integer(3, 1),
+                region.store_float(2, 1.0),
+            )
+        })
+    };
+    assert_eq!(stored, Some((true, false, false, false)));
+    assert_eq!(i16::from_ne_bytes([bytes[1], bytes[2]]), -7);
+    assert_eq!(
+        bytes[3..],
+        [0, 0, 0, 0],
+        "a refused element is never written"
+    );
+
+    let mut floats = [0.0_f32; 1];
+    // SAFETY: one FLOAT32 element lent to this call.
+    let narrowed = unsafe {
+        with_region(floats.as_mut_ptr().cast(), 1, 8, |mut region| {
+            region.store_float(0, f64::MAX)
+        })
+    };
+    assert_eq!(narrowed, Some(true));
+    assert!(floats[0].is_infinite() && floats[0].is_sign_positive());
+
+    // SAFETY: refused before any access (a null pointer with elements).
+    let null_with_elements = unsafe { with_region(ptr::null_mut(), 1, 3, |_| ()) };
+    // SAFETY: as above.
+    let negative = unsafe { with_region(ptr::null_mut(), -1, 3, |_| ()) };
+    // SAFETY: as above.
+    let unknown = unsafe { with_region(ptr::null_mut(), 0, 99, |_| ()) };
+    // SAFETY: as above.
+    let empty = unsafe { with_region(ptr::null_mut(), 0, 3, |region| region.is_empty()) };
+    assert_eq!(null_with_elements, None, "null with elements");
+    assert_eq!(negative, None, "negative length");
+    assert_eq!(unknown, None, "unknown code");
+    assert_eq!(empty, Some(true));
+}
+
+#[test]
+fn boolean_and_string_vectors_refuse_malformed_shapes() {
+    use bn_provider_abi::numeric::{with_booleans, with_string_pointers};
+    let flags = [0_u8, 1, 2];
+    // SAFETY: three readable bytes.
+    let read = unsafe { with_booleans(flags.as_ptr(), 3, <[u8]>::to_vec) };
+    assert_eq!(read, Some(vec![0, 1, 2]));
+    // SAFETY: refused before any access (a null pointer with elements).
+    let null_flags = unsafe { with_booleans(ptr::null(), 1, |_| ()) };
+    assert_eq!(null_flags, None);
+    // SAFETY: refused before any access (a negative length).
+    let negative = unsafe { with_string_pointers(ptr::null(), -1, |_| ()) };
+    assert_eq!(negative, None);
+    let pointers = [c"a".as_ptr(), c"bc".as_ptr()];
+    // SAFETY: two readable, aligned pointers.
+    let count = unsafe { with_string_pointers(pointers.as_ptr().cast(), 2, <[_]>::len) };
+    assert_eq!(count, Some(2));
+    let mut bytes = [0_u8; 1 + 2 * size_of::<*const u8>()];
+    let misaligned = bytes[1..].as_mut_ptr().cast_const();
+    // SAFETY: refused before any access (a misaligned pointer array).
+    let refused = unsafe { with_string_pointers(misaligned, 2, |_| ()) };
+    assert_eq!(refused, None);
+}

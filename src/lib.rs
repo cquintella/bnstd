@@ -11,20 +11,8 @@ pub fn register(providers: &mut Providers) {
     providers.register(bn_json::LIBRARY_NAME, Arc::new(json_library));
     providers.register(bn_compress::LIBRARY_NAME, Arc::new(compress_library));
     providers.register(bn_sqlite::LIBRARY_NAME, Arc::new(sqlite_library));
-    providers.register(bn_data::LIBRARY_NAME, Arc::new(data_library));
     providers.register(bn_dispatch::LIBRARY_NAME, Arc::new(dispatch_library));
     providers.register(bn_ffi::LIBRARY_NAME, Arc::new(ffi_library));
-}
-
-/// BNData, served by the thunks of its descriptor.
-fn data_library() -> Box<dyn bn_interp::provider::Provider> {
-    native_library(
-        bn_data::LIBRARY_NAME,
-        bn_data::BINDING_PATH,
-        bn_data::BINDING_TEXT,
-        bn_data::thunks::library_thunk,
-        bn_data::thunks::struct_layout,
-    )
 }
 
 /// BNJson, served by the thunks of its descriptor.

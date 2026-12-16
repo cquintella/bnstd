@@ -775,20 +775,6 @@ pub fn parse_csv(text: &str, separator: char) -> Result<Vec<Vec<String>>, DataFa
     Ok(rows)
 }
 
-/// One `UINT64` element for the integer column `column`, which holds
-/// `INT64` (bndata.md, "Errors"): a value above `i64::MAX` is
-/// `IntegerOutOfRange`, never its bits read as a negative (B138).
-///
-/// # Errors
-///
-/// `IntegerOutOfRange` naming `column` and `value`.
-pub fn integer_cell_from_u64(value: u64, column: &str) -> Result<i64, DataFailure> {
-    i64::try_from(value).map_err(|_| DataFailure::IntegerOutOfRange {
-        column: column.to_owned(),
-        value,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
