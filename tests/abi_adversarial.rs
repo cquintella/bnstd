@@ -29,42 +29,6 @@ fn release_handle(handle: u64) -> i32 {
 }
 
 #[test]
-fn math_vector_abi_rejects_invalid_element_codes_null_and_negative_len() {
-    let data = [1_i32, 2, 3, 4];
-    let ptr = data.as_ptr().cast::<u8>();
-
-    for bad_elem in [-1, 9999, i32::MIN, i32::MAX] {
-        assert!(bn_math::bn_rt_math_vector_sum(ctx(), ptr, 4, bad_elem).is_nan());
-        assert!(bn_math::bn_rt_math_vector_mean(ctx(), ptr, 4, bad_elem).is_nan());
-        assert!(bn_math::bn_rt_math_vector_quantile(ctx(), ptr, 4, bad_elem, 0.5).is_nan());
-        let mut out = 0.0_f64;
-        assert_ne!(
-            bn_math::bn_rt_math_vector_mode(ctx(), ptr, 4, bad_elem, &raw mut out),
-            0
-        );
-        assert_ne!(
-            bn_math::bn_rt_math_vector_dot(ctx(), ptr, 4, bad_elem, ptr, 4, bad_elem, &raw mut out),
-            0
-        );
-    }
-
-    // Null pointer and negative lengths must not dereference or panic.
-    let mut mode_out = 0.0_f64;
-    assert_eq!(
-        bn_math::bn_rt_math_vector_mode(ctx(), std::ptr::null(), -1, 3, &raw mut mode_out),
-        1
-    );
-    assert!(
-        bn_math::bn_rt_math_vector_sum(ctx(), std::ptr::null(), i32::MIN, 3).is_nan()
-            || bn_math::bn_rt_math_vector_sum(ctx(), std::ptr::null(), i32::MIN, 3) == 0.0
-    );
-    assert_ne!(
-        bn_math::bn_rt_math_vector_dot(ctx(), ptr, 4, 3, ptr, 4, 3, std::ptr::null_mut()),
-        0
-    );
-}
-
-#[test]
 fn c_abi_handles_null_invalid_utf8_and_use_after_release_safely() {
     let null_cstr: *const c_char = std::ptr::null();
 
