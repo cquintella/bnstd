@@ -7,4 +7,5 @@
 
 pub mod abi_types;
 pub mod host;
+pub mod host_file;
 pub mod numeric;

@@ -196,6 +196,14 @@ extern "C" fn stub_file_read(_: *mut c_void, _: u64, _: *mut u8, _: i64, _: *mut
     HOST_ERR_INVALID_INPUT
 }
 
+extern "C" fn stub_file_create_private(_: *mut c_void, _: *const c_char, _: *mut u64) -> i32 {
+    HOST_ERR_INVALID_INPUT
+}
+
+extern "C" fn stub_file_discard(_: *mut c_void, _: u64) -> i32 {
+    HOST_ERR_INVALID_INPUT
+}
+
 fn minimal_host_table() -> bn_host_v1 {
     bn_host_v1 {
         abi_version: ABI_VERSION,
@@ -217,6 +225,8 @@ fn minimal_host_table() -> bn_host_v1 {
         string_release: stub_string_release,
         file_open: stub_file_open,
         file_read: stub_file_read,
+        file_create_private: stub_file_create_private,
+        file_discard: stub_file_discard,
     }
 }
 
@@ -469,6 +479,8 @@ fn abi_types_layout_matches_bn_abi_exactly() {
         string_release,
         file_open,
         file_read,
+        file_create_private,
+        file_discard,
     });
 }
 

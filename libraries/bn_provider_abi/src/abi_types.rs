@@ -90,6 +90,10 @@ pub type BnStringNew = extern "C" fn(*mut c_void, *const u8, i64, *mut *mut c_ch
 pub type BnStringRelease = extern "C" fn(*mut c_void, *mut c_char) -> i32;
 pub type BnFileOpen = extern "C" fn(*mut c_void, *const c_char, i32, *mut u64) -> i32;
 pub type BnFileRead = extern "C" fn(*mut c_void, u64, *mut u8, i64, *mut i64) -> i32;
+/// `file_create_private`: a new owner-only file the library can take back.
+pub type BnFileCreatePrivate = extern "C" fn(*mut c_void, *const c_char, *mut u64) -> i32;
+/// `file_discard`: closes and removes a file the library created private.
+pub type BnFileDiscard = extern "C" fn(*mut c_void, u64) -> i32;
 
 #[allow(non_camel_case_types, reason = "C ABI struct name")]
 #[repr(C)]
@@ -114,6 +118,8 @@ pub struct bn_host_v1 {
     pub string_release: BnStringRelease,
     pub file_open: BnFileOpen,
     pub file_read: BnFileRead,
+    pub file_create_private: BnFileCreatePrivate,
+    pub file_discard: BnFileDiscard,
 }
 
 #[allow(non_camel_case_types, reason = "C ABI struct name")]
