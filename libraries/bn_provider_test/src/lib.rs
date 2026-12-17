@@ -1,0 +1,566 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! Shared integration harness for running a bnstd library's programs on
+//! `bni` (dynamic shared object), `bnc` (static archive), and
+//! `bnc --dynamic-libraries`. A test names its library once with
+//! [`Provider::new`]; every helper builds and stages that provider.
+
+#![allow(
+    clippy::panic,
+    clippy::missing_panics_doc,
+    reason = "a test harness reports a broken precondition by failing the test"
+)]
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+static BUILT_ARTIFACTS: OnceLock<Mutex<HashMap<&'static str, (PathBuf, PathBuf)>>> =
+    OnceLock::new();
+
+/// A scratch directory, private to the user, removed when dropped.
+#[derive(Debug)]
+pub struct ScratchDir {
+    path: PathBuf,
+}
+
+impl ScratchDir {
+    #[must_use]
+    pub fn new(label: &str) -> Self {
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("bn-provider-{label}-{}-{id}", std::process::id()));
+        #[allow(unused_mut, reason = "Unix sets creation mode")]
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt as _;
+            builder.mode(0o700);
+        }
+        assert!(
+            builder.create(&path).is_ok(),
+            "create scratch dir {}",
+            path.display()
+        );
+        set_owner_only_mode(&path);
+        Self { path }
+    }
+
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    #[must_use]
+    pub fn join(&self, name: impl AsRef<Path>) -> PathBuf {
+        self.path.join(name)
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        drop(fs::remove_dir_all(&self.path));
+    }
+}
+
+pub fn set_owner_only_mode(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        assert!(
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).is_ok(),
+            "set private permissions on {}",
+            path.display()
+        );
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
+#[must_use]
+pub fn bnstd_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+}
+
+#[must_use]
+pub fn basicnext_root() -> PathBuf {
+    bnstd_root()
+        .parent()
+        .map_or_else(|| PathBuf::from("../basicnext"), |p| p.join("basicnext"))
+}
+
+#[must_use]
+pub fn bnstd_profile_dir() -> PathBuf {
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::new());
+    exe.parent()
+        .and_then(Path::parent)
+        .map_or_else(|| bnstd_root().join("target/debug"), Path::to_path_buf)
+}
+
+#[must_use]
+pub fn bni_bin() -> PathBuf {
+    let bin = basicnext_root()
+        .join("target/debug")
+        .join(format!("bni{}", std::env::consts::EXE_SUFFIX));
+    assert!(
+        bin.is_file(),
+        "bni binary missing at {} (run basicnext/scripts/build-test-prereqs.sh)",
+        bin.display()
+    );
+    bin
+}
+
+#[must_use]
+pub fn bnc_bin() -> PathBuf {
+    let bin = basicnext_root()
+        .join("target/debug")
+        .join(format!("bnc{}", std::env::consts::EXE_SUFFIX));
+    assert!(
+        bin.is_file(),
+        "bnc binary missing at {} (run basicnext/scripts/build-test-prereqs.sh)",
+        bin.display()
+    );
+    bin
+}
+
+#[must_use]
+pub fn bn_rt_archive() -> PathBuf {
+    let name = if cfg!(windows) {
+        "bn_rt.lib"
+    } else {
+        "libbn_rt.a"
+    };
+    let archive = basicnext_root().join("target/debug").join(name);
+    assert!(
+        archive.is_file(),
+        "bn_rt archive missing at {} (run basicnext/scripts/build-test-prereqs.sh)",
+        archive.display()
+    );
+    archive
+}
+
+#[must_use]
+pub fn dyn_target_dir() -> String {
+    format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+}
+
+/// Runs `source` with `bni`, the module path set to bnstd's modules and the
+/// host configuration `config`, from `cwd`.
+#[must_use]
+pub fn run_bni(source: &Path, cwd: &Path, config: &Path) -> Output {
+    Command::new(bni_bin())
+        .current_dir(cwd)
+        .env("BN_HOST_CONFIG", config)
+        .env_remove("BN_LIBRARY_PATH")
+        .arg("run")
+        .arg("--module-path")
+        .arg(bnstd_root().join("modules/bn"))
+        .arg(source)
+        .output()
+        .unwrap_or_else(|error| panic!("failed to execute bni: {error}"))
+}
+
+/// Runs a built executable from `cwd`, with the host configuration `config`
+/// or none.
+#[must_use]
+pub fn run_executable(artifact: &Path, cwd: &Path, config: Option<&Path>) -> Output {
+    let mut cmd = Command::new(artifact);
+    cmd.current_dir(cwd).env_remove("BN_LIBRARY_PATH");
+    if let Some(cfg) = config {
+        cmd.env("BN_HOST_CONFIG", cfg);
+    } else {
+        cmd.env_remove("BN_HOST_CONFIG");
+    }
+    cmd.output()
+        .unwrap_or_else(|error| panic!("failed to execute {}: {error}", artifact.display()))
+}
+
+/// Compiles `source` with `bnc` against the static archives in `static_dir`.
+#[must_use]
+pub fn compile_bnc_static(source: &Path, artifact: &Path, static_dir: &Path) -> Output {
+    Command::new(bnc_bin())
+        .env("BN_RT_LIB", bn_rt_archive())
+        .env_remove("BN_LIBRARY_PATH")
+        .arg("--module-path")
+        .arg(bnstd_root().join("modules/bn"))
+        .arg("--library-path")
+        .arg(static_dir)
+        .arg(source)
+        .arg("-o")
+        .arg(artifact)
+        .output()
+        .unwrap_or_else(|error| panic!("failed to execute static bnc: {error}"))
+}
+
+/// Compiles `source` with `bnc --dynamic-libraries`.
+#[must_use]
+pub fn compile_bnc_dynamic(source: &Path, artifact: &Path) -> Output {
+    Command::new(bnc_bin())
+        .env("BN_RT_LIB", bn_rt_archive())
+        .env_remove("BN_LIBRARY_PATH")
+        .arg("--module-path")
+        .arg(bnstd_root().join("modules/bn"))
+        .arg("--dynamic-libraries")
+        .arg(source)
+        .arg("-o")
+        .arg(artifact)
+        .output()
+        .unwrap_or_else(|error| panic!("failed to execute dynamic bnc: {error}"))
+}
+
+/// One bnstd library under test, named by its Cargo package (`bn_math`),
+/// which is also its archive name.
+#[derive(Clone, Copy, Debug)]
+pub struct Provider {
+    package: &'static str,
+}
+
+impl Provider {
+    #[must_use]
+    pub const fn new(package: &'static str) -> Self {
+        Self { package }
+    }
+
+    /// The provider's shared object file name on this platform.
+    #[must_use]
+    pub fn shared_lib_name(self) -> String {
+        if cfg!(target_os = "macos") {
+            format!("lib{}.dylib", self.package)
+        } else if cfg!(windows) {
+            format!("{}.dll", self.package)
+        } else {
+            format!("lib{}.so", self.package)
+        }
+    }
+
+    /// The provider's static archive file name on this platform.
+    #[must_use]
+    pub fn static_lib_name(self) -> String {
+        if cfg!(windows) {
+            format!("{}.lib", self.package)
+        } else {
+            format!("lib{}.a", self.package)
+        }
+    }
+
+    /// Builds the provider once per test process and returns its static
+    /// archive and shared object.
+    #[must_use]
+    pub fn ensure_built(self) -> (PathBuf, PathBuf) {
+        let cache = BUILT_ARTIFACTS.get_or_init(|| Mutex::new(HashMap::new()));
+        let mut built = cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(artifacts) = built.get(self.package) {
+            return artifacts.clone();
+        }
+        let profile = bnstd_profile_dir();
+        let static_lib = profile.join(self.static_lib_name());
+        let shared_lib = profile.join(self.shared_lib_name());
+        let mut cmd = Command::new("cargo");
+        cmd.arg("build")
+            .arg("--manifest-path")
+            .arg(bnstd_root().join("Cargo.toml"))
+            .arg("-p")
+            .arg(self.package);
+        if profile.ends_with("release") {
+            cmd.arg("--release");
+        }
+        assert!(
+            cmd.status().is_ok_and(|s| s.success()),
+            "cargo build -p {} failed",
+            self.package
+        );
+        assert!(
+            static_lib.is_file(),
+            "static library missing: {}",
+            static_lib.display()
+        );
+        assert!(
+            shared_lib.is_file(),
+            "shared library missing: {}",
+            shared_lib.display()
+        );
+        built.insert(self.package, (static_lib.clone(), shared_lib.clone()));
+        (static_lib, shared_lib)
+    }
+
+    /// Copies the shared object into a private `providers/<os>-<arch>/` root
+    /// under `dir` and writes the `bnconfig.toml` naming it; returns the
+    /// configuration and the copied object.
+    #[must_use]
+    pub fn stage_dynamic_root(self, dir: &ScratchDir, shared_lib: &Path) -> (PathBuf, PathBuf) {
+        let providers = dir.join("providers");
+        let arch_dir = providers.join(dyn_target_dir());
+        assert!(
+            fs::create_dir_all(&arch_dir).is_ok(),
+            "create dynamic provider dir"
+        );
+        set_owner_only_mode(&providers);
+        set_owner_only_mode(&arch_dir);
+        let dest = arch_dir.join(self.shared_lib_name());
+        assert!(
+            fs::copy(shared_lib, &dest).is_ok(),
+            "copy shared provider to {}",
+            dest.display()
+        );
+        set_owner_only_mode(&dest);
+        let config = dir.join("bnconfig.toml");
+        assert!(
+            fs::write(
+                &config,
+                "[host.libraries]\nnative_roots = [\"providers\"]\n"
+            )
+            .is_ok(),
+            "write bnconfig.toml"
+        );
+        (config, dest)
+    }
+
+    /// Runs `source_path` on `bni`, a static `bnc` build and a
+    /// `bnc --dynamic-libraries` build, each from the same scratch
+    /// directory, and returns the three outputs in that order.
+    #[must_use]
+    pub fn run_three_modes(self, label: &str, source_path: &Path) -> (Output, Output, Output) {
+        let dir = ScratchDir::new(label);
+        self.run_three_modes_in(&dir, label, source_path)
+    }
+
+    /// [`Self::run_three_modes`] from `dir`, so a program may read and write
+    /// files the test placed there.
+    #[must_use]
+    pub fn run_three_modes_in(
+        self,
+        dir: &ScratchDir,
+        label: &str,
+        source_path: &Path,
+    ) -> (Output, Output, Output) {
+        let (static_lib, shared_lib) = self.ensure_built();
+        let (config, _dest) = self.stage_dynamic_root(dir, &shared_lib);
+
+        let bni_out = run_bni(source_path, dir.path(), &config);
+
+        let static_exe = dir.join(format!("static_app{}", std::env::consts::EXE_SUFFIX));
+        let static_dir = static_lib.parent().unwrap_or_else(|| Path::new("."));
+        let static_build = compile_bnc_static(source_path, &static_exe, static_dir);
+        assert!(
+            static_build.status.success(),
+            "{label} static bnc failed: {}",
+            String::from_utf8_lossy(&static_build.stderr)
+        );
+        let static_out = run_executable(&static_exe, dir.path(), None);
+
+        let dyn_exe = dir.join(format!("dyn_app{}", std::env::consts::EXE_SUFFIX));
+        let dyn_build = compile_bnc_dynamic(source_path, &dyn_exe);
+        assert!(
+            dyn_build.status.success(),
+            "{label} dynamic bnc failed: {}",
+            String::from_utf8_lossy(&dyn_build.stderr)
+        );
+        let dyn_out = run_executable(&dyn_exe, dir.path(), Some(&config));
+
+        (bni_out, static_out, dyn_out)
+    }
+
+    /// The three modes print `expected_stdout` exactly, exit 0 and write
+    /// nothing to stderr.
+    pub fn assert_three_way_parity(self, label: &str, source_text: &str, expected_stdout: &str) {
+        let dir = ScratchDir::new(label);
+        let source = dir.join("main.bn");
+        assert!(fs::write(&source, source_text).is_ok(), "write main.bn");
+        let outputs = self.run_three_modes_in(&dir, label, &source);
+        assert_outputs(label, outputs, expected_stdout);
+    }
+
+    /// The three modes stop, each naming `diagnostic` on stderr.
+    pub fn assert_three_way_stop(self, label: &str, source_text: &str, diagnostic: &str) {
+        let dir = ScratchDir::new(label);
+        let source = dir.join("main.bn");
+        assert!(fs::write(&source, source_text).is_ok(), "write main.bn");
+        let (bni_out, static_out, dyn_out) = self.run_three_modes_in(&dir, label, &source);
+        for (mode, out) in [
+            ("bni", bni_out),
+            ("bnc static", static_out),
+            ("bnc dynamic", dyn_out),
+        ] {
+            assert!(!out.status.success(), "{label} {mode} must stop");
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                stderr.contains(diagnostic),
+                "{label} {mode} expected diagnostic {diagnostic:?}, got:\n{stderr}"
+            );
+        }
+    }
+}
+
+/// Each of the three outputs succeeded with `expected_stdout` and an empty
+/// stderr.
+pub fn assert_outputs(label: &str, outputs: (Output, Output, Output), expected_stdout: &str) {
+    let (bni_out, static_out, dyn_out) = outputs;
+    for (mode, out) in [
+        ("bni", bni_out),
+        ("bnc static", static_out),
+        ("bnc dynamic", dyn_out),
+    ] {
+        assert!(
+            out.status.success(),
+            "{label} {mode} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+        assert_eq!(stdout, expected_stdout, "{label} {mode} stdout");
+        assert!(out.stderr.is_empty(), "{label} {mode} stderr must be empty");
+    }
+}
+
+/// Symbol listing of `path`; prefers `llvm-nm`, which reads the bitcode
+/// attributes of the Rust toolchain that Apple `nm` may reject.
+#[must_use]
+pub fn nm_output(path: &Path, dynamic_only: bool, is_archive: bool) -> String {
+    let tool = if Command::new("llvm-nm").arg("--version").output().is_ok() {
+        "llvm-nm"
+    } else {
+        "nm"
+    };
+    let mut cmd = Command::new(tool);
+    if dynamic_only {
+        cmd.arg("-g");
+    }
+    let output = cmd
+        .arg(path)
+        .output()
+        .unwrap_or_else(|error| panic!("failed to invoke nm on {}: {error}", path.display()));
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    if is_archive {
+        // Apple `nm` exits 1 when any `.o` member inside a Rust staticlib has
+        // no symbol table, while still printing all symbols from valid members.
+        assert!(
+            !stdout.is_empty(),
+            "nm produced no symbols for {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    } else {
+        assert!(
+            output.status.success(),
+            "nm failed on {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    stdout
+}
+
+/// `llvm-readobj <option> path` on a COFF object (`--coff-imports`,
+/// `--coff-exports`).
+#[cfg(windows)]
+#[must_use]
+pub fn coff_output(path: &Path, option: &str) -> String {
+    let output = Command::new("llvm-readobj")
+        .arg(option)
+        .arg(path)
+        .output()
+        .unwrap_or_else(|error| panic!("run llvm-readobj: {error}"));
+    assert!(
+        output.status.success(),
+        "llvm-readobj failed for {}: {}",
+        path.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+/// Every symbol `path` defines or imports, one per line, in the tool's
+/// format.
+#[must_use]
+pub fn all_symbols(path: &Path, is_archive: bool) -> String {
+    #[cfg(windows)]
+    if !is_archive {
+        return format!(
+            "{}\n{}",
+            coff_output(path, "--coff-imports"),
+            coff_output(path, "--coff-exports")
+        );
+    }
+    nm_output(path, false, is_archive)
+}
+
+/// The global symbols `path` defines (not the ones it imports), without a
+/// platform `_` prefix.
+#[must_use]
+pub fn defined_exports(path: &Path, is_archive: bool) -> Vec<String> {
+    #[cfg(windows)]
+    if !is_archive {
+        return coff_output(path, "--coff-exports")
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("Name: "))
+            .map(|name| name.trim().to_owned())
+            .collect();
+    }
+    nm_output(path, true, is_archive)
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace().rev();
+            let symbol = fields.next()?;
+            let kind = fields.next()?;
+            (kind != "U").then(|| symbol.strip_prefix('_').unwrap_or(symbol).to_owned())
+        })
+        .collect()
+}
+
+/// `path` (a provider archive or shared object) neither defines nor imports a
+/// symbol the core runtime or the host owns: a provider reaches the host only
+/// through the table it is given.
+pub fn assert_no_host_owned_symbols(label: &str, path: &Path, is_archive: bool) {
+    for line in all_symbols(path, is_archive).lines() {
+        assert!(
+            !line.contains("bn_rt_")
+                && !line.contains("bn_report_set")
+                && !line.contains("bn_abi_verify_layout"),
+            "{label} must not define or import core runtime/host-owned ABI symbols: {line}"
+        );
+    }
+}
+
+/// `bni check` and `bnc` of `source` both refuse it with `diagnostic` before
+/// it runs, and `bnc` writes no artifact.
+pub fn assert_refused_before_running(label: &str, source: &str, diagnostic: &str) {
+    let dir = ScratchDir::new(label);
+    let file = dir.join("main.bn");
+    assert!(fs::write(&file, source).is_ok(), "write main.bn");
+    let modules = bnstd_root().join("modules/bn");
+    let checked = Command::new(bni_bin())
+        .arg("check")
+        .arg("--module-path")
+        .arg(&modules)
+        .arg(&file)
+        .output()
+        .unwrap_or_else(|error| panic!("bni check: {error}"));
+    let artifact = dir.join(format!("prog{}", std::env::consts::EXE_SUFFIX));
+    let built = Command::new(bnc_bin())
+        .arg("--module-path")
+        .arg(&modules)
+        .arg(&file)
+        .arg("-o")
+        .arg(&artifact)
+        .output()
+        .unwrap_or_else(|error| panic!("bnc: {error}"));
+    for (tool, output) in [("bni check", &checked), ("bnc", &built)] {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{label} {tool}: {stderr}");
+        assert!(stderr.contains(diagnostic), "{label} {tool}: {stderr}");
+    }
+    assert!(!artifact.exists(), "{label}: bnc wrote no artifact");
+}

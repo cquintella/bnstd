@@ -17,7 +17,7 @@ use std::io::Write as _;
 use std::process::{Command, Output, Stdio};
 
 use harness::{
-    ScratchDir, assert_three_way_parity, bnc_bin, bni_bin, bnstd_root, ensure_bn_math_built,
+    ScratchDir, assert_three_way_parity, bni_bin, bnstd_root, ensure_bn_math_built,
     run_three_modes, stage_dynamic_root,
 };
 
@@ -567,32 +567,7 @@ END FUNCTION
 /// `bni check` and `bnc` of `source` both refuse it with `TYPE_MISMATCH`
 /// before it runs, and `bnc` writes no artifact.
 fn assert_refused_before_running(label: &str, source: &str) {
-    let dir = ScratchDir::new(label);
-    let file = dir.join("main.bn");
-    assert!(fs::write(&file, source).is_ok(), "write main.bn");
-    let modules = bnstd_root().join("modules/bn");
-    let checked = Command::new(bni_bin())
-        .arg("check")
-        .arg("--module-path")
-        .arg(&modules)
-        .arg(&file)
-        .output()
-        .unwrap_or_else(|error| unreachable!("bni check: {error}"));
-    let artifact = dir.join(format!("prog{}", std::env::consts::EXE_SUFFIX));
-    let built = Command::new(bnc_bin())
-        .arg("--module-path")
-        .arg(&modules)
-        .arg(&file)
-        .arg("-o")
-        .arg(&artifact)
-        .output()
-        .unwrap_or_else(|error| unreachable!("bnc: {error}"));
-    for (tool, output) in [("bni check", &checked), ("bnc", &built)] {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(1), "{label} {tool}: {stderr}");
-        assert!(stderr.contains("TYPE_MISMATCH"), "{label} {tool}: {stderr}");
-    }
-    assert!(!artifact.exists(), "{label}: bnc wrote no artifact");
+    bn_provider_test::assert_refused_before_running(label, source, "TYPE_MISMATCH");
 }
 
 /// A signed and an unsigned operand have no promoted type.

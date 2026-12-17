@@ -6,8 +6,6 @@
 //! SDK isolation and symbol-boundary gate for `bn_math`.
 
 use std::fs;
-use std::path::Path;
-use std::process::Command;
 
 #[allow(dead_code, reason = "shared integration harness")]
 mod harness;
@@ -169,58 +167,6 @@ fn runtime_manifests_stay_isolated_from_basicnext_internals() {
     );
 }
 
-/// Symbol listing of `path`; prefers `llvm-nm`, which reads the bitcode
-/// attributes of the Rust toolchain that Apple `nm` may reject.
-fn nm_output(path: &Path, dynamic_only: bool, is_archive: bool) -> String {
-    let tool = if Command::new("llvm-nm").arg("--version").output().is_ok() {
-        "llvm-nm"
-    } else {
-        "nm"
-    };
-    let mut cmd = Command::new(tool);
-    if dynamic_only {
-        cmd.arg("-g");
-    }
-    let Ok(output) = cmd.arg(path).output() else {
-        unreachable!("failed to invoke nm on {}", path.display());
-    };
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    if is_archive {
-        // Apple `nm` exits 1 when any `.o` member inside a Rust staticlib has
-        // no symbol table, while still printing all symbols from valid members.
-        assert!(
-            !stdout.is_empty(),
-            "nm produced no symbols for {}: {}",
-            path.display(),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    } else {
-        assert!(
-            output.status.success(),
-            "nm failed on {}: {}",
-            path.display(),
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-    stdout
-}
-
-#[cfg(windows)]
-fn coff_output(path: &Path, option: &str) -> String {
-    let output = Command::new("llvm-readobj")
-        .arg(option)
-        .arg(path)
-        .output()
-        .unwrap_or_else(|error| unreachable!("run llvm-readobj: {error}"));
-    assert!(
-        output.status.success(),
-        "llvm-readobj failed for {}: {}",
-        path.display(),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
-
 #[test]
 fn bn_math_artifacts_have_zero_host_owned_symbols_and_all_exports() {
     let (static_lib, shared_lib) = harness::ensure_bn_math_built();
@@ -228,43 +174,11 @@ fn bn_math_artifacts_have_zero_host_owned_symbols_and_all_exports() {
         ("staticlib", &static_lib, true),
         ("cdylib", &shared_lib, false),
     ] {
-        #[cfg(windows)]
-        let symbols = if is_archive {
-            nm_output(path, false, true)
-        } else {
-            format!(
-                "{}\n{}",
-                coff_output(path, "--coff-imports"),
-                coff_output(path, "--coff-exports")
-            )
-        };
-        #[cfg(not(windows))]
-        let symbols = nm_output(path, false, is_archive);
-        for line in symbols.lines() {
-            assert!(
-                !line.contains("bn_rt_")
-                    && !line.contains("bn_report_set")
-                    && !line.contains("bn_abi_verify_layout"),
-                "{label} must not define or import core runtime/host-owned ABI symbols: {line}"
-            );
-        }
-        #[cfg(windows)]
-        let exported = if is_archive {
-            nm_output(path, true, true)
-        } else {
-            coff_output(path, "--coff-exports")
-        };
-        #[cfg(not(windows))]
-        let exported = nm_output(path, true, is_archive);
+        bn_provider_test::assert_no_host_owned_symbols(label, path, is_archive);
+        let exported = bn_provider_test::defined_exports(path, is_archive);
         for required in REQUIRED_EXPORTS {
             assert!(
-                exported.lines().any(|line| {
-                    let mut fields = line.split_whitespace().rev();
-                    let symbol = fields.next().unwrap_or_default();
-                    let kind = fields.next().unwrap_or_default();
-                    (symbol == *required || symbol.strip_prefix('_') == Some(*required))
-                        && kind != "U"
-                }),
+                exported.iter().any(|symbol| symbol == required),
                 "{label} ({}) missing required export `{required}`",
                 path.display()
             );

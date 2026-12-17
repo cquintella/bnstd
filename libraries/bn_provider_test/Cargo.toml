@@ -1,0 +1,14 @@
+[package]
+name = "bn_provider_test"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Shared integration harness running a bnstd library on bni, static bnc and bnc --dynamic-libraries"
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[lints]
+workspace = true

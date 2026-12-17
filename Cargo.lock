@@ -389,7 +389,9 @@ version = "0.6.14"
 dependencies = [
  "bn_core_data",
  "bn_core_math",
+ "bn_ir",
  "bn_provider_abi",
+ "bn_provider_test",
  "bn_thunk_build",
 ]
 
@@ -615,6 +617,7 @@ dependencies = [
  "bn_core_math",
  "bn_ir",
  "bn_provider_abi",
+ "bn_provider_test",
  "bn_thunk_build",
  "bn_types",
 ]
@@ -645,6 +648,10 @@ version = "0.6.14"
 dependencies = [
  "bn_core_string",
 ]
+
+[[package]]
+name = "bn_provider_test"
+version = "0.6.14"
 
 [[package]]
 name = "bn_rt"
