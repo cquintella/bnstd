@@ -444,3 +444,28 @@ fn test_fingerprint_abi_refuses_unknown_handle_and_null_slot() {
     common::release_handle(pub_handle);
     common::release_handle(priv_handle);
 }
+
+/// The Ed25519 group order L (RFC 8032, section 5.1), little-endian.
+const ED25519_ORDER_LE: [u8; 32] = [
+    0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde, 0x14,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10,
+];
+
+/// A valid signature with L added to its scalar S is the same equation but
+/// a second encoding: a verifier that accepts it makes signatures malleable.
+#[test]
+fn ed25519_verify_refuses_a_signature_with_a_non_canonical_scalar() {
+    let seed = [7_u8; 32];
+    let public = ed25519_public_key(&seed).expect("32-byte seed");
+    let signature = bn_crypto::crypto::ed25519_sign(&seed, b"message").expect("32-byte seed");
+    assert!(bn_verify(&public, 30, b"message", &signature));
+    let mut malleated = signature.clone();
+    let mut carry = 0_u16;
+    for (byte, order) in malleated[32..].iter_mut().zip(ED25519_ORDER_LE) {
+        let sum = u16::from(*byte) + u16::from(order) + carry;
+        *byte = (sum & 0xff) as u8;
+        carry = sum >> 8;
+    }
+    assert_eq!(carry, 0, "S + L fits in 32 bytes");
+    assert!(!bn_verify(&public, 30, b"message", &malleated));
+}

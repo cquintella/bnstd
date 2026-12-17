@@ -101,6 +101,8 @@ END CLASS
 | `Crypto.KeyPair` | `STRUCT` | Contains `PublicKey AS PublicKey` and `PrivateKey AS PrivateKey`. |
 | `Crypto.Secret` | Sensitive text | Prints as `"***"`. Cannot be concatenated. Converts explicitly to `Bytes`. |
 
+Each handle class above extends `HOST.NativeHandle`. `NEW` on one of them builds an empty value (BDFL decision, 2026-12-17): `NEW Crypto.Bytes()` and `NEW Crypto.Secret()` hold no bytes (`Length()` is `0`); `NEW Crypto.Key()`, `NEW Crypto.SecretKey()` and `NEW Crypto.PrivateKey()` start in the zeroized state, so every member that needs the secret fails as it does after `Zeroize()`; `NEW Crypto.PublicKey()` holds no key, so `Id()` is `""`, `Algorithm()` is `0` and every member that needs the key fails. `KeyPair` uses these as the defaults of its fields. `Hasher` and `MacStream` have no `NEW`: they come from `Hasher.New`/`NewWith` and `MacStream.New`/`NewWith`.
+
 ### Key Identifiers (KeyId)
 
 Every key carries a KeyId (`key.Id() AS STRING`):
@@ -316,6 +318,20 @@ Deterministic signatures (RFC 8032 for Ed25519, RFC 6979 for ECDSA P-256). `Veri
 * ML-KEM-768 (FIPS 203) key encapsulation: `MlKemEncapsulate`, `MlKemDecapsulate`.
 * ML-DSA-65 (FIPS 204) digital signatures: `MlDsaSign`, `MlDsaVerify`.
 * Decapsulation follows **implicit rejection**: a well-sized invalid ciphertext produces an independent pseudo-random shared secret rather than `AUTHENTICATION_FAILED`. That secret is `J(z || c)`, the first 32 bytes of SHAKE256 over the seed half `z` and the ciphertext (FIPS 203, Algorithm 18), so it is the same for the same key and ciphertext. Key generation from a seed matches the NIST ACVP known-answer vectors; the seed is `d || z` for ML-KEM and `xi` for ML-DSA.
+
+### Quantum-vulnerable algorithms (NIST IR 8547)
+
+NIST IR 8547 (final, October 2026) schedules the end of the public-key algorithms that a quantum computer breaks (BDFL decision, 2026-12-17):
+
+| Selector | Family | NIST status |
+| --- | --- | --- |
+| `Alg.ED25519` | EdDSA signature | deprecated after 2030, disallowed after 2035 |
+| `Alg.ECDSA_P256` | ECDSA signature | deprecated after 2030, disallowed after 2035 |
+| `Alg.X25519` | elliptic-curve key agreement | deprecated after 2030, disallowed after 2035 |
+| `Alg.ML_KEM_768` | ML-KEM key encapsulation (FIPS 203) | approved; the parameter set NIST recommends by default |
+| `Alg.ML_DSA_65` | ML-DSA signature (FIPS 204) | approved |
+
+This version accepts every selector in the table whatever the date: the status is guidance for the program that chooses the algorithm, not a refusal by the library. Data that must stay confidential beyond 2030 is protected with `Alg.ML_KEM_768` rather than `Alg.X25519`, because ciphertext recorded today can be decrypted once a large quantum computer exists. The symmetric algorithms of this library (AES-256, ChaCha20, SHA-2 at 256 bits or more, SHA-3, HMAC) are outside that schedule. `Alg.SHA1`, which NIST disallows in validated modules after 2030, is already `LEGACY_DISABLED`.
 
 ---
 
