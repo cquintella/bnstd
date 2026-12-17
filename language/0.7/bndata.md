@@ -48,6 +48,11 @@ LET closed AS VOID OR Error = file.Close()
 string, not `NA`. A ragged row (wrong field count) or an unterminated
 quoted field returns `Error`. `WriteCSV` writes the whole table in one host write and returns `Error` if
 that write fails; it does not report success after a partial write.
+`WriteCSV` encloses in `"` every field and every column name that holds the
+separator, a `"`, a line feed or a carriage return, and writes each embedded
+`"` as `""`; any other field is written as it is. `ReadCSV` with the same
+separator therefore reads back the text `WriteCSV` wrote (BDFL decision,
+2026-12-16).
 Statistics methods require an integer or float column; they return `Error`
 on a string column. After `ReadCSV`, convert:
 

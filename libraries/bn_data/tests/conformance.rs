@@ -445,10 +445,10 @@ END FUNCTION
 
 FUNCTION Start() AS VOID
     LET df AS Data.DataFrame = NEW Data.DataFrame()
-    LET nomes AS STRING[2] = [\"x\", \"y\"]
+    LET nomes AS STRING[2] = [\"a,b\", \"diz \\\"oi\\\"\"]
     LET ns AS INTEGER[2] = [1, 2]
     Check(df.AddStringColumn(\"Nome\", nomes))
-    Check(df.AddIntegerColumn(\"N\", ns))
+    Check(df.AddIntegerColumn(\"N,1\", ns))
     LET out AS FS.File OR Error = FS.Open(\"out.csv\", FS.WRITE)
     IF out IS Error THEN
         PRINT \"open out\", out.Code
@@ -468,8 +468,8 @@ FUNCTION Start() AS VOID
     END IF
     LET r AS Data.DataFrame OR Error = Data.ReadCSV(back, TRUE, \",\")
     IF r IS Data.DataFrame THEN
-        Check(r.ConvertToInteger(\"N\"))
-        PRINT \"round trip\", r.RowCount(), r.ColumnCount(), r.GetString(1, \"Nome\"), r.GetInteger(1, \"N\")
+        Check(r.ConvertToInteger(\"N,1\"))
+        PRINT \"round trip\", r.RowCount(), r.ColumnCount(), r.GetString(0, \"Nome\"), r.GetString(1, \"Nome\"), r.GetInteger(1, \"N,1\")
     END IF
     LET wr AS VOID OR Error = Data.WriteCSV(back, df, TRUE, \",\")
     IF wr IS Error THEN
@@ -510,7 +510,7 @@ fn csv_write_read_back_and_io_failures() {
                 &[
                     "written FALSE",
                     "separator TRUE",
-                    "round trip 2 2 y 2",
+                    "round trip 2 2 a,b diz \"oi\" 2",
                     "write to read file TRUE",
                     "closed read TRUE",
                 ][..]

@@ -42,6 +42,24 @@ pub(crate) fn render_value(value: &StoredValue) -> String {
     }
 }
 
+/// Pushes `field` to `output`, enclosed in `"` when it holds the separator, a
+/// `"`, a line feed or a carriage return, with each embedded `"` doubled, so
+/// [`parse`] reads it back (bndata.md, "CSV").
+fn push_field(output: &mut String, field: &str, separator: char) {
+    if !field.contains([separator, '"', '\n', '\r']) {
+        output.push_str(field);
+        return;
+    }
+    output.push('"');
+    for character in field.chars() {
+        if character == '"' {
+            output.push('"');
+        }
+        output.push(character);
+    }
+    output.push('"');
+}
+
 /// The whole frame as CSV text, written by `WriteCSV` in one host write.
 pub(crate) fn format(source: &Frame, write_header: bool, separator: char) -> String {
     let mut output = String::new();
@@ -50,7 +68,7 @@ pub(crate) fn format(source: &Frame, write_header: bool, separator: char) -> Str
             if index > 0 {
                 output.push(separator);
             }
-            output.push_str(&column.name);
+            push_field(&mut output, &column.name, separator);
         }
         output.push('\n');
     }
@@ -64,7 +82,7 @@ pub(crate) fn format(source: &Frame, write_header: bool, separator: char) -> Str
                 output.push(separator);
             }
             if let Some(cell) = column.values.get(row) {
-                output.push_str(&render_value(cell));
+                push_field(&mut output, &render_value(cell), separator);
             }
         }
         output.push('\n');
@@ -95,5 +113,20 @@ mod tests {
         let frame = parse("a;b\n1;x\n2;y\n", true, ';').expect("parse");
         assert_eq!(format(&frame, true, ';'), "a;b\n1;x\n2;y\n");
         assert_eq!(format(&frame, false, ','), "1,x\n2,y\n");
+    }
+
+    #[test]
+    fn a_field_holding_the_separator_a_quote_or_a_line_break_is_quoted_and_reads_back() {
+        let source = "\"a;b\";\"x\"\"y\"\n\"one\ntwo\";\"\r\"\n;plain\n";
+        let frame = parse(source, true, ';').expect("parse");
+        let written = format(&frame, true, ';');
+        assert_eq!(written, "\"a;b\";\"x\"\"y\"\n\"one\ntwo\";\"\r\"\n;plain\n");
+        let back = parse(&written, true, ';').expect("read back");
+        assert_eq!(format(&back, true, ';'), written);
+        // Another separator: the same cells need no quotes but the quote.
+        assert_eq!(
+            format(&frame, true, ','),
+            "a;b,\"x\"\"y\"\n\"one\ntwo\",\"\r\"\n,plain\n"
+        );
     }
 }
