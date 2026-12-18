@@ -7,6 +7,9 @@
 binding	2
 abi	0
 archive	bn_crypto
+# The file members (EncryptFile, HashFile, SignFile, VerifyFileChecksum and
+# the others) open and create files through the host table.
+uses	FileSystem
 
 stop	Hasher.Update
 stop	Hasher.Finish
