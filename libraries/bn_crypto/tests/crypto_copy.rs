@@ -229,8 +229,14 @@ END FUNCTION
 #[test]
 fn file_members_create_new_files_and_leave_nothing_on_failure() {
     let dir = ScratchDir::new("crypto-files");
-    assert!(fs::write(dir.join("plain.txt"), "attack at dawn").is_ok(), "write plain.txt");
-    assert!(fs::write(dir.join("taken.bin"), "keep").is_ok(), "write taken.bin");
+    assert!(
+        fs::write(dir.join("plain.txt"), "attack at dawn").is_ok(),
+        "write plain.txt"
+    );
+    assert!(
+        fs::write(dir.join("taken.bin"), "keep").is_ok(),
+        "write taken.bin"
+    );
     let main = dir.join("main.bn");
     assert!(fs::write(&main, FILES).is_ok(), "write main.bn");
     assert_outputs(
@@ -243,5 +249,8 @@ fn file_members_create_new_files_and_leave_nothing_on_failure() {
         Some("keep"),
         "an existing target is never overwritten"
     );
-    assert!(!dir.join("opened.txt").exists(), "no partial output after a failed decryption");
+    assert!(
+        !dir.join("opened.txt").exists(),
+        "no partial output after a failed decryption"
+    );
 }

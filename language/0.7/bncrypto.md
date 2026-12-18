@@ -228,6 +228,8 @@ Streaming hash updates are provided via `Hasher.New(alg)` and `Hasher.NewWith(op
 
 `VerifyMac` operates in constant time. Streaming MAC computation is supported via `MacStream.New(key, opts)`.
 
+A `Hasher` or a `MacStream` produces one result: `Finish()` (and `Verify(tag)` on a `MacStream`) ends it, and any later `Update`, `Finish` or `Verify` on it stops the program with `LIBRARY_CONTRACT_BROKEN` (BDFL decision, 2026-12-18).
+
 ---
 
 ## Passwords and Key Derivation

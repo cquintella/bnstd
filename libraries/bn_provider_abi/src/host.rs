@@ -638,6 +638,26 @@ pub unsafe fn export_status(
     })
 }
 
+/// The protocol of an export with no result and no status (a `VOID` member
+/// without `OR Error` or a `stop` record, which cannot fail): the context
+/// validated and `body` run with panics contained. The member returns
+/// nothing, so the host reads no status and no report.
+///
+/// # Safety
+///
+/// `ctx` must be null or point to a `bn_ctx` readable for this call.
+#[allow(unsafe_code, reason = "C ABI: the shared export protocol")]
+pub unsafe fn export_void(
+    ctx: *const bn_ctx,
+    body: impl FnOnce(Option<&bn_ctx>) + std::panic::UnwindSafe,
+) {
+    let _ = guarded(|| {
+        // SAFETY: the caller makes `ctx` readable for this call.
+        unsafe { with_validated_ctx(ctx, body) };
+        BN_OK
+    });
+}
+
 /// The `NA` flag of a `T OR NA` result that carries `NA`.
 const NA_FLAG_SET: u8 = 1;
 

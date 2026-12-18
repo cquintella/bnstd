@@ -83,6 +83,29 @@ pub const KEY_ALG_ED25519: i32 = 30;
 pub const KEY_ALG_X25519: i32 = 31;
 pub const KEY_ALG_ECDSA_P256: i32 = 32;
 
+/// A new `PrivateKey` of `algorithm` from OS entropy (`NewKeyPairWith`). A
+/// P-256 seed is drawn again until it is a valid scalar.
+pub fn generate_private_entry(algorithm: i32) -> Result<PrivateKeyEntry, CryptoFailure> {
+    const NEW_KEY_PAIR: &str = "BNCrypto.NewKeyPair";
+    if !matches!(
+        algorithm,
+        KEY_ALG_ED25519 | KEY_ALG_X25519 | KEY_ALG_ECDSA_P256
+    ) {
+        return Err(CryptoFailure::UnsupportedAlgorithm {
+            operation: "BNCrypto.NewKeyPairFor",
+        });
+    }
+    let mut seed = zeroize::Zeroizing::new(vec![0_u8; 32]);
+    loop {
+        getrandom::getrandom(seed.as_mut_slice())
+            .map_err(|_| CryptoFailure::Random(NEW_KEY_PAIR))?;
+        if algorithm != KEY_ALG_ECDSA_P256 || crate::crypto::is_p256_scalar(&seed) {
+            break;
+        }
+    }
+    private_entry_from_seed(seed, algorithm)
+}
+
 /// Rebuilds a `PrivateKey` from a seed and the algorithm id stored with it.
 pub fn private_entry_from_seed(
     seed: zeroize::Zeroizing<Vec<u8>>,

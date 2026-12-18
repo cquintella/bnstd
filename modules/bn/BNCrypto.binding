@@ -8,7 +8,9 @@ binding	2
 abi	0
 archive	bn_crypto
 
+stop	Hasher.Update
 stop	Hasher.Finish
+stop	MacStream.Update
 stop	MacStream.Finish
 stop	MacStream.Verify
 stop	Bytes.CONSTRUCTOR
