@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! Encodings and checksums across the provider boundary, in the three
-//! execution modes (the encoders themselves are tested in bn_core_crypto).
+//! execution modes (the encoders themselves are tested in `bn_core_crypto`).
 //! The checksums of "123456789" are the published check values: CRC-32
 //! 0xCBF43926, CRC-32C 0xE3069283, Adler-32 0x091E01DE, and XXH64 (seed 0)
 //! 0x8CB841DB40E6AE83, which an `INT64` carries as its two's-complement bits.
