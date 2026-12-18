@@ -14,6 +14,8 @@
     reason = "a test harness reports a broken precondition by failing the test"
 )]
 
+pub mod fake_host;
+
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};

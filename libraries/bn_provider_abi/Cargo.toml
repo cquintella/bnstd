@@ -11,3 +11,6 @@ workspace = true
 
 [dependencies]
 bn_core_string = { path = "../bn_core_string" }
+
+[dev-dependencies]
+bn_provider_test = { path = "../bn_provider_test" }

@@ -19,10 +19,10 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 
 use bn_provider_abi::abi_types::{
-    BN_OK, HOST_ERR_ALREADY_EXISTS, HOST_ERR_BROKEN_PIPE, HOST_ERR_INVALID_INPUT, bn_ctx,
-    bn_host_v1, bn_report,
+    BN_OK, HOST_ERR_ALREADY_EXISTS, HOST_ERR_BROKEN_PIPE, HOST_ERR_INVALID_INPUT, bn_host_v1,
 };
 use bn_provider_abi::host_file::{HostFileError, PrivateFile, ReadFile};
+use bn_provider_test::fake_host::{self, with_ctx};
 
 /// Serializes the tests: the recording host is process-wide.
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -36,7 +36,6 @@ static CREATE_STATUS: AtomicI32 = AtomicI32::new(BN_OK);
 
 const PRIVATE_HANDLE: u64 = 41;
 const READ_HANDLE: u64 = 42;
-const ABI_VERSION: u32 = 0;
 
 fn reset() {
     for counter in [&CREATED, &OPENED, &CLOSED, &DISCARDED, &WRITTEN] {
@@ -45,18 +44,6 @@ fn reset() {
     CREATE_STATUS.store(BN_OK, Ordering::SeqCst);
 }
 
-extern "C" fn allows(_: *mut c_void, _: *const c_char) -> i32 {
-    BN_OK
-}
-extern "C" fn console_write(_: *mut c_void, _: *const u8, _: i64) -> i32 {
-    BN_OK
-}
-extern "C" fn console_flush(_: *mut c_void) -> i32 {
-    BN_OK
-}
-extern "C" fn file_open_append(_: *mut c_void, _: *const c_char, _: *mut u64) -> i32 {
-    HOST_ERR_INVALID_INPUT
-}
 extern "C" fn file_write(_: *mut c_void, file: u64, _: *const u8, length: i64) -> i32 {
     // A panic must not cross the C boundary: a wrong handle is a refusal.
     if file != PRIVATE_HANDLE {
@@ -67,43 +54,6 @@ extern "C" fn file_write(_: *mut c_void, file: u64, _: *const u8, length: i64) -
 }
 extern "C" fn file_close(_: *mut c_void, _: u64) -> i32 {
     CLOSED.fetch_add(1, Ordering::SeqCst);
-    BN_OK
-}
-extern "C" fn timestamp_ms(_: *mut c_void) -> i64 {
-    0
-}
-extern "C" fn invoke(_: *mut c_void, _: u64, _: *const u64, _: i64) -> i32 {
-    HOST_ERR_INVALID_INPUT
-}
-extern "C" fn arc_register(
-    _: *mut c_void,
-    _: *const c_char,
-    _: *mut c_void,
-    _: Option<extern "C" fn(*mut c_void)>,
-) -> u64 {
-    0
-}
-extern "C" fn arc_resolve(_: *mut c_void, _: u64, _: *const c_char) -> *mut c_void {
-    std::ptr::null_mut()
-}
-extern "C" fn arc_retain(_: *mut c_void, _: u64) -> i32 {
-    -1
-}
-extern "C" fn arc_release(_: *mut c_void, _: u64) -> i32 {
-    -1
-}
-extern "C" fn string_bytes(
-    _: *mut c_void,
-    _: *const c_char,
-    _: *mut *const u8,
-    _: *mut u64,
-) -> i32 {
-    HOST_ERR_INVALID_INPUT
-}
-extern "C" fn string_new(_: *mut c_void, _: *const u8, _: i64, _: *mut *mut c_char) -> i32 {
-    HOST_ERR_INVALID_INPUT
-}
-extern "C" fn string_release(_: *mut c_void, _: *mut c_char) -> i32 {
     BN_OK
 }
 extern "C" fn file_open(_: *mut c_void, _: *const c_char, _: i32, out: *mut u64) -> i32 {
@@ -141,46 +91,14 @@ extern "C" fn file_discard(_: *mut c_void, file: u64) -> i32 {
 
 fn table() -> bn_host_v1 {
     bn_host_v1 {
-        abi_version: ABI_VERSION,
-        size: u32::try_from(size_of::<bn_host_v1>()).expect("size"),
-        allows,
-        console_write,
-        console_flush,
-        file_open_append,
         file_write,
         file_close,
-        timestamp_ms,
-        invoke,
-        arc_register,
-        arc_resolve,
-        arc_retain,
-        arc_release,
-        string_bytes,
-        string_new,
-        string_release,
         file_open,
         file_read,
         file_create_private,
         file_discard,
+        ..fake_host::table()
     }
-}
-
-fn with_ctx(host: &bn_host_v1, body: impl FnOnce(&bn_ctx)) {
-    let mut report = bn_report {
-        code: 0,
-        operation: std::ptr::null_mut(),
-        message: std::ptr::null_mut(),
-        cause: std::ptr::null_mut(),
-    };
-    let ctx = bn_ctx {
-        abi_version: ABI_VERSION,
-        size: u32::try_from(size_of::<bn_ctx>()).expect("size"),
-        host: std::ptr::from_ref(host),
-        host_context: std::ptr::null_mut(),
-        copy: std::ptr::null_mut(),
-        report: &raw mut report,
-    };
-    body(&ctx);
 }
 
 #[test]

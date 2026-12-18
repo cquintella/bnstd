@@ -10,5 +10,8 @@ publish = false
 [lib]
 path = "src/lib.rs"
 
+[dependencies]
+bn_provider_abi = { path = "../bn_provider_abi" }
+
 [lints]
 workspace = true

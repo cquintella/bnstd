@@ -652,11 +652,15 @@ name = "bn_provider_abi"
 version = "0.6.14"
 dependencies = [
  "bn_core_string",
+ "bn_provider_test",
 ]
 
 [[package]]
 name = "bn_provider_test"
 version = "0.6.14"
+dependencies = [
+ "bn_provider_abi",
+]
 
 [[package]]
 name = "bn_rt"
