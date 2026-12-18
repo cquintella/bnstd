@@ -16,15 +16,13 @@
     reason = "integration tests and test helpers"
 )]
 
-mod common;
-
-use bn_crypto::crypto::{bn_decrypt_envelope, bn_encrypt_envelope};
-use bn_crypto::crypto_envelope::{
+use bn_core_crypto::crypto::{bn_decrypt_envelope, bn_encrypt_envelope};
+use bn_core_crypto::crypto_envelope::{
     ENVELOPE_FLAG_KEYID, ENVELOPE_FLAG_PASSWORD, ENVELOPE_FLAG_STREAM, EnvelopeOptions,
     bn_decrypt_envelope_with, bn_encrypt_envelope_with,
 };
-use bn_crypto::crypto_error::CryptoFailure;
-use bn_crypto::crypto_secret_abi::secret_key_id_bytes;
+use bn_core_crypto::crypto_error::CryptoFailure;
+use bn_core_crypto::crypto_secret::secret_key_id_bytes;
 
 const KEY: [u8; 32] = [7; 32];
 const OTHER_KEY: [u8; 32] = [8; 32];

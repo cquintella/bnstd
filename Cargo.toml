@@ -11,6 +11,7 @@ description = "Basic Next standard library distribution and migration inventory"
 members = [
     "libraries/bn_web",
     "libraries/bn_core_log",
+    "libraries/bn_core_crypto",
     "libraries/bn_crypto",
     "libraries/bn_core_json",
     "libraries/bn_json",

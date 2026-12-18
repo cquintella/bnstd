@@ -16,14 +16,12 @@
     reason = "integration tests and test helpers"
 )]
 
-mod common;
-
 use std::collections::HashSet;
 
-use bn_crypto::crypto::{
+use bn_core_crypto::crypto::{
     PasswordGenOptions, random_int, random_password, random_token, random_uuid_v4, uuid_v7,
 };
-use bn_crypto::crypto_error::CryptoFailure;
+use bn_core_crypto::crypto_error::CryptoFailure;
 
 #[test]
 fn random_int_validates_bounds_and_samples_uniformly() {

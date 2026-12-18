@@ -1,0 +1,253 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! Password hashing (Argon2id PHC string) and Key Derivation Function (HKDF)
+//! per `language/0.7/bncrypto.md`.
+
+use argon2::password_hash::rand_core::OsRng;
+use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::{Algorithm, Argon2, Params, Version};
+use hmac::{Mac, SimpleHmac};
+use sha2::Sha256;
+
+use crate::crypto_error::CryptoFailure;
+use crate::crypto_secret::SecretKeyEntry;
+
+/// OWASP minimum parameters for Argon2id: m=19456 KiB (19 MiB), t=2, p=1.
+const ARGON2ID_M_COST: u32 = 19456;
+const ARGON2ID_T_COST: u32 = 2;
+const ARGON2ID_P_COST: u32 = 1;
+const ARGON2ID_OUTPUT_LEN: usize = 32;
+
+/// Bytes a `DeriveKey` salt holds at least (RFC 9106 recommends 16).
+pub const DERIVE_KEY_MIN_SALT: usize = 16;
+/// The domain label `DeriveSubkey` puts before the context in the HKDF info.
+const SUBKEY_LABEL: &[u8] = b"BNC-SUBKEY\0";
+
+/// An Argon2id cost: the fields of `PasswordOptions`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PasswordCost {
+    pub memory_kib: u32,
+    pub iterations: u32,
+    pub parallelism: u32,
+}
+
+impl PasswordCost {
+    /// The cost of `HashPassword`: the floor every Argon2id call of this module keeps.
+    pub const FLOOR: Self = Self {
+        memory_kib: ARGON2ID_M_COST,
+        iterations: ARGON2ID_T_COST,
+        parallelism: ARGON2ID_P_COST,
+    };
+
+    /// The cost of a `PasswordOptions` record; a negative field is below the floor.
+    #[must_use]
+    pub fn from_options(memory_kib: i64, iterations: i64, parallelism: i64) -> Option<Self> {
+        Some(Self {
+            memory_kib: u32::try_from(memory_kib).ok()?,
+            iterations: u32::try_from(iterations).ok()?,
+            parallelism: u32::try_from(parallelism).ok()?,
+        })
+    }
+
+    /// The `NeedsRehash` target of a `PasswordOptions` record. No recorded cost
+    /// is below a negative field, so it reads as 0: that field asks for nothing.
+    #[must_use]
+    pub fn target(memory_kib: i64, iterations: i64, parallelism: i64) -> Self {
+        let field = |value: i64| u32::try_from(value.max(0)).unwrap_or(u32::MAX);
+        Self {
+            memory_kib: field(memory_kib),
+            iterations: field(iterations),
+            parallelism: field(parallelism),
+        }
+    }
+
+    fn reaches(self, target: Self) -> bool {
+        self.memory_kib >= target.memory_kib
+            && self.iterations >= target.iterations
+            && self.parallelism >= target.parallelism
+    }
+
+    fn argon2(self, operation: &'static str) -> Result<Argon2<'static>, CryptoFailure> {
+        if !self.reaches(Self::FLOOR) {
+            return Err(CryptoFailure::PasswordCost { operation });
+        }
+        let params = Params::new(
+            self.memory_kib,
+            self.iterations,
+            self.parallelism,
+            Some(ARGON2ID_OUTPUT_LEN),
+        )
+        .map_err(|_| CryptoFailure::PasswordCost { operation })?;
+        Ok(Argon2::new(Algorithm::Argon2id, Version::V0x13, params))
+    }
+}
+
+/// Hashes `password` into a standard Argon2id PHC string.
+///
+/// # Errors
+/// As [`bn_hash_password_with`] at [`PasswordCost::FLOOR`].
+pub fn bn_hash_password(password: &str) -> Result<String, CryptoFailure> {
+    bn_hash_password_with(password, PasswordCost::FLOOR)
+}
+
+/// `HashPasswordWith`: an Argon2id PHC string at `cost`, with a 16-byte random salt.
+///
+/// # Errors
+/// `PasswordCost` when `cost` is below the floor or outside Argon2id's bounds.
+pub fn bn_hash_password_with(password: &str, cost: PasswordCost) -> Result<String, CryptoFailure> {
+    let operation = crate::catalog::text("op.hash_password_with");
+    let argon2 = cost.argon2(operation)?;
+    let salt = SaltString::generate(&mut OsRng);
+    let hash = argon2
+        .hash_password(password.as_bytes(), &salt)
+        .map_err(|_| CryptoFailure::PasswordCost { operation })?;
+    Ok(hash.to_string())
+}
+
+/// `NeedsRehash`: `true` unless `phc` is an Argon2id version 19 hash whose
+/// cost reaches `target`. A malformed string needs a rehash (fail-safe).
+#[must_use]
+pub fn bn_needs_rehash(phc: &str, target: PasswordCost) -> bool {
+    let Ok(parsed) = PasswordHash::new(phc) else {
+        return true;
+    };
+    if parsed.algorithm != Algorithm::Argon2id.ident()
+        || parsed.version != Some(Version::V0x13.into())
+    {
+        return true;
+    }
+    let Ok(params) = Params::try_from(&parsed) else {
+        return true;
+    };
+    let recorded = PasswordCost {
+        memory_kib: params.m_cost(),
+        iterations: params.t_cost(),
+        parallelism: params.p_cost(),
+    };
+    !recorded.reaches(target)
+}
+
+/// `DeriveKey`: the 32-byte Argon2id output of `password` and `salt` at the
+/// floor cost. Deterministic.
+///
+/// # Errors
+/// `SaltLength` for a salt under [`DERIVE_KEY_MIN_SALT`] bytes.
+pub fn bn_derive_key(
+    password: &str,
+    salt: &[u8],
+) -> Result<zeroize::Zeroizing<Vec<u8>>, CryptoFailure> {
+    let operation = crate::catalog::text("op.derive_key");
+    if salt.len() < DERIVE_KEY_MIN_SALT {
+        return Err(CryptoFailure::SaltLength { operation });
+    }
+    let argon2 = PasswordCost::FLOOR.argon2(operation)?;
+    let mut key = zeroize::Zeroizing::new(vec![0_u8; ARGON2ID_OUTPUT_LEN]);
+    argon2
+        .hash_password_into(password.as_bytes(), salt, &mut key)
+        .map_err(|_| CryptoFailure::PasswordCost { operation })?;
+    Ok(key)
+}
+
+/// `DeriveSubkey`: HKDF-SHA256 of `master` with an empty salt and the info
+/// `"BNC-SUBKEY\0" || UTF-8(context)`, 32 bytes. Deterministic.
+///
+/// # Errors
+/// `EmptyContext` for an empty `context`.
+pub fn bn_derive_subkey(
+    master: &[u8],
+    context: &str,
+) -> Result<zeroize::Zeroizing<Vec<u8>>, CryptoFailure> {
+    if context.is_empty() {
+        return Err(CryptoFailure::EmptyContext {
+            operation: crate::catalog::text("op.derive_subkey"),
+        });
+    }
+    let mut info = Vec::with_capacity(SUBKEY_LABEL.len() + context.len());
+    info.extend_from_slice(SUBKEY_LABEL);
+    info.extend_from_slice(context.as_bytes());
+    bn_hkdf_sha256(master, &[], &info, ARGON2ID_OUTPUT_LEN).map(zeroize::Zeroizing::new)
+}
+
+/// The `SecretKey` entry of a derived key: purpose `DERIVED`, its algorithm
+/// the derivation (`ARGON2ID` or `HKDF`), as `Hkdf` records it.
+#[must_use]
+pub fn derived_key_entry(
+    material: zeroize::Zeroizing<Vec<u8>>,
+    algorithm_key: &str,
+) -> SecretKeyEntry {
+    let bits = material.len() * 8;
+    SecretKeyEntry {
+        material,
+        bits,
+        purpose: crate::catalog::text("key.purpose.derived").to_string(),
+        alg: crate::catalog::text(algorithm_key).to_string(),
+        zeroized: false,
+    }
+}
+
+/// Verifies `password` against an Argon2id PHC string in constant time.
+#[must_use]
+pub fn bn_verify_password(password: &str, phc: &str) -> bool {
+    let Ok(parsed_hash) = PasswordHash::new(phc) else {
+        return false;
+    };
+    Argon2::default()
+        .verify_password(password.as_bytes(), &parsed_hash)
+        .is_ok()
+}
+
+/// Computes HKDF-SHA256 (RFC 5869) key derivation.
+///
+/// # Errors
+/// Returns `CryptoFailure::InvalidArgument` if `len` is not a valid key length (16, 24, 32, 64).
+pub fn bn_hkdf_sha256(
+    ikm: &[u8],
+    salt: &[u8],
+    info: &[u8],
+    len: usize,
+) -> Result<Vec<u8>, CryptoFailure> {
+    let operation = crate::catalog::text("op.hkdf");
+    if len != 16 && len != 24 && len != 32 && len != 64 {
+        return Err(CryptoFailure::HkdfLength { operation });
+    }
+
+    // 1. Extract: PRK = HMAC-Hash(salt, IKM)
+    let default_salt = [0u8; 32];
+    let actual_salt = if salt.is_empty() {
+        &default_salt[..]
+    } else {
+        salt
+    };
+    let mut extractor = SimpleHmac::<Sha256>::new_from_slice(actual_salt)
+        .map_err(|_| CryptoFailure::HkdfExpand { operation })?;
+    extractor.update(ikm);
+    let prk = extractor.finalize().into_bytes();
+
+    // 2. Expand: T(1) = HMAC-Hash(PRK, info || 0x01)...
+    let mut okm = Vec::with_capacity(len);
+    let mut previous_t: Vec<u8> = Vec::new();
+    let mut counter: u8 = 1;
+
+    while okm.len() < len {
+        let mut expander = SimpleHmac::<Sha256>::new_from_slice(&prk)
+            .map_err(|_| CryptoFailure::HkdfExpand { operation })?;
+        if !previous_t.is_empty() {
+            expander.update(&previous_t);
+        }
+        expander.update(info);
+        expander.update(&[counter]);
+        let t = expander.finalize().into_bytes().to_vec();
+        let needed = len - okm.len();
+        let to_take = needed.min(t.len());
+        okm.extend_from_slice(&t[..to_take]);
+        previous_t = t;
+        counter = counter
+            .checked_add(1)
+            .ok_or(CryptoFailure::HkdfExpand { operation })?;
+    }
+
+    Ok(okm)
+}
