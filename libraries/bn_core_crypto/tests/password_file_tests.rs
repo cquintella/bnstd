@@ -199,3 +199,60 @@ fn key_and_password_files_do_not_open_each_other() {
         Err(CryptoFailure::EnvelopeFormat)
     );
 }
+
+// Key-sealed files (moved from the binding-1 bn_crypto file envelope tests;
+// the members across the C ABI are checked by bn_crypto/tests/crypto_copy.rs
+// in the three execution modes).
+
+/// `size` bytes of a repeating 0..=250 pattern.
+fn pattern(size: usize) -> Vec<u8> {
+    (0..size)
+        .map(|index| u8::try_from(index % 251).unwrap_or(0))
+        .collect()
+}
+
+#[test]
+fn a_key_sealed_file_round_trips_at_every_segment_boundary() {
+    let key = [0x5a_u8; 32];
+    for size in [0_usize, 128, 64 * 1024, 150 * 1024] {
+        let data = pattern(size);
+        let paths = Paths::new(&format!("key_{size}"), &data);
+        seal_key(&key, &paths.plain, &paths.sealed).expect("encrypt file");
+        let sealed = fs::read(&paths.sealed).expect("read the sealed file");
+        assert!(sealed.starts_with(b"BNC1"), "BNC1 magic, size {size}");
+        open_key(&key, &paths.sealed, &paths.opened).expect("decrypt file");
+        assert_eq!(
+            fs::read(&paths.opened).expect("read the opened file"),
+            data,
+            "size {size}"
+        );
+    }
+}
+
+#[test]
+fn a_key_sealed_file_never_replaces_an_existing_target() {
+    let paths = Paths::new("key_exists", b"some file content");
+    fs::write(&paths.sealed, b"already exists").expect("write the target");
+    assert!(seal_key(&[0x33_u8; 32], &paths.plain, &paths.sealed).is_err());
+    assert_eq!(
+        fs::read(&paths.sealed).expect("read the target"),
+        b"already exists"
+    );
+}
+
+#[test]
+fn a_tampered_second_segment_fails_and_leaves_no_output() {
+    let key = [0x77_u8; 32];
+    let paths = Paths::new("key_tamper", &pattern(140 * 1024));
+    seal_key(&key, &paths.plain, &paths.sealed).expect("encrypt file");
+    let mut sealed = fs::read(&paths.sealed).expect("read the sealed file");
+    // Past the 31-byte header and the first 64 KiB segment.
+    let at = 31 + 65_536 + 100;
+    let byte = sealed
+        .get_mut(at)
+        .expect("the sealed file reaches the second segment");
+    *byte ^= 0x42;
+    fs::write(&paths.sealed, &sealed).expect("write the tampered file");
+    assert!(open_key(&key, &paths.sealed, &paths.opened).is_err());
+    assert!(!paths.opened.exists(), "no partial output");
+}
