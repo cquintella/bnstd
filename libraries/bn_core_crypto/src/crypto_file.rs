@@ -80,7 +80,8 @@ fn encrypt_stream(
     input: &mut impl Read,
     output: &mut impl Write,
 ) -> Result<(), CryptoFailure> {
-    let mut chunk = vec![0u8; FILE_CHUNK_PLAIN_LEN];
+    // Holds plaintext: erased when dropped.
+    let mut chunk = zeroize::Zeroizing::new(vec![0u8; FILE_CHUNK_PLAIN_LEN]);
     let mut chunk_len = fill_buffer(input, &mut chunk, 0, FILE_CHUNK_PLAIN_LEN)?;
     let mut chunk_idx = 0u64;
     let mut next_byte = [0u8; 1];
@@ -152,7 +153,7 @@ fn decrypt_stream(
             aad: &aad,
         };
 
-        let Ok(plaintext) = cipher.decrypt(&nonce, payload) else {
+        let Ok(plaintext) = cipher.decrypt(&nonce, payload).map(zeroize::Zeroizing::new) else {
             return Err(if chunk_idx == 0 {
                 first_failure.clone()
             } else {
