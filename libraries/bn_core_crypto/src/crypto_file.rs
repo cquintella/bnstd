@@ -53,7 +53,7 @@ fn derive_chunk_nonce(base_nonce: &[u8; 24], chunk_idx: u64, is_last: bool) -> X
             .expect("slice with correct length"),
     );
     nonce_bytes[16..24].copy_from_slice(&base_ctr.wrapping_add(chunk_idx).to_be_bytes());
-    *XNonce::from_slice(&nonce_bytes)
+    XNonce::from(nonce_bytes)
 }
 
 /// Bytes of the PASSWORD section: the Argon2id `m`, `t`, `p` as little-endian
@@ -212,7 +212,7 @@ fn seal_file<F: NewFile>(
         return Err(CryptoFailure::EnvelopeKeyLength);
     }
     let mut base_nonce = [0u8; STREAM_NONCE_LEN];
-    getrandom::getrandom(&mut base_nonce).map_err(|_| CryptoFailure::Random(operation))?;
+    getrandom::fill(&mut base_nonce).map_err(|_| CryptoFailure::Random(operation))?;
     header.extend_from_slice(&base_nonce);
     let cipher =
         XChaCha20Poly1305::new_from_slice(key).map_err(|_| CryptoFailure::EnvelopeKeyLength)?;
@@ -326,7 +326,7 @@ pub fn bn_encrypt_file_with_password<F: NewFile>(
 ) -> Result<(), CryptoFailure> {
     let operation = crate::catalog::text("op.encrypt_file_with_password");
     let mut salt = [0u8; KDF_SALT_LEN];
-    getrandom::getrandom(&mut salt).map_err(|_| CryptoFailure::Random(operation))?;
+    getrandom::fill(&mut salt).map_err(|_| CryptoFailure::Random(operation))?;
     let key = crate::crypto_password::bn_derive_key(password, &salt)?;
     let floor = crate::crypto_password::PasswordCost::FLOOR;
     let mut header = stream_prefix(ENVELOPE_FLAG_STREAM | ENVELOPE_FLAG_PASSWORD);

@@ -15,23 +15,23 @@ workspace = true
 
 [dependencies]
 bn_catalog = { path = "../../../basicnext/crates/bn_catalog" }
-aes-gcm = "0.10"
-argon2 = "0.5"
-chacha20poly1305 = "0.10"
+aes-gcm = "0.11"
+argon2 = "0.6"
+chacha20poly1305 = "0.11"
 curve25519-dalek = { version = "5.1", default-features = false, features = ["zeroize"] }
 ed25519-dalek = { version = "3.0", features = ["pkcs8", "signature"] }
-hmac = "0.12"
+hmac = "0.13"
 ml-dsa = "0.1"
 ml-kem = { version = "0.3", features = ["getrandom"] }
-p256 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
-sha2 = "0.10"
-sha3 = "0.10"
-blake2 = "0.10"
+p256 = { version = "0.14", features = ["ecdsa", "pkcs8"] }
+sha2 = "0.11"
+sha3 = "0.11"
+blake2 = "0.11"
 blake3 = "1.8"
 subtle = "2.6"
-getrandom = "0.2"
+getrandom = "0.4"
 zeroize = { version = "1.9", features = ["zeroize_derive"] }
-pkcs8 = { version = "0.10", default-features = false, features = ["pem", "encryption", "std", "getrandom"] }
+pkcs8 = { version = "0.11", default-features = false, features = ["pem", "encryption", "std", "getrandom"] }
 
 [build-dependencies]
 bn_catalog_build = { path = "../../../basicnext/crates/bn_catalog_build" }

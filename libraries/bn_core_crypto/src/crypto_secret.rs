@@ -5,7 +5,7 @@
 
 //! `BNCrypto.SecretKey` identity and RFC 3394 key wrapping.
 
-use aes_gcm::aes::cipher::{BlockDecrypt, BlockEncrypt};
+use aes_gcm::aes::cipher::{BlockCipherDecrypt, BlockCipherEncrypt};
 use aes_gcm::aes::{Aes128, Aes192, Aes256};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
@@ -48,7 +48,7 @@ impl AesCipher {
     }
 
     fn encrypt_block(&self, block: &mut [u8; 16]) {
-        let b = aes_gcm::aes::cipher::generic_array::GenericArray::from_mut_slice(block);
+        let b: &mut aes_gcm::aes::cipher::Array<u8, _> = block.into();
         match self {
             AesCipher::Aes128(c) => c.encrypt_block(b),
             AesCipher::Aes192(c) => c.encrypt_block(b),
@@ -57,7 +57,7 @@ impl AesCipher {
     }
 
     fn decrypt_block(&self, block: &mut [u8; 16]) {
-        let b = aes_gcm::aes::cipher::generic_array::GenericArray::from_mut_slice(block);
+        let b: &mut aes_gcm::aes::cipher::Array<u8, _> = block.into();
         match self {
             AesCipher::Aes128(c) => c.decrypt_block(b),
             AesCipher::Aes192(c) => c.decrypt_block(b),

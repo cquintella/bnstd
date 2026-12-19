@@ -22,7 +22,7 @@ use bn_core_crypto::codes::PARSE_ERROR;
 use bn_core_crypto::crypto::bn_load_private_pem;
 use pkcs8::der::Encode as _;
 use pkcs8::pkcs5::pbes2::{
-    EncryptionScheme, Kdf, Parameters, Pbkdf2Params, Pbkdf2Prf, ScryptParams,
+    EncryptionScheme, Kdf, Parameters, Pbkdf2Params, Pbkdf2Prf, Salt, ScryptParams,
 };
 
 const SALT: [u8; 16] = [7; 16];
@@ -31,18 +31,24 @@ const IV: [u8; 16] = [9; 16];
 const CIPHERTEXT: [u8; 48] = [0; 48];
 const PASSWORD: &str = "pw";
 
-fn encrypted_pem(kdf: Kdf<'_>) -> String {
+fn encrypted_pem(kdf: Kdf) -> String {
     let parameters = Parameters {
         kdf,
-        encryption: EncryptionScheme::Aes256Cbc { iv: &IV },
+        encryption: EncryptionScheme::Aes256Cbc { iv: IV },
     };
-    let info = pkcs8::EncryptedPrivateKeyInfo {
+    let info = pkcs8::EncryptedPrivateKeyInfoRef {
         encryption_algorithm: pkcs8::pkcs5::EncryptionScheme::Pbes2(parameters),
-        encrypted_data: &CIPHERTEXT,
+        encrypted_data: pkcs8::der::asn1::OctetStringRef::new(&CIPHERTEXT)
+            .expect("ciphertext as an OCTET STRING"),
     };
     let der = info.to_der().expect("encode the hostile key");
     pkcs8::der::pem::encode_string("ENCRYPTED PRIVATE KEY", pkcs8::LineEnding::LF, &der)
         .expect("PEM-encode the hostile key")
+}
+
+/// The fixed salt of the hostile keys.
+fn salt() -> Salt {
+    Salt::new(SALT).expect("a 16-byte salt")
 }
 
 fn load_code(pem: &str) -> Result<(), i32> {
@@ -54,7 +60,7 @@ fn load_code(pem: &str) -> Result<(), i32> {
 #[test]
 fn scrypt_cost_above_the_ceiling_is_a_parse_error() {
     let kdf = Kdf::Scrypt(ScryptParams {
-        salt: &SALT,
+        salt: salt(),
         cost_parameter: 1_u64 << 40,
         block_size: 8,
         parallelization: 1,
@@ -66,7 +72,7 @@ fn scrypt_cost_above_the_ceiling_is_a_parse_error() {
 #[test]
 fn scrypt_block_size_above_the_ceiling_is_a_parse_error() {
     let kdf = Kdf::Scrypt(ScryptParams {
-        salt: &SALT,
+        salt: salt(),
         cost_parameter: 1_u64 << 14,
         block_size: 4096,
         parallelization: 1,
@@ -78,7 +84,7 @@ fn scrypt_block_size_above_the_ceiling_is_a_parse_error() {
 #[test]
 fn pbkdf2_iterations_above_the_ceiling_are_a_parse_error() {
     let kdf = Kdf::Pbkdf2(Pbkdf2Params {
-        salt: &SALT,
+        salt: salt(),
         iteration_count: u32::MAX,
         key_length: None,
         prf: Pbkdf2Prf::HmacWithSha256,

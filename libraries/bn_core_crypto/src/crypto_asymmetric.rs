@@ -97,7 +97,7 @@ pub fn generate_private_entry(algorithm: i32) -> Result<PrivateKeyEntry, CryptoF
     }
     let mut seed = zeroize::Zeroizing::new(vec![0_u8; 32]);
     loop {
-        getrandom::getrandom(seed.as_mut_slice())
+        getrandom::fill(seed.as_mut_slice())
             .map_err(|_| CryptoFailure::Random(NEW_KEY_PAIR))?;
         if algorithm != KEY_ALG_ECDSA_P256 || crate::crypto::is_p256_scalar(&seed) {
             break;
@@ -179,7 +179,7 @@ fn spki_from_seed(seed: &[u8], algorithm: i32) -> Result<(Vec<u8>, Vec<u8>), Cry
             })?;
             let raw = p256::ecdsa::SigningKey::from(&secret)
                 .verifying_key()
-                .to_encoded_point(false)
+                .to_sec1_point(false)
                 .as_bytes()
                 .to_vec();
             (&P256_SPKI_HEADER, raw)

@@ -6,10 +6,9 @@
 //! Password hashing (Argon2id PHC string) and Key Derivation Function (HKDF)
 //! per `language/0.7/bncrypto.md`.
 
-use argon2::password_hash::rand_core::OsRng;
-use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::{PasswordHash, PasswordHasher, PasswordVerifier};
 use argon2::{Algorithm, Argon2, Params, Version};
-use hmac::{Mac, SimpleHmac};
+use hmac::{KeyInit, Mac, SimpleHmac};
 use sha2::Sha256;
 
 use crate::crypto_error::CryptoFailure;
@@ -20,6 +19,8 @@ const ARGON2ID_M_COST: u32 = 19456;
 const ARGON2ID_T_COST: u32 = 2;
 const ARGON2ID_P_COST: u32 = 1;
 const ARGON2ID_OUTPUT_LEN: usize = 32;
+/// Bytes of the random salt `HashPassword` puts in a PHC string (RFC 9106 recommends 16).
+const PASSWORD_SALT_BYTES: usize = 16;
 
 /// Bytes a `DeriveKey` salt holds at least (RFC 9106 recommends 16).
 pub const DERIVE_KEY_MIN_SALT: usize = 16;
@@ -100,9 +101,10 @@ pub fn bn_hash_password(password: &str) -> Result<String, CryptoFailure> {
 pub fn bn_hash_password_with(password: &str, cost: PasswordCost) -> Result<String, CryptoFailure> {
     let operation = crate::catalog::text("op.hash_password_with");
     let argon2 = cost.argon2(operation)?;
-    let salt = SaltString::generate(&mut OsRng);
+    let mut salt = [0_u8; PASSWORD_SALT_BYTES];
+    getrandom::fill(&mut salt).map_err(|_| CryptoFailure::Random(operation))?;
     let hash = argon2
-        .hash_password(password.as_bytes(), &salt)
+        .hash_password_with_salt(password.as_bytes(), &salt)
         .map_err(|_| CryptoFailure::PasswordCost { operation })?;
     Ok(hash.to_string())
 }

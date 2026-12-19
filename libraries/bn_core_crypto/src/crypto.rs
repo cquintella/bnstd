@@ -43,7 +43,7 @@ pub fn generate_nonce(algorithm: i32) -> Result<Vec<u8>, CryptoFailure> {
     match algorithm {
         ALG_AES_GCM_256 | ALG_CHACHA20_POLY1305 => {
             let mut nonce = vec![0u8; 12];
-            getrandom::getrandom(&mut nonce)
+            getrandom::fill(&mut nonce)
                 .map_err(|_| CryptoFailure::Random("BNCrypto.GenerateNonce"))?;
             Ok(nonce)
         }
@@ -75,7 +75,7 @@ pub fn generate_key_material(algorithm: i32) -> Result<zeroize::Zeroizing<Vec<u8
         1
     };
     for _ in 0..draws {
-        getrandom::getrandom(&mut buf)
+        getrandom::fill(&mut buf)
             .map_err(|_| CryptoFailure::Random("BNCrypto.GenerateKey"))?;
         if algorithm != ALG_ECDSA_P256 || is_p256_scalar(&buf) {
             return Ok(buf);
@@ -96,13 +96,13 @@ const P256_SCALAR_BYTES: usize = 32;
 /// SHA-256 of `data` as 64 lowercase hex characters.
 #[must_use]
 pub fn sha256_hex(data: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(data))
+    encode_hex(&Sha256::digest(data))
 }
 
 /// SHA-512 of `data` as 128 lowercase hex characters.
 #[must_use]
 pub fn sha512_hex(data: &[u8]) -> String {
-    format!("{:x}", Sha512::digest(data))
+    encode_hex(&Sha512::digest(data))
 }
 
 /// Lowercase hex rendering of `bytes`.
@@ -161,11 +161,11 @@ pub fn seal(
     match algorithm {
         Aead::Aes256Gcm => aes_gcm::Aes256Gcm::new_from_slice(key)
             .ok()?
-            .encrypt(aes_gcm::Nonce::from_slice(nonce), payload)
+            .encrypt(&aes_gcm::Nonce::try_from(nonce).ok()?, payload)
             .ok(),
         Aead::ChaCha20Poly1305 => chacha20poly1305::ChaCha20Poly1305::new_from_slice(key)
             .ok()?
-            .encrypt(chacha20poly1305::Nonce::from_slice(nonce), payload)
+            .encrypt(&chacha20poly1305::Nonce::try_from(nonce).ok()?, payload)
             .ok(),
     }
 }
@@ -192,11 +192,11 @@ pub fn open(
     match algorithm {
         Aead::Aes256Gcm => aes_gcm::Aes256Gcm::new_from_slice(key)
             .ok()?
-            .decrypt(aes_gcm::Nonce::from_slice(nonce), payload)
+            .decrypt(&aes_gcm::Nonce::try_from(nonce).ok()?, payload)
             .ok(),
         Aead::ChaCha20Poly1305 => chacha20poly1305::ChaCha20Poly1305::new_from_slice(key)
             .ok()?
-            .decrypt(chacha20poly1305::Nonce::from_slice(nonce), payload)
+            .decrypt(&chacha20poly1305::Nonce::try_from(nonce).ok()?, payload)
             .ok(),
     }
 }
@@ -209,7 +209,7 @@ pub fn open(
 /// construction cannot fail.
 #[must_use]
 pub fn hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
-    use hmac::{Mac, SimpleHmac};
+    use hmac::{KeyInit, Mac, SimpleHmac};
     let mut mac = SimpleHmac::<Sha256>::new_from_slice(key).expect("SimpleHmac accepts any key");
     mac.update(data);
     mac.finalize().into_bytes().to_vec()
@@ -339,12 +339,7 @@ pub fn ed25519_verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> bo
 #[must_use]
 pub fn p256_public_key(private_key: &[u8]) -> Option<Vec<u8>> {
     let key = p256::ecdsa::SigningKey::from_slice(private_key).ok()?;
-    Some(
-        key.verifying_key()
-            .to_encoded_point(false)
-            .as_bytes()
-            .to_vec(),
-    )
+    Some(key.verifying_key().to_sec1_point(false).as_bytes().to_vec())
 }
 
 /// ECDSA P-256 signature over SHA-256 of `message`, as raw `r || s` (64 bytes).

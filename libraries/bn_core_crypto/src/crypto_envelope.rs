@@ -83,7 +83,7 @@ pub fn bn_encrypt_envelope_with(
         return Err(CryptoFailure::EnvelopeKeyLength);
     }
     let mut nonce = [0u8; ENVELOPE_NONCE_LEN];
-    getrandom::getrandom(&mut nonce)
+    getrandom::fill(&mut nonce)
         .map_err(|_| CryptoFailure::Random(crate::catalog::text("op.encrypt")))?;
     let mut header = Vec::with_capacity(ENVELOPE_HEADER_LEN + ENVELOPE_KEY_ID_LEN);
     header.extend_from_slice(ENVELOPE_MAGIC);
@@ -105,7 +105,7 @@ pub fn bn_encrypt_envelope_with(
         aad: &aad,
     };
     let ciphertext = cipher
-        .encrypt(XNonce::from_slice(&nonce), payload)
+        .encrypt(&XNonce::from(nonce), payload)
         .map_err(|_| CryptoFailure::EnvelopeAuth)?;
 
     let mut out = header;
@@ -178,7 +178,10 @@ pub fn bn_decrypt_envelope_with(
         aad: &associated,
     };
     cipher
-        .decrypt(XNonce::from_slice(nonce), payload)
+        .decrypt(
+            &XNonce::try_from(nonce).map_err(|_| CryptoFailure::EnvelopeAuth)?,
+            payload,
+        )
         .map_err(|_| CryptoFailure::EnvelopeAuth)
 }
 

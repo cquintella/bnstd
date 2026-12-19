@@ -109,8 +109,23 @@ fn require_pkcs8(format: i32, operation: &'static str) -> Result<(), CryptoFailu
     }
 }
 
-fn rng() -> pkcs8::rand_core::OsRng {
-    pkcs8::rand_core::OsRng
+/// PBES2 parameters for a new encrypted PEM: scrypt at the ceilings the loader
+/// accepts (N = 2^17, r = 8, p = 1, the `scrypt` crate's recommended values),
+/// a fresh 16-byte salt and AES-256-CBC with a fresh 16-byte IV. Written out
+/// rather than taken from `pkcs8` defaults, which lowered N to 2^14 in 0.11.
+fn pbes2_parameters() -> Result<pkcs8::pkcs5::pbes2::Parameters, CryptoFailure> {
+    let mut salt = [0_u8; PBES2_SALT_BYTES];
+    let mut iv = [0_u8; PBES2_IV_BYTES];
+    getrandom::fill(&mut salt).map_err(|_| CryptoFailure::Random(EXPORT))?;
+    getrandom::fill(&mut iv).map_err(|_| CryptoFailure::Random(EXPORT))?;
+    let scrypt = pkcs8::pkcs5::scrypt::Params::new(
+        SCRYPT_LOG_COST,
+        u32::from(SCRYPT_MAX_BLOCK_SIZE),
+        u32::from(SCRYPT_MAX_PARALLELIZATION),
+    )
+    .map_err(|_| parse(EXPORT))?;
+    pkcs8::pkcs5::pbes2::Parameters::generate_scrypt_aes256cbc(scrypt, &salt, iv)
+        .map_err(|_| parse(EXPORT))
 }
 
 fn pem_string(pem: impl AsRef<str>) -> String {
@@ -149,17 +164,22 @@ fn curve_private_der(
         oid: pkcs8::ObjectIdentifier::new(oid).map_err(|_| parse(EXPORT))?,
         parameters: None,
     };
-    let mut info = pkcs8::PrivateKeyInfo::new(algorithm, wrapped.as_ref());
-    info.public_key = public_key;
+    let private_key =
+        pkcs8::der::asn1::OctetStringRef::new(wrapped.as_ref()).map_err(|_| parse(EXPORT))?;
+    let mut info = pkcs8::PrivateKeyInfoRef::new(algorithm, private_key);
+    info.public_key = public_key
+        .map(|key| pkcs8::der::asn1::BitStringRef::new(0, key))
+        .transpose()
+        .map_err(|_| parse(EXPORT))?;
     info.to_der()
         .map(zeroize::Zeroizing::new)
         .map_err(|_| parse(EXPORT))
 }
 
 fn encrypt_der(der: &[u8], password: &str) -> Result<String, CryptoFailure> {
-    let info = pkcs8::PrivateKeyInfo::from_der(der).map_err(|_| parse(EXPORT))?;
+    let info = pkcs8::PrivateKeyInfoRef::from_der(der).map_err(|_| parse(EXPORT))?;
     let document = info
-        .encrypt(rng(), password.as_bytes())
+        .encrypt_with_params(pbes2_parameters()?, password.as_bytes())
         .map_err(|_| parse(EXPORT))?;
     document
         .to_pem(LABEL_ENCRYPTED, pkcs8::LineEnding::LF)
@@ -184,9 +204,8 @@ pub fn bn_export_private_pem(
         }
         KEY_ALG_ECDSA_P256 => {
             let key = p256::SecretKey::from_slice(seed).map_err(|_| CryptoFailure::Key(EXPORT))?;
-            key.to_pkcs8_encrypted_pem(rng(), password.as_bytes(), pkcs8::LineEnding::LF)
-                .map(pem_string)
-                .map_err(|_| parse(EXPORT))
+            let der = key.to_pkcs8_der().map_err(|_| parse(EXPORT))?;
+            encrypt_der(der.as_bytes(), password)
         }
         KEY_ALG_X25519 => {
             let der = x25519_private_der(seed)?;
@@ -254,23 +273,28 @@ fn curve_seed_from_private(
 }
 
 fn material_from_pkcs8(der: &[u8]) -> Result<(zeroize::Zeroizing<Vec<u8>>, i32), CryptoFailure> {
-    let info = pkcs8::PrivateKeyInfo::from_der(der).map_err(|_| parse(LOAD_PRIVATE))?;
+    let info = pkcs8::PrivateKeyInfoRef::from_der(der).map_err(|_| parse(LOAD_PRIVATE))?;
     let ed25519 = pkcs8::ObjectIdentifier::new_unwrap(OID_ED25519);
     let x25519 = pkcs8::ObjectIdentifier::new_unwrap(OID_X25519);
     let ec = pkcs8::ObjectIdentifier::new_unwrap("1.2.840.10045.2.1");
     if info.algorithm.oid == ed25519 {
-        let seed = curve_seed_from_private(info.private_key)?;
+        let seed = curve_seed_from_private(info.private_key.as_bytes())?;
         // A version-2 key carries its public key: one that is not the
-        // seed's own is refused, as ed25519-dalek does.
+        // seed's own, or not a whole number of bytes, is refused, as
+        // ed25519-dalek does.
         if let Some(public) = info.public_key
-            && crate::crypto::ed25519_public_key(&seed).as_deref() != Some(public)
+            && (public.as_bytes().is_none()
+                || crate::crypto::ed25519_public_key(&seed).as_deref() != public.as_bytes())
         {
             return Err(parse(LOAD_PRIVATE));
         }
         return Ok((seed, KEY_ALG_ED25519));
     }
     if info.algorithm.oid == x25519 {
-        return Ok((curve_seed_from_private(info.private_key)?, KEY_ALG_X25519));
+        return Ok((
+            curve_seed_from_private(info.private_key.as_bytes())?,
+            KEY_ALG_X25519,
+        ));
     }
     if info.algorithm.oid == ec {
         let key = p256::SecretKey::from_pkcs8_der(der).map_err(|_| parse(LOAD_PRIVATE))?;
@@ -290,14 +314,18 @@ fn material_from_pkcs8(der: &[u8]) -> Result<(zeroize::Zeroizing<Vec<u8>>, i32),
 /// (PBKDF2 iterations). The scrypt ceilings are the parameters `ExportPem`
 /// writes (N = 2^17, r = 8, p = 1, 128 MiB); the PBKDF2 ceiling is far above
 /// the OpenSSL default (2048) and the OWASP recommendation for HMAC-SHA-256.
-const SCRYPT_MAX_COST: u64 = 1 << 17;
+const SCRYPT_LOG_COST: u8 = 17;
+const SCRYPT_MAX_COST: u64 = 1 << SCRYPT_LOG_COST;
+/// Salt and IV lengths of a new encrypted PEM (the `pkcs5` defaults).
+const PBES2_SALT_BYTES: usize = 16;
+const PBES2_IV_BYTES: usize = 16;
 const SCRYPT_MAX_BLOCK_SIZE: u16 = 8;
 const SCRYPT_MAX_PARALLELIZATION: u16 = 1;
 const PBKDF2_MAX_ITERATIONS: u32 = 2_000_000;
 
 /// Whether the PBES2 key derivation of an encrypted PEM is within the ceilings.
 /// PBES1 and unknown schemes are refused by `decrypt` itself.
-fn kdf_cost_is_bounded(scheme: &pkcs8::pkcs5::EncryptionScheme<'_>) -> bool {
+fn kdf_cost_is_bounded(scheme: &pkcs8::pkcs5::EncryptionScheme) -> bool {
     use pkcs8::pkcs5::pbes2::Kdf;
     let Some(parameters) = scheme.pbes2() else {
         return true;
@@ -327,7 +355,7 @@ pub fn bn_load_private_pem(
                 operation: LOAD_PRIVATE,
             });
         };
-        let info = pkcs8::EncryptedPrivateKeyInfo::from_der(der.as_slice())
+        let info = pkcs8::EncryptedPrivateKeyInfoRef::from_der(der.as_slice())
             .map_err(|_| parse(LOAD_PRIVATE))?;
         if !kdf_cost_is_bounded(&info.encryption_algorithm) {
             return Err(parse(LOAD_PRIVATE));

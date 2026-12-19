@@ -26,7 +26,7 @@ pub fn random_bytes(length: i128) -> Result<Vec<u8>, CryptoFailure> {
         .filter(|length| *length <= MAX_RANDOM_BYTES)
         .ok_or(CryptoFailure::RandomLength(length))?;
     let mut buf = vec![0u8; length];
-    getrandom::getrandom(&mut buf).map_err(|_| CryptoFailure::Random("BNCrypto.RandomBytes"))?;
+    getrandom::fill(&mut buf).map_err(|_| CryptoFailure::Random("BNCrypto.RandomBytes"))?;
     Ok(buf)
 }
 
@@ -46,14 +46,14 @@ pub fn random_int(min: i64, max: i64) -> Result<i64, CryptoFailure> {
     let diff = u64::try_from(diff_i128).unwrap_or(u64::MAX);
     if diff == u64::MAX {
         let mut buf = [0u8; 8];
-        getrandom::getrandom(&mut buf).map_err(|_| CryptoFailure::Random("BNCrypto.RandomInt"))?;
+        getrandom::fill(&mut buf).map_err(|_| CryptoFailure::Random("BNCrypto.RandomInt"))?;
         return Ok(i64::from_le_bytes(buf));
     }
     let n = diff + 1;
     let zone = u64::MAX - (u64::MAX % n);
     let mut buf = [0u8; 8];
     loop {
-        getrandom::getrandom(&mut buf).map_err(|_| CryptoFailure::Random("BNCrypto.RandomInt"))?;
+        getrandom::fill(&mut buf).map_err(|_| CryptoFailure::Random("BNCrypto.RandomInt"))?;
         let x = u64::from_le_bytes(buf);
         if x < zone {
             return Ok(min.wrapping_add((x % n).cast_signed()));
@@ -135,7 +135,7 @@ pub fn random_token(n_bytes: i64) -> Result<String, CryptoFailure> {
         .filter(|&len| len > 0 && len <= MAX_RANDOM_BYTES)
         .ok_or(CryptoFailure::RandomTokenLength(n_bytes))?;
     let mut buf = vec![0u8; length];
-    getrandom::getrandom(&mut buf).map_err(|_| CryptoFailure::Random("BNCrypto.RandomToken"))?;
+    getrandom::fill(&mut buf).map_err(|_| CryptoFailure::Random("BNCrypto.RandomToken"))?;
     Ok(encode_base64url_unpadded(&buf))
 }
 
@@ -165,7 +165,7 @@ fn format_uuid(b: &[u8; 16]) -> String {
 #[must_use]
 pub fn random_uuid_v4() -> String {
     let mut bytes = [0u8; 16];
-    getrandom::getrandom(&mut bytes).expect("system entropy failed");
+    getrandom::fill(&mut bytes).expect("system entropy failed");
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     format_uuid(&bytes)
@@ -180,7 +180,7 @@ static UUID_V7_STATE: std::sync::Mutex<(u64, u16)> = std::sync::Mutex::new((0, 0
 #[must_use]
 pub fn uuid_v7() -> String {
     let mut bytes = [0u8; 16];
-    getrandom::getrandom(&mut bytes).expect("system entropy failed");
+    getrandom::fill(&mut bytes).expect("system entropy failed");
     let millis = u64::try_from(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
