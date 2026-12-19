@@ -11,7 +11,7 @@ use std::fs;
 
 use bn_provider_test::{Provider, ScratchDir, assert_outputs};
 
-const SQLITE: Provider = Provider::new("bn_sqlite");
+const SQLITE: Provider = Provider::new("bn_sqlite").with_companions(&["bn_data"]);
 
 /// Runs `source` in the three modes from a scratch directory holding `files`
 /// (name, content), under the host configuration `extra` when given.

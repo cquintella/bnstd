@@ -86,14 +86,10 @@ impl ConnectionState {
     }
 }
 
-/// The absolute path of `path`, its existing directories resolved, so the
-/// host decides on the file SQLite will open.
+/// The absolute path of `path` with its directories resolved and its final
+/// component kept as written: a final symbolic link stays a link, so the
+/// caller refuses it instead of opening its target.
 fn resolved_path(path: &Path, path_str: &str) -> Result<PathBuf, SqliteFailure> {
-    if path.exists() {
-        return path
-            .canonicalize()
-            .map_err(|error| SqliteFailure::IoFailed(error.to_string()));
-    }
     let parent = match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
@@ -176,7 +172,7 @@ where
     }
     if is_symlink_or_reparse_point(&resolved) {
         return Err(SqliteFailure::PolicyDenied(sqlite_text(
-            "error.concurrent_mutation",
+            "error.symbolic_link",
         )));
     }
     let before = FileIdentity::from_path(&resolved);

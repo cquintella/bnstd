@@ -9,7 +9,7 @@
 
 use bn_provider_test::Provider;
 
-const SQLITE: Provider = Provider::new("bn_sqlite");
+const SQLITE: Provider = Provider::new("bn_sqlite").with_companions(&["bn_data"]);
 
 const BIND: &str = "IMPORT BNSqlite AS Sqlite
 IMPORT BNData AS Data

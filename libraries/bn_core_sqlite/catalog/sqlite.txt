@@ -63,3 +63,4 @@ sql.commit = COMMIT;
 sql.rollback = ROLLBACK;
 error.policy_refused_read = the host file policy does not allow reading {path}
 error.policy_refused_write = the host file policy does not allow writing {path}
+error.symbolic_link = the database path is a symbolic link, which is not followed

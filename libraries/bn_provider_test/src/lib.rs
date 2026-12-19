@@ -227,12 +227,28 @@ pub fn compile_bnc_dynamic(source: &Path, artifact: &Path) -> Output {
 #[derive(Clone, Copy, Debug)]
 pub struct Provider {
     package: &'static str,
+    /// Providers this one's module imports, staged beside it.
+    companions: &'static [&'static str],
 }
 
 impl Provider {
     #[must_use]
     pub const fn new(package: &'static str) -> Self {
-        Self { package }
+        Self {
+            package,
+            companions: &[],
+        }
+    }
+
+    /// The same provider, staged with `companions`: the providers of the
+    /// libraries its module imports (`BNSqlite` builds a `BNData`
+    /// `DataFrame`), built and copied into the same root.
+    #[must_use]
+    pub const fn with_companions(self, companions: &'static [&'static str]) -> Self {
+        Self {
+            package: self.package,
+            companions,
+        }
     }
 
     /// The provider's shared object file name on this platform.
@@ -375,6 +391,20 @@ impl Provider {
     ) -> (Output, Output, Output) {
         let (static_lib, shared_lib) = self.ensure_built();
         let (config, _dest) = self.stage_dynamic_root(dir, &shared_lib);
+        for companion in self.companions {
+            let companion = Self::new(companion);
+            let (_, companion_lib) = companion.ensure_built();
+            let dest = dir
+                .join("providers")
+                .join(dyn_target_dir())
+                .join(companion.shared_lib_name());
+            assert!(
+                fs::copy(&companion_lib, &dest).is_ok(),
+                "copy companion provider to {}",
+                dest.display()
+            );
+            set_owner_only_mode(&dest);
+        }
         if let Some(extra) = extra {
             let staged = fs::read_to_string(&config).unwrap_or_default();
             assert!(
