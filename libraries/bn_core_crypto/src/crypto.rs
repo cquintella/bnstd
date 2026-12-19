@@ -459,16 +459,16 @@ pub fn ml_dsa_verify(verifying_key: &[u8], message: &[u8], signature: &[u8]) -> 
 /// the entry drops or when `Zeroize()` runs.
 pub struct KeyEntry {
     pub algorithm: i32,
-    pub material: zeroize::Zeroizing<Vec<u8>>,
+    pub material: crate::locked_memory::LockedSecret,
     pub zeroized: bool,
 }
 
 impl KeyEntry {
     #[must_use]
-    pub const fn new(algorithm: i32, material: zeroize::Zeroizing<Vec<u8>>) -> Self {
+    pub fn new(algorithm: i32, material: &[u8]) -> Self {
         Self {
             algorithm,
-            material,
+            material: crate::locked_memory::LockedSecret::new(material),
             zeroized: false,
         }
     }

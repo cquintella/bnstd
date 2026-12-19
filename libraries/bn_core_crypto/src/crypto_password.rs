@@ -175,13 +175,17 @@ pub fn bn_derive_subkey(
 /// The `SecretKey` entry of a derived key: purpose `DERIVED`, its algorithm
 /// the derivation (`ARGON2ID` or `HKDF`), as `Hkdf` records it.
 #[must_use]
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "takes the unlocked copy so it is erased as soon as it is locked"
+)]
 pub fn derived_key_entry(
     material: zeroize::Zeroizing<Vec<u8>>,
     algorithm_key: &str,
 ) -> SecretKeyEntry {
     let bits = material.len() * 8;
     SecretKeyEntry {
-        material,
+        material: crate::locked_memory::LockedSecret::new(&material),
         bits,
         purpose: crate::catalog::text("key.purpose.derived").to_string(),
         alg: crate::catalog::text(algorithm_key).to_string(),

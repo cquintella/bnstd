@@ -9,7 +9,7 @@
 use bn_core_crypto::crypto::{Argon2Params, KeyEntry};
 use bn_core_crypto::crypto_asymmetric::PrivateKeyEntry;
 use bn_core_crypto::crypto_secret::SecretKeyEntry;
-use zeroize::Zeroizing;
+use bn_core_crypto::locked_memory::LockedSecret;
 
 /// Bytes no formatter would print by chance: `Debug` of a byte slice writes
 /// them as `[165, 165, …]`.
@@ -25,7 +25,7 @@ fn assert_redacted(formatted: &str) {
 #[test]
 fn secret_key_entry_debug_hides_the_material() {
     let entry = SecretKeyEntry {
-        material: Zeroizing::new(SECRET.to_vec()),
+        material: LockedSecret::new(&SECRET),
         bits: 256,
         purpose: String::new(),
         alg: String::new(),
@@ -36,14 +36,14 @@ fn secret_key_entry_debug_hides_the_material() {
 
 #[test]
 fn key_entry_debug_hides_the_material() {
-    let entry = KeyEntry::new(4, Zeroizing::new(SECRET.to_vec()));
+    let entry = KeyEntry::new(4, &SECRET);
     assert_redacted(&format!("{entry:?}"));
 }
 
 #[test]
 fn private_key_entry_debug_hides_the_seed() {
     let entry = PrivateKeyEntry {
-        seed: Zeroizing::new(SECRET.to_vec()),
+        seed: LockedSecret::new(&SECRET),
         spki: Vec::new(),
         raw_public: Vec::new(),
         algorithm: 30,

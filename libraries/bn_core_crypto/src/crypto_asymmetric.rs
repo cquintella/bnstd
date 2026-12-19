@@ -46,7 +46,7 @@ pub struct PublicKeyEntry {
 }
 
 pub struct PrivateKeyEntry {
-    pub seed: zeroize::Zeroizing<Vec<u8>>,
+    pub seed: crate::locked_memory::LockedSecret,
     pub spki: Vec<u8>,
     pub raw_public: Vec<u8>,
     pub algorithm: i32,
@@ -106,6 +106,10 @@ pub fn generate_private_entry(algorithm: i32) -> Result<PrivateKeyEntry, CryptoF
 }
 
 /// Rebuilds a `PrivateKey` from a seed and the algorithm id stored with it.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "takes the unlocked copy so it is erased as soon as it is locked"
+)]
 pub fn private_entry_from_seed(
     seed: zeroize::Zeroizing<Vec<u8>>,
     algorithm: i32,
@@ -113,7 +117,7 @@ pub fn private_entry_from_seed(
     let (spki, raw_public) = spki_from_seed(&seed, algorithm)?;
     let key_id = compute_spki_key_id(&spki);
     Ok(PrivateKeyEntry {
-        seed,
+        seed: crate::locked_memory::LockedSecret::new(&seed),
         spki,
         raw_public,
         algorithm,

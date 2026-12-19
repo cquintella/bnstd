@@ -40,6 +40,7 @@ pub mod crypto_password;
 pub mod crypto_policy;
 pub mod crypto_secret;
 pub mod crypto_sign;
+pub mod locked_memory;
 
 pub use crypto::*;
 pub use crypto_error::CryptoFailure;

@@ -31,6 +31,7 @@ use bn_core_crypto::crypto_mac::{MAC_HMAC_SHA256, MacStream, bn_mac, bn_mac_veri
 use bn_core_crypto::crypto_secret::{
     SecretKeyEntry, compute_secret_key_id, rfc3394_key_unwrap, rfc3394_key_wrap,
 };
+use bn_core_crypto::locked_memory::LockedSecret;
 use bn_core_crypto::{CryptoFailure, CryptoPolicy, crypto, crypto_csprng, crypto_encoding};
 use bn_provider_abi::abi_types::bn_ctx;
 use bn_provider_abi::host::{Outcome, export_status, export_void, export_with};
@@ -192,6 +193,10 @@ fn ended() -> Fail {
 }
 
 /// A `SecretKey` entry of fresh material.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "takes the unlocked copy so it is erased as soon as it is locked"
+)]
 fn secret_key_entry(
     material: Zeroizing<Vec<u8>>,
     bits: usize,
@@ -199,7 +204,7 @@ fn secret_key_entry(
     alg: &str,
 ) -> SecretKeyEntry {
     SecretKeyEntry {
-        material,
+        material: LockedSecret::new(&material),
         bits,
         purpose: purpose.to_owned(),
         alg: alg.to_owned(),
@@ -382,7 +387,7 @@ stop_member!(bn_crypto_key_new() -> u64, |ctx| {
         ctx,
         KeyValue(KeyEntry {
             algorithm: 0,
-            material: Zeroizing::new(Vec::new()),
+            material: LockedSecret::empty(),
             zeroized: true,
         }),
     )
@@ -414,7 +419,7 @@ stop_member!(bn_crypto_secret_key_new() -> u64, |ctx| {
     new_secret_key(
         ctx,
         SecretKeyEntry {
-            material: Zeroizing::new(Vec::new()),
+            material: LockedSecret::empty(),
             bits: 0,
             purpose: String::new(),
             alg: String::new(),
@@ -580,7 +585,7 @@ stop_member!(bn_crypto_private_key_new() -> u64, |ctx| {
     publish(
         ctx,
         PrivateKeyValue(PrivateKeyEntry {
-            seed: Zeroizing::new(Vec::new()),
+            seed: LockedSecret::empty(),
             spki: Vec::new(),
             raw_public: Vec::new(),
             algorithm: 0,

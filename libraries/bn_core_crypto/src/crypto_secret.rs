@@ -114,7 +114,7 @@ pub fn rfc3394_key_unwrap(
 
 /// One `BNCrypto.SecretKey`: its material and what it is for.
 pub struct SecretKeyEntry {
-    pub material: zeroize::Zeroizing<Vec<u8>>,
+    pub material: crate::locked_memory::LockedSecret,
     pub bits: usize,
     pub purpose: String,
     pub alg: String,

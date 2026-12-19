@@ -66,7 +66,7 @@ member!(bn_crypto_generate_nonce(algorithm: i32) -> u64, |ctx| {
 
 member!(bn_crypto_generate_key(algorithm: i32) -> u64, |ctx| {
     let material = crypto::generate_key_material(algorithm)?;
-    publish(ctx, KeyValue(KeyEntry::new(algorithm, material)))
+    publish(ctx, KeyValue(KeyEntry::new(algorithm, &material)))
 });
 
 member!(bn_crypto_import_key(material: u64, algorithm: i32) -> u64, |ctx| {
@@ -80,7 +80,7 @@ member!(bn_crypto_import_key(material: u64, algorithm: i32) -> u64, |ctx| {
         }
         .into());
     }
-    publish(ctx, KeyValue(KeyEntry::new(algorithm, material)))
+    publish(ctx, KeyValue(KeyEntry::new(algorithm, &material)))
 });
 
 // --- Digests ------------------------------------------------------------------

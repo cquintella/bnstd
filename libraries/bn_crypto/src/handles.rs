@@ -133,7 +133,7 @@ pub(crate) fn key_material(ctx: &bn_ctx, handle: u64) -> Done<Buffer> {
         if value.0.zeroized {
             Err(bn_core_crypto::CryptoFailure::ZeroizedKey.into())
         } else {
-            Ok(value.0.material.clone())
+            Ok(Zeroizing::new(value.0.material.to_vec()))
         }
     })
 }
@@ -144,7 +144,7 @@ pub(crate) fn secret_key_material(ctx: &bn_ctx, handle: u64) -> Done<Buffer> {
         if value.0.zeroized {
             Err(bn_core_crypto::CryptoFailure::ZeroizedKey.into())
         } else {
-            Ok(value.0.material.clone())
+            Ok(Zeroizing::new(value.0.material.to_vec()))
         }
     })
 }
@@ -161,7 +161,7 @@ pub(crate) fn private_material(ctx: &bn_ctx, handle: u64) -> Done<(Buffer, i32)>
         if value.0.zeroized {
             Err(bn_core_crypto::CryptoFailure::ZeroizedKey.into())
         } else {
-            Ok((value.0.seed.clone(), value.0.algorithm))
+            Ok((Zeroizing::new(value.0.seed.to_vec()), value.0.algorithm))
         }
     })
 }
