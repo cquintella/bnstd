@@ -68,6 +68,8 @@ pub enum DataFailure {
     UnterminatedQuotedField,
     /// Unparsable CSV / invalid format.
     InvalidFormat(String),
+    /// The working copy of a column statistic could not be allocated.
+    AllocationTooLarge { column: String, statistic: String },
 }
 
 impl DataFailure {
@@ -103,6 +105,8 @@ impl DataFailure {
             Self::RaggedRow { .. } | Self::UnterminatedQuotedField | Self::InvalidFormat(_) => {
                 data::INVALID_FORMAT
             }
+
+            Self::AllocationTooLarge { .. } => data::ALLOCATION_TOO_LARGE,
         }
     }
 
@@ -179,6 +183,10 @@ impl DataFailure {
             }
             Self::UnterminatedQuotedField => "unterminated quoted field in CSV".into(),
             Self::InvalidFormat(reason) => format!("invalid CSV format: {reason}"),
+            Self::AllocationTooLarge { column, statistic } => crate::catalog::fill(
+                "statistic.allocation.message",
+                &[("statistic", statistic), ("column", column)],
+            ),
         }
     }
 
@@ -243,6 +251,9 @@ impl DataFailure {
             }
             Self::UnterminatedQuotedField => {
                 "quoted fields in CSV must have a closing quote".into()
+            }
+            Self::AllocationTooLarge { .. } => {
+                crate::catalog::text("statistic.allocation.cause").into()
             }
         }
     }

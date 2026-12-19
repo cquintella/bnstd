@@ -162,6 +162,13 @@ empty: `Mean`, `Median`, `Quartile*`, `Range`, `Stdev` and `Variance` are
 (BDFL decision, 2026-10-26). `NAN` is a value, not a missing datum: a `NAN` cell propagates as in
 `BNMath`, so a column with `NA` and `NAN` gives `NAN`.
 
+A statistic works on a copy of the column's numeric cells, and `Median`,
+`Quartile1`, `Quartile3` and `Mode` sort a second copy. A copy that cannot be
+allocated is the `Error` `Data.ALLOCATION_TOO_LARGE`, which names the column
+and the statistic; the program goes on (BDFL decision, 2026-12-19). These
+methods already return `Error`, so they never stop for it, unlike the
+`BNMath` statistics, which have no `Error` alternative.
+
 | Method | Meaning |
 | --- | --- |
 | `Mean(name AS STRING) AS FLOAT OR Error` | Arithmetic mean. |
@@ -240,3 +247,4 @@ Every function and method in `BNData` that returns `T OR Error` yields an
 | `Data.OUT_OF_RANGE` | 4 | A row or column index outside the frame |
 | `Data.IO_FAILED` | 5 | Reading or writing the CSV file failed (the FS `Error` keeps its own code in `Cause`) |
 | `Data.INVALID_FORMAT` | 6 | Ragged rows or unparsable CSV |
+| `Data.ALLOCATION_TOO_LARGE` | 7 | A column statistic whose working copy cannot be allocated ("Statistics on a column") |

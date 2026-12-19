@@ -520,6 +520,9 @@ pub fn zscore_column<T: Clone>(
         return Err(DataFailure::ColumnNotFound(column_name.to_string()));
     };
     let mut numeric = Vec::new();
+    numeric
+        .try_reserve_exact(column.values.len())
+        .map_err(|_| allocation_too_large(column_name, "ZScore"))?;
     for cell in &column.values {
         if let Some(val) = to_f64(cell) {
             numeric.push(val);
@@ -528,12 +531,16 @@ pub fn zscore_column<T: Clone>(
     let (mean, stdev) = if numeric.is_empty() {
         (f64::NAN, f64::NAN)
     } else {
-        use bn_core_math::{Reduction, Statistic};
-        let m = match reduce_column(Statistic::Mean, &numeric) {
+        use bn_core_math::{Reduction, Statistic, reduce_f64};
+        let m = match statistic_of(reduce_f64(Statistic::Mean, &numeric), column_name, "ZScore")? {
             Reduction::Float(val) => val,
             Reduction::Na => f64::NAN,
         };
-        let s = match reduce_column(Statistic::Stdev, &numeric) {
+        let s = match statistic_of(
+            reduce_f64(Statistic::Stdev, &numeric),
+            column_name,
+            "ZScore",
+        )? {
             Reduction::Float(val) => val,
             Reduction::Na => f64::NAN,
         };
@@ -585,6 +592,9 @@ pub fn dataframe_reduce_column<T>(
         return Err(DataFailure::ColumnNotFound(column_name.to_string()));
     };
     let mut numeric = Vec::new();
+    numeric
+        .try_reserve_exact(column.values.len())
+        .map_err(|_| allocation_too_large(column_name, method))?;
     for cell in &column.values {
         if let Some(val) = to_f64(cell)? {
             numeric.push(val);
@@ -620,20 +630,30 @@ pub fn dataframe_reduce_column<T>(
             )));
         }
     };
-    Ok(reduce_column(statistic, &numeric))
+    statistic_of(
+        bn_core_math::reduce_f64(statistic, &numeric),
+        column_name,
+        method,
+    )
 }
 
-/// A column reduction. `bndata.md` has no rule for a column whose order
-/// statistic cannot copy its values, so this keeps the behaviour the
-/// column buffer itself already has: allocation failure ends the process as
-/// any infallible Rust allocation does. Interim until BNData states the rule.
-fn reduce_column(statistic: bn_core_math::Statistic, values: &[f64]) -> bn_core_math::Reduction {
-    bn_core_math::reduce_f64(statistic, values).unwrap_or_else(|bn_core_math::AllocationFailed| {
-        std::alloc::handle_alloc_error(
-            std::alloc::Layout::array::<f64>(values.len())
-                .unwrap_or(std::alloc::Layout::new::<f64>()),
-        )
-    })
+/// The `Data.ALLOCATION_TOO_LARGE` failure of `statistic` on `column`.
+fn allocation_too_large(column: &str, statistic: &str) -> DataFailure {
+    DataFailure::AllocationTooLarge {
+        column: column.to_owned(),
+        statistic: statistic.to_owned(),
+    }
+}
+
+/// The result of a column statistic: a copy that cannot be allocated is the
+/// `Error` `Data.ALLOCATION_TOO_LARGE` (bndata.md, "Statistics on a column"),
+/// never a process abort.
+fn statistic_of(
+    reduced: Result<bn_core_math::Reduction, bn_core_math::AllocationFailed>,
+    column: &str,
+    statistic: &str,
+) -> Result<bn_core_math::Reduction, DataFailure> {
+    reduced.map_err(|bn_core_math::AllocationFailed| allocation_too_large(column, statistic))
 }
 
 /// Copies typed values from a named column into an output slice using an adapter closure.
@@ -952,6 +972,43 @@ mod tests {
             Err(DataFailure::InvalidFormat(
                 crate::catalog::text("msg.integer_out_of_range").into()
             ))
+        );
+    }
+
+    /// A copy that cannot be allocated is `Data.ALLOCATION_TOO_LARGE` for the
+    /// column and the statistic, never a process abort (bndata.md,
+    /// "Statistics on a column").
+    #[test]
+    fn a_statistic_whose_copy_fails_is_allocation_too_large() {
+        let failed = super::statistic_of(Err(bn_core_math::AllocationFailed), "Price", "Median")
+            .expect_err("an allocation failure is an Error");
+        assert_eq!(failed.code(), crate::codes::ALLOCATION_TOO_LARGE);
+        let message = failed.message();
+        assert!(
+            message.contains("Price") && message.contains("Median"),
+            "the message names the column and the statistic: {message}"
+        );
+        let reduced =
+            super::statistic_of(Ok(bn_core_math::Reduction::Float(2.0)), "Price", "Median")
+                .expect("a reduction passes through");
+        assert!(
+            matches!(reduced, bn_core_math::Reduction::Float(value) if value.to_bits() == 2.0_f64.to_bits())
+        );
+    }
+
+    /// The column copy and the order statistic still answer normally.
+    #[test]
+    fn a_column_statistic_without_allocation_failure_is_unchanged() {
+        let frame = DataFrameResource {
+            columns: vec![DataFrameColumn {
+                name: "x".into(),
+                values: vec![3.0_f64, 1.0, 2.0],
+            }],
+        };
+        let median = super::dataframe_reduce_column(&frame, "x", "Median", |v| Ok(Some(*v)))
+            .expect("median");
+        assert!(
+            matches!(median, bn_core_math::Reduction::Float(value) if value.to_bits() == 2.0_f64.to_bits())
         );
     }
 }

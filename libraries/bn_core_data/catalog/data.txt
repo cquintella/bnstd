@@ -19,3 +19,5 @@ msg.bndata_dataframe_retain = BNData.DataFrame.Retain
 fill.not_integer.message = FillNA needs a whole number within INTEGER for the INTEGER column "{column}"
 msg.host_string_failed = the host could not allocate the result STRING
 io.failed.cause = FS error {code}: {message}
+statistic.allocation.message = {statistic} of column "{column}" cannot allocate its working copy
+statistic.allocation.cause = the copy of the column values that the statistic works on could not be allocated
