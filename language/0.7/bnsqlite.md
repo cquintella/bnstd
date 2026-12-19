@@ -37,7 +37,7 @@ Database files accessed via `BNSqlite` are subject to the same security constrai
   * Opening a database for write access in an unauthorized location is rejected with `Sqlite.POLICY_DENIED`.
   * In `read-only` policy mode, mutative SQL statements (`CREATE`, `INSERT`, `UPDATE`, `DELETE`, `DROP`, `ALTER`) are rejected with `Sqlite.POLICY_DENIED`.
 * **Path Validation:** A path holding `..` or a NUL byte is rejected with `Sqlite.POLICY_DENIED`. The path is made absolute, its directories resolved, and the host answers for it with its file policy (`path_authorize`, BDFL decision, 2026-12-19) before SQLite opens anything; the database is then opened without following a final symbolic link (`SQLITE_OPEN_NOFOLLOW`), and a file replaced between the check and the open is rejected with `Sqlite.POLICY_DENIED`. The answer holds for the moment of the check: the window between it and the open is narrowed by those two checks, not closed. The journal and write-ahead files SQLite keeps beside the database (`-journal`, `-wal`, `-shm`) are authorized with it.
-* **Read-only policy:** A connection opened with `OpenReadOnly` where the policy also refuses writing the path rejects a mutative statement with `Sqlite.POLICY_DENIED`; where only the open mode refuses it, with `Sqlite.READ_ONLY` (derived from this section, 2026-12-19, to be confirmed by the BDFL).
+* **Read-only policy:** A connection opened with `OpenReadOnly` where the policy also refuses writing the path rejects a mutative statement with `Sqlite.POLICY_DENIED`; where only the open mode refuses it, with `Sqlite.READ_ONLY` (BDFL decision, 2026-12-19).
 * **Busy Timeout:** All connections configure a default busy timeout of 5,000 milliseconds to gracefully wait for concurrent file locks before returning `Sqlite.BUSY`.
 * **Single-Statement Enforcement:** By default, `Exec` and `Query` execute a single SQL statement per call, preventing compound injection attacks via chained semicolons.
 
@@ -65,7 +65,7 @@ The special path `":memory:"` opens a private, in-memory database valid for the 
 | `LastInsertRowId` | `LastInsertRowId() AS INT64` | Returns the rowid of the most recent successful `INSERT` into a rowid table. |
 | `Close` | `Close() AS VOID OR Error` | Closes the connection and releases file locks immediately. Subsequent method calls on the closed connection return `Sqlite.CLOSED`. |
 
-`NEW Sqlite.Connection()` and `NEW Sqlite.Statement()` make a closed connection and a statement of no connection: their members fail with `Sqlite.CLOSED`. `Changes` and `LastInsertRowId`, which cannot return an `Error`, stop the program with `LIBRARY_CONTRACT_BROKEN` on a closed connection. `Prepare` of text holding no statement is `Sqlite.MISUSE`. (Derived, 2026-12-19, to be confirmed by the BDFL.)
+`NEW Sqlite.Connection()` and `NEW Sqlite.Statement()` make a closed connection and a statement of no connection: their members fail with `Sqlite.CLOSED`. `Changes` and `LastInsertRowId`, which cannot return an `Error`, stop the program with `LIBRARY_CONTRACT_BROKEN` on a closed connection. `Prepare` of text holding no statement is `Sqlite.MISUSE`. (BDFL decision, 2026-12-19.)
 
 ## Statement Class
 
@@ -89,8 +89,7 @@ made by `Connection.Prepare` and extends `HOST.NativeHandle`.
 Parameters are written `?1`, `?2`, … and numbered from 1, as in SQLite. A
 `position` outside the statement's parameters is an `Error` at the `Bind`; a
 parameter left unbound at `Exec` or `Query` is an `Error`; both are
-`Sqlite.MISUSE` (the codes are derived from the error table, 2026-12-19, to be
-confirmed by the BDFL). A value stays bound across `Exec` and `Query` until it
+`Sqlite.MISUSE` (BDFL decision, 2026-12-19). A value stays bound across `Exec` and `Query` until it
 is bound again or `Reset` clears it. A statement whose connection was closed
 fails with `Sqlite.CLOSED`.
 
@@ -115,11 +114,11 @@ column whose cells are all `NULL` and whose type comes from its cells is a
 `STRING` column of `NA` cells. A cell the column does not accept is
 `Sqlite.TYPE_MISMATCH`, naming the column. Two result columns with the same
 name are `Sqlite.MISUSE`; rename one with `AS`. (The per-type cells, the
-all-`NULL` column, the `NUMERIC` row and the duplicate name are derived from
-this decision and the error table, 2026-12-19, to be confirmed by the BDFL.)
+all-`NULL` column, the `NUMERIC` row and the duplicate name: BDFL decision,
+2026-12-19.)
 
 An empty query result (zero matching rows) returns an empty `DataFrame` containing column headers, not an `Error`.
-A result of more rows than an `INTEGER` counts (2147483647) is `Sqlite.LIMIT_EXCEEDED` (derived from the error table, 2026-12-19, to be confirmed by the BDFL).
+A result of more rows than an `INTEGER` counts (2147483647) is `Sqlite.LIMIT_EXCEEDED` (BDFL decision, 2026-12-19).
 
 ## Errors
 
