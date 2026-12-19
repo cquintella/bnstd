@@ -303,7 +303,7 @@ Non-cryptographic integrity checks are grouped under the `Checksum` class:
 | `SignFile` | `SignFile(key AS PrivateKey, path AS STRING) AS Bytes OR Error` |
 | `VerifyFile` | `VerifyFile(key AS PublicKey, path AS STRING, signature AS Bytes) AS BOOLEAN` |
 
-Deterministic signatures (RFC 8032 for Ed25519, RFC 6979 for ECDSA P-256). `Verify` returns `FALSE` for invalid signatures or mismatched keys. Ed25519 verification is strict: a signature whose public key or `R` component has small order is `FALSE`.
+Deterministic signatures (RFC 8032 for Ed25519, RFC 6979 for ECDSA P-256). `Verify` returns `FALSE` for invalid signatures or mismatched keys. Ed25519 verification is strict: a signature whose public key or `R` component has small order is `FALSE`. ECDSA P-256 signatures are low-S (BDFL decision, 2026-12-19): `Sign` writes `s` as the smaller of `s` and `n - s`, where `n` is the order of the P-256 group, and `Verify` returns `FALSE` for a signature whose `s` is greater than `n / 2`, so a signature has one valid encoding and cannot be altered into a second one that verifies.
 
 ### Key Import and Export
 

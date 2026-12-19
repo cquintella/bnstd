@@ -14,6 +14,12 @@
 //!
 //! Both algorithms sign deterministically (RFC 8032; RFC 6979 nonces), so the
 //! signature bytes must match exactly, and each signature must verify.
+//!
+//! ECDSA signatures are low-S (BDFL decision, 2026-12-19): signing writes s as
+//! min(s, n - s) and verification refuses s > n/2. RFC 6979 prints the s its
+//! nonce gives, so where that s is high the expected signature is its low-S
+//! form, computed by the ecdsa crate (`Signature::normalize_s`), and the
+//! RFC's own high-S bytes must not verify.
 
 use bn_core_crypto::crypto::{
     decode_hex, ed25519_public_key, ed25519_sign, ed25519_verify, p256_public_key, p256_sign,
@@ -132,7 +138,7 @@ const P256_SHA256_CASES: [P256Case; 2] = [
 ];
 
 #[test]
-fn ecdsa_p256_matches_the_rfc_6979_sha256_test_vectors() {
+fn ecdsa_p256_matches_the_rfc_6979_sha256_test_vectors_in_low_s_form() {
     let private = bytes(P256_PRIVATE);
     let mut public = vec![0x04];
     public.extend(bytes(P256_PUBLIC_X));
@@ -142,18 +148,34 @@ fn ecdsa_p256_matches_the_rfc_6979_sha256_test_vectors() {
         Some(public.clone()),
         "public key"
     );
+    let mut high_s_cases = 0;
     for case in &P256_SHA256_CASES {
-        let mut signature = bytes(case.r);
-        signature.extend(bytes(case.s));
+        let mut rfc = bytes(case.r);
+        rfc.extend(bytes(case.s));
+        let parsed = p256::ecdsa::Signature::from_slice(&rfc);
+        assert!(parsed.is_ok(), "RFC signature parses");
+        let low = parsed
+            .map(|signature| signature.normalize_s().to_bytes().to_vec())
+            .unwrap_or_default();
         let name = String::from_utf8_lossy(case.message);
+        assert_eq!(low[..32], rfc[..32], "{name}: normalization keeps r");
         assert_eq!(
             p256_sign(&private, case.message),
-            Some(signature.clone()),
+            Some(low.clone()),
             "{name} signature"
         );
         assert!(
-            p256_verify(&public, case.message, &signature),
-            "{name} verifies"
+            p256_verify(&public, case.message, &low),
+            "{name} low-S verifies"
         );
+        if low != rfc {
+            high_s_cases += 1;
+            assert!(
+                !p256_verify(&public, case.message, &rfc),
+                "{name}: high-S is refused"
+            );
+        }
     }
+    // "sample" has a high s in RFC 6979; "test" has a low one.
+    assert_eq!(high_s_cases, 1);
 }

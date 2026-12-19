@@ -342,16 +342,20 @@ pub fn p256_public_key(private_key: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// ECDSA P-256 signature over SHA-256 of `message`, as raw `r || s` (64 bytes).
-/// The nonce is derived per RFC 6979, so signing is deterministic.
+/// The nonce is derived per RFC 6979, so signing is deterministic, and `s` is
+/// written in low-S form, min(s, n - s), so no second valid encoding of the same
+/// signature exists (BDFL decision, 2026-12-19).
 #[must_use]
 pub fn p256_sign(private_key: &[u8], message: &[u8]) -> Option<Vec<u8>> {
     use p256::ecdsa::signature::Signer as _;
     let key = p256::ecdsa::SigningKey::from_slice(private_key).ok()?;
     let signature: p256::ecdsa::Signature = key.sign(message);
-    Some(signature.to_bytes().to_vec())
+    Some(signature.normalize_s().to_bytes().to_vec())
 }
 
 /// Verifies a raw `r || s` ECDSA P-256 signature against a SEC1 public key.
+/// A high-S signature (s > n/2) is refused: it is the malleated twin of the
+/// low-S one that `p256_sign` writes (BDFL decision, 2026-12-19).
 #[must_use]
 pub fn p256_verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> bool {
     use p256::ecdsa::signature::Verifier as _;
@@ -361,6 +365,9 @@ pub fn p256_verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> bool 
     ) else {
         return false;
     };
+    if signature.normalize_s() != signature {
+        return false;
+    }
     key.verify(message, &signature).is_ok()
 }
 
