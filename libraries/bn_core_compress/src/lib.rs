@@ -572,7 +572,7 @@ impl ZipArchiveHandle {
     /// `INVALID_ARGUMENT` when the archive is not open for reading;
     /// `NOT_FOUND` for an index past the last entry.
     pub fn entry_name(&mut self, index: usize) -> Result<String, CompressError> {
-        Ok(self.reader()?.by_index(index)?.name().to_string())
+        Ok(self.reader()?.by_index(index)?.name()?.into_owned())
     }
 
     /// The uncompressed bytes of `entry_name`.
@@ -654,12 +654,13 @@ impl ZipArchiveHandle {
         let archive = self.reader()?;
         for index in 0..archive.len() {
             let mut file = archive.by_index(index)?;
+            let name = file.name()?.into_owned();
             let enclosed = file
                 .enclosed_name()
-                .ok_or_else(|| CompressError::zip_slip(file.name()))?;
+                .ok_or_else(|| CompressError::zip_slip(&name))?;
             let outpath = dest.join(enclosed);
             if !outpath.starts_with(&dest) {
-                return Err(CompressError::zip_slip(file.name()));
+                return Err(CompressError::zip_slip(&name));
             }
             if file.is_dir() {
                 if !outpath.exists() {

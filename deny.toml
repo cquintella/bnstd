@@ -39,18 +39,6 @@ targets = [
 [advisories]
 version = 2
 ignore = [
-    # ZipArchive::extract() path traversal, symlink, and allocation abort issues in zip 2.6.1.
-    # Basic Next never calls ZipArchive::extract(); bn_core_compress implements its own secure,
-    # bounded, and zip-slip-protected entry-by-entry extraction (extract_all_within).
-    "RUSTSEC-2026-0367",
-    "RUSTSEC-2026-0368",
-    "RUSTSEC-2026-0369",
-    "RUSTSEC-2026-0429",
-    # Interim waiver until BNCompress moves to zip >= 9.0.0. RUSTSEC-2026-0545 needs the
-    # `aes-crypto` feature (bn_core_compress enables `deflate` only) and RUSTSEC-2026-0548
-    # needs `ZipStreamReader`, which bn_core_compress never uses.
-    "RUSTSEC-2026-0545",
-    "RUSTSEC-2026-0548",
     # Local memory leak via crafted mismatched WAL page-size in bundled SQLite <3.54.0 (CVE-2026-119375).
     # Upgrading requires rusqlite 0.41 / Rust 1.89.
     "RUSTSEC-2026-0459",
