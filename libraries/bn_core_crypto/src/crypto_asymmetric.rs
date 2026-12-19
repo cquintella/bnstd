@@ -97,8 +97,7 @@ pub fn generate_private_entry(algorithm: i32) -> Result<PrivateKeyEntry, CryptoF
     }
     let mut seed = zeroize::Zeroizing::new(vec![0_u8; 32]);
     loop {
-        getrandom::fill(seed.as_mut_slice())
-            .map_err(|_| CryptoFailure::Random(NEW_KEY_PAIR))?;
+        getrandom::fill(seed.as_mut_slice()).map_err(|_| CryptoFailure::Random(NEW_KEY_PAIR))?;
         if algorithm != KEY_ALG_ECDSA_P256 || crate::crypto::is_p256_scalar(&seed) {
             break;
         }

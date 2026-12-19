@@ -6,9 +6,8 @@
 //! Password hashing (Argon2id PHC string) and Key Derivation Function (HKDF)
 //! per `language/0.7/bncrypto.md`.
 
-use argon2::{PasswordHash, PasswordHasher, PasswordVerifier};
 use argon2::{Algorithm, Argon2, Params, Version};
-use hmac::{KeyInit, Mac, SimpleHmac};
+use argon2::{PasswordHash, PasswordHasher, PasswordVerifier};
 use sha2::Sha256;
 
 use crate::crypto_error::CryptoFailure;
@@ -216,40 +215,11 @@ pub fn bn_hkdf_sha256(
         return Err(CryptoFailure::HkdfLength { operation });
     }
 
-    // 1. Extract: PRK = HMAC-Hash(salt, IKM)
-    let default_salt = [0u8; 32];
-    let actual_salt = if salt.is_empty() {
-        &default_salt[..]
-    } else {
-        salt
-    };
-    let mut extractor = SimpleHmac::<Sha256>::new_from_slice(actual_salt)
+    // RFC 5869: an absent salt is HashLen zero octets.
+    let salt = (!salt.is_empty()).then_some(salt);
+    let mut okm = vec![0_u8; len];
+    hkdf::Hkdf::<Sha256>::new(salt, ikm)
+        .expand(info, &mut okm)
         .map_err(|_| CryptoFailure::HkdfExpand { operation })?;
-    extractor.update(ikm);
-    let prk = extractor.finalize().into_bytes();
-
-    // 2. Expand: T(1) = HMAC-Hash(PRK, info || 0x01)...
-    let mut okm = Vec::with_capacity(len);
-    let mut previous_t: Vec<u8> = Vec::new();
-    let mut counter: u8 = 1;
-
-    while okm.len() < len {
-        let mut expander = SimpleHmac::<Sha256>::new_from_slice(&prk)
-            .map_err(|_| CryptoFailure::HkdfExpand { operation })?;
-        if !previous_t.is_empty() {
-            expander.update(&previous_t);
-        }
-        expander.update(info);
-        expander.update(&[counter]);
-        let t = expander.finalize().into_bytes().to_vec();
-        let needed = len - okm.len();
-        let to_take = needed.min(t.len());
-        okm.extend_from_slice(&t[..to_take]);
-        previous_t = t;
-        counter = counter
-            .checked_add(1)
-            .ok_or(CryptoFailure::HkdfExpand { operation })?;
-    }
-
     Ok(okm)
 }

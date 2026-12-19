@@ -75,8 +75,7 @@ pub fn generate_key_material(algorithm: i32) -> Result<zeroize::Zeroizing<Vec<u8
         1
     };
     for _ in 0..draws {
-        getrandom::fill(&mut buf)
-            .map_err(|_| CryptoFailure::Random("BNCrypto.GenerateKey"))?;
+        getrandom::fill(&mut buf).map_err(|_| CryptoFailure::Random("BNCrypto.GenerateKey"))?;
         if algorithm != ALG_ECDSA_P256 || is_p256_scalar(&buf) {
             return Ok(buf);
         }
