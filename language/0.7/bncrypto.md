@@ -237,14 +237,16 @@ A `Hasher` or a `MacStream` produces one result: `Finish()` (and `Verify(tag)` o
 | Function | Signature | Description |
 | --- | --- | --- |
 | `HashPassword` | `HashPassword(password AS STRING) AS STRING` | Produces an Argon2id PHC string with OWASP recommended floor (m=19456 KiB, t=2, p=1, 16-byte random salt) (BDFL decision, 2026-11-01). |
-| `VerifyPassword` | `VerifyPassword(password AS STRING, phc AS STRING) AS BOOLEAN` | Constant-time verification against an Argon2id PHC string. |
-| `HashPasswordWith` | `HashPasswordWith(password AS STRING, opts AS PasswordOptions) AS STRING OR Error` | An Argon2id PHC string at the cost of `opts`, with a 16-byte random salt. A cost below the floor of `HashPassword` is `INVALID_ARGUMENT`. |
+| `VerifyPassword` | `VerifyPassword(password AS STRING, phc AS STRING) AS BOOLEAN` | Constant-time verification against an Argon2id PHC string. `FALSE` for a string that is not Argon2id version 19 or whose memory cost is above the ceiling, without computing a hash (BDFL decision, 2026-12-19). |
+| `HashPasswordWith` | `HashPasswordWith(password AS STRING, opts AS PasswordOptions) AS STRING OR Error` | An Argon2id PHC string at the cost of `opts`, with a 16-byte random salt. A cost below the floor of `HashPassword` is `INVALID_ARGUMENT`, and so is a memory cost above the ceiling. |
 | `NeedsRehash` | `NeedsRehash(phc AS STRING, opts AS PasswordOptions) AS BOOLEAN` | `TRUE` when `phc` is not Argon2id version 19, has a memory, iteration or parallelism cost below `opts`, or is malformed. |
 | `DeriveKey` | `DeriveKey(password AS STRING, salt AS Bytes) AS SecretKey OR Error` | The 32-byte Argon2id output at the floor of `HashPassword` (m=19456 KiB, t=2, p=1), as a `SecretKey`. A salt under 16 bytes is `INVALID_ARGUMENT`. |
 | `Hkdf` | `Hkdf(ikm AS SecretKey, salt, info AS Bytes, length AS INTEGER) AS SecretKey OR Error` | RFC 5869 extract-and-expand key derivation returning a typed `SecretKey`. |
 | `DeriveSubkey` | `DeriveSubkey(master AS SecretKey, context AS STRING) AS SecretKey OR Error` | HKDF-SHA256 of `master` with an empty salt and the info `"BNC-SUBKEY\0" || UTF-8(context)`, 32 bytes. An empty `context` or a zeroized `master` is `INVALID_ARGUMENT`. |
 
 `PasswordOptions` is `{ memoryKiB AS INTEGER = 19456, iterations AS INTEGER = 2, parallelism AS INTEGER = 1 }`: Argon2id only in this version; no other password algorithm and no policy field (BDFL decision, 2026-11-07). `DeriveKey` and `DeriveSubkey` are deterministic: the same inputs give the same key (BDFL decision, 2026-11-07).
+
+Argon2 memory ceiling (BDFL decision, 2026-12-19): no call of this library takes an Argon2 memory cost above 1048576 KiB (1 GiB). `HashPasswordWith` and `Argon2id` refuse a larger cost with `INVALID_ARGUMENT` before any memory is taken, and `VerifyPassword` returns `FALSE` for a PHC string that records one, since that string may come from untrusted storage.
 
 ---
 

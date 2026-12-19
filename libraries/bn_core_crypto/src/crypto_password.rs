@@ -71,7 +71,7 @@ impl PasswordCost {
     }
 
     fn argon2(self, operation: &'static str) -> Result<Argon2<'static>, CryptoFailure> {
-        if !self.reaches(Self::FLOOR) {
+        if !self.reaches(Self::FLOOR) || self.memory_kib > crate::crypto::ARGON2_MAX_MEMORY_KIB {
             return Err(CryptoFailure::PasswordCost { operation });
         }
         let params = Params::new(
@@ -192,11 +192,24 @@ pub fn derived_key_entry(
 /// Verifies `password` against an Argon2id PHC string in constant time.
 #[must_use]
 pub fn bn_verify_password(password: &str, phc: &str) -> bool {
-    let Ok(parsed_hash) = PasswordHash::new(phc) else {
+    let Ok(parsed) = PasswordHash::new(phc) else {
         return false;
     };
-    Argon2::default()
-        .verify_password(password.as_bytes(), &parsed_hash)
+    // Only Argon2id version 19 verifies, and the cost comes from the string,
+    // so a memory cost above the ceiling is refused before any is taken.
+    if parsed.algorithm != Algorithm::Argon2id.ident()
+        || parsed.version != Some(Version::V0x13.into())
+    {
+        return false;
+    }
+    let Ok(params) = Params::try_from(&parsed) else {
+        return false;
+    };
+    if params.m_cost() > crate::crypto::ARGON2_MAX_MEMORY_KIB {
+        return false;
+    }
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+        .verify_password(password.as_bytes(), &parsed)
         .is_ok()
 }
 

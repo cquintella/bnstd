@@ -234,6 +234,11 @@ pub fn constant_time_equals(a: &[u8], b: &[u8]) -> bool {
     a.ct_eq(b).into()
 }
 
+/// The largest Argon2 memory cost, in KiB, that any call of this library takes:
+/// 1 GiB (BDFL decision, 2026-12-19). A larger cost is refused before any memory
+/// is taken.
+pub const ARGON2_MAX_MEMORY_KIB: u32 = 1 << 20;
+
 /// Cost and optional inputs for [`argon2id`]. `secret` and `associated_data`
 /// are the RFC 9106 optional key and AD inputs and may be empty.
 #[derive(Clone, Copy, Debug)]
@@ -247,7 +252,8 @@ pub struct Argon2Params<'a> {
 }
 
 /// Argon2id (RFC 9106). `None` when a parameter is outside the algorithm's
-/// accepted range, never a weaker fallback.
+/// accepted range or the memory cost is above
+/// [`ARGON2_MAX_MEMORY_KIB`], never a weaker fallback.
 #[must_use]
 pub fn argon2id(password: &[u8], salt: &[u8], params: Argon2Params<'_>) -> Option<Vec<u8>> {
     use argon2::{Algorithm, Argon2, AssociatedData, ParamsBuilder, Version};
@@ -259,6 +265,9 @@ pub fn argon2id(password: &[u8], salt: &[u8], params: Argon2Params<'_>) -> Optio
         parallelism,
         tag_length,
     } = params;
+    if memory_kib > ARGON2_MAX_MEMORY_KIB {
+        return None;
+    }
     let mut builder = ParamsBuilder::new();
     builder
         .m_cost(memory_kib)

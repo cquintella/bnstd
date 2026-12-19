@@ -93,7 +93,7 @@ seal.message = cannot seal the plaintext
 seal.cause = the key must be 32 bytes and the nonce 12 bytes
 open.message = cannot open the ciphertext
 argon2id.message = cannot derive a key with Argon2id
-argon2id.cause = the memory, iteration, or parallelism cost is outside Argon2id's bounds
+argon2id.cause = the memory, iteration, or parallelism cost is outside Argon2id's bounds, or the memory cost is above 1048576 KiB (1 GiB)
 key.message = cannot use the key
 key.cause = the key has the wrong length or is not valid for the scheme
 slice.message = cannot slice the buffer
@@ -133,7 +133,7 @@ type.aead_options.expected = BNCrypto.AeadOptions
 type.bytes.expected = BNCrypto.Bytes
 type.bytes.found = non-Bytes value
 password.cost.message = cannot hash the password at this cost
-password.cost.cause = the memory, iteration and parallelism cost must be at least m=19456 KiB, t=2, p=1, and within Argon2id's bounds
+password.cost.cause = the memory, iteration and parallelism cost must be at least m=19456 KiB, t=2, p=1, the memory cost at most m=1048576 KiB (1 GiB), and within Argon2id's bounds
 derive.salt.message = cannot derive a key from this salt
 derive.salt.cause = the salt must hold at least 16 bytes
 derive.context.message = cannot derive a subkey without a context
