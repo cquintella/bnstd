@@ -232,7 +232,7 @@ fn unwrap_secret_key(
 ) -> Done<u64> {
     let kek = secret_key_material(ctx, kek)?;
     let wrapped = bytes(ctx, wrapped)?;
-    let material = Zeroizing::new(rfc3394_key_unwrap(&kek, &wrapped)?);
+    let material = rfc3394_key_unwrap(&kek, &wrapped)?;
     let bits = if bits <= 0 {
         material.len() * 8
     } else {

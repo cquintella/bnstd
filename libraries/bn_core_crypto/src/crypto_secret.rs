@@ -5,10 +5,7 @@
 
 //! `BNCrypto.SecretKey` identity and RFC 3394 key wrapping.
 
-use aes_gcm::aes::cipher::{BlockCipherDecrypt, BlockCipherEncrypt};
-use aes_gcm::aes::{Aes128, Aes192, Aes256};
 use sha2::{Digest, Sha256};
-use subtle::ConstantTimeEq;
 
 use crate::crypto_error::CryptoFailure;
 
@@ -28,128 +25,91 @@ pub fn secret_key_id_bytes(material: &[u8]) -> [u8; 32] {
     hasher.finalize().into()
 }
 
-const RFC3394_IV: [u8; 8] = [0xA6, 0xA6, 0xA6, 0xA6, 0xA6, 0xA6, 0xA6, 0xA6];
-
-enum AesCipher {
-    Aes128(Aes128),
-    Aes192(Aes192),
-    Aes256(Aes256),
+/// An AES key-wrap instance (NIST SP 800-38F KW, the RFC 3394 algorithm) for
+/// a 128, 192 or 256-bit KEK, from the `RustCrypto` `aes-kw` crate. Its
+/// expanded AES key is erased on drop (`zeroize` feature).
+enum KeyWrap {
+    Aes128(aes_kw::KwAes128),
+    Aes192(aes_kw::KwAes192),
+    Aes256(aes_kw::KwAes256),
 }
 
-impl AesCipher {
-    fn new(kek: &[u8]) -> Option<Self> {
-        use aes_gcm::aes::cipher::KeyInit;
-        match kek.len() {
-            16 => Aes128::new_from_slice(kek).ok().map(AesCipher::Aes128),
-            24 => Aes192::new_from_slice(kek).ok().map(AesCipher::Aes192),
-            32 => Aes256::new_from_slice(kek).ok().map(AesCipher::Aes256),
+impl KeyWrap {
+    fn new(kek: &[u8]) -> Result<Self, CryptoFailure> {
+        use aes_kw::cipher::KeyInit;
+        let wrap = match kek.len() {
+            16 => aes_kw::KwAes128::new_from_slice(kek).ok().map(Self::Aes128),
+            24 => aes_kw::KwAes192::new_from_slice(kek).ok().map(Self::Aes192),
+            32 => aes_kw::KwAes256::new_from_slice(kek).ok().map(Self::Aes256),
             _ => None,
+        };
+        wrap.ok_or(CryptoFailure::KeyLength {
+            expected: 32,
+            actual: kek.len(),
+        })
+    }
+
+    fn wrap<'a>(&self, key: &[u8], out: &'a mut [u8]) -> Result<&'a [u8], aes_kw::Error> {
+        match self {
+            Self::Aes128(kw) => kw.wrap_key(key, out),
+            Self::Aes192(kw) => kw.wrap_key(key, out),
+            Self::Aes256(kw) => kw.wrap_key(key, out),
         }
     }
 
-    fn encrypt_block(&self, block: &mut [u8; 16]) {
-        let b: &mut aes_gcm::aes::cipher::Array<u8, _> = block.into();
+    fn unwrap<'a>(&self, wrapped: &[u8], out: &'a mut [u8]) -> Result<&'a [u8], aes_kw::Error> {
         match self {
-            AesCipher::Aes128(c) => c.encrypt_block(b),
-            AesCipher::Aes192(c) => c.encrypt_block(b),
-            AesCipher::Aes256(c) => c.encrypt_block(b),
-        }
-    }
-
-    fn decrypt_block(&self, block: &mut [u8; 16]) {
-        let b: &mut aes_gcm::aes::cipher::Array<u8, _> = block.into();
-        match self {
-            AesCipher::Aes128(c) => c.decrypt_block(b),
-            AesCipher::Aes192(c) => c.decrypt_block(b),
-            AesCipher::Aes256(c) => c.decrypt_block(b),
+            Self::Aes128(kw) => kw.unwrap_key(wrapped, out),
+            Self::Aes192(kw) => kw.unwrap_key(wrapped, out),
+            Self::Aes256(kw) => kw.unwrap_key(wrapped, out),
         }
     }
 }
 
-/// RFC 3394 AES Key Wrap.
-#[allow(clippy::chunks_exact_to_as_chunks)]
+/// Bytes of the RFC 3394 integrity block that wrapping prepends.
+const KEY_WRAP_IV_LEN: usize = aes_kw::IV_LEN;
+
+/// RFC 3394 AES Key Wrap of `key_data` (at least 16 bytes, a multiple of 8)
+/// under `kek`.
+///
+/// # Errors
+/// `KeyLength` for a KEK that is not 16, 24 or 32 bytes; `KeyWrapLength` for
+/// key data of another length.
 pub fn rfc3394_key_wrap(kek: &[u8], key_data: &[u8]) -> Result<Vec<u8>, CryptoFailure> {
-    let cipher = AesCipher::new(kek).ok_or(CryptoFailure::KeyLength {
-        expected: 32,
-        actual: kek.len(),
-    })?;
+    let wrap = KeyWrap::new(kek)?;
     if key_data.len() < 16 || !key_data.len().is_multiple_of(8) {
         return Err(CryptoFailure::KeyWrapLength);
     }
-    let n = key_data.len() / 8;
-    let mut a = RFC3394_IV;
-    let mut r: Vec<[u8; 8]> = Vec::with_capacity(n);
-    for chunk in key_data.chunks_exact(8) {
-        let mut block = [0u8; 8];
-        block.copy_from_slice(chunk);
-        r.push(block);
-    }
-
-    let mut buf = [0u8; 16];
-    for j in 0..6 {
-        for i in 1..=n {
-            buf[..8].copy_from_slice(&a);
-            buf[8..].copy_from_slice(&r[i - 1]);
-            cipher.encrypt_block(&mut buf);
-            let t = (n * j + i) as u64;
-            let mut msb = [0u8; 8];
-            msb.copy_from_slice(&buf[..8]);
-            let msb_int = u64::from_be_bytes(msb) ^ t;
-            a = msb_int.to_be_bytes();
-            r[i - 1].copy_from_slice(&buf[8..]);
-        }
-    }
-
-    let mut out = Vec::with_capacity((n + 1) * 8);
-    out.extend_from_slice(&a);
-    for block in r {
-        out.extend_from_slice(&block);
-    }
+    let mut out = vec![0u8; key_data.len() + KEY_WRAP_IV_LEN];
+    wrap.wrap(key_data, &mut out)
+        .map_err(|_| CryptoFailure::KeyWrapLength)?;
     Ok(out)
 }
 
-/// RFC 3394 AES Key Unwrap.
-#[allow(clippy::chunks_exact_to_as_chunks)]
-pub fn rfc3394_key_unwrap(kek: &[u8], wrapped: &[u8]) -> Result<Vec<u8>, CryptoFailure> {
-    let cipher = AesCipher::new(kek).ok_or(CryptoFailure::KeyLength {
-        expected: 32,
-        actual: kek.len(),
-    })?;
+/// RFC 3394 AES Key Unwrap of `wrapped` (at least 24 bytes, a multiple of 8)
+/// under `kek`. The key comes back in a buffer erased on drop.
+///
+/// # Errors
+/// `KeyLength` for a KEK that is not 16, 24 or 32 bytes; `KeyWrapLength` for
+/// wrapped data of another length; `KeyUnwrapAuth` when the integrity check
+/// fails (wrong KEK or altered data).
+pub fn rfc3394_key_unwrap(
+    kek: &[u8],
+    wrapped: &[u8],
+) -> Result<zeroize::Zeroizing<Vec<u8>>, CryptoFailure> {
+    let wrap = KeyWrap::new(kek)?;
     if wrapped.len() < 24 || !wrapped.len().is_multiple_of(8) {
         return Err(CryptoFailure::KeyWrapLength);
     }
-    let n = (wrapped.len() / 8) - 1;
-    let mut a = [0u8; 8];
-    a.copy_from_slice(&wrapped[..8]);
-    let mut r: Vec<[u8; 8]> = Vec::with_capacity(n);
-    for chunk in wrapped[8..].chunks_exact(8) {
-        let mut block = [0u8; 8];
-        block.copy_from_slice(chunk);
-        r.push(block);
-    }
-
-    let mut buf = [0u8; 16];
-    for j in (0..6).rev() {
-        for i in (1..=n).rev() {
-            let t = (n * j + i) as u64;
-            let a_int = u64::from_be_bytes(a) ^ t;
-            buf[..8].copy_from_slice(&a_int.to_be_bytes());
-            buf[8..].copy_from_slice(&r[i - 1]);
-            cipher.decrypt_block(&mut buf);
-            a.copy_from_slice(&buf[..8]);
-            r[i - 1].copy_from_slice(&buf[8..]);
-        }
-    }
-
-    if a.as_slice().ct_eq(&RFC3394_IV).into() {
-        let mut out = zeroize::Zeroizing::new(Vec::with_capacity(n * 8));
-        for block in r {
-            out.extend_from_slice(&block);
-        }
-        Ok(out.to_vec())
-    } else {
-        Err(CryptoFailure::KeyUnwrapAuth)
-    }
+    let mut out = zeroize::Zeroizing::new(vec![0u8; wrapped.len() - KEY_WRAP_IV_LEN]);
+    wrap.unwrap(wrapped, &mut out)
+        .map_err(|error| match error {
+            aes_kw::Error::IntegrityCheckFailed => CryptoFailure::KeyUnwrapAuth,
+            aes_kw::Error::InvalidDataSize | aes_kw::Error::InvalidOutputSize { .. } => {
+                CryptoFailure::KeyWrapLength
+            }
+        })?;
+    Ok(out)
 }
 
 /// One `BNCrypto.SecretKey`: its material and what it is for.
