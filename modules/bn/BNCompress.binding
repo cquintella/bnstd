@@ -3,6 +3,7 @@
 binding	1
 abi	0
 archive	bn_compress
+uses	FileSystem
 
 handle	Bytes	bn_rt_compress_bytes_destroy
 handle	ZipArchive	bn_rt_zip_destroy
