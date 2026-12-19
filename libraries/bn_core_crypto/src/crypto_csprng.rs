@@ -162,13 +162,15 @@ fn format_uuid(b: &[u8; 16]) -> String {
 }
 
 /// Generates a canonical RFC 4122 UUID version 4 string using CSPRNG entropy.
-#[must_use]
-pub fn random_uuid_v4() -> String {
+///
+/// # Errors
+/// `Random` when the system entropy source fails.
+pub fn random_uuid_v4() -> Result<String, CryptoFailure> {
     let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes).expect("system entropy failed");
+    getrandom::fill(&mut bytes).map_err(|_| CryptoFailure::Random("BNCrypto.RandomUuidV4"))?;
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    format_uuid(&bytes)
+    Ok(format_uuid(&bytes))
 }
 
 static UUID_V7_STATE: std::sync::Mutex<(u64, u16)> = std::sync::Mutex::new((0, 0));
@@ -177,10 +179,12 @@ static UUID_V7_STATE: std::sync::Mutex<(u64, u16)> = std::sync::Mutex::new((0, 0
 ///
 /// Guaranteed to be monotonically increasing even when generated within the
 /// same millisecond, using an RFC 9562 monotonic counter.
-#[must_use]
-pub fn uuid_v7() -> String {
+///
+/// # Errors
+/// `Random` when the system entropy source fails.
+pub fn uuid_v7() -> Result<String, CryptoFailure> {
     let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes).expect("system entropy failed");
+    getrandom::fill(&mut bytes).map_err(|_| CryptoFailure::Random("BNCrypto.UuidV7"))?;
     let millis = u64::try_from(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -217,7 +221,7 @@ pub fn uuid_v7() -> String {
     bytes[7] = counter_bytes[1];
     // Variant RFC 9562 (10xx)
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    format_uuid(&bytes)
+    Ok(format_uuid(&bytes))
 }
 
 /// Options for password generation.
@@ -253,10 +257,11 @@ const TOTAL_POOL_CAPACITY: usize = UPPER.len() + LOWER.len() + DIGITS.len() + SY
 ///
 /// # Errors
 ///
-/// `PasswordLength` if `length == 0`; `PasswordNoClasses` if all character classes are disabled.
+/// `PasswordLength` if `length` is 0 or above [`MAX_RANDOM_BYTES`];
+/// `PasswordNoClasses` if all character classes are disabled.
 pub fn random_password(opts: PasswordGenOptions) -> Result<String, CryptoFailure> {
-    if opts.length == 0 {
-        return Err(CryptoFailure::PasswordLength(0));
+    if opts.length == 0 || opts.length > MAX_RANDOM_BYTES {
+        return Err(CryptoFailure::PasswordLength(opts.length));
     }
     if !opts.include_uppercase
         && !opts.include_lowercase

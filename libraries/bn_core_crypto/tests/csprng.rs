@@ -19,7 +19,8 @@
 use std::collections::HashSet;
 
 use bn_core_crypto::crypto::{
-    PasswordGenOptions, random_int, random_password, random_token, random_uuid_v4, uuid_v7,
+    MAX_RANDOM_BYTES, PasswordGenOptions, random_int, random_password, random_token,
+    random_uuid_v4, uuid_v7,
 };
 use bn_core_crypto::crypto_error::CryptoFailure;
 
@@ -89,7 +90,7 @@ fn random_token_validates_length_and_generates_unpadded_base64url() {
 fn random_uuid_v4_format_and_version() {
     let mut seen = HashSet::new();
     for _ in 0..100 {
-        let u = random_uuid_v4();
+        let u = random_uuid_v4().unwrap_or_default();
         assert_eq!(u.len(), 36);
         let bytes = u.as_bytes();
         assert_eq!(bytes[8], b'-');
@@ -122,7 +123,7 @@ fn uuid_v7_format_version_and_ordering() {
     let mut seen = HashSet::new();
     let mut prev = String::new();
     for _ in 0..50 {
-        let u = uuid_v7();
+        let u = uuid_v7().unwrap_or_default();
         assert_eq!(u.len(), 36);
         let bytes = u.as_bytes();
         assert_eq!(bytes[8], b'-');
@@ -157,9 +158,9 @@ fn uuid_v7_format_version_and_ordering() {
 
 #[test]
 fn uuid_v7_monotonic_under_high_throughput_counter_rollover() {
-    let mut prev = uuid_v7();
+    let mut prev = uuid_v7().unwrap_or_default();
     for _ in 0..5000 {
-        let u = uuid_v7();
+        let u = uuid_v7().unwrap_or_default();
         assert!(u > prev, "uuid v7 strictly monotonic failed: {u} <= {prev}");
         prev = u;
     }
@@ -242,4 +243,21 @@ fn random_password_validates_options_and_includes_requested_classes() {
             .chars()
             .all(|c| !c.is_ascii_alphanumeric() && c.is_ascii_graphic())
     );
+}
+
+/// `RandomPassword` takes the length bound of `RandomBytes` and `RandomToken`
+/// (1 MiB), so a mistaken length cannot exhaust memory.
+#[test]
+fn random_password_refuses_a_length_above_one_mebibyte() {
+    let at = |length| PasswordGenOptions {
+        length,
+        ..PasswordGenOptions::default()
+    };
+    let largest = random_password(at(MAX_RANDOM_BYTES));
+    assert_eq!(largest.map(|password| password.len()), Ok(MAX_RANDOM_BYTES));
+    // `matches!`, not `assert_eq!`: a failure must not print a 1 MiB password.
+    assert!(matches!(
+        random_password(at(MAX_RANDOM_BYTES + 1)),
+        Err(CryptoFailure::PasswordLength(length)) if length == MAX_RANDOM_BYTES + 1
+    ));
 }

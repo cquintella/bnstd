@@ -126,7 +126,7 @@ All cryptographic randomness derives directly from the operating system CSPRNG (
 | `RandomToken` | `RandomToken(nBytes AS INTEGER) AS STRING OR Error` | URL-safe base64 string from `nBytes` random bytes without padding. Rejects `nBytes <= 0` or length above 1 MiB. |
 | `RandomUuidV4` | `RandomUuidV4() AS STRING` | Canonical RFC 4122 UUID version 4 string. |
 | `UuidV7` | `UuidV7() AS STRING` | Time-ordered RFC 9562 UUID version 7 string. |
-| `RandomPassword` | `RandomPassword(opts AS PasswordGenOptions) AS STRING OR Error` | Secure password generated with configurable character classes and length (default 20). |
+| `RandomPassword` | `RandomPassword(opts AS PasswordGenOptions) AS STRING OR Error` | Secure password generated with configurable character classes and length (default 20). A length outside 1 to 1048576 (1 MiB, the bound of `RandomBytes`) is `INVALID_ARGUMENT` (BDFL decision, 2026-12-19). |
 
 **Prohibition:** The CSPRNG never accepts a user seed in production. Cryptographic nonces and keys must never be derived from pseudo-random generators (`HOST.Random`); they must be drawn directly from the operating system CSPRNG via `Crypto.RandomBytes`.
 

@@ -88,6 +88,14 @@ const MAX_REPORT_PAYLOAD_BYTES: usize = 4095;
 
 /// Validates `ctx` alignment, `abi_version`, and declared `size` via raw
 /// header reads before forming `&bn_ctx`.
+///
+/// # Safety
+///
+/// `ctx`, when non-null and aligned, must be readable for its 8-byte header
+/// (`abi_version`, `size`), and, when that header is valid, for the `size`
+/// bytes it declares for the whole lifetime `'a` the caller picks: the host
+/// keeps the context alive for one native call, and only
+/// [`with_validated_ctx`] calls this, scoping `'a` to that call.
 #[allow(
     unsafe_code,
     reason = "C ABI: validates bn_ctx header fields via raw pointer before dereferencing"

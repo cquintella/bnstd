@@ -47,11 +47,9 @@ fn derive_chunk_nonce(base_nonce: &[u8; 24], chunk_idx: u64, is_last: bool) -> X
     let mut nonce_bytes = [0u8; 24];
     nonce_bytes[0..15].copy_from_slice(&base_nonce[0..15]);
     nonce_bytes[15] = u8::from(is_last);
-    let base_ctr = u64::from_be_bytes(
-        base_nonce[16..24]
-            .try_into()
-            .expect("slice with correct length"),
-    );
+    // The last 8 of the 24 nonce bytes: an irrefutable pattern, no panic path.
+    let [.., c0, c1, c2, c3, c4, c5, c6, c7] = *base_nonce;
+    let base_ctr = u64::from_be_bytes([c0, c1, c2, c3, c4, c5, c6, c7]);
     nonce_bytes[16..24].copy_from_slice(&base_ctr.wrapping_add(chunk_idx).to_be_bytes());
     XNonce::from(nonce_bytes)
 }

@@ -32,11 +32,11 @@ member!(bn_crypto_random_token(n_bytes: i32) -> *mut c_char, |ctx| {
 });
 
 stop_member!(bn_crypto_random_uuid_v4() -> *mut c_char, |ctx| {
-    host_text(ctx, &crypto_csprng::random_uuid_v4())
+    host_text(ctx, &crypto_csprng::random_uuid_v4()?)
 });
 
 stop_member!(bn_crypto_uuid_v7() -> *mut c_char, |ctx| {
-    host_text(ctx, &crypto_csprng::uuid_v7())
+    host_text(ctx, &crypto_csprng::uuid_v7()?)
 });
 
 // A negative length is length 0, which the core refuses.
@@ -391,7 +391,7 @@ member!(
 stop_member!(bn_crypto_hmac_sha256(key: u64, data: u64) -> u64, |ctx| {
     let key = key_material(ctx, key)?;
     let data = bytes(ctx, data)?;
-    new_bytes(ctx, crypto::hmac_sha256(&key, &data))
+    new_bytes(ctx, crypto::hmac_sha256(&key, &data)?)
 });
 
 stop_member!(bn_crypto_verify_hmac_sha256(key: u64, data: u64, tag: u64) -> i32, |ctx| {

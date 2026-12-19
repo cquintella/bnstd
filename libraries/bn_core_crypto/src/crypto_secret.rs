@@ -153,11 +153,22 @@ pub fn rfc3394_key_unwrap(kek: &[u8], wrapped: &[u8]) -> Result<Vec<u8>, CryptoF
 }
 
 /// One `BNCrypto.SecretKey`: its material and what it is for.
-#[derive(Debug)]
 pub struct SecretKeyEntry {
     pub material: zeroize::Zeroizing<Vec<u8>>,
     pub bits: usize,
     pub purpose: String,
     pub alg: String,
     pub zeroized: bool,
+}
+
+/// The material is redacted: a formatted entry never shows secret bytes.
+impl std::fmt::Debug for SecretKeyEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SecretKeyEntry")
+            .field("bits", &self.bits)
+            .field("purpose", &self.purpose)
+            .field("alg", &self.alg)
+            .field("zeroized", &self.zeroized)
+            .finish_non_exhaustive()
+    }
 }

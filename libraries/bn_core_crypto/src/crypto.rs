@@ -200,18 +200,13 @@ pub fn open(
     }
 }
 
-/// HMAC-SHA-256 of `data` under `key` (RFC 2104). The key may be any length.
+/// HMAC-SHA-256 of `data` under `key` (RFC 2104), through the one HMAC of
+/// [`crate::crypto_mac`]. The key may be any length.
 ///
-/// # Panics
-///
-/// Never in practice: `SimpleHmac` accepts a key of any length, so the
-/// construction cannot fail.
-#[must_use]
-pub fn hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
-    use hmac::{KeyInit, Mac, SimpleHmac};
-    let mut mac = SimpleHmac::<Sha256>::new_from_slice(key).expect("SimpleHmac accepts any key");
-    mac.update(data);
-    mac.finalize().into_bytes().to_vec()
+/// # Errors
+/// As [`crate::crypto_mac::bn_mac`]; HMAC accepts a key of any length.
+pub fn hmac_sha256(key: &[u8], data: &[u8]) -> Result<Vec<u8>, CryptoFailure> {
+    crate::crypto_mac::bn_mac(key, data, crate::crypto_mac::MAC_HMAC_SHA256)
 }
 
 /// Constant-time comparison of a MAC against `expected`. Returns `false` for a
@@ -219,9 +214,7 @@ pub fn hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
 /// time it would otherwise recover the tag byte by byte.
 #[must_use]
 pub fn hmac_verify(key: &[u8], data: &[u8], tag: &[u8]) -> bool {
-    use subtle::ConstantTimeEq;
-    let expected = zeroize::Zeroizing::new(hmac_sha256(key, data));
-    expected.len() == tag.len() && bool::from(expected.ct_eq(tag))
+    crate::crypto_mac::bn_mac_verify(key, data, tag, crate::crypto_mac::MAC_HMAC_SHA256)
 }
 
 /// Compares two byte slices in constant time without short-circuiting.
@@ -241,7 +234,7 @@ pub const ARGON2_MAX_MEMORY_KIB: u32 = 1 << 20;
 
 /// Cost and optional inputs for [`argon2id`]. `secret` and `associated_data`
 /// are the RFC 9106 optional key and AD inputs and may be empty.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct Argon2Params<'a> {
     pub secret: &'a [u8],
     pub associated_data: &'a [u8],
@@ -249,6 +242,18 @@ pub struct Argon2Params<'a> {
     pub iterations: u32,
     pub parallelism: u32,
     pub tag_length: usize,
+}
+
+/// The secret input is redacted: formatted parameters never show it.
+impl std::fmt::Debug for Argon2Params<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Argon2Params")
+            .field("memory_kib", &self.memory_kib)
+            .field("iterations", &self.iterations)
+            .field("parallelism", &self.parallelism)
+            .field("tag_length", &self.tag_length)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Argon2id (RFC 9106). `None` when a parameter is outside the algorithm's
@@ -632,6 +637,8 @@ mod tests {
         // Produced by Python's hmac module, independent of the `hmac` crate.
         let key = b"0123456789abcdef0123456789abcdef";
         let tag = hmac_sha256(key, b"abc");
+        assert!(tag.is_ok());
+        let tag = tag.unwrap_or_default();
         assert_eq!(
             encode_hex(&tag),
             "a60c859a6827c5ea576a48d8d368672fbfe4667c6a927428284a0cb3859cc1d6"
