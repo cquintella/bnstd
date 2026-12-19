@@ -31,8 +31,8 @@ FUNCTION Start() AS VOID
         PRINT negative.Code = Crypto.INVALID_ARGUMENT, negative.Message
     END IF
 
-    LET key AS Crypto.Key OR Error = Crypto.GenerateKey(Crypto.ALG_AES_GCM_256)
-    LET nonce AS Crypto.Bytes OR Error = Crypto.GenerateNonce(Crypto.ALG_AES_GCM_256)
+    LET key AS Crypto.Key OR Error = Crypto.GenerateKey(Crypto.Alg.AES_256_GCM)
+    LET nonce AS Crypto.Bytes OR Error = Crypto.GenerateNonce(Crypto.Alg.AES_256_GCM)
     IF key IS Error OR nonce IS Error THEN
         PRINT \"setup failed\"
         RETURN

@@ -50,8 +50,8 @@ fn a_released_buffer_cannot_be_used() {
 const AEAD: &str = "IMPORT BNCrypto AS Crypto
 
 FUNCTION Start() AS VOID
-    LET key AS Crypto.Key OR Error = Crypto.GenerateKey(Crypto.ALG_AES_GCM_256)
-    LET nonce AS Crypto.Bytes OR Error = Crypto.GenerateNonce(Crypto.ALG_AES_GCM_256)
+    LET key AS Crypto.Key OR Error = Crypto.GenerateKey(Crypto.Alg.AES_256_GCM)
+    LET nonce AS Crypto.Bytes OR Error = Crypto.GenerateNonce(Crypto.Alg.AES_256_GCM)
     IF key IS Crypto.Key AND nonce IS Crypto.Bytes THEN
         LET aad AS Crypto.Bytes = Crypto.FromText(\"public-aad\")
         LET sealed AS Crypto.Bytes OR Error = Crypto.SealAesGcm(key, nonce, Crypto.FromText(\"confidential-message\"), aad)

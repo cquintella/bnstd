@@ -60,7 +60,7 @@ FUNCTION Start() AS VOID
     END IF
 
     // Only Alg.ED25519, Alg.X25519 and Alg.ECDSA_P256 make a key pair; the
-    // symmetric id 1 (ALG_AES_GCM_256) and the legacy id 4 (ALG_ED25519) are refused.
+    // codes 1 and 4, which name no algorithm, are refused.
     LET kpAes AS Crypto.KeyPair OR Error = Crypto.NewKeyPairFor(1)
     LET kpLegacy AS Crypto.KeyPair OR Error = Crypto.NewKeyPairFor(4)
     IF kpAes IS Error AND kpLegacy IS Error THEN

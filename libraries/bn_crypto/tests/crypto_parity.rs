@@ -33,7 +33,7 @@ FUNCTION Start() AS VOID
     LET seed AS Crypto.Bytes OR Error = Crypto.FromHex(\"4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb\")
     LET message AS Crypto.Bytes OR Error = Crypto.FromHex(\"72\")
     IF seed IS Crypto.Bytes AND message IS Crypto.Bytes THEN
-        LET key AS Crypto.Key OR Error = Crypto.ImportKey(seed, Crypto.ALG_ED25519)
+        LET key AS Crypto.Key OR Error = Crypto.ImportKey(seed, Crypto.Alg.ED25519)
         IF key IS Crypto.Key THEN
             LET public AS Crypto.Bytes OR Error = Crypto.Ed25519PublicKey(key)
             LET signature AS Crypto.Bytes OR Error = Crypto.Ed25519Sign(key, message)
@@ -49,7 +49,7 @@ FUNCTION Start() AS VOID
     LET scalar AS Crypto.Bytes OR Error = Crypto.FromHex(\"c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721\")
     LET highS AS Crypto.Bytes OR Error = Crypto.FromHex(\"efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8\")
     IF scalar IS Crypto.Bytes AND highS IS Crypto.Bytes THEN
-        LET ecKey AS Crypto.Key OR Error = Crypto.ImportKey(scalar, Crypto.ALG_ECDSA_P256)
+        LET ecKey AS Crypto.Key OR Error = Crypto.ImportKey(scalar, Crypto.Alg.ECDSA_P256)
         IF ecKey IS Crypto.Key THEN
             LET ecPublic AS Crypto.Bytes OR Error = Crypto.EcdsaP256PublicKey(ecKey)
             LET ecSignature AS Crypto.Bytes OR Error = Crypto.EcdsaP256Sign(ecKey, Crypto.FromText(\"test\"))
@@ -119,4 +119,81 @@ END FUNCTION
 #[test]
 fn failure_cases_keep_their_codes_in_the_three_modes() {
     CRYPTO.assert_three_way_parity("crypto-parity-failures", FAILURES, "5\n4\n2\nTRUE\n");
+}
+
+/// One algorithm numbering (`bncrypto.md`, "Raw keys"): every `Key`
+/// algorithm is an `Alg` code; an old raw code (4) is not an algorithm; a key
+/// of one algorithm is refused by another algorithm's raw function.
+const RAW_KEYS: &str = "IMPORT BNCrypto AS Crypto
+
+FUNCTION Report(label AS STRING, key AS Crypto.Key OR Error) AS VOID
+    IF key IS Crypto.Key THEN
+        PRINT label + \" \" + STR(key.Algorithm()) + \" \" + STR(key.Length())
+    ELSE
+        PRINT label + \" error \" + STR(key.Code)
+    END IF
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    Report(\"aes\", Crypto.GenerateKey(Crypto.Alg.AES_256_GCM))
+    Report(\"chacha\", Crypto.GenerateKey(Crypto.Alg.CHACHA20_POLY1305))
+    Report(\"hmac\", Crypto.GenerateKey(Crypto.Alg.HMAC_SHA256))
+    Report(\"ed25519\", Crypto.GenerateKey(Crypto.Alg.ED25519))
+    Report(\"p256\", Crypto.GenerateKey(Crypto.Alg.ECDSA_P256))
+    Report(\"mlkem\", Crypto.GenerateKey(Crypto.Alg.ML_KEM_768))
+    Report(\"mldsa\", Crypto.GenerateKey(Crypto.Alg.ML_DSA_65))
+    Report(\"old\", Crypto.GenerateKey(4))
+    Report(\"sha\", Crypto.GenerateKey(Crypto.Alg.SHA256))
+
+    LET seed AS Crypto.Bytes OR Error = Crypto.FromHex(\"4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb\")
+    IF seed IS Crypto.Bytes THEN
+        LET key AS Crypto.Key OR Error = Crypto.ImportKey(seed, Crypto.Alg.ED25519)
+        Report(\"import\", key)
+        Report(\"import-old\", Crypto.ImportKey(seed, 4))
+        Report(\"import-short\", Crypto.ImportKey(Crypto.FromText(\"x\"), Crypto.Alg.ED25519))
+        IF key IS Crypto.Key THEN
+            LET nonce AS Crypto.Bytes OR Error = Crypto.GenerateNonce(Crypto.Alg.AES_256_GCM)
+            IF nonce IS Crypto.Bytes THEN
+                PRINT \"nonce \" + STR(nonce.Length())
+                LET sealed AS Crypto.Bytes OR Error = Crypto.SealAesGcm(key, nonce, Crypto.FromText(\"m\"), Crypto.FromText(\"\"))
+                IF sealed IS Error THEN
+                    PRINT \"seal-with-ed25519 \" + STR(sealed.Code)
+                END IF
+            END IF
+            LET pk AS Crypto.Bytes OR Error = Crypto.EcdsaP256PublicKey(key)
+            IF pk IS Error THEN
+                PRINT \"p256-with-ed25519 \" + STR(pk.Code)
+            END IF
+            PRINT Crypto.VerifyHmacSha256(key, Crypto.FromText(\"m\"), Crypto.FromText(\"t\"))
+        END IF
+    END IF
+    LET badNonce AS Crypto.Bytes OR Error = Crypto.GenerateNonce(Crypto.Alg.ED25519)
+    IF badNonce IS Error THEN
+        PRINT \"nonce-ed25519 \" + STR(badNonce.Code)
+    END IF
+END FUNCTION
+";
+
+const RAW_KEYS_OUTPUT: &str = "aes 20 32
+chacha 21 32
+hmac 11 32
+ed25519 30 32
+p256 32 32
+mlkem 40 64
+mldsa 41 32
+old error 4
+sha error 4
+import 30 32
+import-old error 4
+import-short error 1
+nonce 12
+seal-with-ed25519 7
+p256-with-ed25519 7
+FALSE
+nonce-ed25519 4
+";
+
+#[test]
+fn raw_keys_use_one_algorithm_numbering_in_the_three_modes() {
+    CRYPTO.assert_three_way_parity("crypto-parity-raw-keys", RAW_KEYS, RAW_KEYS_OUTPUT);
 }

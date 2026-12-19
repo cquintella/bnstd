@@ -123,7 +123,7 @@ impl CryptoFailure {
                 crypto::AUTHENTICATION_FAILED
             }
             Self::Random(_) => crypto::UNAVAILABLE,
-            Self::UnsupportedAlgorithm { .. } => crypto::UNSUPPORTED_ALGORITHM,
+            Self::UnsupportedAlgorithm { .. } | Self::Algorithm(_) => crypto::UNSUPPORTED_ALGORITHM,
             Self::LegacyDisabled { .. } => crypto::LEGACY_DISABLED,
             Self::Parse { .. } | Self::Pem => crypto::PARSE_ERROR,
             Self::WrongKeyType { .. } => crypto::WRONG_KEY_TYPE,

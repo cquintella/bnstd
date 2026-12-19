@@ -24,7 +24,7 @@ FUNCTION Start() AS VOID
     END IF
 
     // 3. Raw AEAD with valid key works
-    LET keyAes AS Crypto.Key OR Error = Crypto.ImportKey(rawKey, Crypto.ALG_AES_GCM_256)
+    LET keyAes AS Crypto.Key OR Error = Crypto.ImportKey(rawKey, Crypto.Alg.AES_256_GCM)
     IF keyAes IS Crypto.Key THEN
         LET sealed AS Crypto.Bytes OR Error = Crypto.SealAesGcm(keyAes, nonce, plain, aad)
         IF sealed IS Crypto.Bytes THEN

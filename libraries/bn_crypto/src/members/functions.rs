@@ -354,7 +354,13 @@ fn aead(
     message: u64,
     aad: u64,
 ) -> Done<u64> {
-    let key = key_material(ctx, key)?;
+    let (code, operation) = match (algorithm, seal) {
+        (Aead::Aes256Gcm, true) => (crypto::ALG_AES_GCM_256, "BNCrypto.SealAesGcm"),
+        (Aead::Aes256Gcm, false) => (crypto::ALG_AES_GCM_256, "BNCrypto.OpenAesGcm"),
+        (Aead::ChaCha20Poly1305, true) => (crypto::ALG_CHACHA20_POLY1305, "BNCrypto.SealChaCha20"),
+        (Aead::ChaCha20Poly1305, false) => (crypto::ALG_CHACHA20_POLY1305, "BNCrypto.OpenChaCha20"),
+    };
+    let key = key_material(ctx, key, code, operation)?;
     let nonce = bytes(ctx, nonce)?;
     let message = bytes(ctx, message)?;
     let aad = bytes(ctx, aad)?;
@@ -389,7 +395,7 @@ member!(
 // --- MACs ---------------------------------------------------------------------
 
 stop_member!(bn_crypto_hmac_sha256(key: u64, data: u64) -> u64, |ctx| {
-    let key = key_material(ctx, key)?;
+    let key = key_material(ctx, key, crypto::ALG_HMAC_SHA256, "BNCrypto.HmacSha256")?;
     let data = bytes(ctx, data)?;
     new_bytes(ctx, crypto::hmac_sha256(&key, &data)?)
 });
@@ -397,7 +403,7 @@ stop_member!(bn_crypto_hmac_sha256(key: u64, data: u64) -> u64, |ctx| {
 stop_member!(bn_crypto_verify_hmac_sha256(key: u64, data: u64, tag: u64) -> i32, |ctx| {
     let data = bytes(ctx, data)?;
     let tag = bytes(ctx, tag)?;
-    match key_material(ctx, key) {
+    match key_material(ctx, key, crypto::ALG_HMAC_SHA256, "BNCrypto.VerifyHmacSha256") {
         Ok(key) => Ok(boolean(crypto::hmac_verify(&key, &data, &tag))),
         Err(Fail::Crypto(_)) => Ok(boolean(false)),
         Err(stop) => Err(stop),
@@ -617,14 +623,14 @@ member!(bn_crypto_load_public_key(pem: *const c_char) -> u64, |ctx| {
 // --- Raw Ed25519 / ECDSA P-256 over a `Key` -----------------------------------
 
 member!(bn_crypto_ed25519_public_key(key: u64) -> u64, |ctx| {
-    let seed = key_material(ctx, key)?;
+    let seed = key_material(ctx, key, crypto::ALG_ED25519, "BNCrypto.Ed25519PublicKey")?;
     let public = crypto::ed25519_public_key(&seed)
         .ok_or(CryptoFailure::Key("BNCrypto.Ed25519PublicKey"))?;
     new_bytes(ctx, public)
 });
 
 member!(bn_crypto_ed25519_sign(key: u64, message: u64) -> u64, |ctx| {
-    let seed = key_material(ctx, key)?;
+    let seed = key_material(ctx, key, crypto::ALG_ED25519, "BNCrypto.Ed25519Sign")?;
     let message = bytes(ctx, message)?;
     let signature =
         crypto::ed25519_sign(&seed, &message).ok_or(CryptoFailure::Key("BNCrypto.Ed25519Sign"))?;
@@ -642,14 +648,14 @@ stop_member!(
 );
 
 member!(bn_crypto_ecdsa_p256_public_key(key: u64) -> u64, |ctx| {
-    let scalar = key_material(ctx, key)?;
+    let scalar = key_material(ctx, key, crypto::ALG_ECDSA_P256, "BNCrypto.EcdsaP256PublicKey")?;
     let public = crypto::p256_public_key(&scalar)
         .ok_or(CryptoFailure::Key("BNCrypto.EcdsaP256PublicKey"))?;
     new_bytes(ctx, public)
 });
 
 member!(bn_crypto_ecdsa_p256_sign(key: u64, message: u64) -> u64, |ctx| {
-    let scalar = key_material(ctx, key)?;
+    let scalar = key_material(ctx, key, crypto::ALG_ECDSA_P256, "BNCrypto.EcdsaP256Sign")?;
     let message = bytes(ctx, message)?;
     let signature = crypto::p256_sign(&scalar, &message)
         .ok_or(CryptoFailure::Key("BNCrypto.EcdsaP256Sign"))?;
@@ -670,7 +676,7 @@ stop_member!(
 
 // `publicKey || privateKey`: BN has no tuple; both sizes are fixed.
 member!(bn_crypto_ml_kem_keypair(seed: u64) -> u64, |ctx| {
-    let seed = key_material(ctx, seed)?;
+    let seed = key_material(ctx, seed, crypto::ALG_ML_KEM_768, "BNCrypto.MlKemKeypair")?;
     let (mut public, private) = crypto::ml_kem_keypair(&seed)
         .ok_or(CryptoFailure::Seed("BNCrypto.MlKemKeypair"))?;
     public.extend_from_slice(&private);
@@ -687,7 +693,7 @@ member!(bn_crypto_ml_kem_encapsulate(public_key: u64) -> u64, |ctx| {
 });
 
 member!(bn_crypto_ml_kem_decapsulate(key: u64, ciphertext: u64) -> u64, |ctx| {
-    let seed = key_material(ctx, key)?;
+    let seed = key_material(ctx, key, crypto::ALG_ML_KEM_768, "BNCrypto.MlKemDecapsulate")?;
     let ciphertext = bytes(ctx, ciphertext)?;
     let secret =
         crypto::ml_kem_decapsulate(&seed, &ciphertext).ok_or(CryptoFailure::Decapsulate)?;
@@ -696,7 +702,7 @@ member!(bn_crypto_ml_kem_decapsulate(key: u64, ciphertext: u64) -> u64, |ctx| {
 
 // `verifyingKey || seed`.
 member!(bn_crypto_ml_dsa_keypair(seed: u64) -> u64, |ctx| {
-    let seed = key_material(ctx, seed)?;
+    let seed = key_material(ctx, seed, crypto::ALG_ML_DSA_65, "BNCrypto.MlDsaKeypair")?;
     let (mut public, private) = crypto::ml_dsa_keypair(&seed)
         .ok_or(CryptoFailure::Seed("BNCrypto.MlDsaKeypair"))?;
     public.extend_from_slice(&private);
@@ -704,7 +710,7 @@ member!(bn_crypto_ml_dsa_keypair(seed: u64) -> u64, |ctx| {
 });
 
 member!(bn_crypto_ml_dsa_sign(key: u64, message: u64) -> u64, |ctx| {
-    let seed = key_material(ctx, key)?;
+    let seed = key_material(ctx, key, crypto::ALG_ML_DSA_65, "BNCrypto.MlDsaSign")?;
     let message = bytes(ctx, message)?;
     let signature = crypto::ml_dsa_sign(&seed, &message).ok_or(CryptoFailure::SigningKey)?;
     new_bytes(ctx, signature)

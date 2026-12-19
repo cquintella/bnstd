@@ -10,15 +10,16 @@ use sha2::{Digest, Sha256, Sha512};
 
 use crate::crypto_error::CryptoFailure;
 
-/// Algorithm constants for `BNCrypto.Key` and related factories.
-pub const ALG_AES_GCM_256: i32 = 1;
-pub const ALG_CHACHA20: i32 = 2;
-pub const ALG_CHACHA20_POLY1305: i32 = 2;
-pub const ALG_HMAC_SHA256: i32 = 3;
-pub const ALG_ED25519: i32 = 4;
-pub const ALG_ECDSA_P256: i32 = 5;
-pub const ALG_ML_KEM_768: i32 = 6;
-pub const ALG_ML_DSA_65: i32 = 7;
+/// The algorithm of a `BNCrypto.Key`: its `Alg` code, the one numbering of
+/// the module (`bncrypto.md`, "Raw keys"). Codes the module already names
+/// for another purpose are those constants, never a second value.
+pub const ALG_AES_GCM_256: i32 = 20;
+pub const ALG_CHACHA20_POLY1305: i32 = 21;
+pub const ALG_HMAC_SHA256: i32 = crate::crypto_mac::MAC_HMAC_SHA256;
+pub const ALG_ED25519: i32 = crate::crypto_asymmetric::KEY_ALG_ED25519;
+pub const ALG_ECDSA_P256: i32 = crate::crypto_asymmetric::KEY_ALG_ECDSA_P256;
+pub const ALG_ML_KEM_768: i32 = 40;
+pub const ALG_ML_DSA_65: i32 = 41;
 
 /// Returns the required byte length for key material of `algorithm`, or `None` if invalid.
 #[must_use]

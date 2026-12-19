@@ -48,8 +48,8 @@ fn key_pairs_of_every_algorithm_share_one_key_id() {
             .code(),
         bn_core_crypto::codes::UNSUPPORTED_ALGORITHM
     );
-    // The symmetric and legacy ALG_* ids (1 AES-GCM, 4 and 5 the legacy
-    // Ed25519 and P-256 keys) are not key-pair selectors.
+    // 1, 4 and 5, the raw-key codes before the one `Alg` numbering, name no
+    // algorithm and are not key-pair selectors.
     for algorithm in [1, 4, 5] {
         let err = generate_private_entry(algorithm).expect_err("not a key-pair selector");
         assert_eq!(err.code(), bn_core_crypto::codes::UNSUPPORTED_ALGORITHM);
@@ -83,7 +83,7 @@ fn detached_signatures_follow_the_key_algorithm() {
     let message = b"asymmetric";
     let ed_public = ed25519_public_key(&seed).expect("ed25519 public");
     let ed_sig = bn_sign(&seed, 30, message).expect("ed25519 sign");
-    // The legacy ALG_ED25519 id (4) is not a key-pair algorithm.
+    // 4, the raw Ed25519 code before the one `Alg` numbering, is no algorithm.
     assert_eq!(bn_sign(&seed, 4, message).unwrap_err().code(), 4);
     assert!(bn_verify(&ed_public, 30, message, &ed_sig));
     assert!(!bn_verify(&ed_public, 30, b"other", &ed_sig));

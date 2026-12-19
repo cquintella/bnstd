@@ -17,7 +17,7 @@ FUNCTION Start() AS INTEGER
     LET nonce AS Crypto.Bytes = Crypto.FromText("0123456789ab")
     LET plain AS Crypto.Bytes = Crypto.FromText("abc")
     LET aad AS Crypto.Bytes = Crypto.FromText("hdr")
-    LET keyChaCha AS Crypto.Key OR Error = Crypto.ImportKey(rawKey, Crypto.ALG_CHACHA20_POLY1305)
+    LET keyChaCha AS Crypto.Key OR Error = Crypto.ImportKey(rawKey, Crypto.Alg.CHACHA20_POLY1305)
     IF keyChaCha IS Error THEN
         RETURN 1
     END IF
@@ -26,7 +26,7 @@ FUNCTION Start() AS INTEGER
     IF unsealed IS Error THEN
         PRINT unsealed.Code = Crypto.INVALID_ARGUMENT, unsealed.Operation, unsealed.Cause
     END IF
-    LET keyAes AS Crypto.Key OR Error = Crypto.ImportKey(rawKey, Crypto.ALG_AES_GCM_256)
+    LET keyAes AS Crypto.Key OR Error = Crypto.ImportKey(rawKey, Crypto.Alg.AES_256_GCM)
     IF keyAes IS Error THEN
         RETURN 1
     END IF

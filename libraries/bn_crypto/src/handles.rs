@@ -127,11 +127,21 @@ pub(crate) fn new_bytes(ctx: &bn_ctx, data: Vec<u8>) -> Done<u64> {
     publish(ctx, BytesValue(Zeroizing::new(data)))
 }
 
-/// The material of the `Key` handle; a zeroized key is `ZeroizedKey`.
-pub(crate) fn key_material(ctx: &bn_ctx, handle: u64) -> Done<Buffer> {
+/// The material of the `Key` handle for `algorithm` (an `Alg` code), read by
+/// `operation`: a zeroized key is `ZeroizedKey`, and a key made for another
+/// algorithm is `WrongKeyType`, so material is never used under an algorithm
+/// it was not made for (`bncrypto.md`, "Raw keys").
+pub(crate) fn key_material(
+    ctx: &bn_ctx,
+    handle: u64,
+    algorithm: i32,
+    operation: &'static str,
+) -> Done<Buffer> {
     with(ctx, handle, |value: &mut KeyValue| {
         if value.0.zeroized {
             Err(bn_core_crypto::CryptoFailure::ZeroizedKey.into())
+        } else if value.0.algorithm != algorithm {
+            Err(bn_core_crypto::CryptoFailure::WrongKeyType { operation }.into())
         } else {
             Ok(Zeroizing::new(value.0.material.to_vec()))
         }

@@ -11,8 +11,8 @@ IMPORT BNCrypto AS Crypto
 
 FUNCTION Start() AS VOID
     LET seed AS Crypto.Bytes = Crypto.FromText("0123456789abcdef0123456789abcdef")
-    LET edKey AS Crypto.Key OR Error = Crypto.ImportKey(seed, Crypto.ALG_ED25519)
-    LET p256Key AS Crypto.Key OR Error = Crypto.ImportKey(seed, Crypto.ALG_ECDSA_P256)
+    LET edKey AS Crypto.Key OR Error = Crypto.ImportKey(seed, Crypto.Alg.ED25519)
+    LET p256Key AS Crypto.Key OR Error = Crypto.ImportKey(seed, Crypto.Alg.ECDSA_P256)
     LET message AS Crypto.Bytes = Crypto.FromText("abc")
     LET other AS Crypto.Bytes = Crypto.FromText("abd")
 

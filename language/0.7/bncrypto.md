@@ -202,6 +202,31 @@ File encryption streams in 64 KiB authenticated chunks. New target files use ato
 * **Safe alternative:** Prefer the higher-level Two-Layer API (`Encrypt`/`Decrypt` or `EncryptFile`/`DecryptFile`), which derives safe internal nonces (e.g. 24-byte nonces for XChaCha20-Poly1305 or per-segment nonces) automatically.
 * **Forbidden unauthenticated modes:** Electronic Codebook (ECB), unauthenticated Cipher Block Chaining (CBC), unauthenticated Counter (CTR), RC4, and DES/3DES are strictly rejected. Unauthenticated modes fail closed with `INVALID_ARGUMENT`. Legacy CBC+HMAC decryption is restricted to explicit legacy policy (see Part 5).
 
+### Raw keys (`Key`) (BDFL decision, 2026-12-19)
+
+A `Key` holds raw key material and the `Alg` code of the one algorithm it is for. There is one algorithm numbering, the `Alg` class: the module exports no other algorithm constants.
+
+| Function | Signature | Meaning |
+| --- | --- | --- |
+| `GenerateKey` | `GenerateKey(algorithm AS INTEGER) AS Key OR Error` | New material from the system CSPRNG for `algorithm`. An ECDSA P-256 scalar is drawn again until it lies in 1 through n − 1. |
+| `ImportKey` | `ImportKey(material AS Bytes, algorithm AS INTEGER) AS Key OR Error` | A `Key` over a copy of `material`, which must have the algorithm's length. |
+| `GenerateNonce` | `GenerateNonce(cipherAlgorithm AS INTEGER) AS Bytes OR Error` | A 12-byte CSPRNG nonce for `Alg.AES_256_GCM` or `Alg.CHACHA20_POLY1305`. |
+| `Key.Algorithm` | `Algorithm() AS INTEGER` | The key's `Alg` code. |
+
+| `Alg` code | Material | Raw functions that take the key |
+| --- | ---: | --- |
+| `Alg.AES_256_GCM` (20) | 32 bytes | `SealAesGcm`, `OpenAesGcm` |
+| `Alg.CHACHA20_POLY1305` (21) | 32 bytes | `SealChaCha20`, `OpenChaCha20` |
+| `Alg.HMAC_SHA256` (11) | 32 bytes | `HmacSha256`, `VerifyHmacSha256` |
+| `Alg.ED25519` (30) | 32-byte seed | `Ed25519PublicKey`, `Ed25519Sign` |
+| `Alg.ECDSA_P256` (32) | 32-byte scalar | `EcdsaP256PublicKey`, `EcdsaP256Sign` |
+| `Alg.ML_KEM_768` (40) | 64-byte seed | `MlKemKeypair`, `MlKemDecapsulate` |
+| `Alg.ML_DSA_65` (41) | 32-byte seed | `MlDsaKeypair`, `MlDsaSign` |
+
+* Any other code given to `GenerateKey`, `ImportKey` or `GenerateNonce` is `UNSUPPORTED_ALGORITHM`; material of another length is `INVALID_ARGUMENT`.
+* A raw function given a `Key` of another algorithm is `WRONG_KEY_TYPE`: the material is never used under an algorithm it was not made for. `HmacSha256` has no `Error` alternative, so it stops at the call, as for a zeroized key; `VerifyHmacSha256` returns `FALSE`.
+* The verify functions (`Ed25519Verify`, `EcdsaP256Verify`, `MlDsaVerify`) and `MlKemEncapsulate` take public key bytes, not a `Key`.
+
 ---
 
 ## Cryptographic Hashes

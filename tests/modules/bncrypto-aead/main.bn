@@ -11,8 +11,8 @@ IMPORT BNCrypto AS Crypto
 
 FUNCTION Start() AS VOID
     LET keyRaw AS Crypto.Bytes = Crypto.FromText("0123456789abcdef0123456789abcdef")
-    LET keyAes AS Crypto.Key OR Error = Crypto.ImportKey(keyRaw, Crypto.ALG_AES_GCM_256)
-    LET keyChaCha AS Crypto.Key OR Error = Crypto.ImportKey(keyRaw, Crypto.ALG_CHACHA20_POLY1305)
+    LET keyAes AS Crypto.Key OR Error = Crypto.ImportKey(keyRaw, Crypto.Alg.AES_256_GCM)
+    LET keyChaCha AS Crypto.Key OR Error = Crypto.ImportKey(keyRaw, Crypto.Alg.CHACHA20_POLY1305)
     LET nonce AS Crypto.Bytes = Crypto.FromText("0123456789ab")
     LET plain AS Crypto.Bytes = Crypto.FromText("abc")
     LET aad AS Crypto.Bytes = Crypto.FromText("hdr")
