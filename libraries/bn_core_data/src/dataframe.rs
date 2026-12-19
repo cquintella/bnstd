@@ -7,7 +7,10 @@
 mod checked;
 mod na;
 pub use checked::{frame_from_csv_rows, slice_dataframe};
-pub use na::{CellKind, FillCells, count_not_available, drop_not_available, fill_not_available};
+pub use na::{
+    CellKind, FillCells, count_not_available, drop_not_available, fill_not_available,
+    set_not_available,
+};
 
 use crate::data_error::DataFailure;
 

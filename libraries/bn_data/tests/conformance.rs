@@ -578,3 +578,54 @@ END FUNCTION
         "4000\n",
     );
 }
+
+/// `INT64` columns and `SetNA` (D-8, D-9): 64-bit integer cells round-trip,
+/// `GetInteger` refuses a cell outside `INTEGER`, and `SetNA` marks one cell
+/// missing in a column of any type, refusing a missing name or row.
+const INT64_AND_SET_NA: &str = "IMPORT BNData AS Data
+FUNCTION Start() AS VOID
+    LET df AS Data.DataFrame = NEW Data.DataFrame()
+    LET big AS INT64[3] = [5000000000, -7, 9007199254740993]
+    LET nomes AS STRING[3] = [\"a\", \"b\", \"c\"]
+    PRINT df.AddInt64Column(\"N\", big) IS Error, df.AddStringColumn(\"S\", nomes) IS Error
+    PRINT df.GetInt64(0, \"N\"), df.GetInt64(1, \"N\"), df.GetInt64(2, \"N\")
+    PRINT df.GetInteger(1, \"N\")
+    LET wide AS INTEGER OR NA OR Error = df.GetInteger(0, \"N\")
+    IF wide IS Error THEN
+        PRINT \"wide\", wide.Code = Data.TYPE_MISMATCH
+    END IF
+    LET text AS INT64 OR NA OR Error = df.GetInt64(0, \"S\")
+    IF text IS Error THEN
+        PRINT \"text\", text.Code = Data.TYPE_MISMATCH
+    END IF
+    PRINT df.SetNA(1, \"N\") IS Error, df.SetNA(2, \"S\") IS Error
+    PRINT df.GetInt64(1, \"N\") IS NA, df.GetString(2, \"S\") IS NA, df.CountNA(\"N\"), df.CountNA(\"S\")
+    PRINT df.GetInt64(0, \"N\"), df.RowCount()
+    LET missing AS VOID OR Error = df.SetNA(0, \"Nada\")
+    IF missing IS Error THEN
+        PRINT \"name\", missing.Code = Data.NOT_FOUND
+    END IF
+    LET outside AS VOID OR Error = df.SetNA(3, \"N\")
+    IF outside IS Error THEN
+        PRINT \"row\", outside.Code = Data.OUT_OF_RANGE
+    END IF
+END FUNCTION
+";
+
+#[test]
+fn int64_columns_and_set_na() {
+    DATA.assert_three_way_parity(
+        "data-int64-set-na",
+        INT64_AND_SET_NA,
+        "FALSE FALSE\n5000000000 -7 9007199254740993\n-7\nwide TRUE\ntext TRUE\nFALSE FALSE\nTRUE TRUE 1 1\n5000000000 3\nname TRUE\nrow TRUE\n",
+    );
+}
+
+#[test]
+fn a_vector_of_another_type_is_refused_by_add_int64_column() {
+    assert_refused_before_running(
+        "data-int64-int32",
+        "IMPORT BNData AS Data\nFUNCTION Start() AS VOID\n    LET df AS Data.DataFrame = NEW Data.DataFrame()\n    LET narrow AS INTEGER[2] = [1, 2]\n    LET added AS VOID OR Error = df.AddInt64Column(\"W\", narrow)\n    PRINT added IS Error\nEND FUNCTION\n",
+        "TYPE_MISMATCH",
+    );
+}

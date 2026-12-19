@@ -147,3 +147,31 @@ fn not_integer(name: &str) -> DataFailure {
         &[("column", &name)],
     ))
 }
+
+/// Marks the cell at 0-based `row` of column `name` missing, in place
+/// (`bndata.md`, "Missing values", `SetNA`): the cell becomes `missing` and
+/// the column keeps its other cells, so its type.
+///
+/// # Errors
+///
+/// `ColumnNotFound`; `RowIndexOutOfRange` for a row outside the column. The
+/// frame is unchanged on an error.
+pub fn set_not_available<T>(
+    frame: &mut DataFrameResource<T>,
+    name: &str,
+    row: usize,
+    missing: T,
+) -> Result<(), DataFailure> {
+    let Some(column) = frame.columns.iter_mut().find(|column| column.name == name) else {
+        return Err(DataFailure::ColumnNotFound(name.to_string()));
+    };
+    let count = column.values.len();
+    let Some(cell) = column.values.get_mut(row) else {
+        return Err(DataFailure::RowIndexOutOfRange {
+            row: i64::try_from(row).unwrap_or(i64::MAX),
+            count,
+        });
+    };
+    *cell = missing;
+    Ok(())
+}

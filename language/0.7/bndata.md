@@ -88,6 +88,7 @@ index.
 | Method | Meaning |
 | --- | --- |
 | `AddIntegerColumn(name AS STRING, values)` | `values` is any fixed-size `INTEGER` vector. Append an integer column. A vector of another element type (`INT64`, `UINT64`, …) is refused before the program runs (`TYPE_MISMATCH`, BDFL decision, 2026-12-16). |
+| `AddInt64Column(name AS STRING, values)` | `values` is any fixed-size `INT64` vector. Append an integer column whose cells hold 64-bit values (BDFL decision, 2026-12-19). A vector of another element type (`INTEGER`, `UINT64`, …) is refused before the program runs (`TYPE_MISMATCH`). |
 | `AddFloatColumn(name AS STRING, values)` | Any fixed-size `FLOAT` vector. |
 | `AddStringColumn(name AS STRING, values)` | Any fixed-size `STRING` vector. |
 | `AddBooleanColumn(name AS STRING, values)` | Any fixed-size `BOOLEAN` vector. |
@@ -112,10 +113,14 @@ Unmatched non-key cells are `NA`.
 Cell accessors use 0-based `row` and a column name. A missing name or row
 out of range returns `Error`. A type mismatch (asking `GetInteger` of a
 string column) returns `Error`. Empty / missing numeric cells are `NA`.
+An integer cell holds a 64-bit value: `GetInt64` reads any integer cell, and
+`GetInteger` of a cell outside `INTEGER`'s range returns `Data.TYPE_MISMATCH`
+(derived from the error table, 2026-12-19, to be confirmed by the BDFL).
 
 | Method | Meaning |
 | --- | --- |
 | `GetInteger(row AS INTEGER, name AS STRING) AS INTEGER OR NA OR Error` | Integer cell. |
+| `GetInt64(row AS INTEGER, name AS STRING) AS INT64 OR NA OR Error` | Integer cell, at 64 bits (BDFL decision, 2026-12-19). |
 | `GetFloat(row AS INTEGER, name AS STRING) AS FLOAT OR NA OR Error` | Float cell. |
 | `GetString(row AS INTEGER, name AS STRING) AS STRING OR NA OR Error` | String cell. Empty string is a value, not `NA`. A missing cell (`NA` from a join) stays `NA`. |
 | `GetBoolean(row AS INTEGER, name AS STRING) AS BOOLEAN OR NA OR Error` | Boolean cell. |
@@ -181,6 +186,7 @@ is `Data.NOT_FOUND`, as everywhere in this module.
 | `CountNA(name AS STRING) AS INTEGER OR Error` | The number of `NA` cells in column `name`, of any type. |
 | `DropNA() AS Data.DataFrame OR Error` | A new frame with the same columns, without every row that has `NA` in any column; the row order is kept. The receiver is unchanged. |
 | `FillNA(name AS STRING, value AS FLOAT) AS VOID OR Error` | Replace, in place, every `NA` cell of the numeric column `name` with `value`. |
+| `SetNA(row AS INTEGER, name AS STRING) AS VOID OR Error` | Mark, in place, the cell at 0-based `row` of column `name` missing (`NA`), in a column of any type; the column keeps its type. A missing name is `Data.NOT_FOUND`; a row outside the frame is `Data.OUT_OF_RANGE` (BDFL decision, 2026-12-19). |
 
 `FillNA` keeps the column's type. A column whose other cells are `INTEGER`
 receives `value` as an `INTEGER`: `value` must then be a whole number within

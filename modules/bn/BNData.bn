@@ -26,6 +26,8 @@ EXPORT CLASS DataFrame EXTENDS HOST.NativeHandle
 
     PUBLIC FUNCTION AddIntegerColumn(name AS STRING, values AS INTEGER[]) AS VOID OR Error
 
+    PUBLIC FUNCTION AddInt64Column(name AS STRING, values AS INT64[]) AS VOID OR Error
+
     PUBLIC FUNCTION AddFloatColumn(name AS STRING, values AS FLOAT[]) AS VOID OR Error
 
     PUBLIC FUNCTION AddBooleanColumn(name AS STRING, values AS BOOLEAN[]) AS VOID OR Error
@@ -52,6 +54,8 @@ EXPORT CLASS DataFrame EXTENDS HOST.NativeHandle
 
     PUBLIC FUNCTION GetInteger(row AS INTEGER, name AS STRING) AS INTEGER OR NA OR Error
 
+    PUBLIC FUNCTION GetInt64(row AS INTEGER, name AS STRING) AS INT64 OR NA OR Error
+
     PUBLIC FUNCTION GetFloat(row AS INTEGER, name AS STRING) AS FLOAT OR NA OR Error
 
     PUBLIC FUNCTION GetBoolean(row AS INTEGER, name AS STRING) AS BOOLEAN OR NA OR Error
@@ -65,6 +69,8 @@ EXPORT CLASS DataFrame EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION DropNA() AS DataFrame OR Error
 
     PUBLIC FUNCTION FillNA(name AS STRING, value AS FLOAT) AS VOID OR Error
+
+    PUBLIC FUNCTION SetNA(row AS INTEGER, name AS STRING) AS VOID OR Error
 
     PUBLIC FUNCTION Mean(name AS STRING) AS FLOAT OR Error
 

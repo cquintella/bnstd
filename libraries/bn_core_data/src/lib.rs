@@ -41,7 +41,7 @@ pub use dataframe::{
     convert_dataframe_column, copy_dataframe_column, copy_integer_element, count_not_available,
     dataframe_reduce_column, drop_not_available, fill_not_available, first_duplicate_column,
     frame_from_csv_rows, get_dataframe_cell, join_dataframes, parse_csv, select_dataframe,
-    set_column_label, slice_dataframe, transpose_dataframe, zscore_column,
+    set_column_label, set_not_available, slice_dataframe, transpose_dataframe, zscore_column,
 };
 
 /// A typed cell value stored in a native or runtime `DataFrame`.

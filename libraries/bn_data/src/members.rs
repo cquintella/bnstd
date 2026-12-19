@@ -204,6 +204,35 @@ void_member!(
     }
 );
 
+/// The elements of a host `INT64[]` vector; any other vector is a broken
+/// contract (the frontend refuses it before the program runs).
+#[allow(unsafe_code, reason = "C ABI: reads a host vector for one call")]
+fn int64_vector(ptr: *const u8, len: i32, element: i32) -> Result<Vec<i64>, DataFailure> {
+    let read = |typed: Typed<'_>| match typed {
+        Typed::Int64(elements) => Some(elements.collect()),
+        _ => None,
+    };
+    // SAFETY: the host passes a readable vector for this call.
+    unsafe { with_elements_of(ptr, len, element, NumericElement::Int64, read) }
+        .flatten()
+        .ok_or(DataFailure::InvalidHandle)
+}
+
+void_member!(
+    bn_data_data_frame_add_int64_column(
+        frame: u64, name: *const c_char, ptr: *const u8, len: i32, element: i32
+    ),
+    op!("AddInt64Column"),
+    |ctx| {
+        let name = text(ctx, name)?;
+        let cells = int64_vector(ptr, len, element)?
+            .into_iter()
+            .map(StoredValue::Integer)
+            .collect();
+        add_column(ctx, frame, name, cells)
+    }
+);
+
 /// The `FLOAT` values of a `FLOAT32` or `FLOAT64` vector.
 #[allow(unsafe_code, reason = "C ABI: reads a host vector for one call")]
 fn float_vector(ptr: *const u8, len: i32, element: i32) -> Result<Vec<f64>, DataFailure> {
@@ -341,9 +370,20 @@ na_member!(
     bn_data_data_frame_get_integer(frame: u64, row: i32, name: *const c_char) -> i64 = 0,
     op!("GetInteger"),
     |ctx| match cell(ctx, frame, row, name)? {
-        StoredValue::Integer(value) => Ok(Some(value)),
+        // An integer cell holds 64 bits; `INTEGER` is `INT32`.
+        StoredValue::Integer(value) if i32::try_from(value).is_ok() => Ok(Some(value)),
         StoredValue::NotAvailable | StoredValue::Null => Ok(None),
         _ => Err(type_mismatch(ctx, name, "INTEGER")),
+    }
+);
+
+na_member!(
+    bn_data_data_frame_get_int64(frame: u64, row: i32, name: *const c_char) -> i64 = 0,
+    op!("GetInt64"),
+    |ctx| match cell(ctx, frame, row, name)? {
+        StoredValue::Integer(value) => Ok(Some(value)),
+        StoredValue::NotAvailable | StoredValue::Null => Ok(None),
+        _ => Err(type_mismatch(ctx, name, "INT64")),
     }
 );
 
@@ -470,6 +510,23 @@ void_member!(
         let name = text(ctx, name)?;
         with_frame_mut(ctx, frame, |target| {
             bn_core_data::fill_not_available(target, name, value, &CELLS)
+        })
+    }
+);
+
+void_member!(
+    bn_data_data_frame_set_na(frame: u64, row: i32, name: *const c_char),
+    op!("SetNA"),
+    |ctx| {
+        let name = text(ctx, name)?;
+        with_frame_mut(ctx, frame, |target| {
+            let Ok(at) = usize::try_from(row) else {
+                return Err(DataFailure::RowIndexOutOfRange {
+                    row: i64::from(row),
+                    count: target.columns.first().map_or(0, |column| column.values.len()),
+                });
+            };
+            bn_core_data::set_not_available(target, name, at, StoredValue::NotAvailable)
         })
     }
 );
