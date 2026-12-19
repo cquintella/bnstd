@@ -349,8 +349,40 @@ impl Provider {
         label: &str,
         source_path: &Path,
     ) -> (Output, Output, Output) {
+        self.run_three_modes_configured(dir, label, source_path, None)
+    }
+
+    /// [`Self::run_three_modes_in`] under a host configuration that adds
+    /// `extra` (TOML, such as `[host.filesystem]` settings) to the provider
+    /// root's; the three modes, the static executable included, read it.
+    #[must_use]
+    pub fn run_three_modes_with_config(
+        self,
+        dir: &ScratchDir,
+        label: &str,
+        source_path: &Path,
+        extra: &str,
+    ) -> (Output, Output, Output) {
+        self.run_three_modes_configured(dir, label, source_path, Some(extra))
+    }
+
+    fn run_three_modes_configured(
+        self,
+        dir: &ScratchDir,
+        label: &str,
+        source_path: &Path,
+        extra: Option<&str>,
+    ) -> (Output, Output, Output) {
         let (static_lib, shared_lib) = self.ensure_built();
         let (config, _dest) = self.stage_dynamic_root(dir, &shared_lib);
+        if let Some(extra) = extra {
+            let staged = fs::read_to_string(&config).unwrap_or_default();
+            assert!(
+                fs::write(&config, format!("{staged}{extra}\n")).is_ok(),
+                "write bnconfig.toml"
+            );
+        }
+        let static_config = extra.map(|_| config.as_path());
 
         let bni_out = run_bni(source_path, dir.path(), &config);
 
@@ -362,7 +394,7 @@ impl Provider {
             "{label} static bnc failed: {}",
             String::from_utf8_lossy(&static_build.stderr)
         );
-        let static_out = run_executable(&static_exe, dir.path(), None);
+        let static_out = run_executable(&static_exe, dir.path(), static_config);
 
         let dyn_exe = dir.join(format!("dyn_app{}", std::env::consts::EXE_SUFFIX));
         let dyn_build = compile_bnc_dynamic(source_path, &dyn_exe);

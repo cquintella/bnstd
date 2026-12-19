@@ -5,6 +5,11 @@
 
 //! Cross-platform file identity and symlink detection for TOCTOU mitigation.
 
+#![allow(
+    unsafe_code,
+    reason = "Windows: GetFileInformationByHandle reads the identity of an open file"
+)]
+
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

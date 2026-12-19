@@ -3,24 +3,25 @@ name = "bn_sqlite"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Basic Next BNSqlite library: C ABI exports and SQLite runtime"
+description = "Basic Next BNSqlite library: isolated C ABI provider over SQLite"
 license.workspace = true
 publish = false
 
 [lib]
 path = "src/lib.rs"
-crate-type = ["rlib", "staticlib"]
+crate-type = ["rlib", "staticlib", "cdylib"]
 
 [lints]
 workspace = true
 
 [dependencies]
-bn_abi = { path = "../../../basicnext/crates/bn_abi" }
 bn_core_sqlite = { path = "../bn_core_sqlite" }
-bn_rt = { path = "../../../basicnext/crates/bn_rt" }
-bn_core_data = { path = "../bn_core_data" }
-bn_types = { path = "../../../basicnext/crates/bn_types" }
-libc = "0.2"
+bn_provider_abi = { path = "../bn_provider_abi" }
 
 [build-dependencies]
+bn_thunk_build = { path = "../../../basicnext/crates/bn_thunk_build" }
+
+[dev-dependencies]
+bn_ir = { path = "../../../basicnext/crates/bn_ir" }
+bn_provider_test = { path = "../bn_provider_test" }
 bn_thunk_build = { path = "../../../basicnext/crates/bn_thunk_build" }

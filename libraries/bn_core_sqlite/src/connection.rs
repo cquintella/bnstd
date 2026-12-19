@@ -3,554 +3,541 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Thread-safe SQLite connection registry and synchronized operations.
+//! SQLite connections and prepared statements over the safe `rusqlite`
+//! API (`bnsqlite.md`): one SQL statement per call, values bound by
+//! position, rows typed by `crate::rows`. A connection sits behind a
+//! `Mutex`, so a `Statement` and its `Connection` may share it.
 
-use std::ffi::{CStr, CString, c_char};
-use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use rusqlite::ffi as libsqlite3_sys;
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::fallible_iterator::FallibleIterator;
+use rusqlite::types::Value;
+use rusqlite::{Batch, Connection, OpenFlags, Statement};
 
-use super::error::SqliteFailure;
-use super::file_id::{FileIdentity, is_symlink_or_reparse_point};
-use super::types::{OpenMode, SqliteColumn, SqliteQueryResult, SqliteValue};
+use crate::error::SqliteFailure;
+use crate::file_id::{FileIdentity, is_symlink_or_reparse_point};
+use crate::rows::{QueryRows, collect_rows};
+use crate::types::OpenMode;
 
 /// Default busy timeout for database connection locks (5 seconds).
 const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
+
+/// The path that opens a private in-memory database.
+const IN_MEMORY: &str = ":memory:";
+
+/// The files SQLite keeps beside a database, authorized with it.
+const SIDECAR_SUFFIXES: [&str; 3] = ["-journal", "-wal", "-shm"];
+
 fn sqlite_text(key: &str) -> String {
     crate::catalog::text(key).to_owned()
 }
 
-#[derive(Debug)]
-pub(crate) struct ConnectionInner {
-    connection: Option<Connection>,
-}
-
-/// The message of the connection's last failure; empty when SQLite has none.
-///
-/// # Safety
-///
-/// `db` is the live handle of a connection the caller holds locked.
-#[allow(unsafe_code)]
-unsafe fn last_error_message(db: *mut libsqlite3_sys::sqlite3) -> String {
-    // SAFETY: `db` is live (the caller's contract).
-    let message = unsafe { libsqlite3_sys::sqlite3_errmsg(db) };
-    if message.is_null() {
-        return String::new();
-    }
-    // SAFETY: non-null and NUL-terminated; SQLite keeps it until the next call
-    // on `db`, and nothing calls `db` before this copy.
-    unsafe { CStr::from_ptr(message) }
-        .to_string_lossy()
-        .into_owned()
-}
-
-fn is_in_transaction(conn: &Connection) -> bool {
-    // SAFETY: Obtaining raw SQLite handle from active Connection to query autocommit state.
-    let db_handle = unsafe { conn.handle() };
-    // SAFETY: `db_handle` belongs to `conn`, alive for this call.
-    unsafe { libsqlite3_sys::sqlite3_get_autocommit(db_handle) == 0 }
-}
-
+/// One connection: `None` once closed. `read_only` is the open mode;
+/// `write_denied` records that the host file policy refused writing the
+/// database, so a mutation is `POLICY_DENIED` rather than `READ_ONLY`.
 #[derive(Debug)]
 pub struct ConnectionState {
-    inner: Mutex<ConnectionInner>,
-    pub path: String,
-    pub read_only: bool,
+    connection: Mutex<Option<Connection>>,
+    read_only: bool,
+    write_denied: bool,
 }
 
 impl ConnectionState {
-    fn lock_inner(&self) -> MutexGuard<'_, ConnectionInner> {
-        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-fn is_trailing_sql_empty(tail: &str) -> bool {
-    let mut chars = tail.trim().chars().peekable();
-    while let Some(ch) = chars.next() {
-        match ch {
-            ';' | ' ' | '\t' | '\r' | '\n' => continue,
-            '-' if chars.peek() == Some(&'-') => {
-                chars.next();
-                for next_ch in chars.by_ref() {
-                    if next_ch == '\n' {
-                        break;
-                    }
-                }
-            }
-            '/' if chars.peek() == Some(&'*') => {
-                chars.next();
-                let mut prev = ' ';
-                for next_ch in chars.by_ref() {
-                    if prev == '*' && next_ch == '/' {
-                        break;
-                    }
-                    prev = next_ch;
-                }
-            }
-            _ => return false,
+    /// A closed connection (`NEW Sqlite.Connection()`): every member fails
+    /// with `CLOSED`.
+    #[must_use]
+    pub const fn closed() -> Self {
+        Self {
+            connection: Mutex::new(None),
+            read_only: false,
+            write_denied: false,
         }
     }
-    true
+
+    fn lock(&self) -> MutexGuard<'_, Option<Connection>> {
+        self.connection
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Runs `operation` on the open connection; a closed one is `CLOSED`.
+    fn with<R>(
+        &self,
+        operation: impl FnOnce(&Connection) -> Result<R, SqliteFailure>,
+    ) -> Result<R, SqliteFailure> {
+        let guard = self.lock();
+        let connection = guard.as_ref().ok_or(SqliteFailure::Closed)?;
+        operation(connection)
+    }
+
+    fn is_open(&self) -> bool {
+        self.lock().is_some()
+    }
+
+    /// The refusal of a mutation on a read-only connection.
+    fn read_only_failure(&self) -> SqliteFailure {
+        if self.write_denied {
+            SqliteFailure::PolicyDenied(sqlite_text("error.policy_read_only"))
+        } else {
+            SqliteFailure::ReadOnly(sqlite_text("error.read_only_mutation"))
+        }
+    }
 }
 
+/// The absolute path of `path`, its existing directories resolved, so the
+/// host decides on the file SQLite will open.
+fn resolved_path(path: &Path, path_str: &str) -> Result<PathBuf, SqliteFailure> {
+    if path.exists() {
+        return path
+            .canonicalize()
+            .map_err(|error| SqliteFailure::IoFailed(error.to_string()));
+    }
+    let parent = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let resolved_parent = parent.canonicalize().map_err(|error| {
+        if parent.exists() {
+            SqliteFailure::IoFailed(error.to_string())
+        } else {
+            SqliteFailure::FileNotFound(path_str.to_owned())
+        }
+    })?;
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| SqliteFailure::Misuse(sqlite_text("error.missing_file_name")))?;
+    Ok(resolved_parent.join(file_name))
+}
+
+/// Asks `authorize` for the database and the files SQLite keeps beside it.
+fn authorize_all<F>(authorize: &F, database: &Path, write: bool) -> Result<(), String>
+where
+    F: Fn(&Path, bool) -> Result<(), String>,
+{
+    authorize(database, write)?;
+    for suffix in SIDECAR_SUFFIXES {
+        let mut sidecar = database.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        authorize(Path::new(&sidecar), write)?;
+    }
+    Ok(())
+}
+
+fn open_flags(mode: OpenMode) -> OpenFlags {
+    let access = match mode {
+        OpenMode::ReadOnly => OpenFlags::SQLITE_OPEN_READ_ONLY,
+        OpenMode::ExistingReadWrite => OpenFlags::SQLITE_OPEN_READ_WRITE,
+        OpenMode::CreateOrReadWrite => {
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE
+        }
+    };
+    access | OpenFlags::SQLITE_OPEN_NO_MUTEX
+}
+
+/// Opens the database at `path_str` in `mode`. `authorize(path, write)` is
+/// the host file policy (`path_authorize`): it answers for the resolved
+/// database path and its sidecar files before SQLite opens anything; the
+/// file is then opened without following a final symbolic link, and a file
+/// replaced between the check and the open is refused.
+///
+/// # Errors
+///
+/// `POLICY_DENIED` for `..`, a NUL byte, a refused path, a symbolic link or
+/// a replaced file; `FILE_NOT_FOUND` when `mode` needs an existing file; the
+/// SQLite failure of the open.
 pub fn open_connection<F>(
     path_str: &str,
     mode: OpenMode,
-    policy_check: F,
+    authorize: F,
 ) -> Result<ConnectionState, SqliteFailure>
 where
     F: Fn(&Path, bool) -> Result<(), String>,
 {
+    let flags = open_flags(mode);
+    if path_str == IN_MEMORY {
+        let connection =
+            Connection::open_in_memory_with_flags(flags).map_err(SqliteFailure::from)?;
+        return finish_open(connection, mode, false);
+    }
     let path = Path::new(path_str);
-    let write_required = !matches!(mode, OpenMode::ReadOnly);
-
-    let is_in_memory = path_str == ":memory:";
-    if !is_in_memory
-        && (path_str.contains('\0')
-            || path
-                .components()
-                .any(|c| matches!(c, std::path::Component::ParentDir)))
-    {
+    if path_str.contains('\0') || path.components().any(|part| part == Component::ParentDir) {
         return Err(SqliteFailure::PolicyDenied(sqlite_text(
             "error.path_traversal",
         )));
     }
-    let flags = match mode {
-        OpenMode::ReadOnly => OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        OpenMode::ExistingReadWrite => {
-            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX
-        }
-        OpenMode::CreateOrReadWrite => {
-            OpenFlags::SQLITE_OPEN_READ_WRITE
-                | OpenFlags::SQLITE_OPEN_CREATE
-                | OpenFlags::SQLITE_OPEN_NO_MUTEX
-        }
-    };
+    let resolved = resolved_path(path, path_str)?;
+    let write_required = !matches!(mode, OpenMode::ReadOnly);
+    authorize_all(&authorize, &resolved, write_required).map_err(SqliteFailure::PolicyDenied)?;
+    let write_denied = !write_required && authorize_all(&authorize, &resolved, true).is_err();
+    if !matches!(mode, OpenMode::CreateOrReadWrite) && !resolved.exists() {
+        return Err(SqliteFailure::FileNotFound(path_str.to_owned()));
+    }
+    if is_symlink_or_reparse_point(&resolved) {
+        return Err(SqliteFailure::PolicyDenied(sqlite_text(
+            "error.concurrent_mutation",
+        )));
+    }
+    let before = FileIdentity::from_path(&resolved);
+    let connection =
+        Connection::open_with_flags(&resolved, flags | OpenFlags::SQLITE_OPEN_NOFOLLOW)
+            .map_err(SqliteFailure::from)?;
+    if before.is_some_and(|before| FileIdentity::from_path(&resolved) != Some(before)) {
+        return Err(SqliteFailure::PolicyDenied(sqlite_text(
+            "error.concurrent_mutation",
+        )));
+    }
+    finish_open(connection, mode, write_denied)
+}
 
-    let conn = if is_in_memory {
-        Connection::open_in_memory_with_flags(flags).map_err(SqliteFailure::from)?
-    } else {
-        let canonical_path = if path.exists() {
-            path.canonicalize()
-                .map_err(|e| SqliteFailure::IoFailed(e.to_string()))?
-        } else {
-            let parent = match path.parent() {
-                Some(p) if !p.as_os_str().is_empty() => p,
-                _ => Path::new("."),
-            };
-            let canonical_parent = parent.canonicalize().map_err(|e| {
-                if parent.exists() {
-                    SqliteFailure::IoFailed(e.to_string())
-                } else {
-                    SqliteFailure::FileNotFound(path_str.to_owned())
-                }
-            })?;
-            let file_name = path
-                .file_name()
-                .ok_or_else(|| SqliteFailure::Misuse(sqlite_text("error.missing_file_name")))?;
-            canonical_parent.join(file_name)
-        };
-
-        policy_check(&canonical_path, write_required).map_err(SqliteFailure::PolicyDenied)?;
-
-        for suffix in &["-wal", "-shm", "-journal"] {
-            let mut sidecar_name = canonical_path.as_os_str().to_os_string();
-            sidecar_name.push(suffix);
-            let sidecar_path = PathBuf::from(sidecar_name);
-            policy_check(&sidecar_path, write_required).map_err(SqliteFailure::PolicyDenied)?;
-        }
-
-        match mode {
-            OpenMode::ExistingReadWrite | OpenMode::ReadOnly => {
-                if !canonical_path.exists() {
-                    return Err(SqliteFailure::FileNotFound(path_str.to_owned()));
-                }
-            }
-            OpenMode::CreateOrReadWrite => {}
-        }
-
-        if is_symlink_or_reparse_point(&canonical_path) {
-            return Err(SqliteFailure::PolicyDenied(sqlite_text(
-                "error.concurrent_mutation",
-            )));
-        }
-
-        let pre_meta = if canonical_path.exists() {
-            FileIdentity::from_path(&canonical_path)
-        } else {
-            None
-        };
-
-        let c = Connection::open_with_flags(&canonical_path, flags).map_err(SqliteFailure::from)?;
-
-        if let Some(expected_identity) = pre_meta {
-            if let Some(post_identity) = FileIdentity::from_path(&canonical_path) {
-                if expected_identity != post_identity {
-                    return Err(SqliteFailure::PolicyDenied(sqlite_text(
-                        "error.concurrent_mutation",
-                    )));
-                }
-            } else {
-                return Err(SqliteFailure::PolicyDenied(sqlite_text(
-                    "error.concurrent_mutation",
-                )));
-            }
-        }
-        c
-    };
-
-    conn.busy_timeout(SQLITE_BUSY_TIMEOUT)
+fn finish_open(
+    connection: Connection,
+    mode: OpenMode,
+    write_denied: bool,
+) -> Result<ConnectionState, SqliteFailure> {
+    connection
+        .busy_timeout(SQLITE_BUSY_TIMEOUT)
         .map_err(SqliteFailure::from)?;
-
     Ok(ConnectionState {
-        inner: Mutex::new(ConnectionInner {
-            connection: Some(conn),
-        }),
-        path: path_str.to_owned(),
+        connection: Mutex::new(Some(connection)),
         read_only: matches!(mode, OpenMode::ReadOnly),
+        write_denied,
     })
 }
 
 /// `Close()`: closes the connection. The handle stays valid, as a closed
-/// connection whose members fail with `CLOSED`, until its last ARC binding ends.
+/// connection whose members fail with `CLOSED`, until its last ARC binding
+/// ends.
+///
+/// # Errors
+///
+/// `CLOSED` for a connection already closed.
 pub fn close(state: &ConnectionState) -> Result<(), SqliteFailure> {
-    let mut inner = state.lock_inner();
-    if inner.connection.take().is_none() {
-        return Err(SqliteFailure::Closed);
+    state.lock().take().map(drop).ok_or(SqliteFailure::Closed)
+}
+
+/// The single statement of `sql`: none is `MISUSE`, as is a second one.
+fn single_statement<'conn>(
+    connection: &'conn Connection,
+    sql: &str,
+) -> Result<Option<Statement<'conn>>, SqliteFailure> {
+    let mut batch = Batch::new(connection, sql);
+    let first = batch.next().map_err(SqliteFailure::from)?;
+    if first.is_some() && !matches!(batch.next(), Ok(None)) {
+        return Err(SqliteFailure::Misuse(sqlite_text(
+            "error.multiple_statements",
+        )));
+    }
+    Ok(first)
+}
+
+/// Refuses a mutation on a read-only connection before it runs.
+fn check_writable(state: &ConnectionState, statement: &Statement<'_>) -> Result<(), SqliteFailure> {
+    if state.read_only && !statement.readonly() {
+        return Err(state.read_only_failure());
     }
     Ok(())
 }
 
-pub fn exec(state: &ConnectionState, sql_str: &str) -> Result<(), SqliteFailure> {
-    let mut inner = state.lock_inner();
-    let conn = inner.connection.as_mut().ok_or(SqliteFailure::Closed)?;
-
-    let sql_c_str = CString::new(sql_str.as_bytes())
-        .map_err(|_| SqliteFailure::SyntaxError(sqlite_text("error.sql_nul")))?;
-
-    // SAFETY: Preparing statement on active, locked connection handle.
-    let db_handle = unsafe { conn.handle() };
-    let mut raw_stmt: *mut libsqlite3_sys::sqlite3_stmt = std::ptr::null_mut();
-    let mut raw_tail: *const c_char = std::ptr::null();
-
-    // SAFETY: `db_handle` is the locked connection's; `sql_c_str` is NUL-terminated
-    // and outlives the statement; the out pointers are live locals.
-    let rc = unsafe {
-        libsqlite3_sys::sqlite3_prepare_v2(
-            db_handle,
-            sql_c_str.as_ptr(),
-            -1,
-            &mut raw_stmt,
-            &mut raw_tail,
-        )
-    };
-
-    if rc != libsqlite3_sys::SQLITE_OK {
-        // SAFETY: `db_handle` is the locked connection's, alive for this call.
-        let err_msg = unsafe { last_error_message(db_handle) };
-        return Err(SqliteFailure::from(rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error::new(rc),
-            Some(err_msg),
-        )));
-    }
-
-    if raw_stmt.is_null() {
-        return Ok(());
-    }
-
-    if !raw_tail.is_null() {
-        // SAFETY: `sqlite3_prepare_v2` set `raw_tail` inside `sql_c_str`, which is
-        // alive and NUL-terminated.
-        let tail_str = unsafe { CStr::from_ptr(raw_tail) }.to_string_lossy();
-        if !is_trailing_sql_empty(&tail_str) {
-            // SAFETY: `raw_stmt` is the statement prepared above, finalized once here.
-            unsafe { libsqlite3_sys::sqlite3_finalize(raw_stmt) };
-            return Err(SqliteFailure::Misuse(sqlite_text(
-                "error.multiple_statements",
-            )));
-        }
-    }
-
-    // SAFETY: Verify statement is not row-producing.
-    let col_count = unsafe { libsqlite3_sys::sqlite3_column_count(raw_stmt) };
-    if col_count > 0 {
-        // SAFETY: `raw_stmt` is the statement prepared above, finalized once here.
-        unsafe { libsqlite3_sys::sqlite3_finalize(raw_stmt) };
+fn run_exec(
+    state: &ConnectionState,
+    statement: &mut Statement<'_>,
+    values: &[Value],
+) -> Result<(), SqliteFailure> {
+    if statement.column_count() > 0 {
         return Err(SqliteFailure::Misuse(sqlite_text(
             "error.exec_returns_rows",
         )));
     }
-
-    // SAFETY: Verify read-only constraint.
-    let is_stmt_readonly = unsafe { libsqlite3_sys::sqlite3_stmt_readonly(raw_stmt) } != 0;
-    if state.read_only && !is_stmt_readonly {
-        // SAFETY: `raw_stmt` is the statement prepared above, finalized once here.
-        unsafe { libsqlite3_sys::sqlite3_finalize(raw_stmt) };
-        return Err(SqliteFailure::ReadOnly(sqlite_text(
-            "error.read_only_mutation",
-        )));
-    }
-
-    // SAFETY: Stepping statement and finalizing.
-    let step_rc = unsafe { libsqlite3_sys::sqlite3_step(raw_stmt) };
-    // SAFETY: `raw_stmt` is the statement prepared above, finalized once here.
-    unsafe { libsqlite3_sys::sqlite3_finalize(raw_stmt) };
-
-    if step_rc != libsqlite3_sys::SQLITE_DONE && step_rc != libsqlite3_sys::SQLITE_ROW {
-        // SAFETY: `db_handle` is the locked connection's, alive for this call.
-        let err_msg = unsafe { last_error_message(db_handle) };
-        return Err(SqliteFailure::from(rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error::new(step_rc),
-            Some(err_msg),
-        )));
-    }
-
-    Ok(())
-}
-
-pub fn query(state: &ConnectionState, sql_str: &str) -> Result<SqliteQueryResult, SqliteFailure> {
-    let mut inner = state.lock_inner();
-    let conn = inner.connection.as_mut().ok_or(SqliteFailure::Closed)?;
-
-    let sql_c_str = CString::new(sql_str.as_bytes())
-        .map_err(|_| SqliteFailure::SyntaxError(sqlite_text("error.sql_nul")))?;
-
-    // SAFETY: Preparing query on active, locked connection handle.
-    let db_handle = unsafe { conn.handle() };
-    let mut raw_stmt: *mut libsqlite3_sys::sqlite3_stmt = std::ptr::null_mut();
-    let mut raw_tail: *const c_char = std::ptr::null();
-
-    // SAFETY: `db_handle` is the locked connection's; `sql_c_str` is NUL-terminated
-    // and outlives the statement; the out pointers are live locals.
-    let rc = unsafe {
-        libsqlite3_sys::sqlite3_prepare_v2(
-            db_handle,
-            sql_c_str.as_ptr(),
-            -1,
-            &mut raw_stmt,
-            &mut raw_tail,
-        )
-    };
-
-    if rc != libsqlite3_sys::SQLITE_OK {
-        // SAFETY: `db_handle` is the locked connection's, alive for this call.
-        let err_msg = unsafe { last_error_message(db_handle) };
-        return Err(SqliteFailure::from(rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error::new(rc),
-            Some(err_msg),
-        )));
-    }
-
-    if raw_stmt.is_null() {
-        return Err(SqliteFailure::Misuse(sqlite_text("error.query_empty")));
-    }
-
-    if !raw_tail.is_null() {
-        // SAFETY: `sqlite3_prepare_v2` set `raw_tail` inside `sql_c_str`, which is
-        // alive and NUL-terminated.
-        let tail_str = unsafe { CStr::from_ptr(raw_tail) }.to_string_lossy();
-        if !is_trailing_sql_empty(&tail_str) {
-            // SAFETY: `raw_stmt` is the statement prepared above, finalized once here.
-            unsafe { libsqlite3_sys::sqlite3_finalize(raw_stmt) };
-            return Err(SqliteFailure::Misuse(sqlite_text(
-                "error.multiple_statements",
-            )));
-        }
-    }
-
-    // SAFETY: Verify query produces rows.
-    let col_count = unsafe { libsqlite3_sys::sqlite3_column_count(raw_stmt) };
-    if col_count <= 0 {
-        // SAFETY: `raw_stmt` is the statement prepared above, finalized once here.
-        unsafe { libsqlite3_sys::sqlite3_finalize(raw_stmt) };
-        return Err(SqliteFailure::Misuse(sqlite_text("error.query_not_rows")));
-    }
-
-    let col_count_usize = usize::try_from(col_count).unwrap_or(0);
-    let mut columns: Vec<SqliteColumn> = Vec::with_capacity(col_count_usize);
-    for i in 0..col_count {
-        // SAFETY: Reading column name from prepared statement.
-        let name_ptr = unsafe { libsqlite3_sys::sqlite3_column_name(raw_stmt, i) };
-        let col_name = if name_ptr.is_null() {
-            format!("col_{i}")
-        } else {
-            // SAFETY: SQLite returned a non-null, NUL-terminated name it owns until
-            // the statement is finalized.
-            unsafe { CStr::from_ptr(name_ptr) }
-                .to_string_lossy()
-                .into_owned()
-        };
-        columns.push(SqliteColumn {
-            name: col_name,
-            values: Vec::new(),
-        });
-    }
-
-    loop {
-        // SAFETY: Stepping through statement rows.
-        let step_rc = unsafe { libsqlite3_sys::sqlite3_step(raw_stmt) };
-        if step_rc == libsqlite3_sys::SQLITE_DONE {
-            break;
-        }
-        if step_rc == libsqlite3_sys::SQLITE_ROW {
-            for (i, col) in columns.iter_mut().enumerate() {
-                let col_idx = i as i32;
-                // SAFETY: Extracting column values by column index.
-                let val_type = unsafe { libsqlite3_sys::sqlite3_column_type(raw_stmt, col_idx) };
-                let val = match val_type {
-                    libsqlite3_sys::SQLITE_INTEGER => {
-                        let num =
-                            // SAFETY: `raw_stmt` is live until `sqlite3_finalize`, and `col_idx` is in range.
-                            unsafe { libsqlite3_sys::sqlite3_column_int64(raw_stmt, col_idx) };
-                        SqliteValue::Integer(num)
-                    }
-                    libsqlite3_sys::SQLITE_FLOAT => {
-                        let num =
-                            // SAFETY: `raw_stmt` is live until `sqlite3_finalize`, and `col_idx` is in range.
-                            unsafe { libsqlite3_sys::sqlite3_column_double(raw_stmt, col_idx) };
-                        SqliteValue::Float(num)
-                    }
-                    libsqlite3_sys::SQLITE_TEXT => {
-                        let raw_bytes =
-                            // SAFETY: `raw_stmt` is live until `sqlite3_finalize`, and `col_idx` is in range.
-                            unsafe { libsqlite3_sys::sqlite3_column_bytes(raw_stmt, col_idx) };
-                        let bytes_count = usize::try_from(raw_bytes).unwrap_or(0);
-                        if bytes_count == 0 {
-                            SqliteValue::Text(Vec::new())
-                        } else {
-                            let ptr =
-                                // SAFETY: SQLite keeps this column pointer valid until the next step or finalize.
-                                unsafe { libsqlite3_sys::sqlite3_column_text(raw_stmt, col_idx) };
-                            if ptr.is_null() {
-                                SqliteValue::NotAvailable
-                            } else {
-                                // SAFETY: SQLite keeps this column pointer valid until the next step or finalize.
-                                let slice = unsafe { std::slice::from_raw_parts(ptr, bytes_count) };
-                                SqliteValue::Text(slice.to_vec())
-                            }
-                        }
-                    }
-                    libsqlite3_sys::SQLITE_BLOB => {
-                        let raw_bytes =
-                            // SAFETY: `raw_stmt` is live until `sqlite3_finalize`, and `col_idx` is in range.
-                            unsafe { libsqlite3_sys::sqlite3_column_bytes(raw_stmt, col_idx) };
-                        let bytes_count = usize::try_from(raw_bytes).unwrap_or(0);
-                        if bytes_count == 0 {
-                            SqliteValue::Blob(Vec::new())
-                        } else {
-                            let ptr =
-                                // SAFETY: SQLite keeps this column pointer valid until the next step or finalize.
-                                unsafe { libsqlite3_sys::sqlite3_column_blob(raw_stmt, col_idx) };
-                            if ptr.is_null() {
-                                SqliteValue::NotAvailable
-                            } else {
-                                // SAFETY: SQLite keeps this column pointer valid until the next step or finalize.
-                                let slice = unsafe {
-                                    std::slice::from_raw_parts(ptr.cast::<u8>(), bytes_count)
-                                };
-                                SqliteValue::Blob(slice.to_vec())
-                            }
-                        }
-                    }
-                    libsqlite3_sys::SQLITE_NULL => SqliteValue::Null,
-                    _ => SqliteValue::NotAvailable,
-                };
-                col.values.push(val);
-            }
-        } else {
-            // SAFETY: `db_handle` is the locked connection's, alive for this call.
-            let err_msg = unsafe { last_error_message(db_handle) };
-            // SAFETY: `raw_stmt` is the statement this function prepared and has not finalized yet.
-            // SAFETY: `raw_stmt` is the statement prepared above, finalized once here.
-            unsafe { libsqlite3_sys::sqlite3_finalize(raw_stmt) };
-            return Err(SqliteFailure::from(rusqlite::Error::SqliteFailure(
-                rusqlite::ffi::Error::new(step_rc),
-                Some(err_msg),
-            )));
-        }
-    }
-
-    // SAFETY: Finalizing statement.
-    // SAFETY: `raw_stmt` is the statement prepared above, finalized once here.
-    unsafe { libsqlite3_sys::sqlite3_finalize(raw_stmt) };
-    Ok(SqliteQueryResult { columns })
-}
-
-pub fn begin(state: &ConnectionState) -> Result<(), SqliteFailure> {
-    let mut inner = state.lock_inner();
-    let conn = inner.connection.as_mut().ok_or(SqliteFailure::Closed)?;
-
-    if is_in_transaction(conn) {
-        return Err(SqliteFailure::Misuse(sqlite_text("error.begin_active")));
-    }
-
-    conn.execute_batch(crate::catalog::text("sql.begin_immediate"))
+    check_writable(state, statement)?;
+    statement
+        .execute(rusqlite::params_from_iter(values))
+        .map(drop)
         .map_err(SqliteFailure::from)
 }
 
+fn run_query(
+    state: &ConnectionState,
+    statement: &mut Statement<'_>,
+    values: &[Value],
+) -> Result<QueryRows, SqliteFailure> {
+    if statement.column_count() == 0 {
+        return Err(SqliteFailure::Misuse(sqlite_text("error.query_not_rows")));
+    }
+    check_writable(state, statement)?;
+    let columns: Vec<(String, Option<String>)> = statement
+        .columns()
+        .iter()
+        .map(|column| {
+            (
+                column.name().to_owned(),
+                column.decl_type().map(str::to_owned),
+            )
+        })
+        .collect();
+    let rows = statement
+        .query(rusqlite::params_from_iter(values))
+        .map_err(SqliteFailure::from)?;
+    collect_rows(&columns, rows)
+}
+
+/// `Exec(sql)`: runs one non-row statement. Text with no statement does
+/// nothing.
+///
+/// # Errors
+///
+/// `CLOSED`; `MISUSE` for a row-producing or a second statement;
+/// `READ_ONLY` or `POLICY_DENIED` for a mutation on a read-only connection;
+/// the SQLite failure.
+pub fn exec(state: &ConnectionState, sql: &str) -> Result<(), SqliteFailure> {
+    state.with(|connection| match single_statement(connection, sql)? {
+        Some(mut statement) => run_exec(state, &mut statement, &[]),
+        None => Ok(()),
+    })
+}
+
+/// `Query(sql)`: the typed rows of one row-producing statement.
+///
+/// # Errors
+///
+/// As [`exec`], with `MISUSE` for a non-row statement or none, and the
+/// mapping failures of `crate::rows`.
+pub fn query(state: &ConnectionState, sql: &str) -> Result<QueryRows, SqliteFailure> {
+    state.with(|connection| match single_statement(connection, sql)? {
+        Some(mut statement) => run_query(state, &mut statement, &[]),
+        None => Err(SqliteFailure::Misuse(sqlite_text("error.query_empty"))),
+    })
+}
+
+fn in_transaction(connection: &Connection) -> bool {
+    !connection.is_autocommit()
+}
+
+/// `Begin()`: an immediate transaction.
+///
+/// # Errors
+///
+/// `CLOSED`; `MISUSE` when a transaction is active; the SQLite failure.
+pub fn begin(state: &ConnectionState) -> Result<(), SqliteFailure> {
+    state.with(|connection| {
+        if in_transaction(connection) {
+            return Err(SqliteFailure::Misuse(sqlite_text("error.begin_active")));
+        }
+        connection
+            .execute_batch(crate::catalog::text("sql.begin_immediate"))
+            .map_err(SqliteFailure::from)
+    })
+}
+
+/// `Commit()`.
+///
+/// # Errors
+///
+/// `CLOSED`; `MISUSE` when no transaction is active; the SQLite failure.
 pub fn commit(state: &ConnectionState) -> Result<(), SqliteFailure> {
-    let mut inner = state.lock_inner();
-    let conn = inner.connection.as_mut().ok_or(SqliteFailure::Closed)?;
-
-    if !is_in_transaction(conn) {
-        return Err(SqliteFailure::Misuse(sqlite_text("error.commit_inactive")));
-    }
-
-    conn.execute_batch("COMMIT;").map_err(SqliteFailure::from)
+    end_transaction(state, "error.commit_inactive", "sql.commit")
 }
 
+/// `Rollback()`.
+///
+/// # Errors
+///
+/// `CLOSED`; `MISUSE` when no transaction is active; the SQLite failure.
 pub fn rollback(state: &ConnectionState) -> Result<(), SqliteFailure> {
-    let mut inner = state.lock_inner();
-    let conn = inner.connection.as_mut().ok_or(SqliteFailure::Closed)?;
+    end_transaction(state, "error.rollback_inactive", "sql.rollback")
+}
 
-    if !is_in_transaction(conn) {
-        return Err(SqliteFailure::Misuse(sqlite_text(
-            "error.rollback_inactive",
-        )));
+fn end_transaction(
+    state: &ConnectionState,
+    inactive: &str,
+    sql: &str,
+) -> Result<(), SqliteFailure> {
+    state.with(|connection| {
+        if !in_transaction(connection) {
+            return Err(SqliteFailure::Misuse(sqlite_text(inactive)));
+        }
+        connection
+            .execute_batch(crate::catalog::text(sql))
+            .map_err(SqliteFailure::from)
+    })
+}
+
+/// `Changes()`: rows changed by the most recent statement.
+///
+/// # Errors
+///
+/// `CLOSED`.
+pub fn changes(state: &ConnectionState) -> Result<i64, SqliteFailure> {
+    state.with(|connection| Ok(i64::try_from(connection.changes()).unwrap_or(i64::MAX)))
+}
+
+/// `LastInsertRowId()`.
+///
+/// # Errors
+///
+/// `CLOSED`.
+pub fn last_insert_rowid(state: &ConnectionState) -> Result<i64, SqliteFailure> {
+    state.with(|connection| Ok(connection.last_insert_rowid()))
+}
+
+/// One prepared statement (`Sqlite.Statement`): its SQL, prepared again
+/// from the connection's cache at each run, and the values bound to its
+/// parameters `?1` … `?n`.
+#[derive(Debug)]
+pub struct PreparedStatement {
+    connection: Arc<ConnectionState>,
+    sql: String,
+    bound: Vec<Option<Value>>,
+}
+
+impl PreparedStatement {
+    /// A statement of no connection (`NEW Sqlite.Statement()`): every member
+    /// fails with `CLOSED`.
+    #[must_use]
+    pub fn closed() -> Self {
+        Self {
+            connection: Arc::new(ConnectionState::closed()),
+            sql: String::new(),
+            bound: Vec::new(),
+        }
     }
 
-    conn.execute_batch("ROLLBACK;").map_err(SqliteFailure::from)
-}
+    /// `Prepare(sql)` on `connection`.
+    ///
+    /// # Errors
+    ///
+    /// `CLOSED`; `MISUSE` for no statement or more than one; the SQLite
+    /// failure (`SYNTAX_ERROR`, `SCHEMA_ERROR`, …).
+    pub fn prepare(connection: &Arc<ConnectionState>, sql: &str) -> Result<Self, SqliteFailure> {
+        let parameters = connection.with(|open| match single_statement(open, sql)? {
+            Some(statement) => Ok(statement.parameter_count()),
+            None => Err(SqliteFailure::Misuse(sqlite_text("error.query_empty"))),
+        })?;
+        Ok(Self {
+            connection: Arc::clone(connection),
+            sql: sql.to_owned(),
+            bound: vec![None; parameters],
+        })
+    }
 
-pub fn changes(state: &ConnectionState) -> Result<i64, SqliteFailure> {
-    let mut inner = state.lock_inner();
-    let conn = inner.connection.as_mut().ok_or(SqliteFailure::Closed)?;
+    /// Binds `value` to parameter `position` (from 1).
+    ///
+    /// # Errors
+    ///
+    /// `CLOSED`; `MISUSE` for a position outside the statement.
+    pub fn bind(&mut self, position: i64, value: Value) -> Result<(), SqliteFailure> {
+        if !self.connection.is_open() {
+            return Err(SqliteFailure::Closed);
+        }
+        let count = self.bound.len();
+        let slot = usize::try_from(position)
+            .ok()
+            .and_then(|position| position.checked_sub(1))
+            .and_then(|index| self.bound.get_mut(index))
+            .ok_or_else(|| {
+                SqliteFailure::Misuse(crate::catalog::fill(
+                    "error.parameter_position",
+                    &[("position", &position), ("count", &count)],
+                ))
+            })?;
+        *slot = Some(value);
+        Ok(())
+    }
 
-    // SAFETY: Reading changes count from SQLite handle.
-    let db_handle = unsafe { conn.handle() };
-    // SAFETY: `db_handle` is the locked connection's, alive for this call.
-    let count = unsafe { libsqlite3_sys::sqlite3_changes64(db_handle) };
-    Ok(count)
-}
+    /// `Reset()`: clears every bound value.
+    ///
+    /// # Errors
+    ///
+    /// `CLOSED`.
+    pub fn reset(&mut self) -> Result<(), SqliteFailure> {
+        if !self.connection.is_open() {
+            return Err(SqliteFailure::Closed);
+        }
+        self.bound.iter_mut().for_each(|value| *value = None);
+        Ok(())
+    }
 
-pub fn last_insert_rowid(state: &ConnectionState) -> Result<i64, SqliteFailure> {
-    let mut inner = state.lock_inner();
-    let conn = inner.connection.as_mut().ok_or(SqliteFailure::Closed)?;
+    /// The bound values, every parameter bound.
+    fn values(&self) -> Result<Vec<Value>, SqliteFailure> {
+        self.bound
+            .iter()
+            .enumerate()
+            .map(|(index, value)| {
+                value.clone().ok_or_else(|| {
+                    SqliteFailure::Misuse(crate::catalog::fill(
+                        "error.parameter_unbound",
+                        &[("position", &(index + 1))],
+                    ))
+                })
+            })
+            .collect()
+    }
 
-    // SAFETY: Reading last insert rowid from SQLite handle.
-    let db_handle = unsafe { conn.handle() };
-    // SAFETY: `db_handle` is the locked connection's, alive for this call.
-    let rowid = unsafe { libsqlite3_sys::sqlite3_last_insert_rowid(db_handle) };
-    Ok(rowid)
+    fn run<R>(
+        &self,
+        operation: impl FnOnce(
+            &ConnectionState,
+            &mut Statement<'_>,
+            &[Value],
+        ) -> Result<R, SqliteFailure>,
+    ) -> Result<R, SqliteFailure> {
+        let state = &*self.connection;
+        state.with(|connection| {
+            let values = self.values()?;
+            let mut statement = connection
+                .prepare_cached(&self.sql)
+                .map_err(SqliteFailure::from)?;
+            operation(state, &mut statement, &values)
+        })
+    }
+
+    /// `Exec()` with the bound values.
+    ///
+    /// # Errors
+    ///
+    /// `CLOSED`; `MISUSE` for an unbound parameter or a row-producing
+    /// statement; as [`exec`] otherwise.
+    pub fn exec(&self) -> Result<(), SqliteFailure> {
+        self.run(run_exec)
+    }
+
+    /// `Query()` with the bound values.
+    ///
+    /// # Errors
+    ///
+    /// `CLOSED`; `MISUSE` for an unbound parameter or a non-row statement;
+    /// as [`query`] otherwise.
+    pub fn query(&self) -> Result<QueryRows, SqliteFailure> {
+        self.run(run_query)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rows::Cells;
 
-    #[allow(clippy::unnecessary_wraps)]
+    #[allow(
+        clippy::unnecessary_wraps,
+        reason = "the shape of the authorize callback"
+    )]
     fn no_policy(_: &Path, _: bool) -> Result<(), String> {
         Ok(())
+    }
+
+    fn count(state: &ConnectionState, sql: &str) -> Option<i64> {
+        match query(state, sql).ok()?.columns.first()?.cells.clone() {
+            Cells::Int64(values) => values.first().copied().flatten(),
+            _ => None,
+        }
     }
 
     #[test]
     fn close_marks_connection_closed_and_drop_releases_sqlite_lock() {
         let path =
             std::env::temp_dir().join(format!("bn-core-sqlite-drop-end-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).ok();
         let name = path.to_str().expect("temporary path is UTF-8").to_owned();
         let program = open_connection(&name, OpenMode::CreateOrReadWrite, no_policy)
             .expect("open in the program");
@@ -563,15 +550,14 @@ mod tests {
             // Dropping `task` without commit rolls back the open transaction.
         }
         exec(&program, "INSERT INTO items VALUES (2);").expect("the database is free");
-        let result = query(&program, "SELECT COUNT(*) FROM items;").expect("count");
-        assert_eq!(result.columns[0].values[0], SqliteValue::Integer(1));
+        assert_eq!(count(&program, "SELECT COUNT(*) FROM items;"), Some(1));
         close(&program).expect("close");
         assert_eq!(
             exec(&program, "SELECT 1;").unwrap_err(),
             SqliteFailure::Closed
         );
         drop(program);
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).ok();
     }
 
     #[test]
@@ -579,30 +565,42 @@ mod tests {
         let mut threads = Vec::new();
         for thread_idx in 0..4 {
             threads.push(std::thread::spawn(move || {
-                let state = open_connection(":memory:", OpenMode::CreateOrReadWrite, no_policy)
+                let state = open_connection(IN_MEMORY, OpenMode::CreateOrReadWrite, no_policy)
                     .expect("open memory db");
-
                 let create_sql =
                     format!("CREATE TABLE logs_{thread_idx} (id INTEGER PRIMARY KEY, msg TEXT);");
                 exec(&state, &create_sql).expect("create table");
-
                 for i in 0..20 {
                     let sql = format!(
                         "INSERT INTO logs_{thread_idx} (msg) VALUES ('test-{thread_idx}-{i}');"
                     );
                     exec(&state, &sql).expect("insert");
                 }
-
                 let query_sql = format!("SELECT COUNT(*) FROM logs_{thread_idx};");
-                let result = query(&state, &query_sql).expect("select count");
-                assert_eq!(result.columns[0].values[0], SqliteValue::Integer(20));
-
+                assert_eq!(count(&state, &query_sql), Some(20));
                 close(&state).expect("close");
             }));
         }
-
         for thread in threads {
             thread.join().expect("thread join");
         }
+    }
+
+    #[test]
+    fn trailing_comments_and_semicolons_are_one_statement() {
+        let state = open_connection(IN_MEMORY, OpenMode::CreateOrReadWrite, no_policy)
+            .expect("open memory db");
+        assert_eq!(
+            count(&state, "SELECT 7 AS n; -- a comment\n/* another */ ;"),
+            Some(7)
+        );
+        assert!(matches!(
+            exec(&state, "SELECT 1; SELECT 2"),
+            Err(SqliteFailure::Misuse(_))
+        ));
+        assert!(matches!(
+            exec(&state, "CREATE TABLE a(x); this is not SQL"),
+            Err(SqliteFailure::Misuse(_))
+        ));
     }
 }

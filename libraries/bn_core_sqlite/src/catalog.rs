@@ -20,6 +20,10 @@ const DOMAIN: &str = "sqlite";
 /// # Panics
 ///
 /// When the catalog has no such entry.
+#[allow(
+    clippy::panic,
+    reason = "a missing key is a defect of the caller: every key is a literal"
+)]
 #[must_use]
 pub fn text(key: &str) -> &'static str {
     let index = generated::ENTRIES
