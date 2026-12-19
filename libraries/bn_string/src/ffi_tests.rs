@@ -204,6 +204,10 @@ extern "C" fn stub_file_discard(_: *mut c_void, _: u64) -> i32 {
     HOST_ERR_INVALID_INPUT
 }
 
+extern "C" fn stub_path_authorize(_: *mut c_void, _: *const c_char, _: i32) -> i32 {
+    HOST_ERR_INVALID_INPUT
+}
+
 fn minimal_host_table() -> bn_host_v1 {
     bn_host_v1 {
         abi_version: ABI_VERSION,
@@ -227,6 +231,7 @@ fn minimal_host_table() -> bn_host_v1 {
         file_read: stub_file_read,
         file_create_private: stub_file_create_private,
         file_discard: stub_file_discard,
+        path_authorize: stub_path_authorize,
     }
 }
 
@@ -481,6 +486,7 @@ fn abi_types_layout_matches_bn_abi_exactly() {
         file_read,
         file_create_private,
         file_discard,
+        path_authorize,
     });
 }
 

@@ -94,6 +94,8 @@ pub type BnFileRead = extern "C" fn(*mut c_void, u64, *mut u8, i64, *mut i64) ->
 pub type BnFileCreatePrivate = extern "C" fn(*mut c_void, *const c_char, *mut u64) -> i32;
 /// `file_discard`: closes and removes a file the library created private.
 pub type BnFileDiscard = extern "C" fn(*mut c_void, u64) -> i32;
+/// `path_authorize`: whether the file policy allows a path, read or write.
+pub type BnPathAuthorize = extern "C" fn(*mut c_void, *const c_char, i32) -> i32;
 
 #[allow(non_camel_case_types, reason = "C ABI struct name")]
 #[repr(C)]
@@ -120,6 +122,7 @@ pub struct bn_host_v1 {
     pub file_read: BnFileRead,
     pub file_create_private: BnFileCreatePrivate,
     pub file_discard: BnFileDiscard,
+    pub path_authorize: BnPathAuthorize,
 }
 
 #[allow(non_camel_case_types, reason = "C ABI struct name")]

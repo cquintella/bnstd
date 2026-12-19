@@ -81,6 +81,10 @@ extern "C" fn file_discard(_: *mut c_void, _: u64) -> i32 {
     HOST_ERR_INVALID_INPUT
 }
 
+extern "C" fn path_authorize(_: *mut c_void, _: *const c_char, _: i32) -> i32 {
+    BN_OK
+}
+
 /// A complete host table whose slots refuse.
 #[must_use]
 pub fn table() -> bn_host_v1 {
@@ -106,6 +110,7 @@ pub fn table() -> bn_host_v1 {
         file_read,
         file_create_private,
         file_discard,
+        path_authorize,
     }
 }
 

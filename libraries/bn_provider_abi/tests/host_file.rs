@@ -19,9 +19,10 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 
 use bn_provider_abi::abi_types::{
-    BN_OK, HOST_ERR_ALREADY_EXISTS, HOST_ERR_BROKEN_PIPE, HOST_ERR_INVALID_INPUT, bn_host_v1,
+    BN_OK, HOST_ERR_ALREADY_EXISTS, HOST_ERR_BROKEN_PIPE, HOST_ERR_INVALID_INPUT,
+    HOST_ERR_PERMISSION_DENIED, bn_host_v1,
 };
-use bn_provider_abi::host_file::{HostFileError, PrivateFile, ReadFile};
+use bn_provider_abi::host_file::{HostFileError, PrivateFile, ReadFile, authorize_path};
 use bn_provider_test::fake_host::{self, with_ctx};
 
 /// Serializes the tests: the recording host is process-wide.
@@ -89,6 +90,26 @@ extern "C" fn file_discard(_: *mut c_void, file: u64) -> i32 {
     BN_OK
 }
 
+/// The `write` argument and the path `path_authorize` last received.
+static AUTHORIZED: Mutex<Option<(String, i32)>> = Mutex::new(None);
+
+/// Refuses `"denied.db"` and allows any other path.
+extern "C" fn path_authorize(_: *mut c_void, path: *const c_char, write: i32) -> i32 {
+    // SAFETY: the provider passes a NUL-terminated path for the call.
+    let path = unsafe { std::ffi::CStr::from_ptr(path) }
+        .to_string_lossy()
+        .into_owned();
+    let refused = path == "denied.db";
+    if let Ok(mut last) = AUTHORIZED.lock() {
+        *last = Some((path, write));
+    }
+    if refused {
+        HOST_ERR_PERMISSION_DENIED
+    } else {
+        BN_OK
+    }
+}
+
 fn table() -> bn_host_v1 {
     bn_host_v1 {
         file_write,
@@ -97,6 +118,7 @@ fn table() -> bn_host_v1 {
         file_read,
         file_create_private,
         file_discard,
+        path_authorize,
         ..fake_host::table()
     }
 }
@@ -189,4 +211,48 @@ fn a_table_without_the_private_slots_fails_closed() {
         );
     });
     assert_eq!(CREATED.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn authorize_path_passes_the_path_and_access_and_returns_the_host_answer() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    reset();
+    let host = table();
+    let last = || AUTHORIZED.lock().ok().and_then(|last| last.clone());
+    with_ctx(&host, |ctx| {
+        assert_eq!(authorize_path(ctx, "app.db", false), Ok(()));
+        assert_eq!(last(), Some(("app.db".to_string(), 0)));
+        assert_eq!(authorize_path(ctx, "app.db-journal", true), Ok(()));
+        assert_eq!(last(), Some(("app.db-journal".to_string(), 1)));
+        assert_eq!(
+            authorize_path(ctx, "denied.db", true),
+            Err(HostFileError(HOST_ERR_PERMISSION_DENIED))
+        );
+        // A path the host cannot receive never reaches it.
+        assert_eq!(
+            authorize_path(ctx, "bad\0path", false),
+            Err(HostFileError(HOST_ERR_INVALID_INPUT))
+        );
+    });
+    // Nothing is opened, created or held.
+    for counter in [&CREATED, &OPENED, &CLOSED, &DISCARDED] {
+        assert_eq!(counter.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[test]
+fn a_table_without_path_authorize_refuses_every_path() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut host = table();
+    host.size = u32::try_from(std::mem::offset_of!(bn_host_v1, path_authorize)).expect("size");
+    with_ctx(&host, |ctx| {
+        assert_eq!(
+            authorize_path(ctx, "app.db", false),
+            Err(HostFileError(HOST_ERR_INVALID_INPUT))
+        );
+    });
 }

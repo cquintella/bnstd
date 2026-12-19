@@ -17,7 +17,7 @@ use std::mem::{offset_of, size_of};
 
 use crate::abi_types::{
     BN_OK, BnFileClose, BnFileCreatePrivate, BnFileDiscard, BnFileOpen, BnFileRead, BnFileWrite,
-    HOST_ERR_INVALID_INPUT, HOST_TRANSFER_MAX_BYTES, bn_ctx, bn_host_v1,
+    BnPathAuthorize, HOST_ERR_INVALID_INPUT, HOST_TRANSFER_MAX_BYTES, bn_ctx, bn_host_v1,
 };
 use crate::host::{HostView, host_view, read_host_slot};
 
@@ -33,6 +33,8 @@ const SLOT_FILE_CLOSE: usize = offset_of!(bn_host_v1, file_close) + size_of::<Bn
 const SLOT_FILE_CREATE_PRIVATE: usize =
     offset_of!(bn_host_v1, file_create_private) + size_of::<BnFileCreatePrivate>();
 const SLOT_FILE_DISCARD: usize = offset_of!(bn_host_v1, file_discard) + size_of::<BnFileDiscard>();
+const SLOT_PATH_AUTHORIZE: usize =
+    offset_of!(bn_host_v1, path_authorize) + size_of::<BnPathAuthorize>();
 
 /// A host status that is not `BN_OK`: a `HOST_ERR_*` code, or
 /// `HOST_ERR_INVALID_INPUT` when the table lacks the slot.
@@ -235,4 +237,30 @@ impl Drop for PrivateFile<'_> {
             discard(self.ctx, self.handle).ok();
         }
     }
+}
+
+/// Asks the host whether its file policy lets this library read `path`, or
+/// write it when `write`, for a library whose own engine opens the file (an
+/// embedded database and its journal). Nothing is opened. The answer holds
+/// for the moment of the call: open the same path afterwards without
+/// following a final symbolic link.
+///
+/// # Errors
+///
+/// `HOST_ERR_PERMISSION_DENIED` when the policy refuses the path; the host's
+/// other `HOST_ERR_*` status; `HOST_ERR_INVALID_INPUT` for a path with a NUL
+/// byte or a host table without the slot (an older host).
+pub fn authorize_path(ctx: &bn_ctx, path: &str, write: bool) -> Result<(), HostFileError> {
+    let (view, authorize): (_, BnPathAuthorize) = slot(
+        ctx,
+        SLOT_PATH_AUTHORIZE,
+        offset_of!(bn_host_v1, path_authorize),
+    )
+    .ok_or_else(missing)?;
+    let path = c_path(path)?;
+    checked(authorize(
+        view.host_context,
+        path.as_ptr(),
+        i32::from(write),
+    ))
 }
