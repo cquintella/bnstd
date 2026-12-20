@@ -165,8 +165,14 @@ where
     }
     let resolved = resolved_path(path, path_str)?;
     let write_required = !matches!(mode, OpenMode::ReadOnly);
-    authorize_all(&authorize, &resolved, write_required).map_err(SqliteFailure::PolicyDenied)?;
-    let write_denied = !write_required && authorize_all(&authorize, &resolved, true).is_err();
+    authorize_all(&authorize, &resolved, false).map_err(SqliteFailure::PolicyDenied)?;
+    let write_access = authorize_all(&authorize, &resolved, true);
+    let write_denied = if write_required {
+        write_access.map_err(SqliteFailure::PolicyDenied)?;
+        false
+    } else {
+        write_access.is_err()
+    };
     if !matches!(mode, OpenMode::CreateOrReadWrite) && !resolved.exists() {
         return Err(SqliteFailure::FileNotFound(path_str.to_owned()));
     }
