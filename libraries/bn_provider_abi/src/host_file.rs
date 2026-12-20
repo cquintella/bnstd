@@ -90,9 +90,12 @@ fn write_all(ctx: &bn_ctx, handle: u64, mut bytes: &[u8]) -> Result<(), HostFile
     Ok(())
 }
 
+fn close_slot(ctx: &bn_ctx) -> Result<(HostView, BnFileClose), HostFileError> {
+    slot(ctx, SLOT_FILE_CLOSE, offset_of!(bn_host_v1, file_close)).ok_or_else(missing)
+}
+
 fn close(ctx: &bn_ctx, handle: u64) -> Result<(), HostFileError> {
-    let (view, close): (_, BnFileClose) =
-        slot(ctx, SLOT_FILE_CLOSE, offset_of!(bn_host_v1, file_close)).ok_or_else(missing)?;
+    let (view, close) = close_slot(ctx)?;
     checked(close(view.host_context, handle))
 }
 
@@ -111,6 +114,7 @@ impl<'ctx> ReadFile<'ctx> {
     /// The host's `HOST_ERR_*` status (policy refusal, missing file, …).
     pub fn open(ctx: &'ctx bn_ctx, path: &str) -> Result<Self, HostFileError> {
         let path = c_path(path)?;
+        close_slot(ctx)?;
         let (view, open): (_, BnFileOpen) =
             slot(ctx, SLOT_FILE_OPEN, offset_of!(bn_host_v1, file_open)).ok_or_else(missing)?;
         let handle = open_with(|out| open(view.host_context, path.as_ptr(), OPEN_READ, out))?;
@@ -172,6 +176,7 @@ impl<'ctx> PrivateFile<'ctx> {
     /// the host table has no `file_create_private` slot.
     pub fn create(ctx: &'ctx bn_ctx, path: &str) -> Result<Self, HostFileError> {
         let path = c_path(path)?;
+        close_slot(ctx)?;
         let (view, create): (_, BnFileCreatePrivate) = slot(
             ctx,
             SLOT_FILE_CREATE_PRIVATE,
