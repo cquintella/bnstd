@@ -9,6 +9,7 @@
 //! `Mutex`, so a `Statement` and its `Connection` may share it.
 
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -40,9 +41,15 @@ fn sqlite_text(key: &str) -> String {
 /// database, so a mutation is `POLICY_DENIED` rather than `READ_ONLY`.
 #[derive(Debug)]
 pub struct ConnectionState {
-    connection: Mutex<Option<Connection>>,
+    connection: Mutex<Option<ActiveConnection>>,
     read_only: bool,
     write_denied: bool,
+}
+
+#[derive(Debug)]
+struct ActiveConnection {
+    sqlite: Connection,
+    policy_denied: Arc<AtomicBool>,
 }
 
 impl ConnectionState {
@@ -57,7 +64,7 @@ impl ConnectionState {
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, Option<Connection>> {
+    fn lock(&self) -> MutexGuard<'_, Option<ActiveConnection>> {
         self.connection
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -70,7 +77,16 @@ impl ConnectionState {
     ) -> Result<R, SqliteFailure> {
         let guard = self.lock();
         let connection = guard.as_ref().ok_or(SqliteFailure::Closed)?;
-        operation(connection)
+        connection.policy_denied.store(false, Ordering::Relaxed);
+        let result = operation(&connection.sqlite);
+        // Some authorizer denials are surfaced as a general SQLite error.
+        // The flag is scoped by the connection lock to just this operation.
+        if result.is_err() && connection.policy_denied.load(Ordering::Relaxed) {
+            return Err(SqliteFailure::PolicyDenied(sqlite_text(
+                "error.statement_policy",
+            )));
+        }
+        result
     }
 
     fn is_open(&self) -> bool {
@@ -205,9 +221,20 @@ fn finish_open(
     connection
         .pragma_update(None, "temp_store", "MEMORY")
         .map_err(SqliteFailure::from)?;
-    connection.authorizer(Some(authorize_statement));
+    let policy_denied = Arc::new(AtomicBool::new(false));
+    let refused = Arc::clone(&policy_denied);
+    connection.authorizer(Some(move |context: AuthContext<'_>| {
+        let authorization = authorize_statement(context);
+        if matches!(authorization, Authorization::Deny) {
+            refused.store(true, Ordering::Relaxed);
+        }
+        authorization
+    }));
     Ok(ConnectionState {
-        connection: Mutex::new(Some(connection)),
+        connection: Mutex::new(Some(ActiveConnection {
+            sqlite: connection,
+            policy_denied,
+        })),
         read_only: matches!(mode, OpenMode::ReadOnly),
         write_denied,
     })

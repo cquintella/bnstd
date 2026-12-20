@@ -4,6 +4,7 @@
 error.file_not_found.message = database file not found: {path}
 error.access_denied.message = database access denied: {msg}
 error.policy_denied.message = execution policy denied database operation: {msg}
+error.statement_policy = this statement requests an operation outside the connection's file policy
 error.corrupt.message = database corruption detected: {msg}
 error.busy.message = database is busy: {msg}
 error.locked.message = database table or lock conflict: {msg}

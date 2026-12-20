@@ -78,6 +78,14 @@ FUNCTION Start() AS VOID
         IF stmt IS Error THEN
             PRINT stmt.Code = Sqlite.POLICY_DENIED
         END IF
+        LET vacuum AS Sqlite.Statement OR Error = opened.Prepare("VACUUM")
+        IF vacuum IS Sqlite.Statement THEN
+            PRINT Code(vacuum.Exec()) = Sqlite.POLICY_DENIED
+        END IF
+        LET alive AS Data.DataFrame OR Error = opened.Query("SELECT 7 AS n")
+        IF alive IS Data.DataFrame THEN
+            PRINT alive.GetInt64(0, "n")
+        END IF
     END IF
 END FUNCTION
 "#
@@ -87,7 +95,7 @@ END FUNCTION
         &[],
         None,
         &source,
-        "2\nTRUE\nTRUE\nTRUE\n",
+        "2\nTRUE\nTRUE\nTRUE\nTRUE\n7\n",
     );
 }
 
