@@ -209,13 +209,10 @@ impl<'ctx> PrivateFile<'ctx> {
     ///
     /// # Errors
     ///
-    /// The host refused the close; the file is then discarded.
+    /// The host refused publication. The handle is consumed either way.
     pub fn commit(mut self) -> Result<(), HostFileError> {
-        let closed = close(self.ctx, self.handle);
-        if closed.is_ok() {
-            self.ended = true;
-        }
-        closed
+        self.ended = true;
+        close(self.ctx, self.handle)
     }
 
     /// Takes the file back: closes and removes it.

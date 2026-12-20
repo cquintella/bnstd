@@ -191,7 +191,7 @@ END STRUCT
 * `EncryptFileWithPassword(inPath, outPath, password AS STRING) AS VOID OR Error`
 * `DecryptFileWithPassword(inPath, outPath, password AS STRING) AS VOID OR Error`
 
-File encryption streams in 64 KiB authenticated chunks. New target files use atomic creation (`FS.OpenNew`). Decryption failure deletes partial output and fails closed. `EncryptFileWithPassword` draws a 16-byte random salt, derives the key as `DeriveKey` does and writes the `STREAM` and `PASSWORD` sections; `DecryptFileWithPassword` derives the key from the recorded cost and salt, and a first segment that does not authenticate is `WRONG_PASSWORD` (BDFL decision, 2026-11-07). `EncryptFileWithPassword` takes no options, so it always records the floor cost of `HashPassword`; a file that records any other cost is `INVALID_ARGUMENT`, which bounds the memory a hostile header can demand.
+File encryption streams in 64 KiB authenticated chunks. File output is staged privately and published at completion without replacing an existing target. If the operation fails, it discards the stage without removing or creating a destination entry. `EncryptFileWithPassword` draws a 16-byte random salt, derives the key as `DeriveKey` does and writes the `STREAM` and `PASSWORD` sections; `DecryptFileWithPassword` derives the key from the recorded cost and salt, and a first segment that does not authenticate is `WRONG_PASSWORD` (BDFL decision, 2026-11-07). `EncryptFileWithPassword` takes no options, so it always records the floor cost of `HashPassword`; a file that records any other cost is `INVALID_ARGUMENT`, which bounds the memory a hostile header can demand.
 
 ### Raw AEAD (Legacy / Expert)
 

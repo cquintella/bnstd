@@ -90,9 +90,9 @@ pub type BnStringNew = extern "C" fn(*mut c_void, *const u8, i64, *mut *mut c_ch
 pub type BnStringRelease = extern "C" fn(*mut c_void, *mut c_char) -> i32;
 pub type BnFileOpen = extern "C" fn(*mut c_void, *const c_char, i32, *mut u64) -> i32;
 pub type BnFileRead = extern "C" fn(*mut c_void, u64, *mut u8, i64, *mut i64) -> i32;
-/// `file_create_private`: a new owner-only file the library can take back.
+/// `file_create_private`: stages a new owner-only file for publication on close.
 pub type BnFileCreatePrivate = extern "C" fn(*mut c_void, *const c_char, *mut u64) -> i32;
-/// `file_discard`: closes and removes a file the library created private.
+/// `file_discard`: consumes the staging handle without touching the destination.
 pub type BnFileDiscard = extern "C" fn(*mut c_void, u64) -> i32;
 /// `path_authorize`: whether the file policy allows a path, read or write.
 pub type BnPathAuthorize = extern "C" fn(*mut c_void, *const c_char, i32) -> i32;
