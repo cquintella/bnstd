@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use rusqlite::fallible_iterator::FallibleIterator;
+use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use rusqlite::types::Value;
 use rusqlite::{Batch, Connection, OpenFlags, Statement};
 
@@ -201,11 +202,38 @@ fn finish_open(
     connection
         .busy_timeout(SQLITE_BUSY_TIMEOUT)
         .map_err(SqliteFailure::from)?;
+    connection
+        .pragma_update(None, "temp_store", "MEMORY")
+        .map_err(SqliteFailure::from)?;
+    connection.authorizer(Some(authorize_statement));
     Ok(ConnectionState {
         connection: Mutex::new(Some(connection)),
         read_only: matches!(mode, OpenMode::ReadOnly),
         write_denied,
     })
+}
+
+fn authorize_statement(context: AuthContext<'_>) -> Authorization {
+    match context.action {
+        // SQLite uses this action for additional databases even when the
+        // filename is resolved during execution rather than at prepare time.
+        AuthAction::Attach { .. } | AuthAction::Unknown { .. } => Authorization::Deny,
+        AuthAction::Pragma {
+            pragma_name,
+            pragma_value: Some(_),
+        } if ["temp_store", "temp_store_directory", "data_store_directory"]
+            .iter()
+            .any(|setting| setting.eq_ignore_ascii_case(pragma_name)) =>
+        {
+            Authorization::Deny
+        }
+        AuthAction::Function { function_name }
+            if function_name.eq_ignore_ascii_case("load_extension") =>
+        {
+            Authorization::Deny
+        }
+        _ => Authorization::Allow,
+    }
 }
 
 /// `Close()`: closes the connection. The handle stays valid, as a closed
@@ -586,6 +614,16 @@ mod tests {
         for thread in threads {
             thread.join().expect("thread join");
         }
+    }
+
+    #[test]
+    fn connections_use_memory_for_sql_temporary_storage() {
+        let state = open_connection(IN_MEMORY, OpenMode::CreateOrReadWrite, no_policy)
+            .expect("open memory db");
+        assert_eq!(count(&state, "PRAGMA temp_store"), Some(2));
+        exec(&state, "CREATE TEMP TABLE scratch(n INTEGER)").expect("create temporary table");
+        exec(&state, "INSERT INTO scratch VALUES (7)").expect("use temporary table");
+        assert_eq!(count(&state, "SELECT n FROM scratch"), Some(7));
     }
 
     #[test]

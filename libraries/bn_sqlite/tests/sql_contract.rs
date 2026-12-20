@@ -61,6 +61,36 @@ FUNCTION Run(c AS Sqlite.Connection, sql AS STRING) AS VOID
 END FUNCTION
 ";
 
+#[test]
+fn temporary_storage_is_fixed_in_memory_in_every_execution_mode() {
+    let source = format!(
+        r#"{HELPERS}
+FUNCTION Start() AS VOID
+    LET opened AS Sqlite.Connection OR Error = Sqlite.Open(":memory:")
+    IF opened IS Sqlite.Connection THEN
+        LET mode AS Data.DataFrame OR Error = opened.Query("PRAGMA temp_store")
+        IF mode IS Data.DataFrame THEN
+            PRINT mode.GetInt64(0, "temp_store")
+        END IF
+        PRINT Code(opened.Exec("PRAGMA temp_store = MEMORY")) = Sqlite.POLICY_DENIED
+        PRINT QueryCode(opened.Query("PRAGMA temp_store = MEMORY")) = Sqlite.POLICY_DENIED
+        LET stmt AS Sqlite.Statement OR Error = opened.Prepare("PRAGMA temp_store = MEMORY")
+        IF stmt IS Error THEN
+            PRINT stmt.Code = Sqlite.POLICY_DENIED
+        END IF
+    END IF
+END FUNCTION
+"#
+    );
+    assert_in_dir(
+        "sqlite-temp-storage",
+        &[],
+        None,
+        &source,
+        "2\nTRUE\nTRUE\nTRUE\n",
+    );
+}
+
 const MAPPING: &str = "
 FUNCTION Start() AS VOID
     LET opened AS Sqlite.Connection OR Error = Sqlite.Open(\":memory:\")

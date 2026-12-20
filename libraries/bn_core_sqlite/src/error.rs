@@ -119,6 +119,7 @@ impl From<rusqlite::Error> for SqliteFailure {
                     ffi::SQLITE_BUSY => Self::Busy(text),
                     ffi::SQLITE_LOCKED => Self::Locked(text),
                     ffi::SQLITE_READONLY => Self::ReadOnly(text),
+                    ffi::SQLITE_AUTH => Self::PolicyDenied(text),
                     ffi::SQLITE_CANTOPEN => Self::AccessDenied(text),
                     ffi::SQLITE_CORRUPT | ffi::SQLITE_NOTADB => Self::Corrupt(text),
                     ffi::SQLITE_CONSTRAINT => Self::ConstraintViolation(text),
