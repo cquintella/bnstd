@@ -550,3 +550,42 @@ END FUNCTION
         "0\n4096 TRUE\n8386560\n",
     );
 }
+
+#[test]
+fn parse_validates_escape_boundaries_and_preserves_binary64_values() {
+    run_source_contract(
+        "json-number-and-escape-roundtrip",
+        &r#"
+FUNCTION Start() AS VOID
+    PRINT ParseCode("\"\\uDC00\"") = J.PARSE_FAILED
+    PRINT ParseCode("\"\\uD800\\u0041\"") = J.PARSE_FAILED
+    PRINT ParseCode("\"\\x00\"") = J.PARSE_FAILED
+    PRINT ParseCode("1e3080") = J.PARSE_FAILED
+    LET doc AS J.Json OR Error = J.Json.Parse("[4.9406564584124654e-324,1.7976931348623157e308,\"\\u0000\"]")
+    IF doc IS Error THEN
+        PRINT doc
+        RETURN
+    END IF
+    LET text AS STRING OR Error = J.Json.Stringify(doc)
+    IF text IS Error THEN
+        PRINT text
+        RETURN
+    END IF
+    LET copy AS J.Json OR Error = J.Json.Parse(text)
+    IF copy IS Error THEN
+        PRINT copy
+        RETURN
+    END IF
+    LET tiny AS FLOAT OR Error = J.Json.GetFloatAt(copy, 0)
+    LET huge AS FLOAT OR Error = J.Json.GetFloatAt(copy, 1)
+    LET nul AS STRING OR Error = J.Json.GetStringAt(copy, 2)
+    IF tiny IS FLOAT AND huge IS FLOAT AND nul IS STRING THEN
+        PRINT tiny = VAL("TINIEST"), huge = VAL("LARGEST"), SIZEOF(nul)
+    END IF
+END FUNCTION
+"#
+        .replace("TINIEST", &format!("0.{}5", "0".repeat(323)))
+        .replace("LARGEST", &format!("17976931348623157{}", "0".repeat(292))),
+        "TRUE\nTRUE\nTRUE\nTRUE\nTRUE TRUE 1\n",
+    );
+}
