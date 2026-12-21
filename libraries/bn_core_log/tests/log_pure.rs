@@ -258,6 +258,7 @@ fn log_core_1_format_syslog() -> TestResult {
     let long_host = "h".repeat(256);
     let max_host = "h".repeat(255);
     let over_msg = "m".repeat(70_000);
+    let fraction = "1".repeat(65_536);
 
     let source = format!(
         r#"IMPORT BNLog AS Log
@@ -286,6 +287,10 @@ FUNCTION Start() AS VOID
     PRINT LEN(maxOk) > 300
     LET capped AS STRING = Log.FormatSyslog(Log.Level.INFO, "2026-10-08T09:05:03Z", "web01", "app", "{over_msg}")
     PRINT SIZEOF(capped) <= 65536
+    PRINT Log.FormatSyslog(Log.Level.INFO, "2026-10-08t09:05:03z", "web01", "app", "case")
+    PRINT Log.FormatSyslog(Log.Level.INFO, "2026-10-08T09:05:03.1234567Z", "web01", "app", "fraction")
+    PRINT Log.FormatSyslog(Log.Level.INFO, "2026-10-08T09:05:03.{fraction}Z", "web01", "app", "bound")
+    PRINT Log.FormatSyslog(Log.Level.INFO, "2026-10-08T09:05:03.123456Z", "web01", "app", "valid")
 END FUNCTION
 "#
     );
@@ -303,7 +308,11 @@ END FUNCTION
          <15>1 - - - - - - hi\n\
          <14>1 - - {max_app} - - - bad-leap\n\
          TRUE\n\
-         TRUE\n"
+         TRUE\n\
+         <14>1 - web01 app - - - case\n\
+         <14>1 - web01 app - - - fraction\n\
+         <14>1 - web01 app - - - bound\n\
+         <14>1 2026-10-08T09:05:03.123456Z web01 app - - - valid\n"
     );
 
     let (stdout, stderr) = run_both_with_env(&source, &[], "format-syslog")?;

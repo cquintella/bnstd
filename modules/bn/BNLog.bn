@@ -541,13 +541,34 @@ FUNCTION ErrorData(failure AS Error, code AS STRING, enterpriseNumber AS INTEGER
     RETURN element + "]"
 END FUNCTION
 
+CONST SYSLOG_MAX_TIMESTAMP_BYTES AS INTEGER = 32
+CONST SYSLOG_MAX_FRACTION_DIGITS AS INTEGER = 6
+
+FUNCTION SyslogTimestamp(timestamp AS STRING) AS STRING
+    LET bytes AS INTEGER = SIZEOF(timestamp)
+    IF bytes < 20 OR bytes > SYSLOG_MAX_TIMESTAMP_BYTES THEN
+        RETURN "-"
+    END IF
+    IF LEN(timestamp) <> bytes OR timestamp[10] <> "T" OR timestamp[bytes - 1] = "z" THEN
+        RETURN "-"
+    END IF
+    LET zone AS INTEGER = bytes - 6
+    IF timestamp[bytes - 1] = "Z" THEN
+        zone = bytes - 1
+    END IF
+    IF timestamp[19] = "." AND zone - 20 > SYSLOG_MAX_FRACTION_DIGITS THEN
+        RETURN "-"
+    END IF
+    LET utc AS UtcParts = ParseRfc3339Utc(timestamp)
+    IF utc.valid THEN
+        RETURN timestamp
+    END IF
+    RETURN "-"
+END FUNCTION
+
 FUNCTION SyslogRecord(facility AS INTEGER, level AS INTEGER, timestamp AS STRING, hostname AS STRING, appName AS STRING, msgId AS STRING, structured AS STRING, message AS STRING) AS STRING
     LET pri AS INTEGER = facility * SYSLOG_SEVERITY_COUNT + ClampLevel(level)
-    LET utc AS UtcParts = ParseRfc3339Utc(timestamp)
-    LET tsOut AS STRING = "-"
-    IF utc.valid THEN
-        tsOut = timestamp
-    END IF
+    LET tsOut AS STRING = SyslogTimestamp(timestamp)
     LET hostOut AS STRING = SanitizeSyslogHeader(hostname, SYSLOG_HOST_MAX_BYTES)
     LET appOut AS STRING = SanitizeSyslogHeader(appName, SYSLOG_APP_MAX_BYTES)
     LET header AS STRING = "<" + STR(pri) + ">1 " + tsOut + " " + hostOut + " " + appOut + " - " + msgId + " " + structured + " "

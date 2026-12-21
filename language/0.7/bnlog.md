@@ -94,7 +94,7 @@ Each line has the form:
 ```
 
 - **`PRI`:** facility times `8` plus `level` clamped to `0..7`. The default facility is `user` (`1`), which gives `<8>` through `<15>`.
-- **`TIMESTAMP`:** valid canonical RFC 3339 timestamp without spaces (`T` separator at byte index 10, 4-digit year `0000..9999`, valid calendar date and time, `Z` or `±HH:MM` offset); otherwise `-`.
+- **`TIMESTAMP`:** valid RFC 5424 timestamp with an uppercase `T`, an uppercase `Z` or `±HH:MM` offset, a valid calendar date and time, and at most six fractional digits. Invalid inputs render as `-`.
 - **`HOSTNAME`:** `hostname` when 1 to 255 bytes of printable US-ASCII without spaces (`33..=126`); otherwise `-`.
 - **`APP-NAME`:** `appName` when 1 to 48 bytes of printable US-ASCII without spaces (`33..=126`); otherwise `-`.
 - **`PROCID`, `MSGID`, `STRUCTURED-DATA`:** `-` for ordinary records. See [Logging an Error](#logging-an-error) for structured records.
