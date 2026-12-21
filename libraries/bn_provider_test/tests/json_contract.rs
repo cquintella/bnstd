@@ -512,3 +512,41 @@ END FUNCTION
         "4 125.0 -0.001\nTRUE 😀\n\nTRUE\nTRUE TRUE\n",
     );
 }
+
+#[test]
+fn dom_keeps_index_order_and_snapshots_after_flat_growth() {
+    run_source_contract(
+        "json-flat-growth",
+        r#"
+FUNCTION Start() AS VOID
+    LET list AS J.Json = J.Json.Array()
+    FOR i = 0 TO 4095
+        IF WriteCode(J.Json.AppendInteger(list, i AS INT64)) <> 0 THEN
+            PRINT "append failed", i
+            RETURN
+        END IF
+    END FOR
+    LET snapshot AS J.Json OR Error = J.Json.Clone(list)
+    IF snapshot IS Error THEN
+        RETURN
+    END IF
+    PRINT WriteCode(J.Json.SetNullAt(list, 2048))
+    PRINT J.Json.Length(list), ReadCode(J.Json.GetIntegerAt(list, 2048)) = J.TYPE_MISMATCH
+    LET total AS INT64 = 0
+    FOR i = 0 TO 4095
+        LET item AS INT64 OR Error = J.Json.GetIntegerAt(snapshot, i)
+        IF item IS Error THEN
+            RETURN
+        END IF
+        IF item <> i AS INT64 THEN
+            PRINT "index mismatch", i, item
+            RETURN
+        END IF
+        total = total + item
+    END FOR
+    PRINT total
+END FUNCTION
+"#,
+        "0\n4096 TRUE\n8386560\n",
+    );
+}
