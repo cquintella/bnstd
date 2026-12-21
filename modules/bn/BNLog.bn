@@ -307,85 +307,102 @@ FUNCTION EscapeControlHex(code AS INTEGER) AS STRING
     RETURN "\\x" + HexByte(b0) + "\\x" + HexByte(b1)
 END FUNCTION
 
-FUNCTION SanitizeSyslogMsg(value AS STRING) AS STRING
-    LET out AS STRING = ""
-    FOR EACH ch IN value
-        LET code AS INTEGER = CodeOf(ch)
-        IF code = 10 OR code = 13 OR code = 9 THEN
-            out = out + " "
-        ELSE IF IsControlCode(code) THEN
-            out = out + "?"
-        ELSE
-            out = out + ch
-        END IF
-    END FOR
-    RETURN out
-END FUNCTION
+CONST RECORD_CHUNK_BYTES AS INTEGER = 1024
 
-FUNCTION StripUrlSecrets(url AS STRING) AS STRING
-    LET out AS STRING = ""
-    FOR EACH ch IN url
-        IF ch = "?" OR ch = "#" THEN
-            RETURN out
-        END IF
-        out = out + ch
-    END FOR
-    RETURN out
-END FUNCTION
+CLASS Record
+    PRIVATE prefix AS STRING = ""
+    PRIVATE chunk AS STRING = ""
+    PRIVATE remaining AS INTEGER = MAX_RECORD_BYTES
+    PRIVATE capped AS BOOLEAN = FALSE
 
-FUNCTION EscapeApacheUnquoted(value AS STRING) AS STRING
-    IF SIZEOF(value) = 0 THEN
-        RETURN "-"
-    END IF
-    LET out AS STRING = ""
-    FOR EACH ch IN value
-        LET code AS INTEGER = CodeOf(ch)
-        IF IsControlCode(code) OR IsWhitespaceCode(code) THEN
-            out = out + "?"
-        ELSE
-            out = out + ch
-        END IF
-    END FOR
-    RETURN out
-END FUNCTION
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
 
-FUNCTION EscapeApacheQuoted(value AS STRING) AS STRING
-    IF SIZEOF(value) = 0 THEN
-        RETURN "-"
-    END IF
-    LET out AS STRING = ""
-    FOR EACH ch IN value
-        IF ch = "\"" THEN
-            out = out + "\\\""
-        ELSE IF ch = "\\" THEN
-            out = out + "\\\\"
-        ELSE
+    PUBLIC FUNCTION Emit(piece AS STRING) AS BOOLEAN
+        IF SELF.capped THEN
+            RETURN FALSE
+        END IF
+        LET bytes AS INTEGER = SIZEOF(piece)
+        IF bytes > SELF.remaining THEN
+            SELF.capped = TRUE
+            RETURN FALSE
+        END IF
+        SELF.remaining = SELF.remaining - bytes
+        SELF.chunk = SELF.chunk + piece
+        IF SIZEOF(SELF.chunk) >= RECORD_CHUNK_BYTES THEN
+            SELF.prefix = SELF.prefix + SELF.chunk
+            SELF.chunk = ""
+        END IF
+        RETURN TRUE
+    END FUNCTION
+
+    PUBLIC FUNCTION Text() AS STRING
+        RETURN SELF.prefix + SELF.chunk
+    END FUNCTION
+
+    PUBLIC FUNCTION SyslogMessage(value AS STRING) AS VOID
+        FOR EACH ch IN value
             LET code AS INTEGER = CodeOf(ch)
-            IF IsControlCode(code) THEN
-                out = out + EscapeControlHex(code)
-            ELSE
-                out = out + ch
+            LET piece AS STRING = ch
+            IF code = 10 OR code = 13 OR code = 9 THEN
+                piece = " "
+            ELSE IF IsControlCode(code) THEN
+                piece = "?"
             END IF
-        END IF
-    END FOR
-    RETURN out
-END FUNCTION
+            IF NOT SELF.Emit(piece) THEN
+                RETURN
+            END IF
+        END FOR
+    END FUNCTION
 
-FUNCTION CapUtf8Bytes(text AS STRING, maxBytes AS INTEGER) AS STRING
-    IF SIZEOF(text) <= maxBytes THEN
-        RETURN text
-    END IF
-    LET out AS STRING = ""
-    LET used AS INTEGER = 0
-    FOR EACH ch IN text
-        LET chBytes AS INTEGER = SIZEOF(ch)
-        IF used + chBytes > maxBytes THEN
-            RETURN out
+    PUBLIC FUNCTION Unquoted(value AS STRING) AS VOID
+        IF SELF.capped THEN
+            RETURN
         END IF
-        out = out + ch
-        used = used + chBytes
-    END FOR
-    RETURN out
+        IF SIZEOF(value) = 0 THEN
+            SELF.Emit("-")
+            RETURN
+        END IF
+        FOR EACH ch IN value
+            LET code AS INTEGER = CodeOf(ch)
+            LET piece AS STRING = ch
+            IF IsControlCode(code) OR IsWhitespaceCode(code) THEN
+                piece = "?"
+            END IF
+            IF NOT SELF.Emit(piece) THEN
+                RETURN
+            END IF
+        END FOR
+    END FUNCTION
+
+    PUBLIC FUNCTION Quoted(value AS STRING, redact AS BOOLEAN) AS VOID
+        IF SELF.capped THEN
+            RETURN
+        END IF
+        FOR EACH ch IN value
+            IF redact AND (ch = "?" OR ch = "#") THEN
+                RETURN
+            END IF
+            LET code AS INTEGER = CodeOf(ch)
+            LET piece AS STRING = ch
+            IF ch = "\"" OR ch = "\\" THEN
+                piece = "\\" + ch
+            ELSE IF IsControlCode(code) THEN
+                piece = EscapeControlHex(code)
+            END IF
+            IF NOT SELF.Emit(piece) THEN
+                RETURN
+            END IF
+        END FOR
+    END FUNCTION
+END CLASS
+
+FUNCTION HasUrlPrefix(url AS STRING) AS BOOLEAN
+    IF SIZEOF(url) = 0 THEN
+        RETURN FALSE
+    END IF
+    LET first AS STRING = url[0]
+    RETURN first <> "?" AND first <> "#"
 END FUNCTION
 
 FUNCTION CurrentTimestamp() AS STRING
@@ -478,36 +495,37 @@ EXPORT FUNCTION FormatSyslog(level AS INTEGER, timestamp AS STRING, hostname AS 
     LET hostOut AS STRING = SanitizeSyslogHeader(hostname, SYSLOG_HOST_MAX_BYTES)
     LET appOut AS STRING = SanitizeSyslogHeader(appName, SYSLOG_APP_MAX_BYTES)
     LET header AS STRING = "<" + STR(pri) + ">1 " + tsOut + " " + hostOut + " " + appOut + " - - - "
-    LET maxMsgBytes AS INTEGER = MAX_RECORD_BYTES - SIZEOF(header)
-    IF maxMsgBytes <= 0 THEN
-        RETURN CapUtf8Bytes(header, MAX_RECORD_BYTES)
-    END IF
-    LET cleanMsg AS STRING = CapUtf8Bytes(SanitizeSyslogMsg(message), maxMsgBytes)
-    RETURN header + cleanMsg
+    LET line AS Record = NEW Record()
+    line.Emit(header)
+    line.SyslogMessage(message)
+    RETURN line.Text()
 END FUNCTION
 
 EXPORT FUNCTION FormatApache(timestamp AS STRING, request AS Apache) AS STRING
-    LET remoteOut AS STRING = EscapeApacheUnquoted(request.remote)
-    LET timeOut AS STRING = FormatApacheTime(timestamp)
-
-    LET reqLine AS STRING = ""
-    IF SIZEOF(request.method) > 0 THEN
-        reqLine = request.method
+    LET line AS Record = NEW Record()
+    line.Unquoted(request.remote)
+    line.Emit(" - - [" + FormatApacheTime(timestamp) + "] \"")
+    LET hasMethod AS BOOLEAN = SIZEOF(request.method) > 0
+    LET hasPath AS BOOLEAN = HasUrlPrefix(request.path)
+    LET hasProtocol AS BOOLEAN = SIZEOF(request.protocol) > 0
+    IF hasMethod THEN
+        line.Quoted(request.method, FALSE)
     END IF
-    LET cleanPath AS STRING = StripUrlSecrets(request.path)
-    IF SIZEOF(cleanPath) > 0 THEN
-        IF SIZEOF(reqLine) > 0 THEN
-            reqLine = reqLine + " "
+    IF hasPath THEN
+        IF hasMethod THEN
+            line.Emit(" ")
         END IF
-        reqLine = reqLine + cleanPath
+        line.Quoted(request.path, TRUE)
     END IF
-    IF SIZEOF(request.protocol) > 0 THEN
-        IF SIZEOF(reqLine) > 0 THEN
-            reqLine = reqLine + " "
+    IF hasProtocol THEN
+        IF hasMethod OR hasPath THEN
+            line.Emit(" ")
         END IF
-        reqLine = reqLine + request.protocol
+        line.Quoted(request.protocol, FALSE)
     END IF
-    LET reqOut AS STRING = EscapeApacheQuoted(reqLine)
+    IF NOT (hasMethod OR hasPath OR hasProtocol) THEN
+        line.Emit("-")
+    END IF
 
     LET statusOut AS STRING = "-"
     IF request.status > 0 THEN
@@ -517,11 +535,20 @@ EXPORT FUNCTION FormatApache(timestamp AS STRING, request AS Apache) AS STRING
     IF request.bytes > 0 THEN
         bytesOut = STR(request.bytes)
     END IF
-    LET refOut AS STRING = EscapeApacheQuoted(StripUrlSecrets(request.referrer))
-    LET agentOut AS STRING = EscapeApacheQuoted(request.agent)
-
-    LET line AS STRING = remoteOut + " - - [" + timeOut + "] \"" + reqOut + "\" " + statusOut + " " + bytesOut + " \"" + refOut + "\" \"" + agentOut + "\""
-    RETURN CapUtf8Bytes(line, MAX_RECORD_BYTES)
+    line.Emit("\" " + statusOut + " " + bytesOut + " \"")
+    IF HasUrlPrefix(request.referrer) THEN
+        line.Quoted(request.referrer, TRUE)
+    ELSE
+        line.Emit("-")
+    END IF
+    line.Emit("\" \"")
+    IF SIZEOF(request.agent) = 0 THEN
+        line.Emit("-")
+    ELSE
+        line.Quoted(request.agent, FALSE)
+    END IF
+    line.Emit("\"")
+    RETURN line.Text()
 END FUNCTION
 
 CLASS LogTarget

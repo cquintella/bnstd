@@ -116,7 +116,7 @@ remote - - [dd/Mon/yyyy:HH:MM:SS +0000] "METHOD PATH PROTOCOL" status bytes "ref
 
 ### Line size limit
 
-Serialized lines are capped at `65,536` UTF-8 bytes, truncated safely on a Unicode scalar boundary so no formatter or destination allocates or transmits unbounded lines.
+Serialized lines are capped at `65,536` UTF-8 bytes, truncated at a Unicode scalar or escape boundary. Formatters stop emitting when the next scalar or escape would exceed the limit.
 
 ## `Logger` API
 
