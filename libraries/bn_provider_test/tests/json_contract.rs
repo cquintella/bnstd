@@ -589,3 +589,32 @@ END FUNCTION
         "TRUE\nTRUE\nTRUE\nTRUE\nTRUE TRUE 1\n",
     );
 }
+
+#[test]
+fn stringify_caps_escape_expansion_at_the_byte_limit() {
+    run_source_contract(
+        "json-escaped-byte-limit",
+        r#"
+FUNCTION Start() AS VOID
+    LET block AS STRING = "\"\\"
+    LET payload AS STRING = ""
+    WHILE SIZEOF(block) < 4194304
+        payload = payload + block
+        block = block + block
+    END WHILE
+    LET list AS J.Json = J.Json.Array()
+    PRINT WriteCode(J.Json.AppendString(list, payload))
+    LET text AS STRING OR Error = J.Json.Stringify(list)
+    IF text IS STRING THEN
+        PRINT SIZEOF(text)
+    END IF
+    PRINT WriteCode(J.Json.SetStringAt(list, 0, payload + "x"))
+    LET over AS STRING OR Error = J.Json.Stringify(list)
+    IF over IS Error THEN
+        PRINT over.Code = J.LIMIT
+    END IF
+END FUNCTION
+"#,
+        "0\n8388608\n0\nTRUE\n",
+    );
+}
