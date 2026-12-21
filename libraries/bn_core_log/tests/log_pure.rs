@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! End-to-end parity tests for pure Basic Next `BNLog` across `bni` and `bnc`.
+//! End-to-end parity tests for pure Basic Next `BNLog` across `bni` and both `bnc` modes.
 
 use std::error::Error;
 use std::fs;
@@ -134,8 +134,12 @@ fn run_bni_prog(source: &Path, envs: &[(&str, &str)]) -> Result<Output, Box<dyn 
     Ok(cmd.output()?)
 }
 
-fn compile_bnc_prog(source: &Path, out: &Path) -> Result<Output, Box<dyn Error>> {
-    Ok(Command::new(bnc_bin()?)
+fn compile_bnc_prog(source: &Path, out: &Path, dynamic: bool) -> Result<Output, Box<dyn Error>> {
+    let mut compiler = Command::new(bnc_bin()?);
+    if dynamic {
+        compiler.arg("--dynamic-libraries");
+    }
+    Ok(compiler
         .arg("--no-log")
         .arg("--module-path")
         .arg(modules_dir())
@@ -166,6 +170,8 @@ struct BackendOutputs {
     bni_stderr: String,
     bnc_stdout: String,
     bnc_stderr: String,
+    dynamic_stdout: String,
+    dynamic_stderr: String,
 }
 
 fn run_both_with_env(
@@ -204,7 +210,7 @@ fn run_both_backends(
     );
 
     let bin = dir.join(format!("prog{}", std::env::consts::EXE_SUFFIX));
-    let compiled_build = compile_bnc_prog(&source_path, &bin)?;
+    let compiled_build = compile_bnc_prog(&source_path, &bin, false)?;
     assert!(
         compiled_build.status.success(),
         "bnc compile failed:\n{}",
@@ -218,11 +224,30 @@ fn run_both_backends(
         String::from_utf8_lossy(&native.stdout),
         String::from_utf8_lossy(&native.stderr)
     );
+    let dynamic = dir.join(format!("dynamic{}", std::env::consts::EXE_SUFFIX));
+    let build = compile_bnc_prog(&source_path, &dynamic, true)?;
+    assert!(
+        build.status.success(),
+        "dynamic bnc: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = run_exe(&dynamic, dir.path(), envs)?;
+    assert!(
+        output.status.success(),
+        "dynamic executable: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    if name != "log-pipe" {
+        assert_eq!(output.stdout, interp.stdout, "{name} dynamic stdout");
+        assert_eq!(output.stderr, interp.stderr, "{name} dynamic stderr");
+    }
     Ok(BackendOutputs {
         bni_stdout: String::from_utf8_lossy(&interp.stdout).into_owned(),
         bni_stderr: String::from_utf8_lossy(&interp.stderr).into_owned(),
         bnc_stdout: String::from_utf8_lossy(&native.stdout).into_owned(),
         bnc_stderr: String::from_utf8_lossy(&native.stderr).into_owned(),
+        dynamic_stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        dynamic_stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
     })
 }
 
@@ -350,7 +375,7 @@ fn run_single_backend(
         run_bni_prog(&source_path, &[])?
     } else {
         let bin = dir.join(format!("prog{}", std::env::consts::EXE_SUFFIX));
-        let build = compile_bnc_prog(&source_path, &bin)?;
+        let build = compile_bnc_prog(&source_path, &bin, backend == "dynamic bnc")?;
         assert!(
             build.status.success(),
             "bnc failed: {}",
@@ -431,7 +456,7 @@ END FUNCTION
 
 #[test]
 fn log_core_1_to_file() -> TestResult {
-    for backend in ["bni", "bnc"] {
+    for backend in ["bni", "bnc", "dynamic bnc"] {
         let dir = ScratchDir::new("log-file")?;
         let syslog_path = dir.join("app.log");
         let apache_path = dir.join("access.log");
@@ -538,6 +563,7 @@ END FUNCTION
     for (backend, stdout, stderr) in [
         ("bni", out.bni_stdout, out.bni_stderr),
         ("bnc", out.bnc_stdout, out.bnc_stderr),
+        ("dynamic bnc", out.dynamic_stdout, out.dynamic_stderr),
     ] {
         assert!(
             stdout.starts_with("<12>1 ")
@@ -556,7 +582,7 @@ END FUNCTION
 
 #[test]
 fn log_core_1_to_syslog_udp() -> TestResult {
-    for backend in ["bni", "bnc"] {
+    for backend in ["bni", "bnc", "dynamic bnc"] {
         let server = UdpSocket::bind("127.0.0.1:0")?;
         server.set_read_timeout(Some(Duration::from_secs(5)))?;
         let port = server.local_addr()?.port();
@@ -636,7 +662,7 @@ END FUNCTION
 
 #[test]
 fn log_core_1_to_syslog_tcp() -> TestResult {
-    for backend in ["bni", "bnc"] {
+    for backend in ["bni", "bnc", "dynamic bnc"] {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let port = listener.local_addr()?.port();
 
@@ -720,4 +746,34 @@ END FUNCTION
         "Log.Logger.ToSyslogTCP(\"tcpapp\", \"core01\", ep, 2000)",
         "log-tcp-deny",
     )
+}
+
+#[test]
+fn record_bounds_preserve_complete_escapes_and_utf8_scalars() -> TestResult {
+    let source = r#"IMPORT BNLog AS Log
+
+FUNCTION Start() AS VOID
+    LET req AS Log.Apache
+    req.agent = "\""
+    WHILE SIZEOF(req.agent) < 131072
+        req.agent = req.agent + req.agent
+    END WHILE
+    LET line AS STRING = Log.FormatApache("invalid", req)
+    PRINT SIZEOF(line), line[LEN(line) - 1]
+    LET payload AS STRING = "😀"
+    WHILE SIZEOF(payload) < 131072
+        payload = payload + payload
+    END WHILE
+    LET syslog AS STRING = Log.FormatSyslog(Log.Level.INFO, "invalid", "host", "app", payload)
+    PRINT SIZEOF(syslog), syslog[LEN(syslog) - 1]
+END FUNCTION
+"#;
+    let (stdout, stderr) = run_both_with_env(source, &[], "record-bounds")?;
+    assert!(stderr.is_empty(), "unexpected stderr: {stderr}");
+    let apache_prefix = "- - - [-] \"-\" - - \"-\" \"";
+    let syslog_prefix = "<14>1 - host app - - - ";
+    let apache = apache_prefix.len() + (65_536 - apache_prefix.len()) / 2 * 2;
+    let syslog = syslog_prefix.len() + (65_536 - syslog_prefix.len()) / 4 * 4;
+    assert_eq!(stdout, format!("{apache} \"\n{syslog} 😀\n"), "bounded output");
+    Ok(())
 }
