@@ -217,7 +217,7 @@ pub fn runtime_archive(library: &str) -> PathBuf {
         .join(file_name)
 }
 
-fn bash_program() -> PathBuf {
+pub(super) fn bash_program() -> PathBuf {
     if !cfg!(windows) {
         return PathBuf::from("bash");
     }
