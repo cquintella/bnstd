@@ -8,22 +8,10 @@ pub fn register(providers: &mut Providers) {
     bn_distribution::register(providers);
     providers.register(bn_web::LIBRARY_NAME, Arc::new(web_library));
     providers.register(bn_crypto::LIBRARY_NAME, Arc::new(crypto_library));
-    providers.register(bn_json::LIBRARY_NAME, Arc::new(json_library));
     providers.register(bn_compress::LIBRARY_NAME, Arc::new(compress_library));
     providers.register(bn_sqlite::LIBRARY_NAME, Arc::new(sqlite_library));
     providers.register(bn_dispatch::LIBRARY_NAME, Arc::new(dispatch_library));
     providers.register(bn_ffi::LIBRARY_NAME, Arc::new(ffi_library));
-}
-
-/// BNJson, served by the thunks of its descriptor.
-fn json_library() -> Box<dyn bn_interp::provider::Provider> {
-    native_library(
-        bn_json::LIBRARY_NAME,
-        bn_json::BINDING_PATH,
-        bn_json::BINDING_TEXT,
-        bn_json::thunks::library_thunk,
-        bn_json::thunks::struct_layout,
-    )
 }
 
 /// BNCompress, served by the thunks of its descriptor.

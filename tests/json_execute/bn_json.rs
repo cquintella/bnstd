@@ -6,7 +6,7 @@
 use super::support::*;
 
 #[test]
-fn bnjson_provider_reports_gate_bound_unavailability() {
+fn bnjson_source_round_trips_an_object() {
     let source = r#"IMPORT BNJson AS Json
 FUNCTION Start() AS VOID
 LET value AS Json.Json OR Error = Json.Json.Parse("{\"ok\":true}")
@@ -17,6 +17,6 @@ PRINT Json.Json.Stringify(value)
 END IF
 END FUNCTION
 "#;
-    let (_, output) = run(source, "").expect("execute BNJson provider");
+    let (_, output) = run(source, "").expect("execute BNJson source");
     assert_eq!(output, "{\"ok\":true}\n");
 }

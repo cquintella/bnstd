@@ -122,36 +122,6 @@ libraries/bn_core_ffi/src/ffi_loader.rs	prose	symbol '{symbol_name}' not found i
 libraries/bn_core_ffi/src/ffi_loader.rs	prose	symbol name cannot be empty or contain NUL
 libraries/bn_core_ffi/src/ffi_loader.rs	prose	system loader failed to load '{filename}': {e}
 libraries/bn_core_ffi/src/ffi_loader.rs	prose	system loader: {filename}
-libraries/bn_core_json/src/documents.rs	prose	object or array
-libraries/bn_core_json/src/error.rs	prose	JSON has no NaN or infinity
-libraries/bn_core_json/src/error.rs	prose	a value lives in exactly one place
-libraries/bn_core_json/src/error.rs	prose	cannot move a document into itself
-libraries/bn_core_json/src/error.rs	prose	cannot parse the text as JSON
-libraries/bn_core_json/src/error.rs	prose	cannot stringify the document
-libraries/bn_core_json/src/error.rs	prose	cannot use the Json document
-libraries/bn_core_json/src/error.rs	prose	cannot write a non-finite FLOAT
-libraries/bn_core_json/src/error.rs	prose	cannot write the value
-libraries/bn_core_json/src/error.rs	prose	element {index} is not of type {expected}
-libraries/bn_core_json/src/error.rs	prose	no element {index}
-libraries/bn_core_json/src/error.rs	prose	only an {expected} accepts this operation
-libraries/bn_core_json/src/error.rs	prose	the document is {} {found}, not an {expected}
-libraries/bn_core_json/src/error.rs	prose	the document was released
-libraries/bn_core_json/src/error.rs	prose	the document would nest deeper than {} levels
-libraries/bn_core_json/src/error.rs	prose	the index must be at least 0 and less than the array length {length}
-libraries/bn_core_json/src/error.rs	prose	the object has no member with that key
-libraries/bn_core_json/src/error.rs	prose	the operation is not provided
-libraries/bn_core_json/src/error.rs	prose	the value there is {} {found}
-libraries/bn_core_json/src/error.rs	prose	this build does not provide it
-libraries/bn_core_json/src/parse.rs	prose	JSON input exceeds 8 MiB
-libraries/bn_core_json/src/parse.rs	prose	JSON nesting exceeds 64 levels
-libraries/bn_core_json/src/parse.rs	prose	JSON nesting exceeds 64 levels
-libraries/bn_core_json/src/parse.rs	prose	JSON nesting exceeds 64 levels
-libraries/bn_core_json/src/parse.rs	prose	JSON nesting exceeds 64 levels
-libraries/bn_core_json/src/parse.rs	prose	JSON number is not finite
-libraries/bn_core_json/src/parse.rs	prose	JSON output exceeds 8 MiB
-libraries/bn_core_json/src/parse.rs	prose	a valid bounded JSON value
-libraries/bn_core_json/src/parse.rs	prose	duplicate JSON object key
-libraries/bn_core_json/src/parse.rs	prose	trailing JSON input
 libraries/bn_core_log/src/error.rs	prose	a closed logger accepts no further operations
 libraries/bn_core_log/src/error.rs	prose	cannot serialize log record: {reason}
 libraries/bn_core_log/src/error.rs	prose	cannot use {value} as the {what}
@@ -453,28 +423,6 @@ libraries/bn_ffi/src/ffi_abi.rs	prose	invalid result handle
 libraries/bn_ffi/src/ffi_abi.rs	prose	out of memory
 libraries/bn_ffi/src/lib.rs	identifier	BNFfi
 libraries/bn_ffi/src/lib.rs	identifier	BNFfi.binding
-libraries/bn_json/src/json_abi.rs	identifier	BNJson.Json
-libraries/bn_json/src/json_abi.rs	identifier	BNJson.Json.
-libraries/bn_json/src/json_abi.rs	identifier	BNJson.Json.
-libraries/bn_json/src/json_abi.rs	identifier	BNJson.Json.
-libraries/bn_json/src/json_abi.rs	identifier	BNJson.Json.AppendJson
-libraries/bn_json/src/json_abi.rs	identifier	BNJson.Json.Clone
-libraries/bn_json/src/json_abi.rs	identifier	BNJson.Json.GetBoolean
-libraries/bn_json/src/json_abi.rs	identifier	BNJson.Json.GetBooleanAt
-libraries/bn_json/src/json_abi.rs	identifier	BNJson.Json.GetFloat
-libraries/bn_json/src/json_abi.rs	identifier	BNJson.Json.GetFloatAt
-libraries/bn_json/src/json_abi.rs	identifier	BNJson.Json.GetInteger
-libraries/bn_json/src/json_abi.rs	identifier	BNJson.Json.GetIntegerAt
-libraries/bn_json/src/json_abi.rs	identifier	BNJson.Json.GetJson
-libraries/bn_json/src/json_abi.rs	identifier	BNJson.Json.GetJsonAt
-libraries/bn_json/src/json_abi.rs	identifier	BNJson.Json.GetString
-libraries/bn_json/src/json_abi.rs	identifier	BNJson.Json.GetStringAt
-libraries/bn_json/src/json_abi.rs	identifier	BNJson.Json.Length
-libraries/bn_json/src/json_abi.rs	identifier	BNJson.Json.Parse
-libraries/bn_json/src/json_abi.rs	identifier	BNJson.Json.SetJson
-libraries/bn_json/src/json_abi.rs	identifier	BNJson.Json.SetJsonAt
-libraries/bn_json/src/json_abi.rs	identifier	BNJson.Json.Stringify
-libraries/bn_json/src/lib.rs	identifier	BNJson
 libraries/bn_math/src/lib.rs	identifier	BNMath
 libraries/bn_sqlite/src/lib.rs	identifier	BNSqlite
 libraries/bn_sqlite/src/sqlite_abi.rs	identifier	BNSqlite.Connection

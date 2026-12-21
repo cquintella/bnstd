@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! Consolidated static library archive `libbn_std.a` bundling all migrated
-//! standard libraries (`bn_crypto`, `bn_json`, `bn_compress`, `bn_sqlite`,
+//! standard libraries (`bn_crypto`, `bn_compress`, `bn_sqlite`,
 //! `bn_data`, `bn_web`).
 
 #![allow(
@@ -18,7 +18,6 @@ pub use bn_crypto as crypto;
 pub use bn_data as data;
 pub use bn_dispatch as dispatch;
 pub use bn_ffi as ffi;
-pub use bn_json as json;
 pub use bn_sqlite as sqlite;
 pub use bn_web as web;
 

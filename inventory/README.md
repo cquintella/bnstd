@@ -23,7 +23,7 @@ Primary `STRING` operations remain language/runtime operations.
 | BNDispatch | native/provider | bndispatch.md | bn_core_dispatch; bn_stdlib/dispatch*; bn_lib_dispatch |
 | BNMath | native/provider | bnmath.md | bn_core_math; bn_stdlib/math*; bn_math (NativeProvider) |
 | BNData | native/provider | bndata.md | bn_stdlib/dataframe*; bn_data (NativeProvider) |
-| BNJson | native/provider | bnjson.md | bn_core_json; bn_stdlib/json*; bn_json (NativeProvider) |
+| BNJson | Basic Next source | bnjson.md | modules/bn/BNJson.bn |
 | BNCompress | native/provider | bncompress.md | bn_core_compress; bn_stdlib/compress*; bn_compress (NativeProvider) |
 | BNSqlite | native/provider | bnsqlite.md | bn_core_sqlite; bn_stdlib/sqlite*; bn_sqlite (NativeProvider) |
 | BNFfi | native/provider | bnffi.md | bn_stdlib/ffi*; bn_lib_ffi |

@@ -45,23 +45,6 @@ fn c_abi_handles_null_invalid_utf8_and_use_after_release_safely() {
     assert_eq!(bn_crypto::bn_rt_crypto_bytes_length(ctx(), h), -1);
     assert_ne!(bn_crypto::bn_rt_crypto_bytes_zeroize(ctx(), h), 0);
 
-    // BNJson: null text, null out slot, unknown handle.
-    let mut json_h = 0_u64;
-    assert_ne!(
-        bn_json::bn_rt_json_parse(ctx(), null_cstr, &raw mut json_h),
-        0
-    );
-    assert_eq!(json_h, 0);
-    let mut len_out = 0_i64;
-    assert_ne!(
-        bn_json::bn_rt_json_length(ctx(), u64::MAX, &raw mut len_out),
-        0
-    );
-    assert_ne!(
-        bn_json::bn_rt_json_length(ctx(), u64::MAX, std::ptr::null_mut()),
-        0
-    );
-
     // BNDispatch: invalid worker count / unknown handles.
     let mut q_h = 0_u64;
     assert_ne!(
