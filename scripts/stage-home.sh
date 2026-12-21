@@ -48,6 +48,10 @@ for extra_archive in bn_crypto bn_compress bn_sqlite bn_data bn_math bn_dispatch
         exit 2
     fi
 done
+# Clean generated files retired by the move to source-only BNJson when
+# refreshing a previously staged home.
+rm -f -- "$destination/share/bn/modules/bn/BNJson.binding" \
+    "$destination/share/bn/lib/$(archive_file bn_json)"
 mkdir -p "$destination/share/bn/modules/bn"
 for file in "$core_root"/modules/bn/*; do
     [ -f "$file" ] || continue
