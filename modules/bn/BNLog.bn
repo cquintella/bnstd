@@ -16,6 +16,11 @@ EXPORT CONST PIPE_STDERR AS INTEGER = 2
 
 CONST MAX_RECORD_BYTES AS INTEGER = 65536
 CONST SYSLOG_FACILITY_USER AS INTEGER = 1
+CONST SYSLOG_FACILITY_MAX AS INTEGER = 23
+CONST SYSLOG_SEVERITY_COUNT AS INTEGER = 8
+CONST SYSLOG_MSGID_MAX_BYTES AS INTEGER = 32
+CONST SYSLOG_PARAMETER_MAX_BYTES AS INTEGER = 1024
+CONST INVALID_SYSLOG_OPTIONS AS INTEGER = 1
 CONST SYSLOG_HOST_MAX_BYTES AS INTEGER = 255
 CONST SYSLOG_APP_MAX_BYTES AS INTEGER = 48
 
@@ -484,9 +489,60 @@ FUNCTION WriteTcpLine(stream AS Net.TCPStream, line AS STRING) AS VOID OR Error
     RETURN
 END FUNCTION
 
-EXPORT FUNCTION FormatSyslog(level AS INTEGER, timestamp AS STRING, hostname AS STRING, appName AS STRING, message AS STRING) AS STRING
-    LET clamped AS INTEGER = ClampLevel(level)
-    LET pri AS INTEGER = SYSLOG_FACILITY_USER * 8 + clamped
+FUNCTION ErrorMessageId(domain AS STRING, code AS STRING) AS STRING
+    LET suffix AS STRING = "." + code
+    LET limit AS INTEGER = SYSLOG_MSGID_MAX_BYTES - SIZEOF(suffix)
+    LET prefix AS STRING = ""
+    FOR EACH ch IN domain
+        IF SIZEOF(prefix) = limit THEN
+            EXIT FOR
+        END IF
+        LET scalar AS INTEGER = CodeOf(ch)
+        IF scalar < 33 OR scalar > 126 THEN
+            prefix = prefix + "_"
+        ELSE
+            prefix = prefix + ch
+        END IF
+    END FOR
+    RETURN prefix + suffix
+END FUNCTION
+
+FUNCTION ErrorParameter(value AS STRING) AS STRING
+    LET encoded AS STRING = ""
+    LET remaining AS INTEGER = SYSLOG_PARAMETER_MAX_BYTES
+    FOR EACH ch IN value
+        IF remaining = 0 THEN
+            EXIT FOR
+        END IF
+        LET piece AS STRING = ch
+        IF ch = "\"" OR ch = "\\" OR ch = "]" THEN
+            piece = "\\" + ch
+        ELSE IF IsControlCode(CodeOf(ch)) THEN
+            piece = "?"
+        END IF
+        LET bytes AS INTEGER = SIZEOF(piece)
+        IF bytes > remaining THEN
+            EXIT FOR
+        END IF
+        encoded = encoded + piece
+        remaining = remaining - bytes
+    END FOR
+    RETURN encoded
+END FUNCTION
+
+FUNCTION ErrorData(failure AS Error, code AS STRING, enterpriseNumber AS INTEGER, includeCause AS BOOLEAN) AS STRING
+    IF enterpriseNumber = 0 THEN
+        RETURN "-"
+    END IF
+    LET element AS STRING = "[error@" + STR(enterpriseNumber) + " domain=\"" + ErrorParameter(failure.Domain) + "\" code=\"" + code + "\" operation=\"" + ErrorParameter(failure.Operation) + "\""
+    IF includeCause THEN
+        element = element + " cause=\"" + ErrorParameter(failure.Cause) + "\""
+    END IF
+    RETURN element + "]"
+END FUNCTION
+
+FUNCTION SyslogRecord(facility AS INTEGER, level AS INTEGER, timestamp AS STRING, hostname AS STRING, appName AS STRING, msgId AS STRING, structured AS STRING, message AS STRING) AS STRING
+    LET pri AS INTEGER = facility * SYSLOG_SEVERITY_COUNT + ClampLevel(level)
     LET utc AS UtcParts = ParseRfc3339Utc(timestamp)
     LET tsOut AS STRING = "-"
     IF utc.valid THEN
@@ -494,11 +550,15 @@ EXPORT FUNCTION FormatSyslog(level AS INTEGER, timestamp AS STRING, hostname AS 
     END IF
     LET hostOut AS STRING = SanitizeSyslogHeader(hostname, SYSLOG_HOST_MAX_BYTES)
     LET appOut AS STRING = SanitizeSyslogHeader(appName, SYSLOG_APP_MAX_BYTES)
-    LET header AS STRING = "<" + STR(pri) + ">1 " + tsOut + " " + hostOut + " " + appOut + " - - - "
+    LET header AS STRING = "<" + STR(pri) + ">1 " + tsOut + " " + hostOut + " " + appOut + " - " + msgId + " " + structured + " "
     LET line AS Record = NEW Record()
     line.Emit(header)
     line.SyslogMessage(message)
     RETURN line.Text()
+END FUNCTION
+
+EXPORT FUNCTION FormatSyslog(level AS INTEGER, timestamp AS STRING, hostname AS STRING, appName AS STRING, message AS STRING) AS STRING
+    RETURN SyslogRecord(SYSLOG_FACILITY_USER, level, timestamp, hostname, appName, "-", "-", message)
 END FUNCTION
 
 EXPORT FUNCTION FormatApache(timestamp AS STRING, request AS Apache) AS STRING
@@ -646,6 +706,9 @@ EXPORT CLASS Logger
     PRIVATE hostname AS STRING = ""
     PRIVATE format AS INTEGER = FORMAT_SYSLOG
     PRIVATE minimum AS INTEGER = Level.INFO
+    PRIVATE facility AS INTEGER = SYSLOG_FACILITY_USER
+    PRIVATE enterpriseNumber AS INTEGER = 0
+    PRIVATE includeCause AS BOOLEAN = FALSE
     PRIVATE filePath AS STRING = ""
     PRIVATE closed AS BOOLEAN = FALSE
     PRIVATE target AS LogTarget = NEW LogTarget()
@@ -719,7 +782,32 @@ EXPORT CLASS Logger
             RETURN
         END IF
         LET ts AS STRING = CurrentTimestamp()
-        LET line AS STRING = FormatSyslog(clamped, ts, SELF.hostname, SELF.appName, message)
+        LET line AS STRING = SyslogRecord(SELF.facility, clamped, ts, SELF.hostname, SELF.appName, "-", "-", message)
+        RETURN SELF.target.WriteLine(line)
+    END FUNCTION
+
+    PUBLIC FUNCTION SetSyslogOptions(facility AS INTEGER, enterpriseNumber AS INTEGER, includeCause AS BOOLEAN) AS VOID OR Error
+        IF facility < 0 OR facility > SYSLOG_FACILITY_MAX OR enterpriseNumber < 0 THEN
+            RETURN NEW Error("BNLog", INVALID_SYSLOG_OPTIONS, "BNLog.Logger.SetSyslogOptions", "Invalid syslog options", "Facility must be in 0..23 and PEN must be nonnegative")
+        END IF
+        SELF.facility = facility
+        SELF.enterpriseNumber = enterpriseNumber
+        SELF.includeCause = includeCause
+        RETURN
+    END FUNCTION
+
+    PUBLIC FUNCTION LogError(level AS INTEGER, failure AS Error) AS VOID OR Error
+        IF SELF.format = FORMAT_APACHE THEN
+            RETURN
+        END IF
+        LET clamped AS INTEGER = ClampLevel(level)
+        IF NOT SELF.closed AND clamped > SELF.minimum THEN
+            RETURN
+        END IF
+        LET code AS STRING = STR(failure.Code)
+        LET msgId AS STRING = ErrorMessageId(failure.Domain, code)
+        LET structured AS STRING = ErrorData(failure, code, SELF.enterpriseNumber, SELF.includeCause)
+        LET line AS STRING = SyslogRecord(SELF.facility, clamped, CurrentTimestamp(), SELF.hostname, SELF.appName, msgId, structured, failure.Message)
         RETURN SELF.target.WriteLine(line)
     END FUNCTION
 
@@ -764,7 +852,7 @@ EXPORT CLASS Logger
         IF SELF.format = FORMAT_APACHE THEN
             RETURN SELF.target.WriteLine(accessLine)
         END IF
-        LET syslogLine AS STRING = FormatSyslog(Level.INFO, ts, SELF.hostname, SELF.appName, accessLine)
+        LET syslogLine AS STRING = SyslogRecord(SELF.facility, Level.INFO, ts, SELF.hostname, SELF.appName, "-", "-", accessLine)
         RETURN SELF.target.WriteLine(syslogLine)
     END FUNCTION
 
