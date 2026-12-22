@@ -85,6 +85,18 @@ extern "C" fn path_authorize(_: *mut c_void, _: *const c_char, _: i32) -> i32 {
     BN_OK
 }
 
+extern "C" fn file_seek(_: *mut c_void, _: u64, _: i64, _: i32, _: *mut u64) -> i32 {
+    HOST_ERR_INVALID_INPUT
+}
+
+extern "C" fn dir_create_all(_: *mut c_void, _: *const c_char) -> i32 {
+    HOST_ERR_INVALID_INPUT
+}
+
+extern "C" fn file_create_staged(_: *mut c_void, _: *const c_char, _: i32, _: *mut u64) -> i32 {
+    HOST_ERR_INVALID_INPUT
+}
+
 /// A complete host table whose slots refuse.
 #[must_use]
 pub fn table() -> bn_host_v1 {
@@ -111,6 +123,9 @@ pub fn table() -> bn_host_v1 {
         file_create_private,
         file_discard,
         path_authorize,
+        file_seek,
+        dir_create_all,
+        file_create_staged,
     }
 }
 

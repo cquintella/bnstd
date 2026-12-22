@@ -94,8 +94,19 @@ pub type BnFileRead = extern "C" fn(*mut c_void, u64, *mut u8, i64, *mut i64) ->
 pub type BnFileCreatePrivate = extern "C" fn(*mut c_void, *const c_char, *mut u64) -> i32;
 /// `file_discard`: consumes the staging handle without touching the destination.
 pub type BnFileDiscard = extern "C" fn(*mut c_void, u64) -> i32;
+/// Seek origins for `file_seek`.
+pub const BN_SEEK_START: i32 = 0;
+pub const BN_SEEK_CURRENT: i32 = 1;
+pub const BN_SEEK_END: i32 = 2;
+
 /// `path_authorize`: whether the file policy allows a path, read or write.
 pub type BnPathAuthorize = extern "C" fn(*mut c_void, *const c_char, i32) -> i32;
+/// `file_seek`: repositions an open file handle and writes the new byte offset.
+pub type BnFileSeek = extern "C" fn(*mut c_void, u64, i64, i32, *mut u64) -> i32;
+/// `dir_create_all`: creates a directory tree under the live host write policy.
+pub type BnDirCreateAll = extern "C" fn(*mut c_void, *const c_char) -> i32;
+/// `file_create_staged`: stages an owner-only file, optionally replacing an existing regular file.
+pub type BnFileCreateStaged = extern "C" fn(*mut c_void, *const c_char, i32, *mut u64) -> i32;
 
 #[allow(non_camel_case_types, reason = "C ABI struct name")]
 #[repr(C)]
@@ -123,6 +134,9 @@ pub struct bn_host_v1 {
     pub file_create_private: BnFileCreatePrivate,
     pub file_discard: BnFileDiscard,
     pub path_authorize: BnPathAuthorize,
+    pub file_seek: BnFileSeek,
+    pub dir_create_all: BnDirCreateAll,
+    pub file_create_staged: BnFileCreateStaged,
 }
 
 #[allow(non_camel_case_types, reason = "C ABI struct name")]
