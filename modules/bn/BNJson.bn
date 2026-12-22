@@ -22,8 +22,27 @@ CONST MAX_TEXT AS INTEGER = 8388608
 CONST MAX_DOCUMENT AS INTEGER = 16777216
 CONST FIRST_INEXACT_RANGE AS INT64 = 9007199254740992
 
+FUNCTION ErrorMessage(code AS INTEGER) AS STRING
+    IF code = INVALID_ARGUMENT THEN
+        RETURN "Invalid JSON argument"
+    ELSE IF code = NOT_FOUND THEN
+        RETURN "JSON key not found"
+    ELSE IF code = TYPE_MISMATCH THEN
+        RETURN "JSON value type mismatch"
+    ELSE IF code = OUT_OF_RANGE THEN
+        RETURN "JSON array index out of range"
+    ELSE IF code = LIMIT THEN
+        RETURN "JSON document limit exceeded"
+    ELSE IF code = UNAVAILABLE THEN
+        RETURN "JSON operation unavailable"
+    ELSE IF code = PARSE_FAILED THEN
+        RETURN "Invalid JSON input"
+    END IF
+    RETURN "JSON operation failed"
+END FUNCTION
+
 FUNCTION Failure(op AS STRING, code AS INTEGER) AS Error
-    RETURN NEW Error("BNJson", code, "BNJson.Json." + op, op, STR(code))
+    RETURN NEW Error("BNJson", code, "BNJson.Json." + op, ErrorMessage(code), op)
 END FUNCTION
 
 // Published values and index nodes are immutable. A write copies the search
@@ -116,7 +135,7 @@ FUNCTION Insert(node AS Entry OR NULL, key AS STRING, idx AS INTEGER, item AS Va
     IF idx = node.idx AND key = node.key THEN
         RETURN NEW Entry(key, idx, item, node.lhs, node.rhs)
     END IF
-    IF idx < node.idx OR key < node.key THEN
+    IF idx < node.idx OR (idx = node.idx AND key < node.key) THEN
         RETURN Balance(node, Insert(node.lhs, key, idx, item), node.rhs)
     END IF
     RETURN Balance(node, node.lhs, Insert(node.rhs, key, idx, item))
@@ -128,7 +147,7 @@ FUNCTION FindItem(container AS Value, key AS STRING, idx AS INTEGER) AS Value OR
         IF idx = cursor.idx AND key = cursor.key THEN
             RETURN cursor.item
         END IF
-        IF idx < cursor.idx OR key < cursor.key THEN
+        IF idx < cursor.idx OR (idx = cursor.idx AND key < cursor.key) THEN
             cursor = cursor.lhs
         ELSE
             cursor = cursor.rhs
@@ -345,7 +364,7 @@ CLASS Reader
     END FUNCTION
 
     PUBLIC FUNCTION Invalid() AS Error
-        RETURN NEW Error("BNJson", PARSE_FAILED, "BNJson.Json.Parse", "PARSE_FAILED", STR(SELF.pos + 1))
+        RETURN NEW Error("BNJson", PARSE_FAILED, "BNJson.Json.Parse", ErrorMessage(PARSE_FAILED), STR(SELF.pos + 1))
     END FUNCTION
 
     PRIVATE FUNCTION Peek() AS STRING
@@ -714,7 +733,7 @@ EXPORT CLASS Json
         RETURN Failure(op, NOT_FOUND)
     END FUNCTION
 
-    PRIVATE FUNCTION WriteItem(key AS STRING, idx AS INTEGER, mode AS STRING, item AS Value, op AS STRING) AS VOID OR Error
+    PRIVATE FUNCTION CheckTarget(idx AS INTEGER, mode AS STRING, op AS STRING) AS VOID OR Error
         RequireLive(SELF.Live)
         IF mode = "object" THEN
             IF SELF.body.tag <> "object" THEN
@@ -727,6 +746,14 @@ EXPORT CLASS Json
             IF mode = "array" AND (idx < 0 OR idx >= SELF.body.count) THEN
                 RETURN Failure(op, OUT_OF_RANGE)
             END IF
+        END IF
+        RETURN
+    END FUNCTION
+
+    PRIVATE FUNCTION WriteItem(key AS STRING, idx AS INTEGER, mode AS STRING, item AS Value, op AS STRING) AS VOID OR Error
+        LET checked AS VOID OR Error = SELF.CheckTarget(idx, mode, op)
+        IF checked IS Error THEN
+            RETURN checked
         END IF
         LET nextValue AS Value OR Error = Updated(SELF.body, key, idx, item, op)
         IF nextValue IS Error THEN
@@ -753,7 +780,7 @@ EXPORT CLASS Json
 
     PUBLIC STATIC FUNCTION Parse(text AS STRING) AS Json OR Error
         IF SIZEOF(text) > MAX_TEXT THEN
-            RETURN NEW Error("BNJson", PARSE_FAILED, "BNJson.Json.Parse", "PARSE_FAILED", STR(MAX_TEXT + 1))
+            RETURN NEW Error("BNJson", PARSE_FAILED, "BNJson.Json.Parse", ErrorMessage(PARSE_FAILED), STR(MAX_TEXT + 1))
         END IF
         LET reader AS Reader = NEW Reader(text)
         LET item AS Value OR Error = reader.Decode()
@@ -809,7 +836,10 @@ EXPORT CLASS Json
     END FUNCTION
 
     PUBLIC STATIC FUNCTION SetString(doc AS Json, key AS STRING, value AS STRING) AS VOID OR Error
-        RequireLive(doc.Live)
+        LET checked AS VOID OR Error = doc.CheckTarget(0, "object", "SetString")
+        IF checked IS Error THEN
+            RETURN checked
+        END IF
         IF SIZEOF(value) >= MAX_DOCUMENT THEN
             RETURN Failure("SetString", LIMIT)
         END IF
@@ -826,7 +856,10 @@ EXPORT CLASS Json
     END FUNCTION
 
     PUBLIC STATIC FUNCTION SetFloat(doc AS Json, key AS STRING, value AS FLOAT) AS VOID OR Error
-        RequireLive(doc.Live)
+        LET checked AS VOID OR Error = doc.CheckTarget(0, "object", "SetFloat")
+        IF checked IS Error THEN
+            RETURN checked
+        END IF
         IF value IS NAN OR value IS INF OR -value IS INF THEN
             RETURN Failure("SetFloat", INVALID_ARGUMENT)
         END IF
@@ -900,7 +933,10 @@ EXPORT CLASS Json
     END FUNCTION
 
     PUBLIC STATIC FUNCTION AppendString(arr AS Json, value AS STRING) AS VOID OR Error
-        RequireLive(arr.Live)
+        LET checked AS VOID OR Error = arr.CheckTarget(0, "append", "AppendString")
+        IF checked IS Error THEN
+            RETURN checked
+        END IF
         IF SIZEOF(value) >= MAX_DOCUMENT THEN
             RETURN Failure("AppendString", LIMIT)
         END IF
@@ -917,7 +953,10 @@ EXPORT CLASS Json
     END FUNCTION
 
     PUBLIC STATIC FUNCTION AppendFloat(arr AS Json, value AS FLOAT) AS VOID OR Error
-        RequireLive(arr.Live)
+        LET checked AS VOID OR Error = arr.CheckTarget(0, "append", "AppendFloat")
+        IF checked IS Error THEN
+            RETURN checked
+        END IF
         IF value IS NAN OR value IS INF OR -value IS INF THEN
             RETURN Failure("AppendFloat", INVALID_ARGUMENT)
         END IF
@@ -991,7 +1030,10 @@ EXPORT CLASS Json
     END FUNCTION
 
     PUBLIC STATIC FUNCTION SetStringAt(arr AS Json, index AS INTEGER, value AS STRING) AS VOID OR Error
-        RequireLive(arr.Live)
+        LET checked AS VOID OR Error = arr.CheckTarget(index, "array", "SetStringAt")
+        IF checked IS Error THEN
+            RETURN checked
+        END IF
         IF SIZEOF(value) >= MAX_DOCUMENT THEN
             RETURN Failure("SetStringAt", LIMIT)
         END IF
@@ -1008,7 +1050,10 @@ EXPORT CLASS Json
     END FUNCTION
 
     PUBLIC STATIC FUNCTION SetFloatAt(arr AS Json, index AS INTEGER, value AS FLOAT) AS VOID OR Error
-        RequireLive(arr.Live)
+        LET checked AS VOID OR Error = arr.CheckTarget(index, "array", "SetFloatAt")
+        IF checked IS Error THEN
+            RETURN checked
+        END IF
         IF value IS NAN OR value IS INF OR -value IS INF THEN
             RETURN Failure("SetFloatAt", INVALID_ARGUMENT)
         END IF

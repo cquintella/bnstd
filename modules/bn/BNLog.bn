@@ -21,6 +21,7 @@ CONST SYSLOG_SEVERITY_COUNT AS INTEGER = 8
 CONST SYSLOG_MSGID_MAX_BYTES AS INTEGER = 32
 CONST SYSLOG_PARAMETER_MAX_BYTES AS INTEGER = 1024
 CONST INVALID_SYSLOG_OPTIONS AS INTEGER = 1
+CONST WRITE_INCOMPLETE AS INTEGER = 2
 CONST SYSLOG_HOST_MAX_BYTES AS INTEGER = 255
 CONST SYSLOG_APP_MAX_BYTES AS INTEGER = 48
 
@@ -482,7 +483,7 @@ FUNCTION WriteTcpLine(stream AS Net.TCPStream, line AS STRING) AS VOID OR Error
             RETURN sent
         END IF
         IF sent <= 0 THEN
-            EXIT WHILE
+            RETURN NEW Error("BNLog", WRITE_INCOMPLETE, "BNLog.Logger.WriteTcpLine", "Incomplete TCP syslog write", "Connection closed before full record was written")
         END IF
         offset = offset + sent
     END WHILE
@@ -731,6 +732,7 @@ EXPORT CLASS Logger
     PRIVATE enterpriseNumber AS INTEGER = 0
     PRIVATE includeCause AS BOOLEAN = FALSE
     PRIVATE filePath AS STRING = ""
+    PRIVATE isPipe AS BOOLEAN = FALSE
     PRIVATE closed AS BOOLEAN = FALSE
     PRIVATE target AS LogTarget = NEW LogTarget()
 
@@ -761,7 +763,9 @@ EXPORT CLASS Logger
             selected = PIPE_STDERR
         END IF
         LET target AS LogTarget = NEW PipeTarget(selected)
-        RETURN NEW Logger(target, appName, hostname, format, "")
+        LET logger AS Logger = NEW Logger(target, appName, hostname, format, "")
+        logger.isPipe = TRUE
+        RETURN logger
     END FUNCTION
 
     PUBLIC STATIC FUNCTION ToSyslogUDP(appName AS STRING, hostname AS STRING, endpoint AS Net.Endpoint) AS Logger OR Error
@@ -795,7 +799,7 @@ EXPORT CLASS Logger
     END FUNCTION
 
     PUBLIC FUNCTION Log(level AS INTEGER, message AS STRING) AS VOID OR Error
-        IF SELF.format = FORMAT_APACHE THEN
+        IF SELF.format = FORMAT_APACHE OR (SELF.closed AND SELF.isPipe) THEN
             RETURN
         END IF
         LET clamped AS INTEGER = ClampLevel(level)
@@ -818,7 +822,7 @@ EXPORT CLASS Logger
     END FUNCTION
 
     PUBLIC FUNCTION LogError(level AS INTEGER, failure AS Error) AS VOID OR Error
-        IF SELF.format = FORMAT_APACHE THEN
+        IF SELF.format = FORMAT_APACHE OR (SELF.closed AND SELF.isPipe) THEN
             RETURN
         END IF
         LET clamped AS INTEGER = ClampLevel(level)
@@ -865,6 +869,9 @@ EXPORT CLASS Logger
     END FUNCTION
 
     PUBLIC FUNCTION Access(request AS Apache) AS VOID OR Error
+        IF SELF.closed AND SELF.isPipe THEN
+            RETURN
+        END IF
         IF NOT SELF.closed AND Level.INFO > SELF.minimum THEN
             RETURN
         END IF

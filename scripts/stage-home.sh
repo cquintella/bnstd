@@ -105,21 +105,21 @@ for extra_archive in bn_crypto bn_compress bn_sqlite bn_data bn_math bn_dispatch
 done
 mkdir -p "$share"
 lock="$share/.bn-stage.lock"
-mkdir "$lock"
 work=""
 cleanup() {
     local status=$?
     if [ -n "$work" ]; then
         if [ -d "$work/previous" ] && [ ! -e "$installed" ] && [ ! -L "$installed" ]; then
-            mv "$work/previous" "$installed" || { rmdir "$lock"; return "$status"; }
+            mv "$work/previous" "$installed" || { [ -d "$lock" ] && rmdir "$lock"; return "$status"; }
         fi
         # Preserve the backup if publication lost a race with another writer.
         if [ ! -d "$work/previous" ] || [ "$status" -eq 0 ]; then
             rm -rf -- "$work"
         fi
     fi
-    rmdir "$lock"
+    [ -d "$lock" ] && rmdir "$lock"
 }
+mkdir "$lock"
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM

@@ -7,6 +7,10 @@ use bn_provider_test::{
     ScratchDir, compile_bnc_dynamic, compile_bnc_static, run_bni, run_executable,
 };
 use std::fs;
+use std::io::Read;
+use std::net::{TcpListener, UdpSocket};
+use std::thread;
+use std::time::Duration;
 
 const PROGRAM: &str = r#"IMPORT BNLog AS Log
 
@@ -155,6 +159,161 @@ fn log_error_writes_bounded_syslog_records_to_a_real_pipe() {
         assert!(
             message.chars().all(|ch| ch == '😀'),
             "{mode}: complete message scalars"
+        );
+    }
+}
+
+fn net_program(udp_port: u16, tcp_port: u16) -> String {
+    format!(
+        r#"IMPORT BNLog AS Log
+IMPORT HOST.Net AS Net
+
+FUNCTION Start() AS VOID
+    // Facility 0 valid, -1 invalid, and rejected SetSyslogOptions keeps prior includeCause.
+    LET pipe AS Log.Logger = Log.Logger.ToPipe("app", "host", Log.FORMAT_SYSLOG, Log.PIPE_STDOUT)
+    LET ok0 AS VOID OR Error = pipe.SetSyslogOptions(0, 32473, TRUE)
+    PRINT ok0 IS Error
+    LET badNeg AS VOID OR Error = pipe.SetSyslogOptions(-1, 999, FALSE)
+    PRINT badNeg IS Error
+    LET ctrl AS STRING OR Error = CHAR(7)
+    IF ctrl IS Error THEN
+        RETURN
+    END IF
+    LET failure AS Error = NEW Error("D\"\\]" + ctrl, 5, "op", "msg", "secret\"\\]" + ctrl)
+    pipe.LogError(Log.Level.ERROR, failure)
+
+    // SyslogTimestamp RFC 5424 boundaries: 6 vs 7 fractional digits, case, leap years.
+    PRINT Log.FormatSyslog(Log.Level.INFO, "2024-02-29T12:00:00.123456+00:00", "h", "a", "m")
+    PRINT Log.FormatSyslog(Log.Level.INFO, "2024-02-29T12:00:00.1234567+00:00", "h", "a", "m")
+    PRINT Log.FormatSyslog(Log.Level.INFO, "2026-02-29T12:00:00Z", "h", "a", "m")
+    PRINT Log.FormatSyslog(Log.Level.INFO, "2026-02-28t12:00:00Z", "h", "a", "m")
+    PRINT Log.FormatSyslog(Log.Level.INFO, "2026-02-28T12:00:00z", "h", "a", "m")
+
+    // LogError over real UDP and TCP sinks.
+    LET addr AS Net.Address OR Error = Net.Address.Parse("127.0.0.1")
+    IF addr IS Error THEN
+        RETURN
+    END IF
+    LET udpEp AS Net.Endpoint OR Error = Net.Endpoint.Create(addr, {udp_port})
+    IF udpEp IS Error THEN
+        RETURN
+    END IF
+    LET udpLog AS Log.Logger OR Error = Log.Logger.ToSyslogUDP("app", "host", udpEp)
+    IF udpLog IS Error THEN
+        RETURN
+    END IF
+    udpLog.SetSyslogOptions(0, 32473, TRUE)
+    udpLog.LogError(Log.Level.ERROR, failure)
+    udpLog.Close()
+
+    LET tcpEp AS Net.Endpoint OR Error = Net.Endpoint.Create(addr, {tcp_port})
+    IF tcpEp IS Error THEN
+        RETURN
+    END IF
+    LET tcpLog AS Log.Logger OR Error = Log.Logger.ToSyslogTCP("app", "host", tcpEp, 2000)
+    IF tcpLog IS Error THEN
+        RETURN
+    END IF
+    tcpLog.SetSyslogOptions(0, 32473, FALSE)
+    tcpLog.LogError(Log.Level.ERROR, failure)
+    tcpLog.Close()
+END FUNCTION
+"#
+    )
+}
+
+#[test]
+fn log_error_over_udp_tcp_options_rollback_and_timestamp_edges() {
+    let dir = ScratchDir::new("log-error-net");
+    let config = dir.join("bnconfig.toml");
+    fs::write(&config, "").expect("write host configuration");
+
+    let udp = UdpSocket::bind("127.0.0.1:0").expect("bind udp listener");
+    udp.set_read_timeout(Some(Duration::from_secs(5)))
+        .expect("set udp timeout");
+    let udp_port = udp.local_addr().expect("udp addr").port();
+
+    let tcp = TcpListener::bind("127.0.0.1:0").expect("bind tcp listener");
+    let tcp_port = tcp.local_addr().expect("tcp addr").port();
+
+    let program = net_program(udp_port, tcp_port);
+
+    let source = dir.join("main.bn");
+    fs::write(&source, &program).expect("write program");
+    let static_exe = dir.join(format!("static{}", std::env::consts::EXE_SUFFIX));
+    let dynamic_exe = dir.join(format!("dynamic{}", std::env::consts::EXE_SUFFIX));
+    for (mode, result) in [
+        (
+            "static",
+            compile_bnc_static(&source, &static_exe, dir.path()),
+        ),
+        ("dynamic", compile_bnc_dynamic(&source, &dynamic_exe)),
+    ] {
+        assert!(
+            result.status.success(),
+            "{mode}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+
+    for mode in ["bni", "static", "dynamic"] {
+        let runtime = ScratchDir::new(mode);
+        let tcp_accept = tcp.try_clone().expect("clone tcp listener");
+        let reader = thread::spawn(move || {
+            let (mut stream, _) = tcp_accept.accept().expect("accept tcp");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .expect("set tcp read timeout");
+            let mut text = String::new();
+            stream.read_to_string(&mut text).expect("read tcp line");
+            text
+        });
+        let result = match mode {
+            "bni" => run_bni(&source, runtime.path(), &config),
+            "static" => run_executable(&static_exe, runtime.path(), Some(&config)),
+            _ => run_executable(&dynamic_exe, runtime.path(), Some(&config)),
+        };
+        assert!(
+            result.status.success() && result.stderr.is_empty(),
+            "{mode}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let mut udp_buf = [0_u8; 4096];
+        let (udp_len, _) = udp.recv_from(&mut udp_buf).expect("recv udp");
+        let udp_line = std::str::from_utf8(&udp_buf[..udp_len]).expect("udp utf8");
+        let tcp_line = reader.join().expect("tcp thread");
+
+        let stdout = String::from_utf8(result.stdout).expect("stdout utf8");
+        let lines = stdout.lines().collect::<Vec<_>>();
+        assert_eq!(lines.len(), 8, "{mode}: {stdout}");
+        assert_eq!(lines[0], "FALSE", "{mode} facility 0 accepted");
+        assert_eq!(lines[1], "TRUE", "{mode} facility -1 rejected");
+        let expected_sd_with_cause =
+            r#"[error@32473 domain="D\"\\\]?" code="5" operation="op" cause="secret\"\\\]?"] msg"#;
+        let expected_sd_no_cause =
+            r#"[error@32473 domain="D\"\\\]?" code="5" operation="op"] msg"#;
+        assert!(
+            lines[2].starts_with("<3>1 ") && lines[2].ends_with(expected_sd_with_cause),
+            "{mode} pipe: {}",
+            lines[2]
+        );
+        assert_eq!(
+            lines[3],
+            "<14>1 2024-02-29T12:00:00.123456+00:00 h a - - - m",
+            "{mode} valid 32-byte leap timestamp"
+        );
+        assert_eq!(lines[4], "<14>1 - h a - - - m", "{mode} 7 frac digits rejected");
+        assert_eq!(lines[5], "<14>1 - h a - - - m", "{mode} non-leap Feb 29 rejected");
+        assert_eq!(lines[6], "<14>1 - h a - - - m", "{mode} lowercase t rejected");
+        assert_eq!(lines[7], "<14>1 - h a - - - m", "{mode} lowercase z rejected");
+        assert!(
+            udp_line.starts_with("<3>1 ") && udp_line.ends_with(expected_sd_with_cause),
+            "{mode} udp: {udp_line}"
+        );
+        assert!(
+            tcp_line.starts_with("<3>1 ")
+                && tcp_line.ends_with(&format!("{expected_sd_no_cause}\n")),
+            "{mode} tcp: {tcp_line}"
         );
     }
 }

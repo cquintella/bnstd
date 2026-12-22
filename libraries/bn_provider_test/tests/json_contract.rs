@@ -618,3 +618,60 @@ END FUNCTION
         "0\n8388608\n0\nTRUE\n",
     );
 }
+
+#[test]
+fn write_precedence_surrogates_non_finite_and_self_move() {
+    run_source_contract(
+        "json-audit-edges",
+        r#"
+FUNCTION Start() AS VOID
+    LET obj AS J.Json = J.Json.Object()
+    LET arr AS J.Json = J.Json.Array()
+    LET nan AS FLOAT = 0.0 / 0.0
+    LET posInf AS FLOAT = 1.0 / 0.0
+    LET negInf AS FLOAT = -1.0 / 0.0
+
+    // Target kind and bounds take precedence over non-finite float values.
+    PRINT WriteCode(J.Json.SetFloat(arr, "k", nan)) = J.TYPE_MISMATCH
+    PRINT WriteCode(J.Json.AppendFloat(obj, posInf)) = J.TYPE_MISMATCH
+    PRINT WriteCode(J.Json.SetFloatAt(arr, 0, negInf)) = J.OUT_OF_RANGE
+    PRINT WriteCode(J.Json.SetFloat(obj, "k", nan)) = J.INVALID_ARGUMENT
+    PRINT WriteCode(J.Json.SetFloat(obj, "k", posInf)) = J.INVALID_ARGUMENT
+    PRINT WriteCode(J.Json.SetFloat(obj, "k", negInf)) = J.INVALID_ARGUMENT
+    PRINT WriteCode(J.Json.AppendFloat(arr, nan)) = J.INVALID_ARGUMENT
+    PRINT WriteCode(J.Json.AppendFloat(arr, 1.0)) = 0
+    PRINT WriteCode(J.Json.SetFloatAt(arr, 0, posInf)) = J.INVALID_ARGUMENT
+
+    // Self-insertion fails with INVALID_ARGUMENT and keeps the handle usable.
+    PRINT WriteCode(J.Json.SetJson(obj, "self", obj)) = J.INVALID_ARGUMENT
+    PRINT WriteCode(J.Json.AppendJson(arr, arr)) = J.INVALID_ARGUMENT
+    PRINT WriteCode(J.Json.SetJsonAt(arr, 0, arr)) = J.INVALID_ARGUMENT
+    PRINT J.Json.Length(obj), J.Json.Length(arr)
+
+    // Invalid UTF-16 surrogates, raw control characters, and float overflow fail cleanly.
+    PRINT ParseCode("\"\\uD800\"") = J.PARSE_FAILED
+    PRINT ParseCode("\"\\uDC00\"") = J.PARSE_FAILED
+    PRINT ParseCode("\"\\uD800abc\"") = J.PARSE_FAILED
+    PRINT ParseCode("\"\\uD800\\u0041\"") = J.PARSE_FAILED
+    LET rawCtrl AS STRING OR Error = CHAR(7)
+    IF rawCtrl IS STRING THEN
+        PRINT ParseCode("\"" + rawCtrl + "\"") = J.PARSE_FAILED
+    END IF
+    PRINT ParseCode("1e309") = J.PARSE_FAILED
+
+    // INT64 extremes round-trip through Parse and Stringify.
+    LET bounds AS J.Json OR Error = J.Json.Parse("[-9223372036854775808,9223372036854775807]")
+    IF bounds IS J.Json THEN
+        PRINT J.Json.GetIntegerAt(bounds, 0), J.Json.GetIntegerAt(bounds, 1)
+    END IF
+
+    // Descriptive Error.Message is not just the raw method name.
+    LET missing AS INT64 OR Error = J.Json.GetInteger(obj, "absent")
+    IF missing IS Error THEN
+        PRINT missing.Code = J.NOT_FOUND, missing.Message <> "GetInteger", LEN(missing.Message) > 0
+    END IF
+END FUNCTION
+"#,
+        "TRUE\nTRUE\nTRUE\nTRUE\nTRUE\nTRUE\nTRUE\nTRUE\nTRUE\nTRUE\nTRUE\nTRUE\n0 1\nTRUE\nTRUE\nTRUE\nTRUE\nTRUE\nTRUE\n-9223372036854775808 9223372036854775807\nTRUE TRUE TRUE\n",
+    );
+}
