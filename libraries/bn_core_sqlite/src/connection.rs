@@ -13,8 +13,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use rusqlite::config::DbConfig;
 use rusqlite::fallible_iterator::FallibleIterator;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+use rusqlite::limits::Limit;
 use rusqlite::types::Value;
 use rusqlite::{Batch, Connection, OpenFlags, Statement};
 
@@ -218,6 +220,17 @@ fn finish_open(
     connection
         .busy_timeout(SQLITE_BUSY_TIMEOUT)
         .map_err(SqliteFailure::from)?;
+    // Extension loading stays disabled (rusqlite does not enable
+    // load_extension and the authorizer refuses load_extension()).
+    connection
+        .set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)
+        .map_err(SqliteFailure::from)?;
+    connection
+        .set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)
+        .map_err(SqliteFailure::from)?;
+    connection
+        .set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)
+        .map_err(SqliteFailure::from)?;
     connection
         .pragma_update(None, "temp_store", "MEMORY")
         .map_err(SqliteFailure::from)?;
@@ -248,9 +261,15 @@ fn authorize_statement(context: AuthContext<'_>) -> Authorization {
         AuthAction::Pragma {
             pragma_name,
             pragma_value: Some(_),
-        } if ["temp_store", "temp_store_directory", "data_store_directory"]
-            .iter()
-            .any(|setting| setting.eq_ignore_ascii_case(pragma_name)) =>
+        } if [
+            "temp_store",
+            "temp_store_directory",
+            "data_store_directory",
+            "writable_schema",
+            "trusted_schema",
+        ]
+        .iter()
+        .any(|setting| setting.eq_ignore_ascii_case(pragma_name)) =>
         {
             Authorization::Deny
         }

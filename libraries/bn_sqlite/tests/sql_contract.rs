@@ -293,3 +293,74 @@ END FUNCTION
         "read TRUE\nmemory 0\n",
     );
 }
+
+const ENGINE_BOUNDARIES: &str = "
+FUNCTION CheckBoundaries(label AS STRING, conn AS Sqlite.Connection) AS VOID
+    PRINT label, \"attach\", Code(conn.Exec(\"ATTACH DATABASE 'escape.db' AS other\")) = Sqlite.POLICY_DENIED
+    PRINT label, \"vacuum\", Code(conn.Exec(\"VACUUM INTO 'escape_vac.db'\")) = Sqlite.POLICY_DENIED
+    PRINT label, \"load_ext\", QueryCode(conn.Query(\"SELECT load_extension('nope')\")) = Sqlite.POLICY_DENIED
+    PRINT label, \"temp_store\", Code(conn.Exec(\"PRAGMA temp_store = FILE\")) = Sqlite.POLICY_DENIED
+    PRINT label, \"writable_schema\", Code(conn.Exec(\"PRAGMA writable_schema = ON\")) = Sqlite.POLICY_DENIED
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET disk AS Sqlite.Connection OR Error = Sqlite.Open(\"app.db\")
+    IF disk IS Sqlite.Connection THEN
+        Run(disk, \"CREATE TABLE IF NOT EXISTS t(n INTEGER, label TEXT)\")
+        Run(disk, \"DELETE FROM t\")
+        Run(disk, \"INSERT INTO t VALUES (1, 'ok')\")
+        Run(disk, \"INSERT INTO t VALUES (2, NULL)\")
+        LET q AS Data.DataFrame OR Error = disk.Query(\"SELECT n, label FROM t ORDER BY n\")
+        IF q IS Data.DataFrame THEN
+            PRINT \"row0\", q.GetInt64(0, \"n\"), q.GetString(0, \"label\")
+            PRINT \"row1_na\", q.GetString(1, \"label\") IS NA
+        END IF
+        CheckBoundaries(\"disk\", disk)
+        PRINT \"close_disk\", Code(disk.Close())
+    END IF
+    LET mem AS Sqlite.Connection OR Error = Sqlite.Open(\":memory:\")
+    IF mem IS Sqlite.Connection THEN
+        CheckBoundaries(\"mem\", mem)
+        PRINT \"close_mem\", Code(mem.Close())
+    END IF
+    PRINT \"uri_literal\", OpenCode(Sqlite.OpenReadOnly(\"file:app.db?mode=ro\")) = Sqlite.FILE_NOT_FOUND
+END FUNCTION
+";
+
+#[test]
+fn engine_boundaries_block_escapes_on_disk_and_memory() {
+    let label = "sqlite-engine-boundaries";
+    let dir = ScratchDir::new(label);
+    let main = dir.join("main.bn");
+    let source = format!("{HELPERS}{OPEN_CODE}{ENGINE_BOUNDARIES}");
+    assert!(fs::write(&main, source).is_ok(), "write main.bn");
+    assert_outputs(
+        label,
+        SQLITE.run_three_modes_in(&dir, label, &main),
+        concat!(
+            "row0 1 ok\n",
+            "row1_na TRUE\n",
+            "disk attach TRUE\n",
+            "disk vacuum TRUE\n",
+            "disk load_ext TRUE\n",
+            "disk temp_store TRUE\n",
+            "disk writable_schema TRUE\n",
+            "close_disk 0\n",
+            "mem attach TRUE\n",
+            "mem vacuum TRUE\n",
+            "mem load_ext TRUE\n",
+            "mem temp_store TRUE\n",
+            "mem writable_schema TRUE\n",
+            "close_mem 0\n",
+            "uri_literal TRUE\n",
+        ),
+    );
+    assert!(
+        !dir.join("escape.db").exists(),
+        "ATTACH must not create escape.db"
+    );
+    assert!(
+        !dir.join("escape_vac.db").exists(),
+        "VACUUM INTO must not create escape_vac.db"
+    );
+}

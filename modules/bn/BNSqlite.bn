@@ -153,7 +153,9 @@ FUNCTION AddColumn(table AS Data.DataFrame, rows AS Rows, column AS INTEGER, cou
     IF kind = KIND_STRING THEN
         LET texts AS STRING[count]
         FOR row AS INTEGER = 0 TO count - 1
-            texts[row] = rows.StringAt(row, column)
+            IF NOT rows.IsNull(row, column) THEN
+                texts[row] = rows.StringAt(row, column)
+            END IF
         END FOR
         LET added AS VOID OR Error = table.AddStringColumn(name, texts)
         IF added IS Error THEN
