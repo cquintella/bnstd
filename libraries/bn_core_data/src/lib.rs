@@ -58,6 +58,63 @@ pub enum StoredValue {
     Handle(u64),
 }
 
+/// Key view used by indexed `DataFrame` joins without cloning string cells.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum StoredJoinKey<'a> {
+    Boolean(bool),
+    Integer(i64),
+    Float(u64),
+    String(&'a [u8]),
+    Bytes(&'a [u8]),
+    Null,
+    EndOfFile,
+    Handle(u64),
+}
+
+/// Extracts a hashable join key from a cell value (`None` for non-matching
+/// values such as `NA` or floating-point `NaN`).
+pub trait JoinKeySource {
+    type Key<'a>: Eq + std::hash::Hash
+    where
+        Self: 'a;
+
+    fn join_key(&self) -> Option<Self::Key<'_>>;
+}
+
+impl JoinKeySource for StoredValue {
+    type Key<'a> = StoredJoinKey<'a>;
+
+    fn join_key(&self) -> Option<Self::Key<'_>> {
+        match self {
+            Self::Boolean(value) => Some(StoredJoinKey::Boolean(*value)),
+            Self::Integer(value) => Some(StoredJoinKey::Integer(*value)),
+            Self::Float(value) => {
+                if value.is_nan() {
+                    None
+                } else if *value == 0.0 {
+                    Some(StoredJoinKey::Float(0.0_f64.to_bits()))
+                } else {
+                    Some(StoredJoinKey::Float(value.to_bits()))
+                }
+            }
+            Self::String(bytes) => Some(StoredJoinKey::String(bytes.as_slice())),
+            Self::Bytes(bytes) => Some(StoredJoinKey::Bytes(bytes.as_slice())),
+            Self::Null => Some(StoredJoinKey::Null),
+            Self::NotAvailable => None,
+            Self::EndOfFile => Some(StoredJoinKey::EndOfFile),
+            Self::Handle(handle) => Some(StoredJoinKey::Handle(*handle)),
+        }
+    }
+}
+
+impl JoinKeySource for i32 {
+    type Key<'a> = Self;
+
+    fn join_key(&self) -> Option<Self::Key<'_>> {
+        Some(*self)
+    }
+}
+
 /// The ARC class name for `BNData.DataFrame` payloads.
 pub const DATAFRAME_ARC_CLASS: &std::ffi::CStr = c"BNData.DataFrame";
 

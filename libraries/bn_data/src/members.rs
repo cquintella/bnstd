@@ -742,7 +742,6 @@ fn join(
                 left_label,
                 right_label,
                 kind,
-                equals: |a, b| a == b,
                 is_not_available,
                 not_available: &missing,
             },
