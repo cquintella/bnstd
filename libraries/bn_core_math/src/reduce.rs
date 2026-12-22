@@ -183,13 +183,10 @@ where
             Reduction::Float(shape::kurtosis(floats, Estimator::Population))
         }
         Statistic::Range => Reduction::Float(range(floats)),
-        Statistic::Median => {
-            let sorted = Sorted::of(values)?;
-            Reduction::Float(median_of(&sorted, 0, sorted.len()))
-        }
-        Statistic::Quartile1 => Reduction::Float(lower_hinge(&Sorted::of(values)?)),
-        Statistic::Quartile3 => Reduction::Float(upper_hinge(&Sorted::of(values)?)),
-        Statistic::Mode => mode_of_sorted(&Sorted::of(values)?),
+        Statistic::Median => Reduction::Float(median_of_elements(values)?),
+        Statistic::Quartile1 => Reduction::Float(lower_hinge_of_elements(values)?),
+        Statistic::Quartile3 => Reduction::Float(upper_hinge_of_elements(values)?),
+        Statistic::Mode => mode_of_elements(values)?,
     })
 }
 
@@ -294,35 +291,174 @@ fn range(mut values: impl Values) -> f64 {
     maximum - minimum
 }
 
-/// The median of the `length` sorted elements from `start`: the middle one,
-/// or the midpoint of the two middle ones; `NAN` when empty.
-fn median_of<T: Element>(sorted: &Sorted<T>, start: usize, length: usize) -> f64 {
-    let middle = start + length / 2;
-    match length {
-        0 => f64::NAN,
-        odd if odd % 2 == 1 => sorted.at(middle),
-        _ => sorted.at(middle - 1).midpoint(sorted.at(middle)),
+/// Minimum vector length where a 256-bucket stack histogram beats selection or
+/// sort for 8-bit integer domains.
+const HISTOGRAM_8_THRESHOLD: usize = 128;
+
+/// Minimum vector length where a 65,536-bucket histogram beats selection/sort
+/// for 16-bit integer domains.
+const HISTOGRAM_16_THRESHOLD: usize = 16_384;
+
+/// Selects the ordered elements at `low_index` and `high_index` (where
+/// `high_index == low_index` or `high_index == low_index + 1`) from an
+/// unsorted copy in O(n) time via `select_nth_unstable_by`.
+fn select_adjacent<T: Element>(
+    values: impl ExactSizeIterator<Item = T>,
+    low_index: usize,
+    high_index: usize,
+) -> Result<(f64, f64), AllocationFailed> {
+    if T::HISTOGRAM_BUCKETS == Some(256) && values.len() >= HISTOGRAM_8_THRESHOLD {
+        let mut counts = [0usize; 256];
+        for value in values {
+            counts[value.to_bucket()] += 1;
+        }
+        return Ok(histogram_select_pair::<T>(&counts, low_index, high_index));
     }
+    if T::HISTOGRAM_BUCKETS == Some(65_536) && values.len() >= HISTOGRAM_16_THRESHOLD {
+        let mut counts = Vec::new();
+        counts
+            .try_reserve_exact(65_536)
+            .map_err(|_| AllocationFailed)?;
+        counts.resize(65_536, 0usize);
+        for value in values {
+            counts[value.to_bucket()] += 1;
+        }
+        return Ok(histogram_select_pair::<T>(&counts, low_index, high_index));
+    }
+    let mut copy = Sorted::copy_unsorted(values)?;
+    let (left, pivot, _) = copy.select_nth_unstable_by(high_index, T::order);
+    let high = pivot.widen();
+    if low_index == high_index {
+        return Ok((high, high));
+    }
+    let low = left
+        .iter()
+        .copied()
+        .reduce(|a, b| if T::order(&a, &b).is_gt() { a } else { b })
+        .map_or(high, T::widen);
+    Ok((low, high))
+}
+
+fn histogram_select_pair<T: Element>(
+    counts: &[usize],
+    low_index: usize,
+    high_index: usize,
+) -> (f64, f64) {
+    let mut seen = 0usize;
+    let mut low = None;
+    for (bucket, &count) in counts.iter().enumerate() {
+        if count == 0 {
+            continue;
+        }
+        let next_seen = seen + count;
+        if low.is_none() && low_index < next_seen {
+            low = Some(T::from_bucket(bucket));
+        }
+        if high_index < next_seen {
+            let high = T::from_bucket(bucket);
+            return (low.unwrap_or(high), high);
+        }
+        seen = next_seen;
+    }
+    (f64::NAN, f64::NAN)
+}
+
+fn histogram_mode<T: Element>(counts: &[usize]) -> Reduction {
+    let mut best: Option<(usize, usize)> = None;
+    let mut tie = false;
+    for (bucket, &count) in counts.iter().enumerate() {
+        if count == 0 {
+            continue;
+        }
+        match best {
+            Some((_, best_count)) if count == best_count => tie = true,
+            Some((_, best_count)) if count < best_count => {}
+            _ => {
+                best = Some((bucket, count));
+                tie = false;
+            }
+        }
+    }
+    match best {
+        Some((bucket, _)) if !tie => Reduction::Float(T::from_bucket(bucket)),
+        _ => Reduction::Na,
+    }
+}
+
+fn median_in_range<T: Element>(
+    values: impl ExactSizeIterator<Item = T>,
+    start: usize,
+    length: usize,
+) -> Result<f64, AllocationFailed> {
+    if length == 0 {
+        return Ok(f64::NAN);
+    }
+    let middle = start + length / 2;
+    if length % 2 == 1 {
+        let (mid, _) = select_adjacent(values, middle, middle)?;
+        Ok(mid)
+    } else {
+        let (low, high) = select_adjacent(values, middle - 1, middle)?;
+        Ok(low.midpoint(high))
+    }
+}
+
+fn median_of_elements<T: Element>(
+    values: impl ExactSizeIterator<Item = T>,
+) -> Result<f64, AllocationFailed> {
+    let length = values.len();
+    median_in_range(values, 0, length)
 }
 
 /// `QUARTILE1`, Tukey's lower hinge: the median of the lower half, which
 /// leaves out the overall median when `n` is odd; `NAN` below two values.
-fn lower_hinge<T: Element>(sorted: &Sorted<T>) -> f64 {
-    let length = sorted.len();
+fn lower_hinge_of_elements<T: Element>(
+    values: impl ExactSizeIterator<Item = T>,
+) -> Result<f64, AllocationFailed> {
+    let length = values.len();
     if length < 2 {
-        return f64::NAN;
+        return Ok(f64::NAN);
     }
-    median_of(sorted, 0, length / 2)
+    median_in_range(values, 0, length / 2)
 }
 
 /// `QUARTILE3`, Tukey's upper hinge; `NAN` below two values.
-fn upper_hinge<T: Element>(sorted: &Sorted<T>) -> f64 {
-    let length = sorted.len();
+fn upper_hinge_of_elements<T: Element>(
+    values: impl ExactSizeIterator<Item = T>,
+) -> Result<f64, AllocationFailed> {
+    let length = values.len();
     if length < 2 {
-        return f64::NAN;
+        return Ok(f64::NAN);
     }
     let start = length.div_ceil(2);
-    median_of(sorted, start, length - start)
+    median_in_range(values, start, length - start)
+}
+
+fn mode_of_elements<T: Element>(
+    values: impl ExactSizeIterator<Item = T>,
+) -> Result<Reduction, AllocationFailed> {
+    if values.len() == 0 {
+        return Ok(Reduction::Na);
+    }
+    if T::HISTOGRAM_BUCKETS == Some(256) && values.len() >= HISTOGRAM_8_THRESHOLD {
+        let mut counts = [0usize; 256];
+        for value in values {
+            counts[value.to_bucket()] += 1;
+        }
+        return Ok(histogram_mode::<T>(&counts));
+    }
+    if T::HISTOGRAM_BUCKETS == Some(65_536) && values.len() >= HISTOGRAM_16_THRESHOLD {
+        let mut counts = Vec::new();
+        counts
+            .try_reserve_exact(65_536)
+            .map_err(|_| AllocationFailed)?;
+        counts.resize(65_536, 0usize);
+        for value in values {
+            counts[value.to_bucket()] += 1;
+        }
+        return Ok(histogram_mode::<T>(&counts));
+    }
+    Ok(mode_of_sorted(&Sorted::of(values)?))
 }
 
 /// The unique most frequent value of `sorted` (no `NAN`), or `NA` on a tie
@@ -399,11 +535,11 @@ where
     {
         return Ok(f64::NAN);
     }
-    let sorted = Sorted::of(values)?;
-    let index = 1.0 + (sorted.len() - 1) as f64 * p;
+    let length = values.len();
+    let index = 1.0 + (length - 1) as f64 * p;
     let lower = index.floor() as usize;
     let upper = index.ceil() as usize;
-    let (low, high) = (sorted.at(lower - 1), sorted.at(upper - 1));
+    let (low, high) = select_adjacent(values, lower - 1, upper - 1)?;
     Ok(if index > lower as f64 && high != low {
         let weight = index - lower as f64;
         (1.0 - weight) * low + weight * high

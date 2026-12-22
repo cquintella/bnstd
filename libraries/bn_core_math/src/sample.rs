@@ -28,11 +28,25 @@ impl<I: Iterator<Item = f64> + Clone + ExactSizeIterator> Values for I {}
 /// One element of a numeric vector: its `FLOAT` value and the order the
 /// sort of an order statistic uses.
 pub trait Element: Copy {
+    /// Fixed histogram bucket count for small integer domains (`256` for 8-bit,
+    /// `65_536` for 16-bit), or `None` for wider or floating-point types.
+    const HISTOGRAM_BUCKETS: Option<usize> = None;
+
     /// The element converted to `FLOAT` (bnmath.md).
     fn widen(self) -> f64;
     /// The order of the sort: total, and agreeing with [`f64::total_cmp`]
     /// on the widened values (`-0.0` below `0.0`).
     fn order(&self, other: &Self) -> Ordering;
+    /// Maps an element of a histogram-eligible type into `0..buckets` in
+    /// strictly ascending order.
+    fn to_bucket(self) -> usize {
+        0
+    }
+    /// Inverts [`Self::to_bucket`] into the widened `FLOAT` value.
+    #[must_use]
+    fn from_bucket(_bucket: usize) -> f64 {
+        f64::NAN
+    }
 }
 
 macro_rules! integer_element {
@@ -54,7 +68,91 @@ macro_rules! integer_element {
     )*};
 }
 
-integer_element!(u8, i8, i16, u16, i32, u32, i64, u64);
+impl Element for u8 {
+    const HISTOGRAM_BUCKETS: Option<usize> = Some(256);
+
+    fn widen(self) -> f64 {
+        f64::from(self)
+    }
+
+    fn order(&self, other: &Self) -> Ordering {
+        self.cmp(other)
+    }
+
+    fn to_bucket(self) -> usize {
+        usize::from(self)
+    }
+
+    #[allow(clippy::cast_precision_loss, reason = "bucket is in 0..256")]
+    fn from_bucket(bucket: usize) -> f64 {
+        bucket as f64
+    }
+}
+
+impl Element for i8 {
+    const HISTOGRAM_BUCKETS: Option<usize> = Some(256);
+
+    fn widen(self) -> f64 {
+        f64::from(self)
+    }
+
+    fn order(&self, other: &Self) -> Ordering {
+        self.cmp(other)
+    }
+
+    fn to_bucket(self) -> usize {
+        usize::from(self.to_ne_bytes()[0] ^ 0x80)
+    }
+
+    #[allow(clippy::cast_precision_loss, reason = "bucket is in 0..256")]
+    fn from_bucket(bucket: usize) -> f64 {
+        bucket as f64 - 128.0
+    }
+}
+
+impl Element for u16 {
+    const HISTOGRAM_BUCKETS: Option<usize> = Some(65_536);
+
+    fn widen(self) -> f64 {
+        f64::from(self)
+    }
+
+    fn order(&self, other: &Self) -> Ordering {
+        self.cmp(other)
+    }
+
+    fn to_bucket(self) -> usize {
+        usize::from(self)
+    }
+
+    #[allow(clippy::cast_precision_loss, reason = "bucket is in 0..65536")]
+    fn from_bucket(bucket: usize) -> f64 {
+        bucket as f64
+    }
+}
+
+impl Element for i16 {
+    const HISTOGRAM_BUCKETS: Option<usize> = Some(65_536);
+
+    fn widen(self) -> f64 {
+        f64::from(self)
+    }
+
+    fn order(&self, other: &Self) -> Ordering {
+        self.cmp(other)
+    }
+
+    fn to_bucket(self) -> usize {
+        usize::from(u16::from_ne_bytes(self.to_ne_bytes()) ^ 0x8000)
+    }
+
+    #[allow(clippy::cast_precision_loss, reason = "bucket is in 0..65536")]
+    fn from_bucket(bucket: usize) -> f64 {
+        bucket as f64 - 32_768.0
+    }
+}
+
+integer_element!(i32, u32, i64, u64);
 
 impl Element for f32 {
     fn widen(self) -> f64 {
@@ -86,13 +184,14 @@ pub struct AllocationFailed;
 pub struct Sorted<T>(Vec<T>);
 
 impl<T: Element> Sorted<T> {
-    /// Copies and sorts `values`.
+    /// Copies `values` into a fallibly reserved buffer without sorting.
     ///
     /// # Errors
     ///
-    /// `AllocationFailed` when the copy cannot be allocated: the allocation
-    /// is fallible, and its size is the count `values` reports.
-    pub fn of(values: impl ExactSizeIterator<Item = T>) -> Result<Self, AllocationFailed> {
+    /// `AllocationFailed` when the copy cannot be allocated.
+    pub fn copy_unsorted(
+        values: impl ExactSizeIterator<Item = T>,
+    ) -> Result<Vec<T>, AllocationFailed> {
         let count = values.len();
         let mut copy = Vec::new();
         copy.try_reserve_exact(count)
@@ -100,6 +199,17 @@ impl<T: Element> Sorted<T> {
         // At most the reserved count, so the copy never grows past what was
         // allocated even if the iterator miscounted.
         copy.extend(values.take(count));
+        Ok(copy)
+    }
+
+    /// Copies and sorts `values`.
+    ///
+    /// # Errors
+    ///
+    /// `AllocationFailed` when the copy cannot be allocated: the allocation
+    /// is fallible, and its size is the count `values` reports.
+    pub fn of(values: impl ExactSizeIterator<Item = T>) -> Result<Self, AllocationFailed> {
+        let mut copy = Self::copy_unsorted(values)?;
         copy.sort_unstable_by(T::order);
         Ok(Self(copy))
     }
