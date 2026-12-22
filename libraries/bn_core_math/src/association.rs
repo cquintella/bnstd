@@ -15,13 +15,44 @@ use crate::sample::Values;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LengthMismatch;
 
-/// The power of two that brings overflowing sums back into range: values
-/// up to `2^1024 · 2^-540 = 2^484` give products up to `2^970`, which
-/// leaves room for `2^54` values. Scaling by a power of two is exact.
-const ASSOCIATION_SCALE_EXPONENT: i32 = 540;
+/// Biased binary64 exponent bounds whose squares and cross-products neither
+/// overflow nor underflow for any addressable vector length (`|v| in [2^-250, 2^250]`).
+const SAFE_MIN_BIASED_EXPONENT: i32 = 1023 - 250;
+const SAFE_MAX_BIASED_EXPONENT: i32 = 1023 + 250;
+const MAX_EXACT_SCALE_EXPONENT: i32 = 1022;
 
-/// The compensated sums of the corrected two-pass algorithm for `x · scale`
-/// and `y · scale`, with `d = x - mean(x)` and `e = y - mean(y)`.
+/// Exact power-of-two exponent bringing `values` into normal magnitude without
+/// rounding, or `0` when all values already sit in `[2^-250, 2^250]` (or zero).
+fn axis_scale_exponent(values: impl Values) -> i32 {
+    let max_abs = values.fold(0.0_f64, |acc, v| acc.max(v.abs()));
+    if max_abs == 0.0 || !max_abs.is_finite() {
+        return 0;
+    }
+    let biased = i32::try_from((max_abs.to_bits() >> 52) & 0x7FF).unwrap_or(0);
+    if (SAFE_MIN_BIASED_EXPONENT..=SAFE_MAX_BIASED_EXPONENT).contains(&biased) {
+        return 0;
+    }
+    if biased == 0 {
+        MAX_EXACT_SCALE_EXPONENT
+    } else {
+        (1023 - biased).clamp(-MAX_EXACT_SCALE_EXPONENT, MAX_EXACT_SCALE_EXPONENT)
+    }
+}
+
+/// Restores `value` after scaling `x` by `2^exp_x` and `y` by `2^exp_y`.
+fn unscale_product(value: f64, exp_x: i32, exp_y: i32) -> f64 {
+    let restore = -(exp_x + exp_y);
+    if restore == 0 {
+        return value;
+    }
+    let half = restore / 2;
+    let rest = restore - half;
+    value * 2f64.powi(half) * 2f64.powi(rest)
+}
+
+/// The compensated sums of the corrected two-pass algorithm for `x · scale_x`
+/// and `y · scale_y`, with `d = x · scale_x - mean(x · scale_x)` and
+/// `e = y · scale_y - mean(y · scale_y)`.
 struct CoMoments {
     count: f64,
     deviation_x_sum: f64,
@@ -34,19 +65,19 @@ struct CoMoments {
 impl CoMoments {
     /// The sums, or `None` when one of them overflows.
     #[allow(clippy::cast_precision_loss)] // n beyond 2^53 values is not addressable
-    fn of(x: impl Values, y: impl Values, scale: f64) -> Option<Self> {
+    fn of(x: impl Values, y: impl Values, scale_x: f64, scale_y: f64) -> Option<Self> {
         let count = x.len() as f64;
         let (mean_x, mean_y) = (
-            scaled_mean(x.clone(), scale, count),
-            scaled_mean(y.clone(), scale, count),
+            scaled_mean(x.clone(), scale_x, count),
+            scaled_mean(y.clone(), scale_y, count),
         );
         if !mean_x.is_finite() || !mean_y.is_finite() {
             return None;
         }
         let mut sums = [(); 5].map(|()| CompensatedSum::new());
         for (x, y) in x.zip(y) {
-            let d = x * scale - mean_x;
-            let e = y * scale - mean_y;
+            let d = x * scale_x - mean_x;
+            let e = y * scale_y - mean_y;
             for (sum, term) in sums.iter_mut().zip([d, e, d * e, d * d, e * e]) {
                 sum.add(term);
             }
@@ -117,7 +148,7 @@ pub fn covariance(x: &[f64], y: &[f64]) -> Result<f64, LengthMismatch> {
 /// Never: values scaled by `2^-540` cannot overflow the sums.
 #[allow(
     clippy::expect_used,
-    reason = "proved: values scaled by 2^-540 cannot overflow the sums"
+    reason = "proved: independently normalized axes keep every product within normal binary64 range"
 )]
 pub fn covariance_values(x: impl Values, y: impl Values) -> Result<f64, LengthMismatch> {
     if x.len() != y.len() {
@@ -126,17 +157,12 @@ pub fn covariance_values(x: impl Values, y: impl Values) -> Result<f64, LengthMi
     if !defined(x.clone(), y.clone()) {
         return Ok(f64::NAN);
     }
-    let divisor = |moments: &CoMoments| moments.count - 1.0;
-    if let Some(moments) = CoMoments::of(x.clone(), y.clone(), 1.0)
-        && moments.co_moment().is_finite()
-    {
-        return Ok(moments.co_moment() / divisor(&moments));
-    }
-    let unscale = 2f64.powi(ASSOCIATION_SCALE_EXPONENT);
-    let moments = CoMoments::of(x, y, 2f64.powi(-ASSOCIATION_SCALE_EXPONENT))
-        .expect("scaled values cannot overflow the sums");
-    // Each scaled value carries 2^-540, so the co-moment carries 2^-1080.
-    Ok(moments.co_moment() / divisor(&moments) * unscale * unscale)
+    let exp_x = axis_scale_exponent(x.clone());
+    let exp_y = axis_scale_exponent(y.clone());
+    let moments = CoMoments::of(x, y, 2f64.powi(exp_x), 2f64.powi(exp_y))
+        .expect("normalized axes cannot overflow the sums");
+    let scaled = moments.co_moment() / (moments.count - 1.0);
+    Ok(unscale_product(scaled, exp_x, exp_y))
 }
 
 /// `BNMath.Correlation`, Pearson's, held in `[-1, 1]` as R's `cor`. A
@@ -165,7 +191,7 @@ pub fn correlation(x: &[f64], y: &[f64]) -> Result<f64, LengthMismatch> {
 /// Never: values scaled by `2^-540` cannot overflow the sums.
 #[allow(
     clippy::expect_used,
-    reason = "proved: values scaled by 2^-540 cannot overflow the sums"
+    reason = "proved: independently normalized axes keep every product within normal binary64 range"
 )]
 pub fn correlation_values(x: impl Values, y: impl Values) -> Result<f64, LengthMismatch> {
     if x.len() != y.len() {
@@ -174,10 +200,10 @@ pub fn correlation_values(x: impl Values, y: impl Values) -> Result<f64, LengthM
     if !defined(x.clone(), y.clone()) || constant(x.clone()) || constant(y.clone()) {
         return Ok(f64::NAN);
     }
-    let moments = CoMoments::of(x.clone(), y.clone(), 1.0)
-        .filter(|moments| moments.co_moment().is_finite())
-        .or_else(|| CoMoments::of(x, y, 2f64.powi(-ASSOCIATION_SCALE_EXPONENT)))
-        .expect("scaled values cannot overflow the sums");
+    let exp_x = axis_scale_exponent(x.clone());
+    let exp_y = axis_scale_exponent(y.clone());
+    let moments = CoMoments::of(x, y, 2f64.powi(exp_x), 2f64.powi(exp_y))
+        .expect("normalized axes cannot overflow the sums");
     let (spread_x, spread_y) = (moments.spread_x(), moments.spread_y());
     if spread_x <= 0.0 || spread_y <= 0.0 {
         return Ok(f64::NAN);
