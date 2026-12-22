@@ -10,7 +10,7 @@ use std::ffi::c_char;
 use std::sync::{Mutex, MutexGuard};
 
 use bn_core_data::{DATAFRAME_ARC_CLASS, DataFailure, DataFrameResource, StoredValue};
-use bn_provider_abi::abi_types::bn_ctx;
+use bn_provider_abi::abi_types::{HOST_STRING_MAX_BYTES, bn_ctx};
 use bn_provider_abi::host::{
     Outcome, alloc_host_text, destroy_arc_payload, read_host_text, record_error,
     register_arc_payload, resolve_arc_ref,
@@ -25,9 +25,8 @@ type Payload = Mutex<Frame>;
 /// A `BNData` member's operation name, as its `Error.Operation` reports it.
 pub(crate) type Operation = &'static str;
 
-/// No bound beyond the host's own: BNData only borrows a `STRING` argument
-/// for the call, and `bndata.md` declares no length limit.
-const TEXT_BOUND: usize = usize::MAX;
+/// Host string transfer bound (`HOST_STRING_MAX_BYTES`).
+const TEXT_BOUND: usize = HOST_STRING_MAX_BYTES;
 
 /// Reports `failure` as the `Error` of `operation` and returns its status.
 pub(crate) fn failed(ctx: Option<&bn_ctx>, operation: Operation, failure: &DataFailure) -> i32 {
@@ -62,6 +61,12 @@ pub(crate) fn text(ctx: &bn_ctx, value: *const c_char) -> Result<&str, DataFailu
 
 /// `value` as a host-owned `STRING` result.
 pub(crate) fn host_text(ctx: &bn_ctx, value: &str) -> Result<*mut c_char, DataFailure> {
+    if value.len() > TEXT_BOUND {
+        return Err(DataFailure::AllocationTooLarge {
+            column: String::new(),
+            statistic: "STRING".into(),
+        });
+    }
     alloc_host_text(ctx, value, TEXT_BOUND).ok_or_else(|| {
         DataFailure::InvalidArgument(bn_core_data::catalog::text("msg.host_string_failed").into())
     })
