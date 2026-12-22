@@ -30,9 +30,16 @@ error.utf8 = text is not valid UTF-8: {detail}
 
 needle.syntax_error = syntax error
 needle.unrecognized_token = unrecognized token
+needle.incomplete_input = incomplete input
 needle.no_such_table = no such table
 needle.no_such_column = no such column
 needle.no_such_index = no such index
+needle.no_such_view = no such view
+needle.too_many_columns = too many columns
+needle.too_many_terms = too many terms
+needle.too_many_sql_variables = too many sql variables
+needle.expression_tree_too_large = expression tree is too large
+needle.statement_too_long = statement too long
 
 error.concurrent_mutation = database file identity changed concurrently during open
 error.path_traversal = directory traversal (..) and null bytes are not permitted

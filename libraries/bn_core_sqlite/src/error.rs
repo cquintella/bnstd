@@ -109,6 +109,44 @@ impl SqliteFailure {
     }
 }
 
+fn contains_any(lower: &str, keys: &[&str]) -> bool {
+    keys.iter()
+        .any(|key| lower.contains(crate::catalog::text(key)))
+}
+
+/// Classifies an engine error whose primary SQLite code is generic (`SQLITE_ERROR`)
+/// or unmapped, using cataloged message patterns once for all entry points.
+fn classify_message(text: String) -> SqliteFailure {
+    const SYNTAX_NEEDLES: &[&str] = &[
+        "needle.syntax_error",
+        "needle.unrecognized_token",
+        "needle.incomplete_input",
+    ];
+    const LIMIT_NEEDLES: &[&str] = &[
+        "needle.too_many_columns",
+        "needle.too_many_terms",
+        "needle.too_many_sql_variables",
+        "needle.expression_tree_too_large",
+        "needle.statement_too_long",
+    ];
+    const SCHEMA_NEEDLES: &[&str] = &[
+        "needle.no_such_table",
+        "needle.no_such_column",
+        "needle.no_such_index",
+        "needle.no_such_view",
+    ];
+    let lower = text.to_ascii_lowercase();
+    if contains_any(&lower, SYNTAX_NEEDLES) {
+        SqliteFailure::SyntaxError(text)
+    } else if contains_any(&lower, LIMIT_NEEDLES) {
+        SqliteFailure::LimitExceeded(text)
+    } else if contains_any(&lower, SCHEMA_NEEDLES) {
+        SqliteFailure::SchemaError(text)
+    } else {
+        SqliteFailure::Internal(text)
+    }
+}
+
 impl From<rusqlite::Error> for SqliteFailure {
     fn from(err: rusqlite::Error) -> Self {
         match err {
@@ -120,28 +158,17 @@ impl From<rusqlite::Error> for SqliteFailure {
                     ffi::SQLITE_LOCKED => Self::Locked(text),
                     ffi::SQLITE_READONLY => Self::ReadOnly(text),
                     ffi::SQLITE_AUTH => Self::PolicyDenied(text),
-                    ffi::SQLITE_CANTOPEN => Self::AccessDenied(text),
+                    ffi::SQLITE_PERM | ffi::SQLITE_CANTOPEN => Self::AccessDenied(text),
                     ffi::SQLITE_CORRUPT | ffi::SQLITE_NOTADB => Self::Corrupt(text),
                     ffi::SQLITE_CONSTRAINT => Self::ConstraintViolation(text),
                     ffi::SQLITE_SCHEMA => Self::SchemaError(text),
                     ffi::SQLITE_MISMATCH => Self::TypeMismatch(text),
                     ffi::SQLITE_MISUSE => Self::Misuse(text),
-                    ffi::SQLITE_ABORT | ffi::SQLITE_IOERR => Self::IoFailed(text),
-                    _ => {
-                        let lower = text.to_ascii_lowercase();
-                        if lower.contains(crate::catalog::text("needle.syntax_error"))
-                            || lower.contains(crate::catalog::text("needle.unrecognized_token"))
-                        {
-                            Self::SyntaxError(text)
-                        } else if lower.contains(crate::catalog::text("needle.no_such_table"))
-                            || lower.contains(crate::catalog::text("needle.no_such_column"))
-                            || lower.contains(crate::catalog::text("needle.no_such_index"))
-                        {
-                            Self::SchemaError(text)
-                        } else {
-                            Self::Internal(text)
-                        }
+                    ffi::SQLITE_TOOBIG => Self::LimitExceeded(text),
+                    ffi::SQLITE_ABORT | ffi::SQLITE_IOERR | ffi::SQLITE_FULL => {
+                        Self::IoFailed(text)
                     }
+                    _ => classify_message(text),
                 }
             }
             rusqlite::Error::FromSqlConversionFailure(_, _, detail) => {
@@ -153,21 +180,7 @@ impl From<rusqlite::Error> for SqliteFailure {
             rusqlite::Error::Utf8Error(detail) => {
                 Self::TypeMismatch(crate::catalog::fill("error.utf8", &[("detail", &detail)]))
             }
-            other => {
-                let msg = other.to_string();
-                let lower = msg.to_ascii_lowercase();
-                if lower.contains(crate::catalog::text("needle.syntax_error"))
-                    || lower.contains(crate::catalog::text("needle.unrecognized_token"))
-                {
-                    Self::SyntaxError(msg)
-                } else if lower.contains(crate::catalog::text("needle.no_such_table"))
-                    || lower.contains(crate::catalog::text("needle.no_such_column"))
-                {
-                    Self::SchemaError(msg)
-                } else {
-                    Self::Internal(msg)
-                }
-            }
+            other => classify_message(other.to_string()),
         }
     }
 }
