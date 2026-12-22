@@ -20,36 +20,12 @@ use bn_core_sqlite::{
     commit, exec, last_insert_rowid, open_connection, query, rollback,
 };
 use bn_provider_abi::abi_types::bn_ctx;
+use bn_provider_abi::arc::InitialOut as Initial;
 use bn_provider_abi::host::{Outcome, export_status, export_with};
 use bn_provider_abi::host_file::authorize_path;
 
 use crate::handles::{ConnectionValue, RowsValue, StatementValue, connection, publish, with};
 use crate::outcome::{Done, Fail, context, count, host_text, index, text};
-
-/// The value an out-slot holds until the member writes its result.
-trait Initial: Copy {
-    const INITIAL: Self;
-}
-
-impl Initial for u64 {
-    const INITIAL: Self = 0;
-}
-
-impl Initial for i64 {
-    const INITIAL: Self = 0;
-}
-
-impl Initial for i32 {
-    const INITIAL: Self = 0;
-}
-
-impl Initial for f64 {
-    const INITIAL: Self = 0.0;
-}
-
-impl Initial for *mut c_char {
-    const INITIAL: Self = std::ptr::null_mut();
-}
 
 /// One `T OR Error` export of `$operation` whose value travels through `out`.
 macro_rules! member {

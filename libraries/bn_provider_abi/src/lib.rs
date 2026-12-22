@@ -6,6 +6,7 @@
 //! Shared ABI-0 boundary for native Basic Next providers.
 
 pub mod abi_types;
+pub mod arc;
 pub mod host;
 pub mod host_file;
 pub mod numeric;

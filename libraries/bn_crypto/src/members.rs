@@ -34,6 +34,7 @@ use bn_core_crypto::crypto_secret::{
 use bn_core_crypto::locked_memory::LockedSecret;
 use bn_core_crypto::{CryptoFailure, CryptoPolicy, crypto, crypto_csprng, crypto_encoding};
 use bn_provider_abi::abi_types::bn_ctx;
+use bn_provider_abi::arc::InitialOut as Initial;
 use bn_provider_abi::host::{Outcome, export_status, export_void, export_with};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -44,27 +45,6 @@ use crate::handles::{
     public_material, publish, secret_key_material, with,
 };
 use crate::outcome::{Done, Fail, boolean, context, count, host_text, optional_text, text};
-
-/// The value an out-slot holds before the member writes its result.
-trait Initial: Copy {
-    const INITIAL: Self;
-}
-
-impl Initial for u64 {
-    const INITIAL: Self = 0;
-}
-
-impl Initial for i64 {
-    const INITIAL: Self = 0;
-}
-
-impl Initial for i32 {
-    const INITIAL: Self = 0;
-}
-
-impl Initial for *mut c_char {
-    const INITIAL: Self = std::ptr::null_mut();
-}
 
 /// One `T OR Error` export whose value travels through `out`.
 macro_rules! member {
