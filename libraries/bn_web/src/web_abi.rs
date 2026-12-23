@@ -455,9 +455,29 @@ pub(crate) fn read_crypto_bytes(ctx: *const bn_ctx, handle: u64) -> Option<Vec<u
 
 // ---- ARC Destructors (panic-safe + alignment-checked via bn_provider_abi) -
 
+#[derive(Default)]
+pub(crate) struct ClientEntry {
+    pub(crate) logger: u64,
+    pub(crate) closed: bool,
+}
+
+pub(crate) fn active_client_logger(
+    ctx: *const bn_ctx,
+    client_handle: u64,
+) -> Result<u64, WebFailure> {
+    match with_arc::<ClientEntry, _>(ctx, client_handle, CLIENT_ARC_CLASS, |entry| {
+        (!entry.closed).then_some(entry.logger)
+    }) {
+        Some(Some(logger)) => Ok(logger),
+        _ => Err(WebFailure::Closed(
+            crate::catalog::text("client.closed").into(),
+        )),
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_client_destroy(payload: *mut c_void) {
-    destroy_arc_payload::<Mutex<u64>>(payload);
+    destroy_arc_payload::<Mutex<ClientEntry>>(payload);
 }
 
 #[unsafe(no_mangle)]

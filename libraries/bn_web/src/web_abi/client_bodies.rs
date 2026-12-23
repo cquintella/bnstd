@@ -78,7 +78,13 @@ fn send_bytes(
                 &WebFailure::InvalidArgument("invalid_url".into()),
             );
         };
-        let bytes = read_crypto_bytes(ctx, body_handle).unwrap_or_default();
+        let Some(bytes) = read_crypto_bytes(ctx, body_handle) else {
+            return record_failure(
+                ctx,
+                operation,
+                &WebFailure::Closed("bytes handle is not live".into()),
+            );
+        };
         let ct = string_text(ctx, content_type);
         do_client_transfer(
             ctx,
@@ -117,8 +123,15 @@ fn send_fields(
                 &WebFailure::InvalidArgument("invalid_url".into()),
             );
         };
-        let enc = with_arc::<crate::web::Fields, _>(ctx, fields, FIELDS_ARC_CLASS, |f| f.encode())
-            .unwrap_or_default();
+        let Some(enc) =
+            with_arc::<crate::web::Fields, _>(ctx, fields, FIELDS_ARC_CLASS, |f| f.encode())
+        else {
+            return record_failure(
+                ctx,
+                operation,
+                &WebFailure::Closed("fields handle is not live".into()),
+            );
+        };
         do_client_transfer(
             ctx,
             operation,
@@ -194,8 +207,15 @@ fn client_post_form(
             &WebFailure::InvalidArgument("invalid_url".into()),
         );
     };
-    let form_value = with_arc::<crate::web::Form, _>(ctx, form, FORM_ARC_CLASS, |f| f.clone())
-        .unwrap_or_default();
+    let Some(form_value) =
+        with_arc::<crate::web::Form, _>(ctx, form, FORM_ARC_CLASS, |f| f.clone())
+    else {
+        return record_failure(
+            ctx,
+            operation,
+            &WebFailure::Closed("form handle is not live".into()),
+        );
+    };
     if !form_value.files.is_empty() && !super::allows_filesystem(ctx) {
         let path = form_value
             .files

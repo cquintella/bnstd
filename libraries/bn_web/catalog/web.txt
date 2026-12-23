@@ -87,3 +87,4 @@ client.tls_timeout = TLS handshake timed out
 client.form_file_missing = form file "{path}" was not found
 client.form_file_denied = form file "{path}" is denied by the execution policy
 client.form_file_io = form file "{path}" cannot be read: {error}
+client.closed = HTTP client is closed

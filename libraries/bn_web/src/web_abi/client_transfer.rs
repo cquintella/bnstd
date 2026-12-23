@@ -7,9 +7,9 @@
 //! the verbs without a body and `RequestMethod`.
 
 use super::{
-    CLIENT_ARC_CLASS, CLIENT_REPLY_ARC_CLASS, HEADERS_ARC_CLASS, QUERY_ARC_CLASS, WebFailure,
-    arc_register, bn_ctx, bn_web_client_reply_destroy, c_char, guarded, log_client_access,
-    record_failure, string_text, with_arc, write_handle,
+    CLIENT_REPLY_ARC_CLASS, HEADERS_ARC_CLASS, QUERY_ARC_CLASS, WebFailure, arc_register, bn_ctx,
+    bn_web_client_reply_destroy, c_char, guarded, log_client_access, record_failure, string_text,
+    with_arc, write_handle,
 };
 
 // ---- Client Transfer C ABI -----------------------------------------------
@@ -26,11 +26,25 @@ pub(crate) fn do_client_transfer(
     maximum: i32,
     out_reply: *mut u64,
 ) -> i32 {
-    let logger = with_arc::<u64, _>(ctx, client_handle, CLIENT_ARC_CLASS, |id| *id).unwrap_or(0);
-    let headers = with_arc::<crate::web::Headers, _>(ctx, headers_handle, HEADERS_ARC_CLASS, |h| {
-        h.entries.clone()
-    })
-    .unwrap_or_default();
+    let logger = match super::active_client_logger(ctx, client_handle) {
+        Ok(logger) => logger,
+        Err(failure) => return record_failure(ctx, operation, &failure),
+    };
+    let headers = if headers_handle == 0 {
+        Vec::new()
+    } else if let Some(entries) =
+        with_arc::<crate::web::Headers, _>(ctx, headers_handle, HEADERS_ARC_CLASS, |h| {
+            h.entries.clone()
+        })
+    {
+        entries
+    } else {
+        return record_failure(
+            ctx,
+            operation,
+            &WebFailure::Closed("headers handle is not live".into()),
+        );
+    };
     let outcome = crate::web::Transfer {
         method,
         url,
@@ -176,6 +190,50 @@ fn append_query(url: &str, query_str: &str) -> String {
     }
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "shared C ABI helper mirroring GetQuery export parameters"
+)]
+fn client_get_query(
+    ctx: *const bn_ctx,
+    operation: &str,
+    client_handle: u64,
+    url: *const c_char,
+    query: u64,
+    headers: u64,
+    maximum: i32,
+    out_reply: *mut u64,
+) -> i32 {
+    let Some(url_str) = string_text(ctx, url) else {
+        return record_failure(
+            ctx,
+            operation,
+            &WebFailure::InvalidArgument("invalid_url".into()),
+        );
+    };
+    let Some(q_enc) = with_arc::<crate::web::Query, _>(ctx, query, QUERY_ARC_CLASS, |q| q.encode())
+    else {
+        return record_failure(
+            ctx,
+            operation,
+            &WebFailure::Closed("query handle is not live".into()),
+        );
+    };
+    let full_url = append_query(&url_str, &q_enc);
+    do_client_transfer(
+        ctx,
+        operation,
+        client_handle,
+        "GET",
+        &full_url,
+        &[],
+        None,
+        headers,
+        maximum,
+        out_reply,
+    )
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_client_get_query(
     ctx: *const bn_ctx,
@@ -186,24 +244,12 @@ pub extern "C" fn bn_web_client_get_query(
     out_reply: *mut u64,
 ) -> i32 {
     guarded(|| {
-        let Some(url_str) = string_text(ctx, url) else {
-            return record_failure(
-                ctx,
-                "Client.GetQuery",
-                &WebFailure::InvalidArgument("invalid_url".into()),
-            );
-        };
-        let q_enc = with_arc::<crate::web::Query, _>(ctx, query, QUERY_ARC_CLASS, |q| q.encode())
-            .unwrap_or_default();
-        let full_url = append_query(&url_str, &q_enc);
-        do_client_transfer(
+        client_get_query(
             ctx,
             "Client.GetQuery",
             client_handle,
-            "GET",
-            &full_url,
-            &[],
-            None,
+            url,
+            query,
             0,
             maximum,
             out_reply,
@@ -222,24 +268,12 @@ pub extern "C" fn bn_web_client_get_query_with_headers(
     out_reply: *mut u64,
 ) -> i32 {
     guarded(|| {
-        let Some(url_str) = string_text(ctx, url) else {
-            return record_failure(
-                ctx,
-                "Client.GetQueryWithHeaders",
-                &WebFailure::InvalidArgument("invalid_url".into()),
-            );
-        };
-        let q_enc = with_arc::<crate::web::Query, _>(ctx, query, QUERY_ARC_CLASS, |q| q.encode())
-            .unwrap_or_default();
-        let full_url = append_query(&url_str, &q_enc);
-        do_client_transfer(
+        client_get_query(
             ctx,
             "Client.GetQueryWithHeaders",
             client_handle,
-            "GET",
-            &full_url,
-            &[],
-            None,
+            url,
+            query,
             headers,
             maximum,
             out_reply,

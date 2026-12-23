@@ -319,7 +319,12 @@ pub extern "C" fn bn_web_scraper_text(
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_client_create(ctx: *const bn_ctx) -> u64 {
     std::panic::catch_unwind(|| {
-        arc_register(ctx, CLIENT_ARC_CLASS, 0_u64, bn_web_client_destroy)
+        arc_register(
+            ctx,
+            CLIENT_ARC_CLASS,
+            super::ClientEntry::default(),
+            bn_web_client_destroy,
+        )
     })
     .unwrap_or(0)
 }
@@ -331,7 +336,11 @@ pub extern "C" fn bn_web_client_new(
     out_handle: *mut u64,
 ) -> i32 {
     guarded(|| {
-        let handle = arc_register(ctx, CLIENT_ARC_CLASS, logger, bn_web_client_destroy);
+        let entry = super::ClientEntry {
+            logger,
+            closed: false,
+        };
+        let handle = arc_register(ctx, CLIENT_ARC_CLASS, entry, bn_web_client_destroy);
         write_handle(ctx, out_handle, handle)
     })
 }
@@ -568,7 +577,10 @@ pub extern "C" fn bn_web_client_request(
             );
         };
         let body_str = string_text(ctx, body).unwrap_or_default();
-        let logger = with_arc::<u64, _>(ctx, handle, CLIENT_ARC_CLASS, |id| *id).unwrap_or(0);
+        let logger = match super::active_client_logger(ctx, handle) {
+            Ok(logger) => logger,
+            Err(failure) => return record_failure(ctx, "Client.Request", &failure),
+        };
         let outcome = crate::web::client::request(&method_str, &url_str, &body_str, None);
         if let Some(access) = &outcome.access {
             log_client_access(ctx, logger, &method_str, &url_str, access);
@@ -591,8 +603,9 @@ pub extern "C" fn bn_web_client_request(
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_client_close(ctx: *const bn_ctx, handle: u64) -> i32 {
     guarded(|| {
-        let _ = with_arc::<u64, _>(ctx, handle, CLIENT_ARC_CLASS, |logger| {
-            *logger = 0;
+        let _ = with_arc::<super::ClientEntry, _>(ctx, handle, CLIENT_ARC_CLASS, |entry| {
+            entry.closed = true;
+            entry.logger = 0;
         });
         BN_WEB_OK
     })
