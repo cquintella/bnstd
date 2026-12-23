@@ -197,14 +197,14 @@ pub extern "C" fn bn_web_client_reply_body_text(
     out: *mut *mut c_char,
 ) -> i32 {
     guarded(|| {
-        let Some(reply) =
-            with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |r| {
-                r.clone()
+        let Some(res) =
+            with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |reply| {
+                reply.body_text(i64::from(maximum))
             })
         else {
             return BN_WEB_FAILED;
         };
-        match reply.body_text(i64::from(maximum)) {
+        match res {
             Ok(text) => write_string(ctx, out, &text),
             Err(err) => record_failure(ctx, "ClientReply.BodyText", &err),
         }
@@ -219,9 +219,9 @@ pub extern "C" fn bn_web_client_reply_body_bytes(
     out_handle: *mut u64,
 ) -> i32 {
     guarded(|| {
-        let Some(reply) =
-            with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |r| {
-                r.clone()
+        let Some(res) =
+            with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |reply| {
+                reply.body_bytes(i64::from(maximum)).map(<[u8]>::to_vec)
             })
         else {
             return record_failure(
@@ -230,9 +230,9 @@ pub extern "C" fn bn_web_client_reply_body_bytes(
                 &WebFailure::InvalidArgument("invalid_reply".into()),
             );
         };
-        match reply.body_bytes(i64::from(maximum)) {
+        match res {
             Ok(bytes) => {
-                let byte_handle = register_crypto_bytes(ctx, bytes.to_vec());
+                let byte_handle = register_crypto_bytes(ctx, bytes);
                 write_handle(ctx, out_handle, byte_handle)
             }
             Err(err) => record_failure(ctx, "ClientReply.BodyBytes", &err),
@@ -248,14 +248,14 @@ pub extern "C" fn bn_web_client_reply_body_decoded_text(
     out: *mut *mut c_char,
 ) -> i32 {
     guarded(|| {
-        let Some(reply) =
-            with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |r| {
-                r.clone()
+        let Some(res) =
+            with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |reply| {
+                reply.body_decoded_text(i64::from(maximum))
             })
         else {
             return BN_WEB_FAILED;
         };
-        match reply.body_decoded_text(i64::from(maximum)) {
+        match res {
             Ok(text) => write_string(ctx, out, &text),
             Err(err) => record_failure(ctx, "ClientReply.BodyDecodedText", &err),
         }
@@ -270,9 +270,9 @@ pub extern "C" fn bn_web_client_reply_body_decoded_bytes(
     out_handle: *mut u64,
 ) -> i32 {
     guarded(|| {
-        let Some(reply) =
-            with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |r| {
-                r.clone()
+        let Some(res) =
+            with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |reply| {
+                reply.body_decoded_bytes(i64::from(maximum))
             })
         else {
             return record_failure(
@@ -281,7 +281,7 @@ pub extern "C" fn bn_web_client_reply_body_decoded_bytes(
                 &WebFailure::InvalidArgument("invalid_reply".into()),
             );
         };
-        match reply.body_decoded_bytes(i64::from(maximum)) {
+        match res {
             Ok(bytes) => {
                 let byte_handle = register_crypto_bytes(ctx, bytes);
                 write_handle(ctx, out_handle, byte_handle)

@@ -12,44 +12,15 @@ use super::{
 
 use super::client_transfer::do_client_transfer;
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_post(
+#[allow(
+    clippy::too_many_arguments,
+    reason = "shared C ABI helper mirroring the verb export parameters"
+)]
+fn send_text(
     ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    body: *const c_char,
-    content_type: *const c_char,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    guarded(|| {
-        let (Some(url_str), Some(body_str)) = (string_text(ctx, url), string_text(ctx, body))
-        else {
-            return record_failure(
-                ctx,
-                "Client.Post",
-                &WebFailure::InvalidArgument("invalid_post".into()),
-            );
-        };
-        let ct = string_text(ctx, content_type);
-        do_client_transfer(
-            ctx,
-            "Client.Post",
-            client_handle,
-            "POST",
-            &url_str,
-            body_str.as_bytes(),
-            ct.as_deref(),
-            0,
-            maximum,
-            out_reply,
-        )
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_post_with_headers(
-    ctx: *const bn_ctx,
+    operation: &str,
+    method: &str,
+    invalid_key: &str,
     client_handle: u64,
     url: *const c_char,
     body: *const c_char,
@@ -63,16 +34,16 @@ pub extern "C" fn bn_web_client_post_with_headers(
         else {
             return record_failure(
                 ctx,
-                "Client.PostWithHeaders",
-                &WebFailure::InvalidArgument("invalid_post".into()),
+                operation,
+                &WebFailure::InvalidArgument(invalid_key.into()),
             );
         };
         let ct = string_text(ctx, content_type);
         do_client_transfer(
             ctx,
-            "Client.PostWithHeaders",
+            operation,
             client_handle,
-            "POST",
+            method,
             &url_str,
             body_str.as_bytes(),
             ct.as_deref(),
@@ -83,44 +54,14 @@ pub extern "C" fn bn_web_client_post_with_headers(
     })
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_post_bytes(
+#[allow(
+    clippy::too_many_arguments,
+    reason = "shared C ABI helper mirroring the verb export parameters"
+)]
+fn send_bytes(
     ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    body_handle: u64,
-    content_type: *const c_char,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    guarded(|| {
-        let Some(url_str) = string_text(ctx, url) else {
-            return record_failure(
-                ctx,
-                "Client.PostBytes",
-                &WebFailure::InvalidArgument("invalid_url".into()),
-            );
-        };
-        let bytes = read_crypto_bytes(ctx, body_handle).unwrap_or_default();
-        let ct = string_text(ctx, content_type);
-        do_client_transfer(
-            ctx,
-            "Client.PostBytes",
-            client_handle,
-            "POST",
-            &url_str,
-            &bytes,
-            ct.as_deref(),
-            0,
-            maximum,
-            out_reply,
-        )
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_post_bytes_with_headers(
-    ctx: *const bn_ctx,
+    operation: &str,
+    method: &str,
     client_handle: u64,
     url: *const c_char,
     body_handle: u64,
@@ -133,7 +74,7 @@ pub extern "C" fn bn_web_client_post_bytes_with_headers(
         let Some(url_str) = string_text(ctx, url) else {
             return record_failure(
                 ctx,
-                "Client.PostBytesWithHeaders",
+                operation,
                 &WebFailure::InvalidArgument("invalid_url".into()),
             );
         };
@@ -141,9 +82,9 @@ pub extern "C" fn bn_web_client_post_bytes_with_headers(
         let ct = string_text(ctx, content_type);
         do_client_transfer(
             ctx,
-            "Client.PostBytesWithHeaders",
+            operation,
             client_handle,
-            "POST",
+            method,
             &url_str,
             &bytes,
             ct.as_deref(),
@@ -154,43 +95,13 @@ pub extern "C" fn bn_web_client_post_bytes_with_headers(
     })
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_post_fields(
+#[allow(
+    clippy::too_many_arguments,
+    reason = "shared C ABI helper mirroring the verb export parameters"
+)]
+fn send_fields(
     ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    fields: u64,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    guarded(|| {
-        let Some(url_str) = string_text(ctx, url) else {
-            return record_failure(
-                ctx,
-                "Client.PostFields",
-                &WebFailure::InvalidArgument("invalid_url".into()),
-            );
-        };
-        let enc = with_arc::<crate::web::Fields, _>(ctx, fields, FIELDS_ARC_CLASS, |f| f.encode())
-            .unwrap_or_default();
-        do_client_transfer(
-            ctx,
-            "Client.PostFields",
-            client_handle,
-            "POST",
-            &url_str,
-            enc.as_bytes(),
-            Some("application/x-www-form-urlencoded"),
-            0,
-            maximum,
-            out_reply,
-        )
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_post_fields_with_headers(
-    ctx: *const bn_ctx,
+    operation: &str,
     client_handle: u64,
     url: *const c_char,
     fields: u64,
@@ -202,7 +113,7 @@ pub extern "C" fn bn_web_client_post_fields_with_headers(
         let Some(url_str) = string_text(ctx, url) else {
             return record_failure(
                 ctx,
-                "Client.PostFieldsWithHeaders",
+                operation,
                 &WebFailure::InvalidArgument("invalid_url".into()),
             );
         };
@@ -210,7 +121,7 @@ pub extern "C" fn bn_web_client_post_fields_with_headers(
             .unwrap_or_default();
         do_client_transfer(
             ctx,
-            "Client.PostFieldsWithHeaders",
+            operation,
             client_handle,
             "POST",
             &url_str,
@@ -223,46 +134,37 @@ pub extern "C" fn bn_web_client_post_fields_with_headers(
     })
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_post_form(
+#[allow(
+    clippy::too_many_arguments,
+    reason = "shared C ABI helper mirroring the verb export parameters"
+)]
+fn send_json(
     ctx: *const bn_ctx,
+    operation: &str,
     client_handle: u64,
     url: *const c_char,
-    form: u64,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    guarded(|| {
-        client_post_form(
-            ctx,
-            "Client.PostForm",
-            client_handle,
-            url,
-            form,
-            0,
-            maximum,
-            out_reply,
-        )
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_post_form_with_headers(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    form: u64,
+    json: *const c_char,
     headers: u64,
     maximum: i32,
     out_reply: *mut u64,
 ) -> i32 {
     guarded(|| {
-        client_post_form(
+        let (Some(url_str), Some(json_str)) = (string_text(ctx, url), string_text(ctx, json))
+        else {
+            return record_failure(
+                ctx,
+                operation,
+                &WebFailure::InvalidArgument("invalid_post".into()),
+            );
+        };
+        do_client_transfer(
             ctx,
-            "Client.PostFormWithHeaders",
+            operation,
             client_handle,
-            url,
-            form,
+            "POST",
+            &url_str,
+            json_str.as_bytes(),
+            Some("application/json"),
             headers,
             maximum,
             out_reply,
@@ -271,6 +173,10 @@ pub extern "C" fn bn_web_client_post_form_with_headers(
 }
 
 /// `PostForm` and `PostFormWithHeaders`; `operation` names the member called.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "shared C ABI helper mirroring the form export parameters"
+)]
 fn client_post_form(
     ctx: *const bn_ctx,
     operation: &str,
@@ -335,6 +241,196 @@ fn client_post_form(
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn bn_web_client_post(
+    ctx: *const bn_ctx,
+    client_handle: u64,
+    url: *const c_char,
+    body: *const c_char,
+    content_type: *const c_char,
+    maximum: i32,
+    out_reply: *mut u64,
+) -> i32 {
+    send_text(
+        ctx,
+        "Client.Post",
+        "POST",
+        "invalid_post",
+        client_handle,
+        url,
+        body,
+        content_type,
+        0,
+        maximum,
+        out_reply,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_web_client_post_with_headers(
+    ctx: *const bn_ctx,
+    client_handle: u64,
+    url: *const c_char,
+    body: *const c_char,
+    content_type: *const c_char,
+    headers: u64,
+    maximum: i32,
+    out_reply: *mut u64,
+) -> i32 {
+    send_text(
+        ctx,
+        "Client.PostWithHeaders",
+        "POST",
+        "invalid_post",
+        client_handle,
+        url,
+        body,
+        content_type,
+        headers,
+        maximum,
+        out_reply,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_web_client_post_bytes(
+    ctx: *const bn_ctx,
+    client_handle: u64,
+    url: *const c_char,
+    body_handle: u64,
+    content_type: *const c_char,
+    maximum: i32,
+    out_reply: *mut u64,
+) -> i32 {
+    send_bytes(
+        ctx,
+        "Client.PostBytes",
+        "POST",
+        client_handle,
+        url,
+        body_handle,
+        content_type,
+        0,
+        maximum,
+        out_reply,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_web_client_post_bytes_with_headers(
+    ctx: *const bn_ctx,
+    client_handle: u64,
+    url: *const c_char,
+    body_handle: u64,
+    content_type: *const c_char,
+    headers: u64,
+    maximum: i32,
+    out_reply: *mut u64,
+) -> i32 {
+    send_bytes(
+        ctx,
+        "Client.PostBytesWithHeaders",
+        "POST",
+        client_handle,
+        url,
+        body_handle,
+        content_type,
+        headers,
+        maximum,
+        out_reply,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_web_client_post_fields(
+    ctx: *const bn_ctx,
+    client_handle: u64,
+    url: *const c_char,
+    fields: u64,
+    maximum: i32,
+    out_reply: *mut u64,
+) -> i32 {
+    send_fields(
+        ctx,
+        "Client.PostFields",
+        client_handle,
+        url,
+        fields,
+        0,
+        maximum,
+        out_reply,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_web_client_post_fields_with_headers(
+    ctx: *const bn_ctx,
+    client_handle: u64,
+    url: *const c_char,
+    fields: u64,
+    headers: u64,
+    maximum: i32,
+    out_reply: *mut u64,
+) -> i32 {
+    send_fields(
+        ctx,
+        "Client.PostFieldsWithHeaders",
+        client_handle,
+        url,
+        fields,
+        headers,
+        maximum,
+        out_reply,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_web_client_post_form(
+    ctx: *const bn_ctx,
+    client_handle: u64,
+    url: *const c_char,
+    form: u64,
+    maximum: i32,
+    out_reply: *mut u64,
+) -> i32 {
+    guarded(|| {
+        client_post_form(
+            ctx,
+            "Client.PostForm",
+            client_handle,
+            url,
+            form,
+            0,
+            maximum,
+            out_reply,
+        )
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_web_client_post_form_with_headers(
+    ctx: *const bn_ctx,
+    client_handle: u64,
+    url: *const c_char,
+    form: u64,
+    headers: u64,
+    maximum: i32,
+    out_reply: *mut u64,
+) -> i32 {
+    guarded(|| {
+        client_post_form(
+            ctx,
+            "Client.PostFormWithHeaders",
+            client_handle,
+            url,
+            form,
+            headers,
+            maximum,
+            out_reply,
+        )
+    })
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn bn_web_client_post_json(
     ctx: *const bn_ctx,
     client_handle: u64,
@@ -343,28 +439,16 @@ pub extern "C" fn bn_web_client_post_json(
     maximum: i32,
     out_reply: *mut u64,
 ) -> i32 {
-    guarded(|| {
-        let (Some(url_str), Some(json_str)) = (string_text(ctx, url), string_text(ctx, json))
-        else {
-            return record_failure(
-                ctx,
-                "Client.PostJson",
-                &WebFailure::InvalidArgument("invalid_post".into()),
-            );
-        };
-        do_client_transfer(
-            ctx,
-            "Client.PostJson",
-            client_handle,
-            "POST",
-            &url_str,
-            json_str.as_bytes(),
-            Some("application/json"),
-            0,
-            maximum,
-            out_reply,
-        )
-    })
+    send_json(
+        ctx,
+        "Client.PostJson",
+        client_handle,
+        url,
+        json,
+        0,
+        maximum,
+        out_reply,
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -377,28 +461,16 @@ pub extern "C" fn bn_web_client_post_json_with_headers(
     maximum: i32,
     out_reply: *mut u64,
 ) -> i32 {
-    guarded(|| {
-        let (Some(url_str), Some(json_str)) = (string_text(ctx, url), string_text(ctx, json))
-        else {
-            return record_failure(
-                ctx,
-                "Client.PostJsonWithHeaders",
-                &WebFailure::InvalidArgument("invalid_post".into()),
-            );
-        };
-        do_client_transfer(
-            ctx,
-            "Client.PostJsonWithHeaders",
-            client_handle,
-            "POST",
-            &url_str,
-            json_str.as_bytes(),
-            Some("application/json"),
-            headers,
-            maximum,
-            out_reply,
-        )
-    })
+    send_json(
+        ctx,
+        "Client.PostJsonWithHeaders",
+        client_handle,
+        url,
+        json,
+        headers,
+        maximum,
+        out_reply,
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -411,29 +483,19 @@ pub extern "C" fn bn_web_client_put(
     maximum: i32,
     out_reply: *mut u64,
 ) -> i32 {
-    guarded(|| {
-        let (Some(url_str), Some(body_str)) = (string_text(ctx, url), string_text(ctx, body))
-        else {
-            return record_failure(
-                ctx,
-                "Client.Put",
-                &WebFailure::InvalidArgument("invalid_put".into()),
-            );
-        };
-        let ct = string_text(ctx, content_type);
-        do_client_transfer(
-            ctx,
-            "Client.Put",
-            client_handle,
-            "PUT",
-            &url_str,
-            body_str.as_bytes(),
-            ct.as_deref(),
-            0,
-            maximum,
-            out_reply,
-        )
-    })
+    send_text(
+        ctx,
+        "Client.Put",
+        "PUT",
+        "invalid_put",
+        client_handle,
+        url,
+        body,
+        content_type,
+        0,
+        maximum,
+        out_reply,
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -447,29 +509,19 @@ pub extern "C" fn bn_web_client_put_with_headers(
     maximum: i32,
     out_reply: *mut u64,
 ) -> i32 {
-    guarded(|| {
-        let (Some(url_str), Some(body_str)) = (string_text(ctx, url), string_text(ctx, body))
-        else {
-            return record_failure(
-                ctx,
-                "Client.PutWithHeaders",
-                &WebFailure::InvalidArgument("invalid_put".into()),
-            );
-        };
-        let ct = string_text(ctx, content_type);
-        do_client_transfer(
-            ctx,
-            "Client.PutWithHeaders",
-            client_handle,
-            "PUT",
-            &url_str,
-            body_str.as_bytes(),
-            ct.as_deref(),
-            headers,
-            maximum,
-            out_reply,
-        )
-    })
+    send_text(
+        ctx,
+        "Client.PutWithHeaders",
+        "PUT",
+        "invalid_put",
+        client_handle,
+        url,
+        body,
+        content_type,
+        headers,
+        maximum,
+        out_reply,
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -482,29 +534,18 @@ pub extern "C" fn bn_web_client_put_bytes(
     maximum: i32,
     out_reply: *mut u64,
 ) -> i32 {
-    guarded(|| {
-        let Some(url_str) = string_text(ctx, url) else {
-            return record_failure(
-                ctx,
-                "Client.PutBytes",
-                &WebFailure::InvalidArgument("invalid_url".into()),
-            );
-        };
-        let bytes = read_crypto_bytes(ctx, body_handle).unwrap_or_default();
-        let ct = string_text(ctx, content_type);
-        do_client_transfer(
-            ctx,
-            "Client.PutBytes",
-            client_handle,
-            "PUT",
-            &url_str,
-            &bytes,
-            ct.as_deref(),
-            0,
-            maximum,
-            out_reply,
-        )
-    })
+    send_bytes(
+        ctx,
+        "Client.PutBytes",
+        "PUT",
+        client_handle,
+        url,
+        body_handle,
+        content_type,
+        0,
+        maximum,
+        out_reply,
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -518,29 +559,18 @@ pub extern "C" fn bn_web_client_put_bytes_with_headers(
     maximum: i32,
     out_reply: *mut u64,
 ) -> i32 {
-    guarded(|| {
-        let Some(url_str) = string_text(ctx, url) else {
-            return record_failure(
-                ctx,
-                "Client.PutBytesWithHeaders",
-                &WebFailure::InvalidArgument("invalid_url".into()),
-            );
-        };
-        let bytes = read_crypto_bytes(ctx, body_handle).unwrap_or_default();
-        let ct = string_text(ctx, content_type);
-        do_client_transfer(
-            ctx,
-            "Client.PutBytesWithHeaders",
-            client_handle,
-            "PUT",
-            &url_str,
-            &bytes,
-            ct.as_deref(),
-            headers,
-            maximum,
-            out_reply,
-        )
-    })
+    send_bytes(
+        ctx,
+        "Client.PutBytesWithHeaders",
+        "PUT",
+        client_handle,
+        url,
+        body_handle,
+        content_type,
+        headers,
+        maximum,
+        out_reply,
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -553,29 +583,19 @@ pub extern "C" fn bn_web_client_patch(
     maximum: i32,
     out_reply: *mut u64,
 ) -> i32 {
-    guarded(|| {
-        let (Some(url_str), Some(body_str)) = (string_text(ctx, url), string_text(ctx, body))
-        else {
-            return record_failure(
-                ctx,
-                "Client.Patch",
-                &WebFailure::InvalidArgument("invalid_patch".into()),
-            );
-        };
-        let ct = string_text(ctx, content_type);
-        do_client_transfer(
-            ctx,
-            "Client.Patch",
-            client_handle,
-            "PATCH",
-            &url_str,
-            body_str.as_bytes(),
-            ct.as_deref(),
-            0,
-            maximum,
-            out_reply,
-        )
-    })
+    send_text(
+        ctx,
+        "Client.Patch",
+        "PATCH",
+        "invalid_patch",
+        client_handle,
+        url,
+        body,
+        content_type,
+        0,
+        maximum,
+        out_reply,
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -589,29 +609,19 @@ pub extern "C" fn bn_web_client_patch_with_headers(
     maximum: i32,
     out_reply: *mut u64,
 ) -> i32 {
-    guarded(|| {
-        let (Some(url_str), Some(body_str)) = (string_text(ctx, url), string_text(ctx, body))
-        else {
-            return record_failure(
-                ctx,
-                "Client.PatchWithHeaders",
-                &WebFailure::InvalidArgument("invalid_patch".into()),
-            );
-        };
-        let ct = string_text(ctx, content_type);
-        do_client_transfer(
-            ctx,
-            "Client.PatchWithHeaders",
-            client_handle,
-            "PATCH",
-            &url_str,
-            body_str.as_bytes(),
-            ct.as_deref(),
-            headers,
-            maximum,
-            out_reply,
-        )
-    })
+    send_text(
+        ctx,
+        "Client.PatchWithHeaders",
+        "PATCH",
+        "invalid_patch",
+        client_handle,
+        url,
+        body,
+        content_type,
+        headers,
+        maximum,
+        out_reply,
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -624,29 +634,18 @@ pub extern "C" fn bn_web_client_patch_bytes(
     maximum: i32,
     out_reply: *mut u64,
 ) -> i32 {
-    guarded(|| {
-        let Some(url_str) = string_text(ctx, url) else {
-            return record_failure(
-                ctx,
-                "Client.PatchBytes",
-                &WebFailure::InvalidArgument("invalid_url".into()),
-            );
-        };
-        let bytes = read_crypto_bytes(ctx, body_handle).unwrap_or_default();
-        let ct = string_text(ctx, content_type);
-        do_client_transfer(
-            ctx,
-            "Client.PatchBytes",
-            client_handle,
-            "PATCH",
-            &url_str,
-            &bytes,
-            ct.as_deref(),
-            0,
-            maximum,
-            out_reply,
-        )
-    })
+    send_bytes(
+        ctx,
+        "Client.PatchBytes",
+        "PATCH",
+        client_handle,
+        url,
+        body_handle,
+        content_type,
+        0,
+        maximum,
+        out_reply,
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -660,27 +659,16 @@ pub extern "C" fn bn_web_client_patch_bytes_with_headers(
     maximum: i32,
     out_reply: *mut u64,
 ) -> i32 {
-    guarded(|| {
-        let Some(url_str) = string_text(ctx, url) else {
-            return record_failure(
-                ctx,
-                "Client.PatchBytesWithHeaders",
-                &WebFailure::InvalidArgument("invalid_url".into()),
-            );
-        };
-        let bytes = read_crypto_bytes(ctx, body_handle).unwrap_or_default();
-        let ct = string_text(ctx, content_type);
-        do_client_transfer(
-            ctx,
-            "Client.PatchBytesWithHeaders",
-            client_handle,
-            "PATCH",
-            &url_str,
-            &bytes,
-            ct.as_deref(),
-            headers,
-            maximum,
-            out_reply,
-        )
-    })
+    send_bytes(
+        ctx,
+        "Client.PatchBytesWithHeaders",
+        "PATCH",
+        client_handle,
+        url,
+        body_handle,
+        content_type,
+        headers,
+        maximum,
+        out_reply,
+    )
 }

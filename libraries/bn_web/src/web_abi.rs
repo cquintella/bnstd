@@ -916,39 +916,6 @@ pub extern "C" fn bn_web_request_target(ctx: *const bn_ctx, handle: u64) -> *mut
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_request_header(
-    ctx: *const bn_ctx,
-    handle: u64,
-    name: *const c_char,
-    out: *mut *mut c_char,
-) -> i32 {
-    guarded(|| {
-        let Some(name_str) = string_text(ctx, name) else {
-            return record_failure(
-                ctx,
-                "Request.Header",
-                &WebFailure::InvalidArgument("invalid header name".into()),
-            );
-        };
-        let Some(res) = with_request(ctx, handle, |request| {
-            request
-                .header(&name_str)
-                .map(|vals| vals.get(0).unwrap_or("").to_owned())
-        }) else {
-            return record_failure(
-                ctx,
-                "Request.Header",
-                &WebFailure::Closed("request closed".into()),
-            );
-        };
-        match res {
-            Ok(val) => write_string(ctx, out, &val),
-            Err(err) => record_failure(ctx, "Request.Header", &err),
-        }
-    })
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn bn_web_request_param(
     ctx: *const bn_ctx,
     handle: u64,

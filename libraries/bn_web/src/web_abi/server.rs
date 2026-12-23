@@ -444,7 +444,7 @@ fn start_server_internal(
             }
             remove_worker_request(req_handle);
         } else {
-            if let Some(modified_resp) = with_response(worker_ctx, resp_handle, |r| r.clone()) {
+            if let Some(modified_resp) = with_response(worker_ctx, resp_handle, std::mem::take) {
                 *resp = modified_resp;
             }
             arc_release_handle(worker_ctx, req_handle);
