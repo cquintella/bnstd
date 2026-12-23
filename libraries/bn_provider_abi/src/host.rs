@@ -13,8 +13,8 @@ use std::mem::{offset_of, size_of};
 use std::ptr;
 
 use crate::abi_types::{
-    ABI_VERSION, BN_NULL_ARGUMENT, BN_OK, BN_PANICKED, BN_STOP, BnArcRegister, BnArcRelease,
-    BnArcResolve, BnLibraryDestructor, BnStringBytes, BnStringNew, BnStringRelease,
+    ABI_VERSION, BN_NULL_ARGUMENT, BN_OK, BN_PANICKED, BN_STOP, BnAllows, BnArcRegister,
+    BnArcRelease, BnArcResolve, BnLibraryDestructor, BnStringBytes, BnStringNew, BnStringRelease,
     HOST_STRING_MAX_BYTES, bn_ctx, bn_host_v1, host_table_has_slot,
 };
 
@@ -64,6 +64,7 @@ pub unsafe fn write_handle_out(out: *mut u64, handle: u64) -> bool {
     true
 }
 
+const SLOT_ALLOWS: usize = offset_of!(bn_host_v1, allows) + size_of::<BnAllows>();
 const SLOT_ARC_REGISTER: usize = offset_of!(bn_host_v1, arc_register) + size_of::<BnArcRegister>();
 const SLOT_ARC_RESOLVE: usize = offset_of!(bn_host_v1, arc_resolve) + size_of::<BnArcResolve>();
 const SLOT_ARC_RELEASE: usize = offset_of!(bn_host_v1, arc_release) + size_of::<BnArcRelease>();
@@ -196,6 +197,26 @@ pub unsafe fn read_host_slot<F: Copy>(host: *const bn_host_v1, byte_offset: usiz
     }
     // SAFETY: `raw` is non-null and `slot_bytes` is aligned and readable for `F`.
     Some(unsafe { slot_bytes.cast::<F>().read() })
+}
+
+/// Checks whether the live host policy allows `capability` (e.g. `c"dispatch"`).
+/// Fails closed (`false`) if the host table is missing or its `allows` slot is NULL.
+#[allow(
+    unsafe_code,
+    reason = "C ABI: reads validated allows slot from bn_host_v1"
+)]
+#[must_use]
+pub fn host_allows(ctx: &bn_ctx, capability: &CStr) -> bool {
+    let Some(view) = host_view(ctx, SLOT_ALLOWS) else {
+        return false;
+    };
+    // SAFETY: `host_view` verified `allows` is within `view.host_size`.
+    let Some(allows) =
+        (unsafe { read_host_slot::<BnAllows>(view.host, offset_of!(bn_host_v1, allows)) })
+    else {
+        return false;
+    };
+    allows(view.host_context, capability.as_ptr()) != 0
 }
 
 /// Failure while reading a host-owned string.

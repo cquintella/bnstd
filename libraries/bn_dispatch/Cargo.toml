@@ -3,27 +3,24 @@ name = "bn_dispatch"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Basic Next BNDispatch library: C ABI exports, queues, and sync primitives runtime"
+description = "Basic Next BNDispatch isolated provider: binding-2 C ABI exports over bn_core_dispatch"
 license.workspace = true
 publish = false
 
 [lib]
 path = "src/lib.rs"
-crate-type = ["rlib", "staticlib"]
+crate-type = ["rlib", "staticlib", "cdylib"]
 
 [lints]
 workspace = true
 
 [dependencies]
-bn_abi = { path = "../../../basicnext/crates/bn_abi" }
-bn_catalog = { path = "../../../basicnext/crates/bn_catalog" }
-bn_copy_abi = { path = "../../../basicnext/crates/bn_copy_abi" }
 bn_core_dispatch = { path = "../bn_core_dispatch" }
 bn_limits = { path = "../../../basicnext/crates/bn_limits" }
-bn_rt = { path = "../../../basicnext/crates/bn_rt" }
-bn_types = { path = "../../../basicnext/crates/bn_types" }
-libc = "0.2"
-ring = "0.17.14"
+bn_provider_abi = { path = "../bn_provider_abi" }
 
 [build-dependencies]
 bn_thunk_build = { path = "../../../basicnext/crates/bn_thunk_build" }
+
+[dev-dependencies]
+bn_provider_test = { path = "../bn_provider_test" }

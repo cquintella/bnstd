@@ -3,66 +3,57 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-#![allow(unsafe_code)] // C ABI: handles and flags written through caller pointers.
-
-//! C ABI of the `BNDispatch` synchronization classes using core ARC handles.
-//! The semantics are [`crate::dispatch_sync`], the implementation the interpreter
-//! uses; these functions only convert arguments and handles, and record each
-//! failure ([`DispatchFailure`]) for the emitted code (`bn_rt_error_take`).
+//! Isolated C ABI of the `BNDispatch` synchronization classes (`Group`,
+//! `Barrier`, `Semaphore`, `Mutex`) using `bn_provider_abi::arc` for
+//! panic-safe, alignment-checked host ARC lifecycle.
 
 use std::cell::RefCell;
-use std::ffi::{CStr, c_void};
+use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Weak};
 
-use bn_abi::bn_ctx;
+use bn_provider_abi::abi_types::{BN_OK, bn_ctx};
+use bn_provider_abi::arc::{ImmutableArcClass, publish_immutable_arc, with_immutable_arc};
+use bn_provider_abi::define_immutable_arc_class;
+use bn_provider_abi::host::{
+    clear_report, guarded, host_allows, record_error, with_validated_ctx, write_handle_out,
+    write_out_slot,
+};
 
 use crate::dispatch_abi::{
     BN_DISPATCH_ERROR, BN_DISPATCH_INVALID_HANDLE, BN_DISPATCH_OK, BN_DISPATCH_POLICY_DENIED,
-    BN_DISPATCH_TIMEOUT, BNDispatchHandle, BNDispatchStatus,
+    BN_DISPATCH_TIMEOUT, BNDispatchHandle, BNDispatchStatus, DISPATCH_CAPABILITY,
 };
 use crate::dispatch_error::DispatchFailure;
 use crate::dispatch_sync::{Barrier, DispatchGroup, DispatchMutex, DispatchSemaphore};
 
-const GROUP_ARC_CLASS: &CStr = c"BNDispatch.Group";
-const BARRIER_ARC_CLASS: &CStr = c"BNDispatch.Barrier";
-const SEMAPHORE_ARC_CLASS: &CStr = c"BNDispatch.Semaphore";
-const MUTEX_ARC_CLASS: &CStr = c"BNDispatch.Mutex";
+define_immutable_arc_class!(
+    GroupHandle(Arc<DispatchGroup>),
+    c"BNDispatch.Group",
+    bn_dispatch_group_destroy
+);
+define_immutable_arc_class!(
+    BarrierHandle(Arc<Barrier>),
+    c"BNDispatch.Barrier",
+    bn_dispatch_barrier_destroy
+);
+define_immutable_arc_class!(
+    SemaphoreHandle(Arc<DispatchSemaphore>),
+    c"BNDispatch.Semaphore",
+    bn_dispatch_semaphore_destroy
+);
+define_immutable_arc_class!(
+    MutexHandle(Arc<DispatchMutex>),
+    c"BNDispatch.Mutex",
+    bn_dispatch_mutex_destroy
+);
 
 thread_local! {
     static HELD_MUTEXES: RefCell<Vec<Weak<DispatchMutex>>> = const { RefCell::new(Vec::new()) };
 }
 
-fn destroy_arc_payload<T>(payload: *mut c_void) {
-    if !payload.is_null() {
-        // SAFETY: `payload` was allocated with `Box::into_raw(Box::new(Arc::new(value)))`.
-        drop(unsafe { Box::from_raw(payload.cast::<Arc<T>>()) });
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_group_destroy(payload: *mut c_void) {
-    destroy_arc_payload::<DispatchGroup>(payload);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_barrier_destroy(payload: *mut c_void) {
-    destroy_arc_payload::<Barrier>(payload);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_semaphore_destroy(payload: *mut c_void) {
-    destroy_arc_payload::<DispatchSemaphore>(payload);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_mutex_destroy(payload: *mut c_void) {
-    destroy_arc_payload::<DispatchMutex>(payload);
-}
-
-/// Records `failure` of `operation` and returns its status.
-fn failed(ctx: *const bn_ctx, operation: &str, failure: &DispatchFailure) -> BNDispatchStatus {
-    let _ = bn_abi::report_failure(
-        ctx,
+fn failed(ctx: &bn_ctx, operation: &str, failure: &DispatchFailure) -> BNDispatchStatus {
+    let _recorded = record_error(
+        Some(ctx),
         failure.code(),
         operation,
         &failure.message(),
@@ -75,378 +66,340 @@ fn failed(ctx: *const bn_ctx, operation: &str, failure: &DispatchFailure) -> BND
     }
 }
 
-/// The status of a VOID member.
-fn status(
-    ctx: *const bn_ctx,
-    operation: &str,
-    outcome: Result<(), DispatchFailure>,
-) -> BNDispatchStatus {
+fn status(ctx: &bn_ctx, operation: &str, outcome: Result<(), DispatchFailure>) -> BNDispatchStatus {
     outcome.map_or_else(
         |failure| failed(ctx, operation, &failure),
         |()| BN_DISPATCH_OK,
     )
 }
 
-/// Registers `made` in the core ARC (or records why it failed) and writes its handle to `out`.
-fn create<T>(
+#[allow(
+    unsafe_code,
+    reason = "C ABI: validates caller ctx and handle out-slot"
+)]
+fn create<H: ImmutableArcClass>(
     ctx: *const bn_ctx,
-    class: &CStr,
-    destructor: extern "C" fn(*mut c_void),
     operation: &str,
-    made: Result<T, DispatchFailure>,
+    made: impl FnOnce() -> Result<H, DispatchFailure>,
     out: *mut BNDispatchHandle,
 ) -> BNDispatchStatus {
-    if !crate::policy::allows(crate::policy::POLICY_DISPATCH) {
-        return BN_DISPATCH_POLICY_DENIED;
-    }
-    if ctx.is_null() || out.is_null() {
-        return BN_DISPATCH_ERROR;
-    }
-    // SAFETY: `ctx` was checked non-null.
-    let host = unsafe { (*ctx).host };
-    if host.is_null() {
-        return BN_DISPATCH_ERROR;
-    }
-    let value = match made {
-        Ok(value) => value,
-        Err(failure) => return failed(ctx, operation, &failure),
-    };
-    let payload = Box::into_raw(Box::new(Arc::new(value))).cast::<c_void>();
-    // SAFETY: `ctx` was checked non-null.
-    let host_context = unsafe { (*ctx).host_context };
-    // SAFETY: `host` was checked non-null.
-    let arc_register = unsafe { (*host).arc_register };
-    let handle = arc_register(host_context, class.as_ptr(), payload, Some(destructor));
-    if handle == 0 {
-        destroy_arc_payload::<T>(payload);
-        return BN_DISPATCH_ERROR;
-    }
-    // SAFETY: `out` is non-null and points at the caller's handle slot.
-    unsafe { *out = handle };
-    BN_DISPATCH_OK
+    guarded(AssertUnwindSafe(|| {
+        // SAFETY: `out` is validated for non-null and alignment before writing.
+        if !unsafe { write_handle_out(out, 0) } {
+            return BN_DISPATCH_ERROR;
+        }
+        let body = |ctx: Option<&bn_ctx>| {
+            let Some(ctx) = ctx else {
+                return BN_DISPATCH_ERROR;
+            };
+            clear_report(Some(ctx));
+            if !host_allows(ctx, DISPATCH_CAPABILITY) {
+                return BN_DISPATCH_POLICY_DENIED;
+            }
+            let value = match made() {
+                Ok(value) => value,
+                Err(failure) => return failed(ctx, operation, &failure),
+            };
+            let Some(handle) = publish_immutable_arc(ctx, value) else {
+                return BN_DISPATCH_ERROR;
+            };
+            // SAFETY: `out` was validated above and remains writable.
+            let _written = unsafe { write_handle_out(out, handle) };
+            BN_DISPATCH_OK
+        };
+        // SAFETY: `ctx` is validated for alignment, version, and readable size.
+        unsafe { with_validated_ctx(ctx, body) }
+    }))
 }
 
-/// Runs `operation` on a cloned `Arc<T>` behind `handle` so blocking waits
-/// never depend on an ARC borrow.
-fn with<T>(
+#[allow(
+    unsafe_code,
+    reason = "C ABI: validates caller ctx before resolving ARC handle"
+)]
+fn with_handle<H: ImmutableArcClass, T>(
     ctx: *const bn_ctx,
-    class: &CStr,
     handle: BNDispatchHandle,
-    operation: impl FnOnce(&Arc<T>) -> BNDispatchStatus,
+    extract: impl FnOnce(&H) -> Arc<T>,
+    operation: impl FnOnce(&bn_ctx, &Arc<T>) -> BNDispatchStatus,
 ) -> BNDispatchStatus {
-    if !crate::policy::allows(crate::policy::POLICY_DISPATCH) {
-        return BN_DISPATCH_POLICY_DENIED;
-    }
-    if ctx.is_null() || handle == 0 {
-        return BN_DISPATCH_INVALID_HANDLE;
-    }
-    // SAFETY: `ctx` was checked non-null.
-    let host = unsafe { (*ctx).host };
-    if host.is_null() {
-        return BN_DISPATCH_INVALID_HANDLE;
-    }
-    // SAFETY: `ctx` was checked non-null.
-    let host_context = unsafe { (*ctx).host_context };
-    // SAFETY: `host` was checked non-null.
-    let arc_resolve = unsafe { (*host).arc_resolve };
-    let ptr = arc_resolve(host_context, handle, class.as_ptr());
-    if ptr.is_null() {
-        return BN_DISPATCH_INVALID_HANDLE;
-    }
-    // SAFETY: `ptr` was registered for `Arc<T>` under `class`.
-    let object = Arc::clone(unsafe { &*ptr.cast::<Arc<T>>() });
-    operation(&object)
+    guarded(AssertUnwindSafe(|| {
+        // SAFETY: `ctx` is validated for alignment, version, and readable size.
+        unsafe {
+            with_validated_ctx(ctx, |ctx| {
+                let Some(ctx) = ctx else {
+                    return BN_DISPATCH_INVALID_HANDLE;
+                };
+                clear_report(Some(ctx));
+                if !host_allows(ctx, DISPATCH_CAPABILITY) {
+                    return BN_DISPATCH_POLICY_DENIED;
+                }
+                let cloned = with_immutable_arc::<H, _, _>(
+                    ctx,
+                    handle,
+                    || BN_DISPATCH_INVALID_HANDLE,
+                    |inner| Ok(extract(inner)),
+                );
+                match cloned {
+                    Ok(object) => operation(ctx, &object),
+                    Err(code) => code,
+                }
+            })
+        }
+    }))
 }
 
 /// `Group.New()`.
+#[allow(unsafe_code, reason = "C ABI export")]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_group_create(
+pub extern "C" fn bn_dispatch_group_new(
     ctx: *const bn_ctx,
     out: *mut BNDispatchHandle,
 ) -> BNDispatchStatus {
     create(
         ctx,
-        GROUP_ARC_CLASS,
-        bn_rt_dispatch_group_destroy,
         "BNDispatch.Group.New",
-        Ok(DispatchGroup::new()),
+        || Ok(GroupHandle(Arc::new(DispatchGroup::new()))),
         out,
     )
 }
 
 /// `group.Enter()`.
+#[allow(unsafe_code, reason = "C ABI export")]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_group_enter(ctx: *const bn_ctx, group: BNDispatchHandle) {
-    let _ = with::<DispatchGroup>(ctx, GROUP_ARC_CLASS, group, |group| {
-        group.enter();
-        BN_DISPATCH_OK
-    });
+pub extern "C" fn bn_dispatch_group_enter(
+    ctx: *const bn_ctx,
+    group: BNDispatchHandle,
+) -> BNDispatchStatus {
+    with_handle::<GroupHandle, _>(
+        ctx,
+        group,
+        |h| Arc::clone(&h.0),
+        |_ctx, group| {
+            group.enter();
+            BN_OK
+        },
+    )
 }
 
 /// `group.Leave()`.
+#[allow(unsafe_code, reason = "C ABI export")]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_group_leave(
+pub extern "C" fn bn_dispatch_group_leave(
     ctx: *const bn_ctx,
     group: BNDispatchHandle,
 ) -> BNDispatchStatus {
-    with::<DispatchGroup>(ctx, GROUP_ARC_CLASS, group, |group| {
-        status(ctx, "BNDispatch.Group.Leave", group.leave())
-    })
+    with_handle::<GroupHandle, _>(
+        ctx,
+        group,
+        |h| Arc::clone(&h.0),
+        |ctx, group| status(ctx, "BNDispatch.Group.Leave", group.leave()),
+    )
 }
 
 /// `group.Wait(timeoutMs)`.
+#[allow(unsafe_code, reason = "C ABI export")]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_group_wait(
+pub extern "C" fn bn_dispatch_group_wait(
     ctx: *const bn_ctx,
     group: BNDispatchHandle,
-    timeout_ms: i64,
+    timeout_ms: i32,
 ) -> BNDispatchStatus {
-    with::<DispatchGroup>(ctx, GROUP_ARC_CLASS, group, |group| {
-        status(
-            ctx,
-            "BNDispatch.Group.Wait",
-            group.wait(i128::from(timeout_ms)),
-        )
-    })
+    with_handle::<GroupHandle, _>(
+        ctx,
+        group,
+        |h| Arc::clone(&h.0),
+        |ctx, group| {
+            status(
+                ctx,
+                "BNDispatch.Group.Wait",
+                group.wait(i128::from(timeout_ms)),
+            )
+        },
+    )
 }
 
 /// `Barrier.New(parties)`.
+#[allow(unsafe_code, reason = "C ABI export")]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_barrier_create(
+pub extern "C" fn bn_dispatch_barrier_new(
     ctx: *const bn_ctx,
-    parties: i64,
+    parties: i32,
     out: *mut BNDispatchHandle,
 ) -> BNDispatchStatus {
     create(
         ctx,
-        BARRIER_ARC_CLASS,
-        bn_rt_dispatch_barrier_destroy,
         "BNDispatch.Barrier.New",
-        Barrier::new(i128::from(parties)),
+        || Barrier::new(i128::from(parties)).map(|b| BarrierHandle(Arc::new(b))),
         out,
     )
 }
 
 /// `barrier.Wait(timeoutMs)`: `out_last` receives 1 for the last caller to
 /// arrive, 0 for the others.
+#[allow(unsafe_code, reason = "C ABI export")]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_barrier_wait(
+pub extern "C" fn bn_dispatch_barrier_wait(
     ctx: *const bn_ctx,
     barrier: BNDispatchHandle,
-    timeout_ms: i64,
+    timeout_ms: i32,
     out_last: *mut i32,
 ) -> BNDispatchStatus {
-    if out_last.is_null() {
+    // SAFETY: `out_last` is validated for non-null and alignment before writing.
+    if unsafe { write_out_slot(out_last, 0) } != BN_OK {
         return BN_DISPATCH_ERROR;
     }
-    with::<Barrier>(ctx, BARRIER_ARC_CLASS, barrier, |barrier| {
-        match barrier.wait(i128::from(timeout_ms)) {
-            Ok(last) => {
-                // SAFETY: `out_last` is non-null and points at the caller's flag.
-                unsafe { *out_last = i32::from(last) };
-                BN_DISPATCH_OK
+    with_handle::<BarrierHandle, _>(
+        ctx,
+        barrier,
+        |h| Arc::clone(&h.0),
+        |ctx, barrier| {
+            match barrier.wait(i128::from(timeout_ms)) {
+                Ok(last) => {
+                    // SAFETY: `out_last` was validated above and remains writable.
+                    unsafe { write_out_slot(out_last, i32::from(last)) }
+                }
+                Err(failure) => failed(ctx, "BNDispatch.Barrier.Wait", &failure),
             }
-            Err(failure) => failed(ctx, "BNDispatch.Barrier.Wait", &failure),
-        }
-    })
+        },
+    )
 }
 
 /// `Semaphore.New(permits)`.
+#[allow(unsafe_code, reason = "C ABI export")]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_semaphore_create(
+pub extern "C" fn bn_dispatch_semaphore_new(
     ctx: *const bn_ctx,
-    permits: i64,
+    permits: i32,
     out: *mut BNDispatchHandle,
 ) -> BNDispatchStatus {
     create(
         ctx,
-        SEMAPHORE_ARC_CLASS,
-        bn_rt_dispatch_semaphore_destroy,
         "BNDispatch.Semaphore.New",
-        DispatchSemaphore::new(i128::from(permits)),
+        || DispatchSemaphore::new(i128::from(permits)).map(|s| SemaphoreHandle(Arc::new(s))),
         out,
     )
 }
 
 /// `semaphore.Acquire(timeoutMs)`.
+#[allow(unsafe_code, reason = "C ABI export")]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_semaphore_acquire(
+pub extern "C" fn bn_dispatch_semaphore_acquire(
     ctx: *const bn_ctx,
     semaphore: BNDispatchHandle,
-    timeout_ms: i64,
+    timeout_ms: i32,
 ) -> BNDispatchStatus {
-    with::<DispatchSemaphore>(ctx, SEMAPHORE_ARC_CLASS, semaphore, |semaphore| {
-        status(
-            ctx,
-            "BNDispatch.Semaphore.Acquire",
-            semaphore.acquire(i128::from(timeout_ms)),
-        )
-    })
+    with_handle::<SemaphoreHandle, _>(
+        ctx,
+        semaphore,
+        |h| Arc::clone(&h.0),
+        |ctx, semaphore| {
+            status(
+                ctx,
+                "BNDispatch.Semaphore.Acquire",
+                semaphore.acquire(i128::from(timeout_ms)),
+            )
+        },
+    )
 }
 
 /// `semaphore.Release()`.
+#[allow(unsafe_code, reason = "C ABI export")]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_semaphore_release(
+pub extern "C" fn bn_dispatch_semaphore_release(
     ctx: *const bn_ctx,
     semaphore: BNDispatchHandle,
 ) -> BNDispatchStatus {
-    with::<DispatchSemaphore>(ctx, SEMAPHORE_ARC_CLASS, semaphore, |semaphore| {
-        status(ctx, "BNDispatch.Semaphore.Release", semaphore.release())
-    })
+    with_handle::<SemaphoreHandle, _>(
+        ctx,
+        semaphore,
+        |h| Arc::clone(&h.0),
+        |ctx, semaphore| status(ctx, "BNDispatch.Semaphore.Release", semaphore.release()),
+    )
 }
 
 /// `Mutex.New()`.
+#[allow(unsafe_code, reason = "C ABI export")]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_mutex_create(
+pub extern "C" fn bn_dispatch_mutex_new(
     ctx: *const bn_ctx,
     out: *mut BNDispatchHandle,
 ) -> BNDispatchStatus {
     create(
         ctx,
-        MUTEX_ARC_CLASS,
-        bn_rt_dispatch_mutex_destroy,
         "BNDispatch.Mutex.New",
-        Ok(DispatchMutex::new()),
+        || Ok(MutexHandle(Arc::new(DispatchMutex::new()))),
         out,
     )
 }
 
 /// `mutex.Lock(timeoutMs)`.
+#[allow(unsafe_code, reason = "C ABI export")]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_mutex_lock(
+pub extern "C" fn bn_dispatch_mutex_lock(
     ctx: *const bn_ctx,
     mutex: BNDispatchHandle,
-    timeout_ms: i64,
+    timeout_ms: i32,
 ) -> BNDispatchStatus {
-    with::<DispatchMutex>(ctx, MUTEX_ARC_CLASS, mutex, |mutex| {
-        let outcome = mutex.lock(i128::from(timeout_ms));
-        if outcome.is_ok() {
-            HELD_MUTEXES.with(|held| {
-                let mut list = held.borrow_mut();
-                list.retain(|weak| weak.strong_count() > 0);
-                list.push(Arc::downgrade(mutex));
-            });
-        }
-        status(ctx, "BNDispatch.Mutex.Lock", outcome)
-    })
+    with_handle::<MutexHandle, _>(
+        ctx,
+        mutex,
+        |h| Arc::clone(&h.0),
+        |ctx, mutex| {
+            let outcome = mutex.lock(i128::from(timeout_ms));
+            if outcome.is_ok() {
+                let _updated = HELD_MUTEXES.try_with(|held| {
+                    if let Ok(mut list) = held.try_borrow_mut() {
+                        list.retain(|weak| weak.strong_count() > 0);
+                        list.push(Arc::downgrade(mutex));
+                    }
+                });
+            }
+            status(ctx, "BNDispatch.Mutex.Lock", outcome)
+        },
+    )
 }
 
 /// `mutex.Unlock()`.
+#[allow(unsafe_code, reason = "C ABI export")]
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_dispatch_mutex_unlock(
+pub extern "C" fn bn_dispatch_mutex_unlock(
     ctx: *const bn_ctx,
     mutex: BNDispatchHandle,
 ) -> BNDispatchStatus {
-    with::<DispatchMutex>(ctx, MUTEX_ARC_CLASS, mutex, |mutex| {
-        let outcome = mutex.unlock();
-        if outcome.is_ok() {
-            HELD_MUTEXES.with(|held| {
-                let mut list = held.borrow_mut();
-                list.retain(|weak| {
-                    weak.upgrade()
-                        .is_some_and(|candidate| !Arc::ptr_eq(&candidate, mutex))
+    with_handle::<MutexHandle, _>(
+        ctx,
+        mutex,
+        |h| Arc::clone(&h.0),
+        |ctx, mutex| {
+            let outcome = mutex.unlock();
+            if outcome.is_ok() {
+                let _updated = HELD_MUTEXES.try_with(|held| {
+                    if let Ok(mut list) = held.try_borrow_mut() {
+                        list.retain(|weak| {
+                            weak.upgrade()
+                                .is_some_and(|candidate| !Arc::ptr_eq(&candidate, mutex))
+                        });
+                    }
                 });
-            });
-        }
-        status(ctx, "BNDispatch.Mutex.Unlock", outcome)
-    })
+            }
+            status(ctx, "BNDispatch.Mutex.Unlock", outcome)
+        },
+    )
 }
 
 /// Unlocks any mutex currently held by the calling thread (e.g. when an ASYNC task ends).
 pub fn unlock_held_mutexes_for_current_thread() {
     let thread_id = std::thread::current().id();
-    let held: Vec<Weak<DispatchMutex>> =
-        HELD_MUTEXES.with(|held| held.borrow_mut().drain(..).collect());
+    let held: Vec<Weak<DispatchMutex>> = HELD_MUTEXES
+        .try_with(|held| {
+            held.try_borrow_mut()
+                .map(|mut list| list.drain(..).collect())
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
     for weak in held {
         if let Some(mutex) = weak.upgrade() {
             mutex.unlock_if_held_by(thread_id);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn release_handle(ctx: *const bn_ctx, handle: BNDispatchHandle) {
-        // SAFETY: `ctx` is valid in tests.
-        let host = unsafe { (*ctx).host };
-        // SAFETY: `ctx` is valid.
-        let host_context = unsafe { (*ctx).host_context };
-        // SAFETY: `host` is valid.
-        let arc_release = unsafe { (*host).arc_release };
-        arc_release(host_context, handle);
-    }
-
-    /// The ABI follows `dispatch_sync` and records the failure it reports.
-    #[test]
-    fn synchronization_handles_follow_the_core_and_record_failures() {
-        let ctx = crate::bn_abi_program_context();
-        let mut semaphore = 0;
-        assert_eq!(
-            bn_rt_dispatch_semaphore_create(ctx, 0, &raw mut semaphore),
-            BN_DISPATCH_ERROR
-        );
-        assert_eq!(
-            bn_rt_dispatch_semaphore_create(ctx, 1, &raw mut semaphore),
-            BN_DISPATCH_OK
-        );
-        assert_eq!(
-            bn_rt_dispatch_semaphore_release(ctx, semaphore),
-            BN_DISPATCH_ERROR
-        );
-        crate::bn_abi_adopt_report(ctx);
-        let record = crate::error_abi::bn_rt_error_take(1, std::ptr::null());
-        assert_eq!(
-            crate::error_abi::bn_rt_error_code(record),
-            i64::from(bn_core_dispatch::codes::INVALID_STATE)
-        );
-        assert_eq!(
-            bn_rt_dispatch_semaphore_acquire(ctx, semaphore, 1),
-            BN_DISPATCH_OK
-        );
-        assert_eq!(
-            bn_rt_dispatch_semaphore_acquire(ctx, semaphore, 1),
-            BN_DISPATCH_TIMEOUT
-        );
-        assert_eq!(
-            bn_rt_dispatch_semaphore_release(ctx, semaphore),
-            BN_DISPATCH_OK
-        );
-        release_handle(ctx, semaphore);
-
-        let mut group = 0;
-        assert_eq!(
-            bn_rt_dispatch_group_create(ctx, &raw mut group),
-            BN_DISPATCH_OK
-        );
-        assert_eq!(bn_rt_dispatch_group_leave(ctx, group), BN_DISPATCH_ERROR);
-        bn_rt_dispatch_group_enter(ctx, group);
-        assert_eq!(bn_rt_dispatch_group_leave(ctx, group), BN_DISPATCH_OK);
-        assert_eq!(bn_rt_dispatch_group_wait(ctx, group, 1), BN_DISPATCH_OK);
-        release_handle(ctx, group);
-
-        let mut barrier = 0;
-        let mut last = -1;
-        assert_eq!(
-            bn_rt_dispatch_barrier_create(ctx, 1, &raw mut barrier),
-            BN_DISPATCH_OK
-        );
-        assert_eq!(
-            bn_rt_dispatch_barrier_wait(ctx, barrier, 10, &raw mut last),
-            BN_DISPATCH_OK
-        );
-        assert_eq!(last, 1);
-        release_handle(ctx, barrier);
-
-        let mut mutex = 0;
-        assert_eq!(
-            bn_rt_dispatch_mutex_create(ctx, &raw mut mutex),
-            BN_DISPATCH_OK
-        );
-        assert_eq!(bn_rt_dispatch_mutex_unlock(ctx, mutex), BN_DISPATCH_ERROR);
-        assert_eq!(bn_rt_dispatch_mutex_lock(ctx, mutex, 1), BN_DISPATCH_OK);
-        assert_eq!(bn_rt_dispatch_mutex_unlock(ctx, mutex), BN_DISPATCH_OK);
-        release_handle(ctx, mutex);
     }
 }
