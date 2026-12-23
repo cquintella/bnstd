@@ -194,12 +194,11 @@ pub fn drain_server(
                 }
                 return Ok(());
             }
-            Err(StopPending::Connections) => {
+            Err(pending @ (StopPending::Connections | StopPending::Handlers)) => {
                 if std::time::Instant::now() >= deadline {
-                    return Err(StopPending::Connections.failure());
+                    return Err(pending.failure());
                 }
             }
-            Err(pending) => return Err(pending.failure()),
         }
         signal.wait_for_change(seen, deadline);
     }
@@ -273,5 +272,50 @@ mod tests {
         );
         release.store(true, Ordering::Release);
         drain_server(&state, 1000, false).unwrap();
+    }
+
+    #[test]
+    fn drain_server_waits_for_active_handler_to_finish_before_deadline() {
+        let mut state = ServerState::new();
+        state.start().unwrap();
+        let tasks = state.active_handler_tasks();
+        tasks.begin();
+        let state = Arc::new(Mutex::new(state));
+
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(35));
+            tasks.end();
+        });
+
+        let started = Instant::now();
+        let outcome = drain_server(&state, 500, false);
+        releaser.join().unwrap();
+        assert!(
+            outcome.is_ok(),
+            "drain_server must wait for handler finishing before deadline: {outcome:?}"
+        );
+        assert!(
+            started.elapsed() >= std::time::Duration::from_millis(25),
+            "drain_server returned before active handler completed"
+        );
+    }
+
+    #[test]
+    fn drain_server_reports_timeout_only_after_deadline_with_stuck_handler() {
+        let mut state = ServerState::new();
+        state.start().unwrap();
+        let tasks = state.active_handler_tasks();
+        tasks.begin();
+        let state = Arc::new(Mutex::new(state));
+
+        let started = Instant::now();
+        let err = drain_server(&state, 50, false).unwrap_err();
+        assert_eq!(err.code(), crate::codes::TIMEOUT);
+        assert!(
+            started.elapsed() >= std::time::Duration::from_millis(40),
+            "drain_server gave up before deadline ({:?})",
+            started.elapsed()
+        );
+        tasks.end();
     }
 }
