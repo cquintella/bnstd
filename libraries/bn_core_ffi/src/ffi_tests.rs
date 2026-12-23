@@ -25,7 +25,8 @@ mod tests {
         let arg_rec = Record::shared(TYPE_STRING, CValuePayload::String("hello world".into()));
         let res_rec = Record::shared(TYPE_SIZE_T, CValuePayload::SizeT(0));
 
-        let call_res = call_c_function_records(libc_name, "strlen", &[], &[arg_rec], &res_rec);
+        let call_res =
+            call_c_function_records(libc_name, "strlen", &[], &[arg_rec], &res_rec, &|_| true);
         assert!(call_res.is_ok(), "strlen call failed: {:?}", call_res.err());
 
         let guard = res_rec.lock().unwrap();
@@ -33,6 +34,45 @@ mod tests {
             CValuePayload::SizeT(len) => assert_eq!(len, 11),
             _ => panic!("unexpected payload for strlen"),
         }
+    }
+
+    #[test]
+    fn test_string_with_embedded_nul_never_reaches_c() {
+        let text = Record::shared(TYPE_STRING, CValuePayload::String("a\0b".into()));
+        let length = Record::shared(TYPE_SIZE_T, CValuePayload::SizeT(0));
+        let error = call_c_function_records(
+            system_c_library_name(),
+            "strlen",
+            &[],
+            &[text],
+            &length,
+            &|_| true,
+        )
+        .expect_err("a NUL would cut the C string");
+        assert_eq!(error.code, ERROR_INVALID_STRING);
+    }
+
+    #[test]
+    fn test_released_region_never_reaches_c() {
+        let mut backing = [0u8; 4];
+        let region = Record::new(
+            TYPE_BYTE_ARRAY,
+            CValuePayload::Array {
+                data: backing.as_mut_ptr(),
+                element_size: 1,
+                count: backing.len(),
+                region_arc_id: Some(7),
+            },
+        );
+        let mut buffer = [1u8; 4];
+        let pointer = buffer.as_mut_ptr().cast();
+        for error in [
+            array_read_from_record(&region, pointer, &|_| false),
+            array_write_to_record(&region, pointer, &|_| false),
+        ] {
+            assert_eq!(error.map_err(|e| e.code), Err(ERROR_INVALID_ARGUMENT));
+        }
+        assert_eq!((backing, buffer), ([0; 4], [1; 4]));
     }
 
     #[test]
@@ -66,11 +106,11 @@ mod tests {
                     },
                 );
                 assert!(
-                    array_read_from_record(&arr, dummy_ptr).is_err(),
+                    array_read_from_record(&arr, dummy_ptr, &|_| true).is_err(),
                     "overflowing count * element_size ({elem_size} * {bad_count}) must fail"
                 );
                 assert!(
-                    array_write_to_record(&arr, dummy_ptr).is_err(),
+                    array_write_to_record(&arr, dummy_ptr, &|_| true).is_err(),
                     "overflowing count * element_size ({elem_size} * {bad_count}) must fail"
                 );
             }
@@ -167,7 +207,8 @@ mod tests {
         let res_rec = Record::shared(TYPE_LONG, CValuePayload::Long(0));
         for val in [i64::from(i32::MAX) + 1, i64::from(i32::MIN) - 1] {
             let arg_rec = Record::shared(TYPE_LONG, CValuePayload::Long(val));
-            let res = call_c_function_records(libc_name, "labs", &[], &[arg_rec], &res_rec);
+            let res =
+                call_c_function_records(libc_name, "labs", &[], &[arg_rec], &res_rec, &|_| true);
             let expected_ok =
                 validate_c_long_for_width(val, std::mem::size_of::<libc::c_long>()).is_ok();
             assert_eq!(res.is_ok(), expected_ok);

@@ -14,8 +14,8 @@ use std::ptr;
 
 use crate::abi_types::{
     ABI_VERSION, BN_NULL_ARGUMENT, BN_OK, BN_PANICKED, BN_STOP, BnAllows, BnArcRegister,
-    BnArcRelease, BnArcResolve, BnLibraryDestructor, BnStringBytes, BnStringNew, BnStringRelease,
-    HOST_STRING_MAX_BYTES, bn_ctx, bn_host_v1, host_table_has_slot,
+    BnArcRelease, BnArcResolve, BnArcRetain, BnLibraryDestructor, BnStringBytes, BnStringNew,
+    BnStringRelease, HOST_STRING_MAX_BYTES, bn_ctx, bn_host_v1, host_table_has_slot,
 };
 
 pub const DIAG_ALLOCATION_TOO_LARGE: &CStr = c"ALLOCATION_TOO_LARGE";
@@ -67,6 +67,7 @@ pub unsafe fn write_handle_out(out: *mut u64, handle: u64) -> bool {
 const SLOT_ALLOWS: usize = offset_of!(bn_host_v1, allows) + size_of::<BnAllows>();
 const SLOT_ARC_REGISTER: usize = offset_of!(bn_host_v1, arc_register) + size_of::<BnArcRegister>();
 const SLOT_ARC_RESOLVE: usize = offset_of!(bn_host_v1, arc_resolve) + size_of::<BnArcResolve>();
+const SLOT_ARC_RETAIN: usize = offset_of!(bn_host_v1, arc_retain) + size_of::<BnArcRetain>();
 const SLOT_ARC_RELEASE: usize = offset_of!(bn_host_v1, arc_release) + size_of::<BnArcRelease>();
 const SLOT_STRING_BYTES: usize = offset_of!(bn_host_v1, string_bytes) + size_of::<BnStringBytes>();
 const SLOT_STRING_NEW: usize = offset_of!(bn_host_v1, string_new) + size_of::<BnStringNew>();
@@ -328,6 +329,30 @@ pub fn register_arc_payload<T>(
         return None;
     }
     Some(handle)
+}
+
+/// Adds one strong reference to the live host object `handle`. `false` when
+/// the object is no longer alive or the host has no such slot. The caller
+/// gives the reference back with [`release_arc_handle`].
+#[allow(
+    unsafe_code,
+    reason = "C ABI: reads validated arc_retain slot to keep a host object alive"
+)]
+#[must_use]
+pub fn retain_arc_handle(ctx: &bn_ctx, handle: u64) -> bool {
+    if handle == 0 {
+        return false;
+    }
+    let Some(view) = host_view(ctx, SLOT_ARC_RETAIN) else {
+        return false;
+    };
+    // SAFETY: `host_view` verified `host` is aligned and covers `SLOT_ARC_RETAIN`.
+    let Some(arc_retain): Option<BnArcRetain> =
+        (unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, arc_retain)) })
+    else {
+        return false;
+    };
+    arc_retain(view.host_context, handle) == BN_OK
 }
 
 /// Releases an ARC handle registered via [`register_arc_payload`] on cleanup

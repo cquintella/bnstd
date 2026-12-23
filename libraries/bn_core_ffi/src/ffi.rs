@@ -20,8 +20,8 @@
 //! Foreign Function Interface (FFI) execution engine for `BNFfi`.
 //!
 //! Provides dynamic library loading, symbol resolution, and typed C function
-//! invocation using libffi and libloading. Interpreter (`bn_lib_ffi`) and
-//! compiled native binaries (`bn_rt::ffi_abi`) share this implementation.
+//! invocation using libffi and libloading. The `bn_ffi` provider serves the
+//! interpreter and compiled programs with this one implementation.
 
 use std::{
     ffi::{CStr, CString, c_char, c_void},
@@ -36,7 +36,7 @@ pub use crate::ffi_loader::{
     system_c_library_name_for_os,
 };
 
-// Error codes defined in language/0.6/bnffi.md.
+// Error codes defined in language/0.7/bnffi.md.
 pub const ERROR_INVALID_ARGUMENT: i32 = 1;
 pub const ERROR_LIBRARY_NOT_FOUND: i32 = 2;
 pub const ERROR_LIBRARY_LOAD_FAILED: i32 = 3;
@@ -46,6 +46,7 @@ pub const ERROR_VALUE_OUT_OF_RANGE: i32 = 6;
 pub const ERROR_INVALID_STRING: i32 = 7;
 pub const ERROR_INVALID_UTF8: i32 = 8;
 pub const MSG_ARRAY_BYTE_SIZE_OVERFLOW: &str = "array byte size overflow";
+pub const MSG_REGION_RELEASED: &str = "the array region was released";
 
 // Type codes for C.* classes.
 pub const TYPE_INT8: u32 = 1;
@@ -147,6 +148,24 @@ unsafe impl Send for CValuePayload {}
 unsafe impl Sync for CValuePayload {}
 
 pub type SharedRecord = Arc<Mutex<Record>>;
+
+/// Answers whether the region with this ARC id still has a strong reference.
+/// The host owns that table, so the provider passes the question in.
+pub type RegionLiveness<'a> = &'a dyn Fn(u64) -> bool;
+
+/// Refuses an array whose region the program released, before its pointer
+/// reaches C or a copy.
+fn check_region(
+    region_arc_id: Option<u64>,
+    region_alive: RegionLiveness<'_>,
+) -> Result<(), FfiError> {
+    match region_arc_id {
+        Some(id) if !region_alive(id) => {
+            Err(FfiError::new(ERROR_INVALID_ARGUMENT, MSG_REGION_RELEASED))
+        }
+        _ => Ok(()),
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct Record {
@@ -324,7 +343,7 @@ pub fn validate_size_t_for_width(v: u64, width_bytes: usize) -> Result<u64, FfiE
     }
 }
 
-fn prepare_arg(rec: &Record) -> Result<PreparedArg, FfiError> {
+fn prepare_arg(rec: &Record, region_alive: RegionLiveness<'_>) -> Result<PreparedArg, FfiError> {
     match rec.type_code {
         TYPE_INT8 => match rec.payload {
             CValuePayload::Int8(v) => Ok(PreparedArg::Int8(v)),
@@ -402,11 +421,14 @@ fn prepare_arg(rec: &Record) -> Result<PreparedArg, FfiError> {
                 "expected ULong payload",
             )),
         },
-        _ => prepare_non_integer_arg(rec),
+        _ => prepare_non_integer_arg(rec, region_alive),
     }
 }
 
-fn prepare_non_integer_arg(rec: &Record) -> Result<PreparedArg, FfiError> {
+fn prepare_non_integer_arg(
+    rec: &Record,
+    region_alive: RegionLiveness<'_>,
+) -> Result<PreparedArg, FfiError> {
     match rec.type_code {
         TYPE_SIZE_T => match rec.payload {
             CValuePayload::SizeT(v) | CValuePayload::UInt64(v) => {
@@ -473,11 +495,7 @@ fn prepare_non_integer_arg(rec: &Record) -> Result<PreparedArg, FfiError> {
                 region_arc_id,
                 ..
             } => {
-                if let Some(arc_id) = region_arc_id
-                    && !bn_rt::arc_abi::is_object_alive(arc_id)
-                {
-                    bn_rt::arc_abi::abort_use_after_release();
-                }
+                check_region(region_arc_id, region_alive)?;
                 Ok(PreparedArg::Ptr(data as *mut c_void))
             }
             _ => Err(FfiError::new(
@@ -581,6 +599,7 @@ pub fn call_c_function_records(
     ffi_paths: &[PathBuf],
     args: &[SharedRecord],
     result: &SharedRecord,
+    region_alive: RegionLiveness<'_>,
 ) -> Result<(), FfiError> {
     let library = resolve_library(library_name, ffi_paths)?;
     let sym_ptr = resolve_symbol(library_name, symbol_name, &library)?;
@@ -624,7 +643,7 @@ pub fn call_c_function_records(
 
     let prepared_args: Vec<PreparedArg> = arg_records
         .iter()
-        .map(prepare_arg)
+        .map(|rec| prepare_arg(rec, region_alive))
         .collect::<Result<Vec<_>, _>>()?;
     let libffi_args: Vec<Arg<'_>> = prepared_args
         .iter()
@@ -660,7 +679,11 @@ pub fn read_c_string(ptr: usize) -> Result<String, FfiError> {
 }
 
 /// Copies elements from a C pointer into a Basic Next array buffer.
-pub fn array_read_from_record(rec: &Record, source_ptr: *mut c_void) -> Result<(), FfiError> {
+pub fn array_read_from_record(
+    rec: &Record,
+    source_ptr: *mut c_void,
+    region_alive: RegionLiveness<'_>,
+) -> Result<(), FfiError> {
     if source_ptr.is_null() {
         return Err(FfiError::new(
             ERROR_INVALID_ARGUMENT,
@@ -674,11 +697,7 @@ pub fn array_read_from_record(rec: &Record, source_ptr: *mut c_void) -> Result<(
             count,
             region_arc_id,
         } => {
-            if let Some(arc_id) = region_arc_id
-                && !bn_rt::arc_abi::is_object_alive(arc_id)
-            {
-                bn_rt::arc_abi::abort_use_after_release();
-            }
+            check_region(region_arc_id, region_alive)?;
             if data.is_null() {
                 return Err(FfiError::new(
                     ERROR_INVALID_ARGUMENT,
@@ -703,7 +722,11 @@ pub fn array_read_from_record(rec: &Record, source_ptr: *mut c_void) -> Result<(
 }
 
 /// Copies elements from a Basic Next array buffer into a C pointer.
-pub fn array_write_to_record(rec: &Record, dest_ptr: *mut c_void) -> Result<(), FfiError> {
+pub fn array_write_to_record(
+    rec: &Record,
+    dest_ptr: *mut c_void,
+    region_alive: RegionLiveness<'_>,
+) -> Result<(), FfiError> {
     if dest_ptr.is_null() {
         return Err(FfiError::new(
             ERROR_INVALID_ARGUMENT,
@@ -717,11 +740,7 @@ pub fn array_write_to_record(rec: &Record, dest_ptr: *mut c_void) -> Result<(), 
             count,
             region_arc_id,
         } => {
-            if let Some(arc_id) = region_arc_id
-                && !bn_rt::arc_abi::is_object_alive(arc_id)
-            {
-                bn_rt::arc_abi::abort_use_after_release();
-            }
+            check_region(region_arc_id, region_alive)?;
             if data.is_null() {
                 return Err(FfiError::new(
                     ERROR_INVALID_ARGUMENT,
@@ -758,36 +777,6 @@ pub fn record_handle_ptr(rec: &Record) -> Result<usize, FfiError> {
     }
 }
 
-/// Reads raw bytes from a pointer into a slice.
-pub fn read_bytes_from_ptr(ptr: usize, buf: &mut [u8]) -> Result<(), FfiError> {
-    if ptr == 0 {
-        return Err(FfiError::new(
-            ERROR_INVALID_ARGUMENT,
-            "cannot read from null pointer",
-        ));
-    }
-    // SAFETY: Caller validates buffer length and pointer validity.
-    unsafe {
-        std::ptr::copy_nonoverlapping(ptr as *const u8, buf.as_mut_ptr(), buf.len());
-    }
-    Ok(())
-}
-
-/// Writes raw bytes to a pointer from a slice.
-pub fn write_bytes_to_ptr(ptr: usize, buf: &[u8]) -> Result<(), FfiError> {
-    if ptr == 0 {
-        return Err(FfiError::new(
-            ERROR_INVALID_ARGUMENT,
-            "cannot write to null pointer",
-        ));
-    }
-    // SAFETY: Caller validates buffer length and pointer validity.
-    unsafe {
-        std::ptr::copy_nonoverlapping(buf.as_ptr(), ptr as *mut u8, buf.len());
-    }
-    Ok(())
-}
-
 /// Appends an argument record to an Args record.
 pub fn args_add_record(args: &SharedRecord, item: SharedRecord) -> bool {
     let mut guard = args.lock().unwrap_or_else(PoisonError::into_inner);
@@ -814,6 +803,7 @@ pub fn call_c_function_with_args_record(
     ffi_paths: &[PathBuf],
     args: &SharedRecord,
     result: &SharedRecord,
+    region_alive: RegionLiveness<'_>,
 ) -> Result<(), FfiError> {
     let arg_records = {
         let guard = args.lock().unwrap_or_else(PoisonError::into_inner);
@@ -827,5 +817,12 @@ pub fn call_c_function_with_args_record(
             }
         }
     };
-    call_c_function_records(library_name, symbol_name, ffi_paths, &arg_records, result)
+    call_c_function_records(
+        library_name,
+        symbol_name,
+        ffi_paths,
+        &arg_records,
+        result,
+        region_alive,
+    )
 }

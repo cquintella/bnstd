@@ -7,6 +7,7 @@
 
 pub mod ffi;
 pub mod ffi_loader;
+mod load_once;
 
 #[cfg(test)]
 mod ffi_tests;

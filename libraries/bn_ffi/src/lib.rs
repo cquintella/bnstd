@@ -3,56 +3,30 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Native C ABI exports and static library archive for `BNFfi`.
+//! Isolated C ABI provider for `BNFfi` on Basic Next ABI 0 (`binding 2`).
+//!
+//! Depends only on `bn_core_ffi` and `bn_provider_abi`: it reaches the
+//! program's strings, handles and regions through the host table alone.
 
 #![allow(
+    unreachable_pub,
     clippy::not_unsafe_ptr_arg_deref,
-    reason = "C ABI exports take raw pointers from the caller and check them"
-)]
-#![allow(
-    clippy::missing_panics_doc,
-    reason = "C ABI exports document their status codes, not Rust panics"
-)]
-#![allow(
-    clippy::missing_errors_doc,
-    reason = "C ABI exports report errors through the call context"
+    clippy::must_use_candidate,
+    reason = "C ABI exports validate raw pointers and follow ABI-0 conventions"
 )]
 
-use std::path::PathBuf;
-use std::sync::{OnceLock, RwLock};
+use bn_provider_abi::abi_types;
 
-pub mod ffi_abi;
-pub use ffi_abi::*;
+mod array_abi;
+mod call_abi;
+mod record;
+mod scalar_abi;
 
-/// The library name in `IMPORT BNFfi`.
-pub const LIBRARY_NAME: &str = "BNFfi";
-/// Path of the binding descriptor relative to `modules/bn`.
-pub const BINDING_PATH: &str = "BNFfi.binding";
-/// Embedded binding descriptor text.
-pub const BINDING_TEXT: &str = include_str!("../../../modules/bn/BNFfi.binding");
+pub use abi_types::{bn_ctx, bn_host_v1, bn_library_info, bn_report};
+pub use array_abi::*;
+pub use call_abi::*;
+pub use record::*;
+pub use scalar_abi::*;
 
-static SEARCH_PATHS: OnceLock<RwLock<Vec<PathBuf>>> = OnceLock::new();
-
-/// Sets the dynamic library search paths used by `BNFfi.Call` in `bni`.
-pub fn set_search_paths(paths: Vec<PathBuf>) {
-    let lock = SEARCH_PATHS.get_or_init(|| RwLock::new(Vec::new()));
-    if let Ok(mut guard) = lock.write() {
-        *guard = paths;
-    }
-}
-
-pub(crate) fn search_paths() -> Vec<PathBuf> {
-    SEARCH_PATHS
-        .get()
-        .and_then(|lock| lock.read().ok().map(|guard| guard.clone()))
-        .unwrap_or_default()
-}
-
-/// Generated thunks for `BNFfi`.
-#[allow(
-    unsafe_code,
-    reason = "generated thunks dereference marshalled pointers"
-)]
-pub mod thunks {
-    include!(concat!(env!("OUT_DIR"), "/ffi_thunks.rs"));
-}
+include!(concat!(env!("OUT_DIR"), "/library_info.rs"));
+include!(concat!(env!("OUT_DIR"), "/signature_checks.rs"));
