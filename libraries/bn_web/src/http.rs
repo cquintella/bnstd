@@ -701,4 +701,6 @@ mod deadline_tests;
 mod tests;
 #[cfg(test)]
 use client::*;
-pub use client::{client_request_with_policy, client_transfer_with_policy};
+pub use client::{
+    client_request_with_policy, client_transfer_with_policy, client_transfer_with_policy_bounded,
+};

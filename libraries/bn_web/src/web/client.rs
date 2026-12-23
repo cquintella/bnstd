@@ -70,12 +70,13 @@ impl Transfer<'_> {
         let default_policy = EgressPolicy::default();
         let policy = self.policy.unwrap_or(&default_policy);
         let started = std::time::Instant::now();
-        let outcome = crate::http::client_transfer_with_policy(
+        let outcome = crate::http::client_transfer_with_policy_bounded(
             self.method,
             self.url,
             self.body,
             &headers,
             policy,
+            maximum,
         );
         let duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
         let access = match &outcome {

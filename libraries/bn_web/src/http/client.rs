@@ -86,8 +86,34 @@ pub fn client_transfer_with_policy(
     extra_headers: &[(String, String)],
     policy: &crate::web::EgressPolicy,
 ) -> Result<crate::web::ClientReply, WebFailure> {
+    client_transfer_with_policy_bounded(
+        method,
+        url,
+        body,
+        extra_headers,
+        policy,
+        crate::web_limits().max_response_body_bytes,
+    )
+}
+
+pub fn client_transfer_with_policy_bounded(
+    method: &str,
+    url: &str,
+    body: &[u8],
+    extra_headers: &[(String, String)],
+    policy: &crate::web::EgressPolicy,
+    max_response_bytes: usize,
+) -> Result<crate::web::ClientReply, WebFailure> {
     let resolver = SystemAddressResolver;
-    client_transfer_with_resolver_and_policy(method, url, body, extra_headers, &resolver, policy)
+    client_transfer_with_resolver_and_policy_bounded(
+        method,
+        url,
+        body,
+        extra_headers,
+        &resolver,
+        policy,
+        max_response_bytes,
+    )
 }
 
 /// The one deadline of a client request: `totalDeadlineMs` from its start
@@ -138,10 +164,30 @@ pub(super) fn client_transfer_with_resolver_and_policy(
     resolver: &dyn AddressResolver,
     policy: &crate::web::EgressPolicy,
 ) -> Result<crate::web::ClientReply, WebFailure> {
+    client_transfer_with_resolver_and_policy_bounded(
+        method,
+        url,
+        body,
+        extra_headers,
+        resolver,
+        policy,
+        crate::web_limits().max_response_body_bytes,
+    )
+}
+
+pub(super) fn client_transfer_with_resolver_and_policy_bounded(
+    method: &str,
+    url: &str,
+    body: &[u8],
+    extra_headers: &[(String, String)],
+    resolver: &dyn AddressResolver,
+    policy: &crate::web::EgressPolicy,
+    max_response_bytes: usize,
+) -> Result<crate::web::ClientReply, WebFailure> {
     let deadline = Deadline::after(policy.total_deadline_ms());
     let mut current = crate::web::url::ClientUrl::parse(url)?;
     for _ in 0..=policy.max_redirects() {
-        let reply = client_transfer_once(
+        let reply = client_transfer_once_bounded(
             method,
             &current,
             body,
@@ -149,6 +195,7 @@ pub(super) fn client_transfer_with_resolver_and_policy(
             resolver,
             policy,
             deadline,
+            max_response_bytes,
         )?;
         if !(300..=399).contains(&reply.status) {
             return Ok(reply);
@@ -191,7 +238,11 @@ pub(super) fn client_request_with_resolver_and_policy(
 }
 
 /// One exchange with the destination of `url`, under `deadline`.
-pub(super) fn client_transfer_once(
+#[allow(
+    clippy::too_many_arguments,
+    reason = "internal transfer step carrying resolved parameters and streaming limit"
+)]
+pub(super) fn client_transfer_once_bounded(
     method: &str,
     url: &crate::web::url::ClientUrl,
     body: &[u8],
@@ -199,7 +250,9 @@ pub(super) fn client_transfer_once(
     resolver: &dyn AddressResolver,
     policy: &crate::web::EgressPolicy,
     deadline: Deadline,
+    max_response_bytes: usize,
 ) -> Result<crate::web::ClientReply, WebFailure> {
+    let total_start = std::time::Instant::now();
     let body_limit = crate::web_limits().max_body_bytes;
     if body.len() > body_limit {
         return Err(WebFailure::TooLarge {
@@ -222,6 +275,7 @@ pub(super) fn client_transfer_once(
     if addresses.is_empty() {
         return Err(WebFailure::NoResolvedAddresses);
     }
+    let connect_start = std::time::Instant::now();
     let (stream, peer) = connect_first(&addresses, url.port(), deadline)?;
     let (std_stream, permit) = stream.into_std();
     std_stream
@@ -242,9 +296,17 @@ pub(super) fn client_transfer_once(
             body,
             extra_headers,
             deadline,
+            max_response_bytes,
+            connect_ms: 0,
         };
         let Some(config) = tls_config else {
-            return exchange.perform(stream).await;
+            let connect_ms = i64::try_from(connect_start.elapsed().as_millis()).unwrap_or(i64::MAX);
+            return Exchange {
+                connect_ms,
+                ..exchange
+            }
+            .perform(stream)
+            .await;
         };
         let server_name =
             rustls::pki_types::ServerName::try_from(url.host().to_owned()).map_err(|_| {
@@ -262,8 +324,15 @@ pub(super) fn client_transfer_once(
                     &[("error", &error.to_string())],
                 ))
             })?;
-        exchange.perform(stream).await
+        let connect_ms = i64::try_from(connect_start.elapsed().as_millis()).unwrap_or(i64::MAX);
+        Exchange {
+            connect_ms,
+            ..exchange
+        }
+        .perform(stream)
+        .await
     })?;
+    reply.total_ms = i64::try_from(total_start.elapsed().as_millis()).unwrap_or(i64::MAX);
     reply.peer = Some(peer);
     Ok(reply)
 }
@@ -303,6 +372,8 @@ struct Exchange<'a> {
     body: &'a [u8],
     extra_headers: &'a [(String, String)],
     deadline: Deadline,
+    max_response_bytes: usize,
+    connect_ms: i64,
 }
 
 impl Exchange<'_> {
@@ -342,6 +413,14 @@ impl Exchange<'_> {
             .await?
             .map_err(|error| WebFailure::HttpFailed(error.to_string()))?;
         let status = response.status().as_u16();
+        let http_version = match response.version() {
+            hyper::Version::HTTP_09 => "HTTP/0.9",
+            hyper::Version::HTTP_10 => "HTTP/1.0",
+            hyper::Version::HTTP_2 => "HTTP/2",
+            hyper::Version::HTTP_3 => "HTTP/3",
+            _ => "HTTP/1.1",
+        }
+        .to_owned();
         let headers = response
             .headers()
             .iter()
@@ -352,28 +431,43 @@ impl Exchange<'_> {
                     .map(|value| (name.as_str().to_owned(), value.to_owned()))
             })
             .collect::<Vec<_>>();
-        let bytes = deadline
-            .within(
-                response.into_body().collect(),
-                timeout_of("client.body_timeout"),
-            )
-            .await?
-            .map_err(|error| WebFailure::HttpFailed(error.to_string()))?
-            .to_bytes();
-        let body_limit = crate::web_limits().max_response_body_bytes;
-        if bytes.len() > body_limit {
-            return Err(WebFailure::TooLarge {
-                what: crate::web_error::SizeLimit::ResponseBody,
-                limit: body_limit,
-            });
+        let effective_limit = self
+            .max_response_bytes
+            .min(crate::web_limits().max_response_body_bytes);
+        if let Some(cl) = response
+            .headers()
+            .get(hyper::header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            && cl > u64::try_from(effective_limit).unwrap_or(u64::MAX)
+        {
+            return Err(WebFailure::BodyLimitExceeded(format!(
+                "{cl}/{effective_limit}"
+            )));
         }
-        let body_bytes = bytes.to_vec();
+        let mut incoming = response.into_body();
+        let mut body_bytes = Vec::new();
+        while let Some(frame_res) = deadline
+            .within(incoming.frame(), timeout_of("client.body_timeout"))
+            .await?
+        {
+            let frame = frame_res.map_err(|error| WebFailure::HttpFailed(error.to_string()))?;
+            if let Some(data) = frame.data_ref() {
+                let next_len = body_bytes.len().saturating_add(data.len());
+                if next_len > effective_limit {
+                    return Err(WebFailure::BodyLimitExceeded(format!(
+                        "{next_len}/{effective_limit}"
+                    )));
+                }
+                body_bytes.extend_from_slice(data);
+            }
+        }
         Ok(crate::web::ClientReply {
             status,
-            http_version: "HTTP/1.1".into(),
+            http_version,
             body_size: body_bytes.len(),
             total_ms: 0,
-            connect_ms: 0,
+            connect_ms: self.connect_ms,
             headers,
             body: body_bytes,
             peer: None,
