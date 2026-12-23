@@ -70,6 +70,8 @@ struct Ticket {
 }
 
 impl Drop for Ticket {
+    /// The last release acts as `ticket.Close()`: the queue owns the task, which
+    /// still runs when it is pending (`bndispatch.md`, "Queue and Ticket").
     fn drop(&mut self) {
         self.core.close();
     }
