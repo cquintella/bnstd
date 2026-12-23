@@ -1053,6 +1053,8 @@ include!("web_abi/services.rs");
 
 #[path = "web_abi/client_bodies.rs"]
 mod client_bodies;
+#[path = "web_abi/client_files.rs"]
+mod client_files;
 #[path = "web_abi/client_options.rs"]
 pub(crate) mod client_options;
 #[path = "web_abi/client_transfer.rs"]
@@ -1063,6 +1065,7 @@ mod client_values;
 mod sessions_abi;
 
 pub use client_bodies::*;
+pub use client_files::*;
 pub use client_options::*;
 pub use client_transfer::*;
 pub use client_values::*;

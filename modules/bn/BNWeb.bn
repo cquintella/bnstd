@@ -232,40 +232,20 @@ EXPORT CLASS Client EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION PutBytes(url AS STRING, body AS Crypto.Bytes, contentType AS STRING, maximum AS INTEGER) AS ClientReply OR Error
     PUBLIC FUNCTION PutBytesWithHeaders(url AS STRING, body AS Crypto.Bytes, contentType AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error
     PUBLIC FUNCTION PutFile(url AS STRING, path AS STRING, contentType AS STRING, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION PutFileWithHeaders(url AS STRING, path AS STRING, contentType AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION Patch(url AS STRING, body AS STRING, contentType AS STRING, maximum AS INTEGER) AS ClientReply OR Error
     PUBLIC FUNCTION PatchWithHeaders(url AS STRING, body AS STRING, contentType AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error
     PUBLIC FUNCTION PatchBytes(url AS STRING, body AS Crypto.Bytes, contentType AS STRING, maximum AS INTEGER) AS ClientReply OR Error
     PUBLIC FUNCTION PatchBytesWithHeaders(url AS STRING, body AS Crypto.Bytes, contentType AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error
     PUBLIC FUNCTION RequestMethod(method AS STRING, url AS STRING, body AS STRING, contentType AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error
     PUBLIC FUNCTION Download(url AS STRING, path AS STRING, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION DownloadWithHeaders(url AS STRING, path AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION DownloadReplace(url AS STRING, path AS STRING, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION DownloadReplaceWithHeaders(url AS STRING, path AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION DownloadResume(url AS STRING, path AS STRING, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION DownloadResumeWithHeaders(url AS STRING, path AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION DownloadDecoded(url AS STRING, path AS STRING, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION DownloadDecodedWithHeaders(url AS STRING, path AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION Close() AS VOID OR Error
 END CLASS
 
