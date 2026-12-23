@@ -38,7 +38,13 @@ error (`AWAIT_TIMEOUT`).
 | `ticket.Error()` | `Error OR NA` | the `Error` the worker returned, unchanged; `NA` otherwise |
 | `ticket.Status()` | `INTEGER` | 0 pending, 1 running, 2 completed, 3 failed, 4 cancelled |
 | `ticket.IsDone()` | `BOOLEAN` | completed, failed, or cancelled |
-| `ticket.Close()` | `VOID` | releases the ticket; `Wait`, `Cancel`, and `AWAIT` on it are then `CLOSED` |
+| `ticket.Close()` | `VOID` | releases the ticket and leaves its task as it is: a pending one still runs; `Wait`, `Cancel`, and `AWAIT` on it are then `CLOSED` |
+
+The queue owns the tasks it accepted; a ticket only observes and controls one.
+The release of the last reference to a ticket has the effect of
+`ticket.Close()`: `queue.Async(Fn)` whose result is not kept still runs `Fn`,
+and `queue.Join` waits for it. Only `ticket.Cancel()`, `queue.Close`, and the
+end of the queue cancel a pending task. (BDFL decision, 2026-12-23.)
 
 A worker may not `Join` or `Close` its own queue (`INVALID_STATE`): it would
 wait for itself.
