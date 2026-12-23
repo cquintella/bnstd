@@ -477,15 +477,6 @@ pub extern "C" fn bn_dispatch_queue_async(
                     .core
                     .submit_with(format!("task_{ticket_handle}"), move |core_ticket| {
                         let context_guard = guard;
-                        if core_ticket.status() == bn_core_dispatch::CANCELLED {
-                            task_outcome
-                                .error
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                .0
-                                .code = BN_DISPATCH_CANCELLED.cast_unsigned();
-                            return;
-                        }
                         let mut result = BNValue::null();
                         let mut error = BNDispatchError::empty();
                         let status = task(
@@ -606,12 +597,7 @@ pub extern "C" fn bn_dispatch_ticket_await(
             if !to_release.is_null() {
                 release_host_string(ctx, to_release);
             }
-            if error.code == BN_DISPATCH_CANCELLED.cast_unsigned()
-                || error.code == BN_DISPATCH_CLOSED.cast_unsigned()
-            {
-                return failed(ctx, OPERATION, &DispatchFailure::Cancelled);
-            }
-            if ticket_ref.outcome.stopped.load(Ordering::Acquire) {
+            if stopped {
                 return failed(ctx, OPERATION, &DispatchFailure::Stopped { message });
             }
             if error.code != 0 {
@@ -709,14 +695,6 @@ pub extern "C" fn bn_dispatch_ticket_cancel(
             };
             match ticket_ref.core.cancel() {
                 Ok(cancelled) => {
-                    if cancelled {
-                        let mut err = ticket_ref
-                            .outcome
-                            .error
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        err.0.code = BN_DISPATCH_CANCELLED.cast_unsigned();
-                    }
                     // SAFETY: `out_cancelled` was validated above and remains writable.
                     unsafe { write_out_slot(out_cancelled, i32::from(cancelled)) }
                 }
