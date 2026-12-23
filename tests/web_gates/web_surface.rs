@@ -278,16 +278,23 @@ pub(crate) fn bni_members(sources: &[String], classes: &BTreeSet<String>) -> BTr
     served
 }
 
-/// `Class.Member` the descriptor serves with a native symbol.
-pub(crate) fn bnc_members(descriptor: &str) -> BTreeSet<String> {
-    let table = bn_ir::binding::BindingTable::parse(descriptor).unwrap_or_else(|error| {
-        panic!("{BNC_DESCRIPTOR}: line {}: {:?}", error.line, error.reason)
-    });
-    table
-        .members
-        .iter()
-        .filter(|(_, binding)| matches!(binding, bn_ir::binding::MemberBinding::Native(_)))
-        .map(|(member, _)| member.clone())
+/// `Class.Member` the module serves: with its own body, or with the native
+/// symbol the resolved descriptor names.
+pub(crate) fn bnc_members(module: &str, descriptor: &str) -> BTreeSet<String> {
+    let table = crate::binding_table_descriptor::resolved(module, descriptor)
+        .unwrap_or_else(|reason| panic!("{BNC_DESCRIPTOR}: {reason}"));
+    let parsed =
+        bn_frontend::binding_resolve::ParsedModule::parse(module).expect("the module parses");
+    parsed
+        .signatures()
+        .filter(|(member, signature)| {
+            !signature.bodyless
+                || matches!(
+                    table.member(member),
+                    Some(bn_ir::binding::MemberBinding::Native(_))
+                )
+        })
+        .map(|(member, _)| member.to_owned())
         .collect()
 }
 
@@ -344,7 +351,10 @@ pub(crate) fn surface_report(
 fn every_declared_bnweb_member_is_served_by_both_backends() {
     let module = fs::read_to_string(MODULE).expect("read the BNWeb module");
     let declared = declared_members(&module);
-    let bnc = bnc_members(&fs::read_to_string(BNC_DESCRIPTOR).expect("read the BNWeb descriptor"));
+    let bnc = bnc_members(
+        &module,
+        &fs::read_to_string(BNC_DESCRIPTOR).expect("read the BNWeb descriptor"),
+    );
     let bni = bnc.clone();
     let allow = fs::read_to_string(ALLOW).expect("read the BNWeb surface allow file");
     let report = surface_report(&declared, [&bni, &bnc], &allow);
@@ -360,9 +370,7 @@ fn a_planted_declaration_and_a_served_allow_entry_fail() {
             .to_owned(),
     ];
     let bni = bni_members(&provider, &classes_of(&declared));
-    let bnc = bnc_members(
-        "binding\t1\narchive\tbn_web\nnative\tClient.Get\tbn_web_client_get\tself\tstring\ti64\n",
-    );
+    let bnc = BTreeSet::from(["Client.Get".to_owned()]);
     assert_eq!(
         surface_report(&declared, [&bni, &bnc], ""),
         [
@@ -415,12 +423,8 @@ pub(crate) fn uncalled(served: &BTreeSet<String>, tour: &str) -> Vec<String> {
 fn every_served_client_member_is_called_by_the_tour() {
     let module = fs::read_to_string(MODULE).expect("read the BNWeb module");
     let declared = declared_members(&module);
-    let bnc = bnc_members(&fs::read_to_string(BNC_DESCRIPTOR).expect("read the BNWeb descriptor"));
-    let served = bnc
-        .iter()
-        .filter(|member| declared.contains(*member))
-        .cloned()
-        .collect::<BTreeSet<_>>();
+    // A member with a body is served by the module itself.
+    let served = declared;
     let tour = fs::read_to_string(TOUR).expect("read the client tour");
     assert_eq!(uncalled(&served, &tour), Vec::<String>::new());
 }

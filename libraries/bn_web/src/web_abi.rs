@@ -21,8 +21,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use bn_provider_abi::abi_types::{
-    ABI_VERSION, BN_NULL_ARGUMENT, BN_OK, BnCallbackDropFn, BnCallbackError, BnCallbackFn,
-    BnCallbackPayload, BnCallbackValue, BnCallbackValueKind, bn_ctx, bn_host_v1,
+    BN_NULL_ARGUMENT, BN_OK, BnCallbackDropFn, BnCallbackError, BnCallbackFn, BnCallbackPayload,
+    BnCallbackValue, BnCallbackValueKind, bn_ctx,
 };
 use bn_provider_abi::host::{
     alloc_host_string, destroy_arc_payload, guarded, host_allows, is_valid_out_ptr,
@@ -87,51 +87,6 @@ pub(crate) fn write_handle(ctx: *const bn_ctx, out: *mut u64, handle: u64) -> i3
     // SAFETY: `out` is validated non-null and aligned for `u64`.
     unsafe { out.write(handle) };
     BN_WEB_OK
-}
-
-// ---- Static File Reader (via Host File Table or Authorized Mount) --------
-
-/// Reads a regular file up to `max_bytes` strictly through the host file table
-/// (`bn_provider_abi::host_file::ReadFile`), so `HOST.FileSystem` (`--sandbox`,
-/// `--read-root`, `mode = "deny"`) governs every open before any metadata check.
-pub(crate) fn read_static_with_ctx(
-    ctx: &bn_ctx,
-    path: &std::path::Path,
-    max_bytes: usize,
-) -> Result<crate::web::static_files::StaticFileContent, crate::web::static_files::StaticFileError>
-{
-    use crate::web::static_files::{StaticFileContent, StaticFileError};
-    let Some(path_str) = path.to_str() else {
-        return Err(StaticFileError::NotFound);
-    };
-    let mut file = bn_provider_abi::host_file::ReadFile::open(ctx, path_str).map_err(|err| {
-        let io_err = err.into_io_error();
-        match io_err.kind() {
-            std::io::ErrorKind::NotFound => StaticFileError::NotFound,
-            std::io::ErrorKind::PermissionDenied => StaticFileError::Forbidden,
-            _ => StaticFileError::Io(io_err.to_string()),
-        }
-    })?;
-    let mut bytes = Vec::new();
-    let mut chunk = [0_u8; 8192];
-    loop {
-        let n = file
-            .read(&mut chunk)
-            .map_err(|e| StaticFileError::Io(e.into_io_error().to_string()))?;
-        if n == 0 {
-            break;
-        }
-        if bytes.len().saturating_add(n) > max_bytes {
-            return Err(StaticFileError::TooLarge);
-        }
-        bytes.extend_from_slice(&chunk[..n]);
-    }
-    let mtime_secs = std::fs::metadata(path)
-        .ok()
-        .and_then(|m| m.modified().ok())
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_secs());
-    Ok(StaticFileContent { bytes, mtime_secs })
 }
 
 // ---- Error Recording -----------------------------------------------------
@@ -335,42 +290,6 @@ pub(crate) fn with_response<R>(
         return Some(f(&mut guard));
     }
     with_arc::<crate::web::Response, R>(ctx, handle, RESPONSE_ARC_CLASS, f)
-}
-
-/// Process-lifetime host table pointer saved when `ctx.host_context` is null
-/// (`bnc` static/dynamic mode), so HTTP worker threads can register `Request`
-/// and `Response` in `bnc`'s thread-local ARC core.
-#[derive(Clone, Copy)]
-pub(crate) struct SendHostTable(pub(crate) *const bn_host_v1);
-
-// SAFETY: `bnc`'s static `bn_host_v1` table has `'static` lifetime and
-// thread-safe function pointers when `host_context` is null.
-unsafe impl Send for SendHostTable {}
-// SAFETY: same as `Send`.
-unsafe impl Sync for SendHostTable {}
-
-impl SendHostTable {
-    pub(crate) fn make_ctx(self) -> bn_ctx {
-        bn_ctx {
-            abi_version: ABI_VERSION,
-            size: u32::try_from(std::mem::size_of::<bn_ctx>()).unwrap_or(0),
-            host: self.0,
-            host_context: std::ptr::null_mut(),
-            copy: std::ptr::null_mut(),
-            report: std::ptr::null_mut(),
-        }
-    }
-}
-
-pub(crate) fn capture_static_host_table(ctx: *const bn_ctx) -> Option<SendHostTable> {
-    with_ctx(ctx, |c| {
-        let c = c?;
-        if c.host_context.is_null() && !c.host.is_null() {
-            Some(SendHostTable(c.host))
-        } else {
-            None
-        }
-    })
 }
 
 // ---- State Table & ARC Classes -------------------------------------------
@@ -609,9 +528,7 @@ pub extern "C" fn bn_web_response_set_status(ctx: *const bn_ctx, handle: u64, st
             );
         };
         let Some(res) = with_response(ctx, handle, |response| {
-            if response.is_committed() {
-                return Err(WebFailure::ResponseCommittedOrClosed);
-            }
+            response.ensure_open()?;
             response.set_status(u16_status)
         }) else {
             return record_failure(
@@ -650,9 +567,7 @@ pub extern "C" fn bn_web_response_set_header(
             );
         };
         let Some(res) = with_response(ctx, handle, |response| {
-            if response.is_committed() {
-                return Err(WebFailure::ResponseCommittedOrClosed);
-            }
+            response.ensure_open()?;
             response.set_header(&name_str, &val_str)
         }) else {
             return record_failure(
@@ -802,9 +717,7 @@ fn set_response_cookie(
     let domain_opt = (!domain_str.is_empty()).then_some(domain_str.as_str());
 
     let Some(res) = with_response(ctx, handle, |response| {
-        if response.is_committed() {
-            return Err(WebFailure::ResponseCommittedOrClosed);
-        }
+        response.ensure_open()?;
         response.set_cookie(&name_str, &val_str, domain_opt, &path_str, max_age, options)
     }) else {
         return record_failure(
@@ -840,9 +753,7 @@ pub extern "C" fn bn_web_response_clear_cookie(
         let domain_opt = (!domain_str.is_empty()).then_some(domain_str.as_str());
 
         let Some(res) = with_response(ctx, handle, |response| {
-            if response.is_committed() {
-                return Err(WebFailure::ResponseCommittedOrClosed);
-            }
+            response.ensure_open()?;
             response.clear_cookie(&name_str, domain_opt, &path_str)
         }) else {
             return record_failure(
@@ -867,9 +778,7 @@ pub extern "C" fn bn_web_response_write(
     guarded(|| {
         let body_str = string_text(ctx, body).unwrap_or_default();
         let Some(res) = with_response(ctx, handle, |response| {
-            if response.is_committed() {
-                return Err(WebFailure::ResponseCommittedOrClosed);
-            }
+            response.ensure_open()?;
             response.write(&body_str)
         }) else {
             return record_failure(
@@ -889,9 +798,7 @@ pub extern "C" fn bn_web_response_write(
 pub extern "C" fn bn_web_response_commit(ctx: *const bn_ctx, handle: u64) -> i32 {
     guarded(|| {
         let Some(res) = with_response(ctx, handle, |response| {
-            if response.is_committed() {
-                return Err(WebFailure::ResponseCommittedOrClosed);
-            }
+            response.ensure_open()?;
             response.commit()
         }) else {
             return record_failure(
@@ -1059,15 +966,19 @@ pub(crate) mod client_options;
 mod client_transfer;
 #[path = "web_abi/client_values.rs"]
 mod client_values;
+mod host_table;
 #[path = "web_abi/sessions_abi.rs"]
 mod sessions_abi;
+mod static_reader;
 
 pub use client_bodies::*;
 pub use client_files::*;
 pub use client_options::*;
 pub use client_transfer::*;
 pub use client_values::*;
+pub(crate) use host_table::{SendHostTable, capture_static_host_table};
 pub use sessions_abi::*;
+pub(crate) use static_reader::{read_regular_file, read_static_with_ctx};
 
 #[cfg(test)]
 include!("web_abi/tests.rs");

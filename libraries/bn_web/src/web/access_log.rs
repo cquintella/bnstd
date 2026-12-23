@@ -62,33 +62,6 @@ impl AccessLogQueue {
     }
 }
 
-/// Extracts `(remote_host, path_without_query_or_fragment)` from a client URL,
-/// stripping scheme, userinfo, query, and fragment so secrets never enter logs.
-#[must_use]
-pub fn sanitized_url_parts(url: &str) -> (String, String) {
-    let without_scheme = url.split_once("://").map_or(url, |(_, rest)| rest);
-    let without_frag = without_scheme.split('#').next().unwrap_or("");
-    let without_query = without_frag.split('?').next().unwrap_or("");
-    let (authority, path) = match without_query.find('/') {
-        Some(idx) => {
-            let (a, p) = without_query.split_at(idx);
-            (a, if p.is_empty() { "/" } else { p })
-        }
-        None => (without_query, "/"),
-    };
-    let host_port = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, rest)| rest);
-    let host = if host_port.starts_with('[') {
-        host_port
-            .find(']')
-            .map_or(host_port, |end| &host_port[..=end])
-    } else {
-        host_port.split(':').next().unwrap_or(host_port)
-    };
-    (host.to_owned(), path.to_owned())
-}
-
 /// Strips query and fragment from a request target path.
 #[must_use]
 pub fn sanitized_path(target: &str) -> String {
@@ -102,7 +75,8 @@ pub fn sanitized_path(target: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{AccessLogQueue, AccessLogRecord, sanitized_path, sanitized_url_parts};
+    use super::{AccessLogQueue, AccessLogRecord, sanitized_path};
+    use crate::web::sanitized_url_parts;
 
     #[test]
     fn sanitized_url_strips_userinfo_query_and_fragment() {

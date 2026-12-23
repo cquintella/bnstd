@@ -781,6 +781,7 @@ dependencies = [
  "bn_ir",
  "bn_llvm",
  "bn_lsp",
+ "bn_provider_abi",
  "bn_rt",
  "bn_source",
  "bn_sqlite",

@@ -9,7 +9,7 @@ publish = false
 
 [lib]
 path = "src/lib.rs"
-crate-type = ["staticlib", "cdylib"]
+crate-type = ["rlib", "staticlib", "cdylib"]
 
 [lints]
 workspace = true

@@ -73,6 +73,13 @@ fn manifest_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
+/// A configuration whose C library directory is `directory`.
+fn ffi_configuration(directory: &TestDir) -> PathBuf {
+    let path = directory.join("bnconfig.toml");
+    std::fs::write(&path, "[host.libraries]\nffi_paths = [\".\"]\n").expect("write configuration");
+    path
+}
+
 #[test]
 fn ffi_full_suite_parity_on_both_backends() {
     let root = manifest_dir();
@@ -106,7 +113,7 @@ fn ffi_full_suite_parity_on_both_backends() {
     // 2. Compile and run under native compiler (bnc)
     let native_bin = compile_native(&bn_source, &temp_dir);
     let mut native_cmd = Command::new(&native_bin);
-    native_cmd.env("BN_LIBRARY_PATH", temp_dir.path());
+    native_cmd.env("BN_HOST_CONFIG", ffi_configuration(&temp_dir));
     let bnc_out = run(&mut native_cmd, None, PROCESS_TIMEOUT).expect("run compiled native binary");
     assert!(
         bnc_out.status.success(),
@@ -253,7 +260,7 @@ END FUNCTION
 
     let native_bin = compile_native(&file, &temp_dir);
     let mut native_cmd = Command::new(&native_bin);
-    native_cmd.env("BN_LIBRARY_PATH", temp_dir.path());
+    native_cmd.env("BN_HOST_CONFIG", ffi_configuration(&temp_dir));
     let bnc_out = run(&mut native_cmd, None, PROCESS_TIMEOUT).expect("run bnc");
     assert!(
         bnc_out.status.success(),

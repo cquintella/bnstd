@@ -21,7 +21,9 @@ pub struct TestDir {
 
 impl TestDir {
     pub fn new(label: &str) -> io::Result<Self> {
-        let root = env::temp_dir();
+        // Canonical: staging refuses a destination that crosses a symbolic
+        // link, and the macOS temporary folder is reached through one.
+        let root = env::temp_dir().canonicalize()?;
         loop {
             let id = UNIQUE_ID.fetch_add(1, Ordering::Relaxed);
             let path = root.join(format!("basicnext-{label}-{}-{id}", std::process::id()));

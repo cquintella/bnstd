@@ -327,10 +327,18 @@ impl Response {
             .find(|(key, _)| key.eq_ignore_ascii_case(name))
             .map(|(_, value)| value.as_str())
     }
-    pub fn set_status(&mut self, status: u16) -> Result<(), WebFailure> {
-        if self.committed || self.closed {
+    /// Refuses a change to a response that was closed or committed.
+    pub(crate) fn ensure_open(&self) -> Result<(), WebFailure> {
+        if self.closed {
+            return Err(WebFailure::ResponseClosed);
+        }
+        if self.committed {
             return Err(WebFailure::ResponseCommittedOrClosed);
         }
+        Ok(())
+    }
+    pub fn set_status(&mut self, status: u16) -> Result<(), WebFailure> {
+        self.ensure_open()?;
         if !(100..=599).contains(&status) {
             return Err(WebFailure::InvalidStatus(i128::from(status)));
         }
@@ -338,9 +346,7 @@ impl Response {
         Ok(())
     }
     pub fn set_header(&mut self, name: &str, value: &str) -> Result<(), WebFailure> {
-        if self.committed || self.closed {
-            return Err(WebFailure::ResponseCommittedOrClosed);
-        }
+        self.ensure_open()?;
         if name.is_empty()
             || name
                 .bytes()
@@ -406,9 +412,7 @@ impl Response {
         )
     }
     pub fn write(&mut self, body: &str) -> Result<(), WebFailure> {
-        if self.committed || self.closed {
-            return Err(WebFailure::ResponseCommittedOrClosed);
-        }
+        self.ensure_open()?;
         let limit = crate::web_limits().max_response_body_bytes;
         if self.body.len() + body.len() > limit {
             return Err(WebFailure::TooLarge {
@@ -678,16 +682,19 @@ pub use routing::{Route, RouteOutcome};
 pub(crate) use routing::{allowed_methods, select_route};
 pub(crate) use routing::{dispatch_route, route_for_request, valid_method, valid_route_pattern};
 mod access_log;
-pub use access_log::{AccessLogQueue, AccessLogRecord, sanitized_path, sanitized_url_parts};
+pub use access_log::{AccessLogQueue, AccessLogRecord, sanitized_path};
+pub use url::sanitized_url_parts;
 mod drain;
 pub use drain::{DrainNotice, DrainSignal, HandlerTasks, drain_server};
 pub mod client;
+mod client_forms;
 pub(crate) mod policy_opener;
 mod server;
 pub mod sessions;
 pub(crate) mod static_files;
 pub mod url;
 pub use client::{ClientAccess, RequestOutcome, Transfer, TransferOutcome};
+pub use client_forms::{Fields, Form, Headers, Query};
 pub use server::{
     ConnectionWork, SERVER_OPTION_INTEGERS, ServerOptions, ServerState, ServerStats, ServerStatus,
     spawn_listener_thread,
@@ -853,149 +860,4 @@ impl ClientReply {
     pub fn peer_address(&self) -> Option<IpAddr> {
         self.peer
     }
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct Headers {
-    pub entries: Vec<(String, String)>,
-}
-
-impl Headers {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn add(&mut self, name: String, value: String) {
-        self.entries.push((name, value));
-    }
-
-    pub fn set(&mut self, name: String, value: String) {
-        if let Some((_, v)) = self
-            .entries
-            .iter_mut()
-            .find(|(k, _)| k.eq_ignore_ascii_case(&name))
-        {
-            *v = value;
-        } else {
-            self.entries.push((name, value));
-        }
-    }
-
-    #[must_use]
-    pub fn count(&self) -> usize {
-        self.entries.len()
-    }
-
-    #[must_use]
-    pub fn get(&self, name: &str) -> Option<&str> {
-        self.entries
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case(name))
-            .map(|(_, v)| v.as_str())
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct Query {
-    pub entries: Vec<(String, String)>,
-}
-
-impl Query {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn add(&mut self, name: String, value: String) {
-        self.entries.push((name, value));
-    }
-
-    #[must_use]
-    pub fn encode(&self) -> String {
-        let mut out = String::new();
-        for (i, (k, v)) in self.entries.iter().enumerate() {
-            if i > 0 {
-                out.push('&');
-            }
-            out.push_str(&percent_encode(k));
-            out.push('=');
-            out.push_str(&percent_encode(v));
-        }
-        out
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct Fields {
-    pub entries: Vec<(String, String)>,
-}
-
-impl Fields {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn add(&mut self, name: String, value: String) {
-        self.entries.push((name, value));
-    }
-
-    #[must_use]
-    pub fn encode(&self) -> String {
-        let mut out = String::new();
-        for (i, (k, v)) in self.entries.iter().enumerate() {
-            if i > 0 {
-                out.push('&');
-            }
-            out.push_str(&percent_encode_mode(k, true));
-            out.push('=');
-            out.push_str(&percent_encode_mode(v, true));
-        }
-        out
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct Form {
-    pub fields: Vec<(String, String)>,
-    pub files: Vec<(String, String, String)>,
-}
-
-impl Form {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn add_field(&mut self, name: String, value: String) {
-        self.fields.push((name, value));
-    }
-
-    pub fn add_file(&mut self, name: String, path: String, content_type: String) {
-        self.files.push((name, path, content_type));
-    }
-}
-
-fn percent_encode(input: &str) -> String {
-    percent_encode_mode(input, false)
-}
-
-fn percent_encode_mode(input: &str, space_as_plus: bool) -> String {
-    let mut out = String::new();
-    for b in input.bytes() {
-        match b {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char);
-            }
-            b' ' if space_as_plus => {
-                out.push('+');
-            }
-            _ => {
-                use std::fmt::Write;
-                let _ = write!(out, "%{b:02X}");
-            }
-        }
-    }
-    out
 }

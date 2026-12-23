@@ -593,8 +593,7 @@ impl crate::web::static_files::StaticFileOpener for AuthorizedRootOpener {
         max_bytes: usize,
     ) -> Result<crate::web::static_files::StaticFileContent, crate::web::static_files::StaticFileError>
     {
-        use crate::web::static_files::{StaticFileContent, StaticFileError};
-        use std::io::Read as _;
+        use crate::web::static_files::StaticFileError;
         let canonical = match std::fs::canonicalize(path) {
             Ok(p) => p,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -608,42 +607,7 @@ impl crate::web::static_files::StaticFileOpener for AuthorizedRootOpener {
         if !canonical.starts_with(&self.canonical_root) {
             return Err(StaticFileError::Forbidden);
         }
-        let mut file = match std::fs::File::open(&canonical) {
-            Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(StaticFileError::NotFound);
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-                return Err(StaticFileError::Forbidden);
-            }
-            Err(e) => return Err(StaticFileError::Io(e.to_string())),
-        };
-        let meta = file
-            .metadata()
-            .map_err(|e| StaticFileError::Io(e.to_string()))?;
-        if !meta.is_file() {
-            return Err(StaticFileError::NotFound);
-        }
-        let mtime_secs = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_secs());
-        let mut bytes = Vec::new();
-        let mut chunk = [0_u8; 8192];
-        loop {
-            let n = file
-                .read(&mut chunk)
-                .map_err(|e| StaticFileError::Io(e.to_string()))?;
-            if n == 0 {
-                break;
-            }
-            if bytes.len().saturating_add(n) > max_bytes {
-                return Err(StaticFileError::TooLarge);
-            }
-            bytes.extend_from_slice(&chunk[..n]);
-        }
-        Ok(StaticFileContent { bytes, mtime_secs })
+        read_regular_file(&canonical, max_bytes)
     }
 }
 

@@ -171,17 +171,7 @@ FUNCTION Start() AS INTEGER
         PRINT queue
         RETURN 1
     END IF
-    LET made AS Log.Logger OR Error = Log.Logger.New("users-api", "JSON", "CONSOLE")
-    IF made IS Error THEN
-        PRINT made
-        RETURN 1
-    END IF
-    LET logger AS Log.Logger = made
-    LET level AS VOID OR Error = logger.SetLevel(Log.Level.HTTP)
-    IF level IS Error THEN
-        PRINT level
-        RETURN 1
-    END IF
+    LET logger AS Log.Logger = Log.Logger.ToPipe("users-api", "localhost", Log.FORMAT_APACHE, Log.PIPE_STDERR)
     LET serverResult AS Web.Server OR Error = Web.Server.New(logger)
     IF serverResult IS Error THEN
         PRINT serverResult
@@ -210,6 +200,6 @@ FUNCTION Start() AS INTEGER
         PRINT "input closed; stopping"
     END IF
     server.Stop(1000)
-    logger.Flush(1000)
+    logger.Close()
     RETURN 0
 END FUNCTION

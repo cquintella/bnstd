@@ -81,10 +81,10 @@ client.body_not_utf8 = response body is not UTF-8
 client.url_scheme = unsupported URL scheme
 
 client.negative_maximum = maximum must not be negative
-client.policy_not_live = EgressPolicy handle is not live
 client.url_ambiguous = unsupported or ambiguous URL
 client.deadline = the request deadline passed
 client.tls_timeout = TLS handshake timed out
 client.form_file_missing = form file "{path}" was not found
 client.form_file_denied = form file "{path}" is denied by the execution policy
 client.form_file_io = form file "{path}" cannot be read: {error}
+client.closed = HTTP client is closed

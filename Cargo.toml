@@ -109,6 +109,7 @@ bn_dap = { path = "../basicnext/crates/bn_dap" }
 
 [dev-dependencies]
 bn_abi = { path = "../basicnext/crates/bn_abi" }
+bn_provider_abi = { path = "libraries/bn_provider_abi" }
 bn_catalog = { path = "../basicnext/crates/bn_catalog" }
 bn_diag = { path = "../basicnext/crates/bn_diag" }
 bn_frontend = { path = "../basicnext/crates/bn_frontend" }

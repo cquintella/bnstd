@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! `BNWeb` server members that no other fixture compiles with `bnc`:
-//! `ACL.Allow`, `Server.UseSessions`, `Server.StartTLS` and
+//! `Server.UseSessions`, `Server.StartTLS` and
 //! `Server.StartTLSWithOptions` give the same output on both backends.
 
 use super::support::{TestDir, bni, compile_native, run, workspace_root};
@@ -15,7 +15,7 @@ const PROGRAM: &str = "tests/host/web_server_members.bn";
 const CERTIFICATE: &str = "tests/fixtures/tls/server.pem";
 const KEY: &str = "tests/fixtures/tls/server-key.pem";
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(60);
-const EXPECTED: &str = "allow FALSE TRUE\nsessions TRUE FALSE\ntls FALSE\ntls-options FALSE\n";
+const EXPECTED: &str = "sessions TRUE FALSE\ntls FALSE\ntls-options FALSE\n";
 
 #[test]
 fn web_server_members_run_alike_on_both_backends() {

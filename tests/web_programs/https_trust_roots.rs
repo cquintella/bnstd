@@ -33,6 +33,8 @@ const TRUST_FAILED: &str = "request failed: TRUE\nTLS trust roots unavailable:";
 const NO_CERTIFICATE: &str = "holds no valid certificate";
 const UNREADABLE: &str = "cannot be read";
 const NOT_A_CERTIFICATE: &str = "not a certificate\n";
+/// A handshake that fails has its own code, `TLS_FAILED`.
+const HANDSHAKE_FAILED: &str = "request failed: FALSE\nTLS handshake failed";
 const HTTP_FAILURE: &str = "request failed: TRUE\n";
 
 #[derive(Clone, Copy, Debug)]
@@ -206,7 +208,7 @@ fn check(backend: Backend) {
     // Certificate is untrusted by the system store, so TLS handshake fails.
     let (success, output) = outcome(backend, port, &[], None);
     assert!(
-        !success && output.starts_with(HTTP_FAILURE) && output.contains("TLS handshake failed"),
+        !success && output.starts_with(HANDSHAKE_FAILED),
         "{backend:?}, no extra file: success={success}, output={output}"
     );
 

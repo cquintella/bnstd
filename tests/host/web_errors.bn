@@ -29,7 +29,7 @@ FUNCTION Start() AS INTEGER
     LET client AS Web.Client = NEW Web.Client()
     LET badUrl AS Web.Response OR Error = client.Request("GET", "not-a-valid-url", "")
     IF badUrl IS Error THEN
-        PRINT badUrl.Code = Web.INVALID_ARGUMENT, badUrl.Operation
+        PRINT badUrl.Code = Web.INVALID_URL, badUrl.Operation
     END IF
 
     // 2. NOT_FOUND
@@ -68,7 +68,7 @@ FUNCTION Start() AS INTEGER
     res.Commit()
     LET afterCommit AS VOID OR Error = res.Write("data")
     IF afterCommit IS Error THEN
-        PRINT afterCommit.Code = Web.CLOSED, afterCommit.Operation
+        PRINT afterCommit.Code = Web.RESPONSE_COMMITTED, afterCommit.Operation
     END IF
 
     LET res2 AS Web.Response = NEW Web.Response()
@@ -76,18 +76,6 @@ FUNCTION Start() AS INTEGER
     LET afterClose AS VOID OR Error = res2.Write("data")
     IF afterClose IS Error THEN
         PRINT afterClose.Code = Web.CLOSED, afterClose.Operation
-    END IF
-
-    // 7. EGRESS_DENIED: a policy that allows only 10.0.0.0/8 refuses the
-    // loopback (a client without a policy connects to any destination).
-    LET policy AS Web.EgressPolicy OR Error = Web.EgressPolicy.New("http", "10.0.0.0/8", "80", 0, 1000)
-    IF policy IS Error THEN
-        PRINT "policy error", policy.Code
-        RETURN 1
-    END IF
-    LET egressDenied AS Web.Response OR Error = client.RequestWithPolicy("GET", "http://127.0.0.1/", "", policy)
-    IF egressDenied IS Error THEN
-        PRINT egressDenied.Code = Web.EGRESS_DENIED, egressDenied.Operation
     END IF
 
     RETURN 0

@@ -3,196 +3,148 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Adversarial C ABI boundary tests (`TEST-ADVERSARIAL-1`, covers `B90`).
-//! Verifies that invalid element codes, null pointers, truncated/negative
-//! lengths, out-of-range integers, and closed/unknown handles return status
-//! errors or safe sentinel values without panicking or crashing.
+//! Adversarial C ABI boundary tests of the native libraries over the real
+//! host table: a null text, an unknown handle, a released handle and a handle
+//! of another library return a failure status and leave the out-slot empty.
+//! Callbacks that call back into a library run as programs in `web_execute`.
 
 #![allow(unsafe_code)]
 
-use bn_rt::bn_abi_program_context;
+use bn_provider_abi::abi_types::bn_ctx;
 use std::ffi::c_char;
 
-fn ctx() -> *const bn_abi::bn_ctx {
-    bn_abi_program_context()
+const UNKNOWN_HANDLE: u64 = u64::MAX;
+const EMPTY: u64 = 0;
+
+/// The program context the core hands to a library. Providers declare their
+/// own view of the same C record and check its version and size on each call.
+fn ctx() -> *const bn_ctx {
+    bn_rt::bn_abi_program_context().cast()
 }
 
 fn release_handle(handle: u64) -> i32 {
-    let c = ctx();
-    // SAFETY: `c` is the live program context.
-    let host = unsafe { (*c).host };
-    // SAFETY: `c` is valid.
-    let host_context = unsafe { (*c).host_context };
-    // SAFETY: `host` is valid.
+    // SAFETY: the program context and its host table live as long as the process.
+    let (host, host_context) = unsafe { ((*ctx()).host, (*ctx()).host_context) };
+    // SAFETY: as above.
     let arc_release = unsafe { (*host).arc_release };
     arc_release(host_context, handle)
 }
 
-#[test]
-fn c_abi_handles_null_invalid_utf8_and_use_after_release_safely() {
-    let null_cstr: *const c_char = std::ptr::null();
-
-    // BNCrypto: null text, out-of-range, and unknown/released handles.
-    assert_eq!(bn_crypto::bn_rt_crypto_bytes_from_text(ctx(), null_cstr), 0);
-    assert_eq!(bn_crypto::bn_rt_crypto_bytes_length(ctx(), 0), -1);
-    assert_eq!(bn_crypto::bn_rt_crypto_bytes_length(ctx(), u64::MAX), -1);
+/// Calls `make` with a host `STRING` and an out-slot, and returns the handle.
+fn made_from_text(make: extern "C" fn(*const bn_ctx, *const c_char, *mut u64) -> i32) -> u64 {
     let text = bn_rt::string::c_string_from_bytes(b"adversarial");
-    let h = bn_crypto::bn_rt_crypto_bytes_from_text(ctx(), text);
+    let mut handle = EMPTY;
+    let status = make(ctx(), text, &raw mut handle);
     bn_rt::string::bn_rt_str_release(text);
-    assert_ne!(h, 0);
-    assert_eq!(release_handle(h), bn_abi::BN_OK);
-    // Use after release must fail cleanly, not panic or crash.
-    assert_eq!(bn_crypto::bn_rt_crypto_bytes_length(ctx(), h), -1);
-    assert_ne!(bn_crypto::bn_rt_crypto_bytes_zeroize(ctx(), h), 0);
-
-    // BNDispatch: invalid worker count / unknown handles.
-    let mut q_h = 0_u64;
-    assert_ne!(
-        bn_dispatch::bn_rt_dispatch_queue_create(ctx(), -1, &raw mut q_h),
-        0
-    );
-    assert_eq!(q_h, 0);
-    assert_ne!(
-        bn_dispatch::bn_rt_dispatch_queue_close(ctx(), u64::MAX, 0),
-        0
-    );
-
-    // BNSqlite: null path, unknown handle.
-    let mut db_h = 0_u64;
-    assert_ne!(
-        bn_sqlite::bn_rt_sqlite_open(ctx(), null_cstr, &raw mut db_h),
-        0
-    );
-    assert_eq!(db_h, 0);
-    assert_ne!(bn_sqlite::bn_rt_sqlite_close(ctx(), u64::MAX), 0);
-
-    // BNCompress: null path, unknown handle.
-    let mut zip_h = 0_u64;
-    assert_ne!(
-        bn_compress::bn_rt_zip_open(ctx(), null_cstr, &raw mut zip_h),
-        0
-    );
-    assert_eq!(zip_h, 0);
-
-    // BNFfi: null out_ptr, unknown handle.
-    assert_ne!(
-        bn_ffi::bn_rt_ffi_handle_read_string(ctx(), u64::MAX, std::ptr::null_mut()),
-        0
-    );
-    assert_ne!(
-        bn_ffi::bn_rt_ffi_array_read_from(ctx(), u64::MAX, u64::MAX),
-        0
-    );
+    assert_eq!(status, bn_abi::BN_OK);
+    assert_ne!(handle, EMPTY);
+    handle
 }
 
-struct HandleGuard(Vec<u64>);
-
-impl HandleGuard {
-    fn track(&mut self, handle: u64) -> u64 {
-        self.0.push(handle);
-        handle
-    }
-
-    fn release(&mut self, handle: u64) -> i32 {
-        if let Some(pos) = self.0.iter().position(|h| *h == handle) {
-            self.0.swap_remove(pos);
-        }
-        release_handle(handle)
-    }
-}
-
-impl Drop for HandleGuard {
-    fn drop(&mut self) {
-        for handle in self.0.drain(..) {
-            let _ = release_handle(handle);
-        }
-    }
+/// Asserts that a call with a hostile argument fails and yields no handle.
+fn refuses(name: &str, call: impl FnOnce(*mut u64) -> i32) {
+    let mut handle = EMPTY;
+    assert_ne!(call(&raw mut handle), bn_abi::BN_OK, "{name}: accepted");
+    assert_eq!(handle, EMPTY, "{name}: wrote a handle on failure");
 }
 
 #[test]
-fn c_abi_double_release_and_reentrant_callback_do_not_panic_or_crash() {
-    let mut guard = HandleGuard(Vec::new());
+fn null_texts_and_out_of_range_values_yield_no_handle() {
+    let null = std::ptr::null();
+    refuses("BNCrypto secret", |out| {
+        bn_crypto::bn_crypto_secret_from_text(ctx(), null, out)
+    });
+    refuses("BNCompress text", |out| {
+        bn_compress::bn_compress_from_text(ctx(), null, out)
+    });
+    refuses("BNCompress archive", |out| {
+        bn_compress::bn_compress_native_zip_open(ctx(), null, out)
+    });
+    refuses("BNSqlite path", |out| {
+        bn_sqlite::bn_sqlite_open(ctx(), null, out)
+    });
+    refuses("BNFfi text", |out| {
+        bn_ffi::bn_ffi_string_new(ctx(), null, out)
+    });
+    refuses("BNDispatch workers", |out| {
+        bn_dispatch::bn_dispatch_queue_concurrent(ctx(), -1, out)
+    });
+}
 
-    // 1. Explicit double-release across independent ARC handle classes.
-    let text = bn_rt::string::c_string_from_bytes(b"double-release");
-    let bytes_h = guard.track(bn_crypto::bn_rt_crypto_bytes_from_text(ctx(), text));
-    bn_rt::string::bn_rt_str_release(text);
-    assert_ne!(bytes_h, 0);
-    assert_eq!(guard.release(bytes_h), bn_abi::BN_OK);
-    assert_ne!(release_handle(bytes_h), bn_abi::BN_OK);
-    assert_eq!(bn_crypto::bn_rt_crypto_bytes_length(ctx(), bytes_h), -1);
-    assert_ne!(bn_crypto::bn_rt_crypto_bytes_zeroize(ctx(), bytes_h), 0);
-
-    let srv_released = guard.track(bn_web::bn_web_server_create(ctx()));
-    assert_ne!(srv_released, 0);
-    assert_eq!(guard.release(srv_released), bn_abi::BN_OK);
-    assert_ne!(release_handle(srv_released), bn_abi::BN_OK);
-
-    extern "C" fn reentrant_filter(req: u64, resp: u64) {
-        let method = bn_web::bn_web_request_method(ctx(), req);
-        assert!(
-            !method.is_null(),
-            "request method must resolve inside filter"
-        );
-        bn_rt::string::bn_rt_str_release(method);
-        let status = bn_web::bn_web_response_set_status(ctx(), resp, 201);
-        assert_eq!(status, 0);
-    }
-
-    extern "C" fn reentrant_route(req: u64, resp: u64) {
-        let target = bn_web::bn_web_request_target(ctx(), req);
-        assert!(
-            !target.is_null(),
-            "request target must resolve inside route"
-        );
-        bn_rt::string::bn_rt_str_release(target);
-        assert_eq!(bn_web::bn_web_response_set_status(ctx(), resp, 202), 0);
-        let body = bn_rt::string::c_string_from_bytes(b"reentrant-ok");
-        assert_eq!(bn_web::bn_web_response_write(ctx(), resp, body), 0);
-        bn_rt::string::bn_rt_str_release(body);
-    }
-
+/// Every library refuses `handle`, which names no live value of its own.
+fn every_library_refuses(handle: u64) {
+    let mut length = 0_i64;
     assert_ne!(
-        bn_web::bn_web_server_add_filter(ctx(), srv_released, reentrant_filter),
-        0
+        bn_crypto::bn_crypto_bytes_length(ctx(), handle, &raw mut length),
+        bn_abi::BN_OK
     );
+    assert_ne!(
+        bn_compress::bn_compress_bytes_length(ctx(), handle, &raw mut length),
+        bn_abi::BN_OK
+    );
+    assert_eq!(length, 0);
+    assert_ne!(
+        bn_sqlite::bn_sqlite_connection_close(ctx(), handle),
+        bn_abi::BN_OK
+    );
+    assert_ne!(
+        bn_dispatch::bn_dispatch_queue_close(ctx(), handle, 0),
+        bn_abi::BN_OK
+    );
+    assert_ne!(
+        bn_ffi::bn_ffi_byte_array_read_from(ctx(), handle, handle),
+        bn_abi::BN_OK
+    );
+    assert_ne!(bn_web::bn_web_server_stop(ctx(), handle, 0), bn_abi::BN_OK);
+}
 
-    // 2. Reentrant C ABI callbacks dispatched through BNWeb Server.
-    let srv = guard.track(bn_web::bn_web_server_create(ctx()));
-    let req = guard.track(bn_web::bn_web_request_create(ctx()));
-    let resp = guard.track(bn_web::bn_web_response_create(ctx()));
-    assert_ne!(srv, 0);
-    assert_ne!(req, 0);
-    assert_ne!(resp, 0);
+#[test]
+fn unknown_released_and_foreign_handles_are_refused_by_every_library() {
+    every_library_refuses(EMPTY);
+    every_library_refuses(UNKNOWN_HANDLE);
 
-    // Unstarted dispatch fails cleanly without invoking callbacks or crashing.
-    assert_ne!(bn_web::bn_web_server_dispatch(ctx(), srv, req, resp), 0);
+    // Live, but a value of a class none of the calls above accept.
+    let foreign = made_from_text(bn_crypto::bn_crypto_secret_from_text);
+    every_library_refuses(foreign);
 
+    assert_eq!(release_handle(foreign), bn_abi::BN_OK);
+    every_library_refuses(foreign);
+}
+
+#[test]
+fn a_second_release_fails_for_every_library() {
+    let mut queue = EMPTY;
     assert_eq!(
-        bn_web::bn_web_server_add_filter(ctx(), srv, reentrant_filter),
-        0
+        bn_dispatch::bn_dispatch_queue_concurrent(ctx(), 1, &raw mut queue),
+        bn_abi::BN_OK
     );
-    let get = bn_rt::string::c_string_from_bytes(b"GET");
-    let route = bn_rt::string::c_string_from_bytes(b"/");
+    let mut connection = EMPTY;
     assert_eq!(
-        bn_web::bn_web_server_route(ctx(), srv, get, route, reentrant_route),
-        0
+        bn_sqlite::bn_sqlite_connection_new(ctx(), &raw mut connection),
+        bn_abi::BN_OK
     );
-    bn_rt::string::bn_rt_str_release(get);
-    bn_rt::string::bn_rt_str_release(route);
-
-    let loopback = bn_rt::string::c_string_from_bytes(b"127.0.0.1");
-    let started = bn_web::bn_web_server_start(ctx(), srv, loopback, 0);
-    bn_rt::string::bn_rt_str_release(loopback);
-    if started == 0 {
-        assert_eq!(bn_web::bn_web_server_dispatch(ctx(), srv, req, resp), 0);
-        assert_eq!(bn_web::bn_web_response_status(ctx(), resp), 202);
-        assert_eq!(bn_web::bn_web_server_stop(ctx(), srv, 1000), 0);
+    let handles = [
+        (
+            "BNCrypto",
+            made_from_text(bn_crypto::bn_crypto_secret_from_text),
+        ),
+        (
+            "BNCompress",
+            made_from_text(bn_compress::bn_compress_from_text),
+        ),
+        ("BNFfi", made_from_text(bn_ffi::bn_ffi_string_new)),
+        ("BNWeb", bn_web::bn_web_server_create(ctx())),
+        ("BNDispatch", queue),
+        ("BNSqlite", connection),
+    ];
+    for (name, handle) in handles {
+        assert_ne!(handle, EMPTY, "{name}");
+        assert_eq!(release_handle(handle), bn_abi::BN_OK, "{name}");
+        assert_ne!(
+            release_handle(handle),
+            bn_abi::BN_OK,
+            "{name}: released twice"
+        );
+        every_library_refuses(handle);
     }
-
-    // Double release all remaining live handles so ThreadCore ends with 0 live objects.
-    assert_eq!(guard.release(resp), bn_abi::BN_OK);
-    assert_ne!(release_handle(resp), bn_abi::BN_OK);
-    assert_eq!(guard.release(req), bn_abi::BN_OK);
-    assert_eq!(guard.release(srv), bn_abi::BN_OK);
 }

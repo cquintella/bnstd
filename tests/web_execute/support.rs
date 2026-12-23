@@ -5,160 +5,104 @@
 
 use std::{
     fs,
-    io::{BufRead, Cursor, Read, Write},
-    path::{Path, PathBuf},
-    sync::{
-        OnceLock,
-        atomic::{AtomicU64, Ordering},
-    },
+    io::{Read, Write},
+    path::Path,
+    process::Stdio,
+    sync::mpsc,
+    thread::JoinHandle,
+    time::Duration,
 };
 
 #[path = "../web_support/mod.rs"]
 #[allow(dead_code)]
-mod web_support;
+pub(crate) mod web_support;
 
 pub(crate) use web_support::TestDir;
 
-pub(crate) use bn_frontend::lowering::lower_graph;
-pub(crate) use bn_frontend::semantic::analyze_modules;
-pub(crate) use bn_interp::{HostEnv, execute_with_host, execute_with_host_debug};
-pub(crate) use bn_interpret_driver::environment::HostEnvDefaults;
+/// How long a program may run before the test fails.
+pub(crate) const PROGRAM_TIMEOUT: Duration = Duration::from_secs(60);
 
-pub(crate) fn load(
-    path: &str,
-) -> Result<bn_frontend::module_graph::ModuleGraph, bn_frontend::module_graph::ModuleError> {
-    static ROOT: OnceLock<PathBuf> = OnceLock::new();
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let root = ROOT.get_or_init(|| {
-        let library = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let root = library.join("target/test-web-execute-modules");
-        let modules = root.join("modules/bn");
-        fs::create_dir_all(&modules).expect("create test module root");
-        for source in [
-            library.join("../basicnext/modules/bn"),
-            library.join("modules/bn"),
-        ] {
-            for entry in fs::read_dir(source).expect("read modules") {
-                let entry = entry.expect("module entry");
-                if entry.file_type().expect("module type").is_file() {
-                    fs::copy(entry.path(), modules.join(entry.file_name())).expect("copy module");
-                }
+/// A program that `bni` refused or stopped with a diagnostic.
+#[derive(Debug)]
+pub(crate) struct Failure {
+    /// The diagnostic's code, or the whole standard error without one.
+    pub(crate) code: String,
+    pub(crate) stderr: String,
+}
+
+/// The exit code and standard output of a program, or its diagnostic.
+pub(crate) type Outcome = Result<(u8, Vec<u8>), Failure>;
+
+/// A running program: joins to its outcome.
+pub(crate) type Execution = JoinHandle<Outcome>;
+
+fn outcome(status: std::process::ExitStatus, stdout: Vec<u8>, stderr: &[u8]) -> Outcome {
+    let stderr = String::from_utf8_lossy(stderr).into_owned();
+    let code = status.code().and_then(|code| u8::try_from(code).ok());
+    if let Some(rest) = stderr.split("error[").nth(1)
+        && let Some((name, _)) = rest.split_once(']')
+    {
+        return Err(Failure {
+            code: name.to_owned(),
+            stderr,
+        });
+    }
+    match code {
+        Some(code) => Ok((code, stdout)),
+        None => Err(Failure {
+            code: stderr.clone(),
+            stderr,
+        }),
+    }
+}
+
+/// Starts `path` under the `bni` of the distribution, which loads the native
+/// providers from its native home. Each message sent is written to the
+/// program's input; dropping the sender closes it.
+pub(crate) fn spawn_program(path: &Path, arguments: &[&str]) -> (mpsc::Sender<Vec<u8>>, Execution) {
+    let mut child = web_support::bni()
+        .arg("run")
+        .arg(path)
+        .arg("--")
+        .args(arguments)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start bni");
+    let (input, receiver) = mpsc::channel::<Vec<u8>>();
+    let mut stdin = child.stdin.take().expect("program input");
+    std::thread::spawn(move || {
+        for message in receiver {
+            if stdin.write_all(&message).is_err() {
+                break;
             }
         }
-        root
     });
-    let entry = root.join(format!("entry-{}.bn", NEXT.fetch_add(1, Ordering::Relaxed)));
-    fs::copy(path, &entry).expect("copy test entry");
-    let graph = bn_frontend::module_graph::load(&entry);
-    let _ = fs::remove_file(entry);
-    graph
+    let execution = std::thread::spawn(move || {
+        let output = child.wait_with_output().expect("wait for bni");
+        outcome(output.status, output.stdout, &output.stderr)
+    });
+    (input, execution)
 }
 
-pub(crate) struct ChannelReader {
-    pub(crate) receiver: std::sync::mpsc::Receiver<Vec<u8>>,
-    pub(crate) current: Cursor<Vec<u8>>,
-}
-
-impl Read for ChannelReader {
-    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-        loop {
-            let position = usize::try_from(self.current.position()).unwrap_or(usize::MAX);
-            if position < self.current.get_ref().len() {
-                return self.current.read(buffer);
-            }
-            self.current = Cursor::new(self.receiver.recv().map_err(|_| {
-                std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "input channel closed")
-            })?);
-        }
-    }
-}
-
-impl BufRead for ChannelReader {
-    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
-        loop {
-            let position = usize::try_from(self.current.position()).unwrap_or(usize::MAX);
-            if position < self.current.get_ref().len() {
-                return Ok(&self.current.get_ref()[position..]);
-            }
-            self.current = Cursor::new(self.receiver.recv().map_err(|_| {
-                std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "input channel closed")
-            })?);
-        }
-    }
-
-    fn consume(&mut self, amount: usize) {
-        let position = self.current.position();
-        self.current
-            .set_position(position.saturating_add(u64::try_from(amount).unwrap_or(u64::MAX)));
-    }
-}
-
-/// A fixed-clock host with the providers `bn` ships.
-pub(crate) fn fixed(arguments: Vec<String>, timestamp_ms: i64, monotonic_ns: i64) -> HostEnv {
-    bn_interpret_driver::libraries::compose(bnstandardlibs::register);
-    HostEnv::fixed(arguments, timestamp_ms, monotonic_ns).with_default_providers()
-}
-
-pub(crate) fn run(source_text: &str, input: &str) -> Result<(u8, String), bn_diag::Diagnostic> {
-    run_with_host(source_text, input, &fixed(vec!["runtime.bn".into()], 0, 0))
-}
-
-#[expect(
-    clippy::unwrap_in_result,
-    reason = "test helper: a failed set-up is a failed test"
-)]
-pub(crate) fn run_with_host(
-    source_text: &str,
-    input: &str,
-    host: &HostEnv,
-) -> Result<(u8, String), bn_diag::Diagnostic> {
+pub(crate) fn run(source_text: &str, input: &str) -> Result<(u8, String), Failure> {
     let dir = TestDir::new("bnweb-runtime").expect("create temp dir");
     let path = dir.join("main.bn");
     fs::write(&path, source_text).expect("write temporary source");
-    run_loaded(path.to_str().expect("utf-8 path"), input, host)
-}
-
-pub(crate) fn run_path(path: &str) -> Result<(u8, String), bn_diag::Diagnostic> {
-    run_loaded(path, "", &fixed(vec![path.into()], 0, 0))
+    let output = web_support::run(
+        web_support::bni().arg("run").arg(&path),
+        Some(input.as_bytes()),
+        PROGRAM_TIMEOUT,
+    )
+    .expect("run bni");
+    assert!(!output.timed_out, "the program did not finish in time");
+    outcome(output.status, output.stdout, &output.stderr)
+        .map(|(code, stdout)| (code, String::from_utf8(stdout).expect("UTF-8 output")))
 }
 
 pub(crate) fn bn_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "\\\\")
-}
-
-#[expect(
-    clippy::unwrap_in_result,
-    reason = "test helper: a failed set-up is a failed test"
-)]
-pub(crate) fn run_loaded(
-    path: &str,
-    input: &str,
-    host: &HostEnv,
-) -> Result<(u8, String), bn_diag::Diagnostic> {
-    let graph = load(path).map_err(|error| *error.diagnostic)?;
-    let models = analyze_modules(&graph).map_err(|error| *error.diagnostic)?;
-    let module = lower_graph(&graph, &models)?;
-    let mut input = Cursor::new(input.as_bytes());
-    let mut output = Vec::new();
-    let code = execute_with_host(&module, &mut input, &mut output, host)?;
-    Ok((code, String::from_utf8(output).expect("UTF-8 output")))
-}
-
-pub(crate) fn run_loaded_debug(
-    path: &str,
-    host: &HostEnv,
-    events: &mut Vec<(String, usize)>,
-) -> Result<(), bn_diag::Diagnostic> {
-    let graph = load(path).map_err(|error| *error.diagnostic)?;
-    let models = analyze_modules(&graph).map_err(|error| *error.diagnostic)?;
-    let module = lower_graph(&graph, &models)?;
-    let mut input = Cursor::new(Vec::<u8>::new());
-    let mut output = Vec::new();
-    let mut hook = |function: &str, span: bn_source::Span| {
-        events.push((function.to_owned(), span.start.line));
-    };
-    execute_with_host_debug(&module, &mut input, &mut output, host, &mut hook)?;
-    Ok(())
 }
 
 /// One HTTP/1.1 exchange with `Connection: close`: the status line, the
@@ -183,8 +127,8 @@ pub(crate) fn http_exchange(port: u16, request: &str) -> (String, Vec<String>, S
 /// its input.
 pub(crate) struct Served {
     pub(crate) port: u16,
-    pub(crate) input: std::sync::mpsc::Sender<Vec<u8>>,
-    pub(crate) execution: std::thread::JoinHandle<Result<(u8, Vec<u8>), bn_diag::Diagnostic>>,
+    pub(crate) input: mpsc::Sender<Vec<u8>>,
+    pub(crate) execution: Execution,
 }
 
 impl Served {
@@ -198,27 +142,10 @@ impl Served {
         };
         let port = probe.local_addr().expect("probe address").port();
         drop(probe);
-        let graph = load(path).expect("load the program");
-        let models = analyze_modules(&graph).expect("analyze the program");
-        let module = lower_graph(&graph, &models).expect("lower the program");
-        let (input, input_receiver) = std::sync::mpsc::channel();
-        let mut host_arguments = vec![path.to_owned(), port.to_string()];
-        host_arguments.extend(arguments.iter().map(|argument| (*argument).to_owned()));
-        let execution = std::thread::spawn(move || {
-            let reader = ChannelReader {
-                receiver: input_receiver,
-                current: Cursor::new(Vec::new()),
-            };
-            let mut reader = std::io::BufReader::new(reader);
-            let mut output = Vec::new();
-            execute_with_host(
-                &module,
-                &mut reader,
-                &mut output,
-                &fixed(host_arguments, 0, 0),
-            )
-            .map(|code| (code, output))
-        });
+        let port_text = port.to_string();
+        let mut program_arguments = vec![port_text.as_str()];
+        program_arguments.extend_from_slice(arguments);
+        let (input, execution) = spawn_program(Path::new(path), &program_arguments);
         let mut last_err = None;
         let ready = (0..500).any(
             |_| match std::net::TcpStream::connect(("127.0.0.1", port)) {

@@ -19,6 +19,35 @@ fn invalid(key: &str) -> WebFailure {
     WebFailure::InvalidUrl(crate::catalog::text(key).into())
 }
 
+/// Extracts `(remote_host, path_without_query_or_fragment)` from a client URL,
+/// stripping scheme, userinfo, query, and fragment so secrets never enter logs.
+#[must_use]
+pub fn sanitized_url_parts(url: &str) -> (String, String) {
+    let without_scheme = url
+        .split_once(SCHEME_SEPARATOR)
+        .map_or(url, |(_, rest)| rest);
+    let without_frag = without_scheme.split('#').next().unwrap_or("");
+    let without_query = without_frag.split('?').next().unwrap_or("");
+    let (authority, path) = match without_query.find('/') {
+        Some(idx) => {
+            let (a, p) = without_query.split_at(idx);
+            (a, if p.is_empty() { "/" } else { p })
+        }
+        None => (without_query, "/"),
+    };
+    let host_port = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, rest)| rest);
+    let host = if host_port.starts_with('[') {
+        host_port
+            .find(']')
+            .map_or(host_port, |end| &host_port[..=end])
+    } else {
+        host_port.split(':').next().unwrap_or(host_port)
+    };
+    (host.to_owned(), path.to_owned())
+}
+
 /// `http` or `https`: the only schemes a client sends to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Scheme {

@@ -66,7 +66,26 @@ Client.PatchBytes 200 PATCH /verb tour=- type=application/octet-stream length=10
 Client.PatchBytesWithHeaders 200 PATCH /verb tour=second type=application/octet-stream length=10 body=tour-bytes
 Client.RequestMethod 200 PUT /verb tour=second type=text/plain length=9 body=text-body
 Client.Request 200
-Client.RequestWithPolicy 200
+Client.PutFile 200 PUT /verb tour=- type=text/plain length=18
+Client.PutFileWithHeaders 200 PUT /verb tour=second type=text/plain length=18
+Client.Download 200
+Client.DownloadWithHeaders 200
+Client.DownloadReplace 200
+Client.DownloadReplaceWithHeaders 200
+Client.DownloadDecoded 200
+Client.DownloadDecodedWithHeaders 200
+Client.DownloadResume 200
+Client.DownloadResumeWithHeaders 200
+downloaded reply-body
+decoded decoded-tour-text
+resumed reply-body
+Client.NewUnverified 200 GET /verb tour=- type=- length=0
+Client.UseCookies FALSE
+Client.UseTLS FALSE
+Client.UseRetry FALSE
+Client.UseAddresses FALSE
+configured 200 GET /verb tour=- type=- length=0
+Client.UseProxy FALSE
 Client.Close FALSE
 plain client FALSE
 bare form FALSE

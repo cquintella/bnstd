@@ -21,15 +21,15 @@ fn json_errors_match_across_backends() {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "TRUE BNJson.Json.Parse PARSE_FAILED\n\
+        "TRUE BNJson.Json.Parse Invalid JSON input\n\
          pardal\n\
-         TRUE BNJson.Json.GetString GetString\n\
-         TRUE GetString 3\n\
-         TRUE BNJson.Json.GetIntegerAt 4\n\
+         TRUE BNJson.Json.GetString JSON key not found\n\
+         TRUE JSON value type mismatch GetString\n\
+         TRUE BNJson.Json.GetIntegerAt GetIntegerAt\n\
          1\n\
-         TRUE BNJson.Json.Length Length\n\
-         TRUE BNJson.Json.SetString 3\n\
-         TRUE AppendInteger\n\
+         TRUE BNJson.Json.Length JSON value type mismatch\n\
+         TRUE BNJson.Json.SetString SetString\n\
+         TRUE JSON value type mismatch\n\
          [1]\n"
     );
     native_matches_interpreter(path);
