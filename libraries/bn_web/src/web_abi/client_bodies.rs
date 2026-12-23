@@ -304,7 +304,19 @@ fn client_post_form(
             )),
         );
     }
-    let (body, content_type) = match form_value.multipart() {
+    let (body, content_type) = match form_value.multipart_with(|path, remaining| {
+        super::with_ctx(ctx, |c| {
+            let Some(c) = c else {
+                return Err(crate::web::client::map_form_file_error(
+                    path,
+                    crate::web::static_files::StaticFileError::Forbidden,
+                ));
+            };
+            super::read_static_with_ctx(c, std::path::Path::new(path), remaining)
+                .map(|file| file.bytes)
+                .map_err(|err| crate::web::client::map_form_file_error(path, err))
+        })
+    }) {
         Ok(encoded) => encoded,
         Err(failure) => return record_failure(ctx, operation, &failure),
     };

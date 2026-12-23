@@ -216,7 +216,7 @@ pub fn host_allows(ctx: &bn_ctx, capability: &CStr) -> bool {
     else {
         return false;
     };
-    allows(view.host_context, capability.as_ptr()) != 0
+    allows(view.host_context, capability.as_ptr()) == BN_OK
 }
 
 /// Failure while reading a host-owned string.

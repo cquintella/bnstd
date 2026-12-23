@@ -17,7 +17,6 @@
 
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_void};
-use std::io::Read as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -92,11 +91,11 @@ pub(crate) fn write_handle(ctx: *const bn_ctx, out: *mut u64, handle: u64) -> i3
 
 // ---- Static File Reader (via Host File Table or Authorized Mount) --------
 
-/// Reads a regular file up to `max_bytes`. When a host `bn_ctx` is provided,
-/// reads through `bn_provider_abi::host_file::ReadFile` so the host policy
-/// governs every open.
+/// Reads a regular file up to `max_bytes` strictly through the host file table
+/// (`bn_provider_abi::host_file::ReadFile`), so `HOST.FileSystem` (`--sandbox`,
+/// `--read-root`, `mode = "deny"`) governs every open before any metadata check.
 pub(crate) fn read_static_with_ctx(
-    ctx: Option<&bn_ctx>,
+    ctx: &bn_ctx,
     path: &std::path::Path,
     max_bytes: usize,
 ) -> Result<crate::web::static_files::StaticFileContent, crate::web::static_files::StaticFileError>
@@ -105,71 +104,20 @@ pub(crate) fn read_static_with_ctx(
     let Some(path_str) = path.to_str() else {
         return Err(StaticFileError::NotFound);
     };
-    let meta = match std::fs::metadata(path) {
-        Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(StaticFileError::NotFound);
+    let mut file = bn_provider_abi::host_file::ReadFile::open(ctx, path_str).map_err(|err| {
+        let io_err = err.into_io_error();
+        match io_err.kind() {
+            std::io::ErrorKind::NotFound => StaticFileError::NotFound,
+            std::io::ErrorKind::PermissionDenied => StaticFileError::Forbidden,
+            _ => StaticFileError::Io(io_err.to_string()),
         }
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-            return Err(StaticFileError::Forbidden);
-        }
-        Err(e) => return Err(StaticFileError::Io(e.to_string())),
-    };
-    if !meta.is_file() {
-        return Err(StaticFileError::NotFound);
-    }
-    if meta.len() > u64::try_from(max_bytes).unwrap_or(u64::MAX) {
-        return Err(StaticFileError::TooLarge);
-    }
-    let mtime_secs = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_secs());
-
-    if let Some(ctx) = ctx {
-        let mut file =
-            bn_provider_abi::host_file::ReadFile::open(ctx, path_str).map_err(|err| {
-                let io_err = err.into_io_error();
-                match io_err.kind() {
-                    std::io::ErrorKind::NotFound => StaticFileError::NotFound,
-                    std::io::ErrorKind::PermissionDenied => StaticFileError::Forbidden,
-                    _ => StaticFileError::Io(io_err.to_string()),
-                }
-            })?;
-        let mut bytes = Vec::new();
-        let mut chunk = [0_u8; 8192];
-        loop {
-            let n = file
-                .read(&mut chunk)
-                .map_err(|e| StaticFileError::Io(e.into_io_error().to_string()))?;
-            if n == 0 {
-                break;
-            }
-            if bytes.len().saturating_add(n) > max_bytes {
-                return Err(StaticFileError::TooLarge);
-            }
-            bytes.extend_from_slice(&chunk[..n]);
-        }
-        return Ok(StaticFileContent { bytes, mtime_secs });
-    }
-
-    let mut file = match std::fs::File::open(path) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(StaticFileError::NotFound);
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-            return Err(StaticFileError::Forbidden);
-        }
-        Err(e) => return Err(StaticFileError::Io(e.to_string())),
-    };
+    })?;
     let mut bytes = Vec::new();
     let mut chunk = [0_u8; 8192];
     loop {
         let n = file
             .read(&mut chunk)
-            .map_err(|e| StaticFileError::Io(e.to_string()))?;
+            .map_err(|e| StaticFileError::Io(e.into_io_error().to_string()))?;
         if n == 0 {
             break;
         }
@@ -178,15 +126,12 @@ pub(crate) fn read_static_with_ctx(
         }
         bytes.extend_from_slice(&chunk[..n]);
     }
+    let mtime_secs = std::fs::metadata(path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs());
     Ok(StaticFileContent { bytes, mtime_secs })
-}
-
-pub(crate) fn read_static_under_policy(
-    path: &std::path::Path,
-    max_bytes: usize,
-) -> Result<crate::web::static_files::StaticFileContent, crate::web::static_files::StaticFileError>
-{
-    read_static_with_ctx(None, path, max_bytes)
 }
 
 // ---- Error Recording -----------------------------------------------------

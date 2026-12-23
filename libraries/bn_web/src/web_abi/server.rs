@@ -190,12 +190,24 @@ pub extern "C" fn bn_web_server_static(
         }) {
             return record_failure(ctx, "Server.Static", &err);
         }
+        let saved_host = capture_static_host_table(ctx);
+        let authorized_root = std::fs::canonicalize(&dir_str).ok();
         let Some(res) = with_arc::<ServerEntry, _>(ctx, handle, SERVER_ARC_CLASS, |entry| {
             let mut state = entry
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            state.add_static(&prefix_str, &dir_str)
+            let add_res = state.add_static(&prefix_str, &dir_str);
+            if add_res.is_ok() {
+                if let Some(host) = saved_host {
+                    state.set_static_opener(Arc::new(HostTableStaticOpener(host)));
+                } else if let Some(root) = authorized_root {
+                    state.set_static_opener(Arc::new(AuthorizedRootOpener {
+                        canonical_root: root,
+                    }));
+                }
+            }
+            add_res
         }) else {
             return record_failure(
                 ctx,
@@ -541,6 +553,89 @@ fn invoke_dispatch_callback(
     ok
 }
 
+struct HostTableStaticOpener(SendHostTable);
+
+impl crate::web::static_files::StaticFileOpener for HostTableStaticOpener {
+    fn read_file(
+        &self,
+        path: &std::path::Path,
+        max_bytes: usize,
+    ) -> Result<crate::web::static_files::StaticFileContent, crate::web::static_files::StaticFileError>
+    {
+        let ctx = self.0.make_ctx();
+        read_static_with_ctx(&ctx, path, max_bytes)
+    }
+}
+
+/// Opener for live-server worker threads under `bni`, where the interpreter's
+/// stack-bound `host_context` cannot cross threads. Constructed only after
+/// `allows_filesystem` and `authorize_path(ctx, dir, false)` succeed, and
+/// confined strictly to canonical regular files under `canonical_root`.
+struct AuthorizedRootOpener {
+    canonical_root: std::path::PathBuf,
+}
+
+impl crate::web::static_files::StaticFileOpener for AuthorizedRootOpener {
+    fn read_file(
+        &self,
+        path: &std::path::Path,
+        max_bytes: usize,
+    ) -> Result<crate::web::static_files::StaticFileContent, crate::web::static_files::StaticFileError>
+    {
+        use crate::web::static_files::{StaticFileContent, StaticFileError};
+        use std::io::Read as _;
+        let canonical = match std::fs::canonicalize(path) {
+            Ok(p) => p,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(StaticFileError::NotFound);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                return Err(StaticFileError::Forbidden);
+            }
+            Err(e) => return Err(StaticFileError::Io(e.to_string())),
+        };
+        if !canonical.starts_with(&self.canonical_root) {
+            return Err(StaticFileError::Forbidden);
+        }
+        let mut file = match std::fs::File::open(&canonical) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(StaticFileError::NotFound);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                return Err(StaticFileError::Forbidden);
+            }
+            Err(e) => return Err(StaticFileError::Io(e.to_string())),
+        };
+        let meta = file
+            .metadata()
+            .map_err(|e| StaticFileError::Io(e.to_string()))?;
+        if !meta.is_file() {
+            return Err(StaticFileError::NotFound);
+        }
+        let mtime_secs = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs());
+        let mut bytes = Vec::new();
+        let mut chunk = [0_u8; 8192];
+        loop {
+            let n = file
+                .read(&mut chunk)
+                .map_err(|e| StaticFileError::Io(e.to_string()))?;
+            if n == 0 {
+                break;
+            }
+            if bytes.len().saturating_add(n) > max_bytes {
+                return Err(StaticFileError::TooLarge);
+            }
+            bytes.extend_from_slice(&chunk[..n]);
+        }
+        Ok(StaticFileContent { bytes, mtime_secs })
+    }
+}
+
 struct CtxStaticOpener<'a>(&'a bn_ctx);
 
 // SAFETY: `CtxStaticOpener` is constructed and used exclusively on the calling
@@ -556,7 +651,7 @@ impl crate::web::static_files::StaticFileOpener for CtxStaticOpener<'_> {
         max_bytes: usize,
     ) -> Result<crate::web::static_files::StaticFileContent, crate::web::static_files::StaticFileError>
     {
-        read_static_with_ctx(Some(self.0), path, max_bytes)
+        read_static_with_ctx(self.0, path, max_bytes)
     }
 }
 

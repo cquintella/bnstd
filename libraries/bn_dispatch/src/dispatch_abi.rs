@@ -6,7 +6,7 @@
 //! Isolated C ABI of `BNDispatch.Queue` and `BNDispatch.Ticket` on Basic Next
 //! ABI 0 (`binding 2`), using `bn_provider_abi::arc` and `bn_provider_abi::host`.
 
-use std::ffi::{CStr, c_char, c_void};
+use std::ffi::{c_char, c_void};
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -19,7 +19,7 @@ pub use bn_provider_abi::abi_types::{
 use bn_provider_abi::arc::{publish_immutable_arc, with_immutable_arc};
 use bn_provider_abi::define_immutable_arc_class;
 use bn_provider_abi::host::{
-    clear_report, destroy_arc_payload, guarded, host_allows, is_valid_out_ptr, record_error,
+    clear_report, destroy_arc_payload, guarded, is_valid_out_ptr, record_error,
     register_arc_payload, resolve_arc_ref, with_validated_ctx, write_handle_out, write_out_slot,
 };
 use bn_provider_abi::shared_queue::{
@@ -31,7 +31,6 @@ use crate::dispatch_error::DispatchFailure;
 pub type BNDispatchHandle = u64;
 pub(crate) type BNDispatchStatus = i32;
 
-pub(crate) const DISPATCH_CAPABILITY: &CStr = c"dispatch";
 pub(crate) const BN_DISPATCH_OK: BNDispatchStatus = 0;
 pub(crate) const BN_DISPATCH_ERROR: BNDispatchStatus = 1;
 pub(crate) const BN_DISPATCH_TIMEOUT: BNDispatchStatus = 2;
@@ -39,7 +38,6 @@ pub(crate) const BN_DISPATCH_CANCELLED: BNDispatchStatus = 3;
 pub(crate) const BN_DISPATCH_CLOSED: BNDispatchStatus = 4;
 pub(crate) const BN_DISPATCH_INVALID_HANDLE: BNDispatchStatus = 5;
 pub(crate) const BN_DISPATCH_LIMIT: BNDispatchStatus = 6;
-pub(crate) const BN_DISPATCH_POLICY_DENIED: BNDispatchStatus = 7;
 
 const MAX_TASK_ERROR_MESSAGE_BYTES: usize = 4095;
 
@@ -315,9 +313,6 @@ fn new_queue(
                 return BN_DISPATCH_ERROR;
             };
             clear_report(Some(ctx));
-            if !host_allows(ctx, DISPATCH_CAPABILITY) {
-                return BN_DISPATCH_POLICY_DENIED;
-            }
             let workers = match workers {
                 Ok(w) => w,
                 Err(failure) => return failed(ctx, operation, &failure),
@@ -449,9 +444,6 @@ pub extern "C" fn bn_dispatch_queue_async(
                 return BN_DISPATCH_ERROR;
             };
             clear_report(Some(ctx));
-            if !host_allows(ctx, DISPATCH_CAPABILITY) {
-                return BN_DISPATCH_POLICY_DENIED;
-            }
             let Some(queue_ref) = resolve_queue(ctx, queue) else {
                 return BN_DISPATCH_INVALID_HANDLE;
             };
@@ -560,9 +552,6 @@ pub extern "C" fn bn_dispatch_ticket_await(
                 return BN_DISPATCH_ERROR;
             };
             clear_report(Some(ctx));
-            if !host_allows(ctx, DISPATCH_CAPABILITY) {
-                return BN_DISPATCH_POLICY_DENIED;
-            }
             let Some(ticket_ref) = resolve_ticket(ctx, ticket) else {
                 return BN_DISPATCH_INVALID_HANDLE;
             };
@@ -682,9 +671,6 @@ pub extern "C" fn bn_dispatch_ticket_cancel(
                 return BN_DISPATCH_ERROR;
             };
             clear_report(Some(ctx));
-            if !host_allows(ctx, DISPATCH_CAPABILITY) {
-                return BN_DISPATCH_POLICY_DENIED;
-            }
             let Some(ticket_ref) = resolve_ticket(ctx, ticket) else {
                 return BN_DISPATCH_INVALID_HANDLE;
             };

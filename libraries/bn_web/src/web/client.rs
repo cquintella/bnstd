@@ -152,7 +152,10 @@ impl Form {
     /// Returns [`WebFailure`] when entropy is unavailable, a file part cannot
     /// be read under the active filesystem policy, or the form body exceeds the
     /// configured request body limit.
-    pub fn multipart(&self) -> Result<(Vec<u8>, String), WebFailure> {
+    pub fn multipart_with<F>(&self, mut read_file: F) -> Result<(Vec<u8>, String), WebFailure>
+    where
+        F: FnMut(&str, usize) -> Result<Vec<u8>, WebFailure>,
+    {
         let boundary = form_boundary()?;
         let limit = crate::web_limits().max_body_bytes;
         let mut body = Vec::new();
@@ -188,7 +191,7 @@ impl Form {
                 what: SizeLimit::RequestBody,
                 limit,
             })?;
-            let bytes = form_file(path, remaining)?;
+            let bytes = read_file(path, remaining)?;
             push_bounded(&mut body, &bytes, limit)?;
             push_bounded(&mut body, b"\r\n", limit)?;
         }
@@ -233,30 +236,31 @@ fn sanitize_header_token(value: &str) -> String {
         .collect()
 }
 
-/// The bytes of a form file part, read under the active filesystem policy and
-/// bounded by `max_bytes`.
-fn form_file(path: &str, max_bytes: usize) -> Result<Vec<u8>, WebFailure> {
+/// Maps a static-file read failure into the `WebFailure` contract for form file
+/// parts.
+pub(crate) fn map_form_file_error(
+    path: &str,
+    error: super::static_files::StaticFileError,
+) -> WebFailure {
     use super::static_files::StaticFileError;
-    crate::web_abi::read_static_under_policy(std::path::Path::new(path), max_bytes)
-        .map(|file| file.bytes)
-        .map_err(|error| match error {
-            StaticFileError::TooLarge => WebFailure::TooLarge {
-                what: SizeLimit::RequestBody,
-                limit: crate::web_limits().max_body_bytes,
-            },
-            StaticFileError::NotFound => WebFailure::NotFound(crate::catalog::fill(
-                "client.form_file_missing",
-                &[("path", &path)],
-            )),
-            StaticFileError::Forbidden => WebFailure::InvalidArgument(crate::catalog::fill(
-                "client.form_file_denied",
-                &[("path", &path)],
-            )),
-            StaticFileError::Io(reason) => WebFailure::InvalidArgument(crate::catalog::fill(
-                "client.form_file_io",
-                &[("path", &path), ("error", &reason)],
-            )),
-        })
+    match error {
+        StaticFileError::TooLarge => WebFailure::TooLarge {
+            what: SizeLimit::RequestBody,
+            limit: crate::web_limits().max_body_bytes,
+        },
+        StaticFileError::NotFound => WebFailure::NotFound(crate::catalog::fill(
+            "client.form_file_missing",
+            &[("path", &path)],
+        )),
+        StaticFileError::Forbidden => WebFailure::InvalidArgument(crate::catalog::fill(
+            "client.form_file_denied",
+            &[("path", &path)],
+        )),
+        StaticFileError::Io(reason) => WebFailure::InvalidArgument(crate::catalog::fill(
+            "client.form_file_io",
+            &[("path", &path), ("error", &reason)],
+        )),
+    }
 }
 
 /// The methods the 0.3 `Client.Request` API sends.

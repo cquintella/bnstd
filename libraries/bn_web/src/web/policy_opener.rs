@@ -3,25 +3,71 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! The static file opener of the compiled server. It calls the runtime's
-//! static reader, the one the interpreter uses too, so the process filesystem
-//! policy (`--sandbox`, `--read-root`) decides what a mount serves and a path
-//! gets the same answer on both backends.
+//! Default static file opener when no host context has been attached: fails
+//! closed (`Forbidden`) so no production path can bypass `HOST.FileSystem`.
+
 use std::path::Path;
 
 use super::static_files::{StaticFileContent, StaticFileError, StaticFileOpener};
 
-/// Opener that reads through the runtime's policy-checked static reader.
+/// Fail-closed opener used when a `ServerState` has no host file table attached.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct PolicyFileOpener;
 
 impl StaticFileOpener for PolicyFileOpener {
     fn read_file(
         &self,
+        _path: &Path,
+        _max_bytes: usize,
+    ) -> Result<StaticFileContent, StaticFileError> {
+        Err(StaticFileError::Forbidden)
+    }
+}
+
+/// Test-only direct filesystem opener for pure-Rust HTTP unit tests that run
+/// without a host `bn_ctx`.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct TestFsOpener;
+
+#[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "test-only direct fs opener for unit tests running without a host bn_ctx"
+)]
+impl StaticFileOpener for TestFsOpener {
+    fn read_file(
+        &self,
         path: &Path,
         max_bytes: usize,
     ) -> Result<StaticFileContent, StaticFileError> {
-        crate::web_abi::read_static_under_policy(path, max_bytes)
+        use std::fs;
+        let meta = match fs::metadata(path) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(StaticFileError::NotFound);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                return Err(StaticFileError::Forbidden);
+            }
+            Err(e) => return Err(StaticFileError::Io(e.to_string())),
+        };
+        if !meta.is_file() {
+            return Err(StaticFileError::NotFound);
+        }
+        if meta.len() > u64::try_from(max_bytes).unwrap_or(u64::MAX) {
+            return Err(StaticFileError::TooLarge);
+        }
+        let mtime_secs = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs());
+        let bytes = fs::read(path).map_err(|e| StaticFileError::Io(e.to_string()))?;
+        if bytes.len() > max_bytes {
+            return Err(StaticFileError::TooLarge);
+        }
+        Ok(StaticFileContent { bytes, mtime_secs })
     }
 }
 
@@ -30,33 +76,12 @@ mod tests {
     use super::PolicyFileOpener;
     use crate::web::static_files::{StaticFileError, StaticFileOpener};
 
-    /// The compiled server's opener reaches the runtime reader: the statuses
-    /// map to the same outcomes the interpreter's opener returns.
     #[test]
-    fn reads_through_the_runtime_and_maps_its_statuses() {
-        let directory = std::env::temp_dir().join(format!("bnweb-policy-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).expect("directory");
-        let file = directory.join("page.txt");
-        std::fs::write(&file, b"page").expect("write");
-        std::fs::write(directory.join("empty.txt"), b"").expect("write empty");
+    fn policy_file_opener_fails_closed_without_host_context() {
         let opener = PolicyFileOpener;
-        assert_eq!(opener.read_file(&file, 16).expect("read").bytes, b"page");
-        assert!(
-            opener
-                .read_file(&directory.join("empty.txt"), 16)
-                .expect("read empty")
-                .bytes
-                .is_empty()
-        );
-        assert_eq!(opener.read_file(&file, 2), Err(StaticFileError::TooLarge));
         assert_eq!(
-            opener.read_file(&directory.join("absent"), 16),
-            Err(StaticFileError::NotFound)
+            opener.read_file(std::path::Path::new("/etc/hosts"), 64),
+            Err(StaticFileError::Forbidden)
         );
-        assert_eq!(
-            opener.read_file(&directory, 16),
-            Err(StaticFileError::NotFound)
-        );
-        std::fs::remove_dir_all(&directory).expect("cleanup");
     }
 }

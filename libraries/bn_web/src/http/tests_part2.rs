@@ -500,6 +500,7 @@ fn serves_static_files_with_mime_etag_conditional_and_sanitization() {
     let endpoint = listener.local_addr().expect("listener address");
 
     let mut state = ServerState::new();
+    state.set_static_opener(Arc::new(crate::web::policy_opener::TestFsOpener));
     state
         .add_static("/assets", temp_dir.to_str().unwrap())
         .expect("add static mount");

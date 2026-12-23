@@ -15,13 +15,12 @@ use bn_provider_abi::abi_types::{BN_OK, bn_ctx};
 use bn_provider_abi::arc::{ImmutableArcClass, publish_immutable_arc, with_immutable_arc};
 use bn_provider_abi::define_immutable_arc_class;
 use bn_provider_abi::host::{
-    clear_report, guarded, host_allows, record_error, with_validated_ctx, write_handle_out,
-    write_out_slot,
+    clear_report, guarded, record_error, with_validated_ctx, write_handle_out, write_out_slot,
 };
 
 use crate::dispatch_abi::{
-    BN_DISPATCH_ERROR, BN_DISPATCH_INVALID_HANDLE, BN_DISPATCH_OK, BN_DISPATCH_POLICY_DENIED,
-    BN_DISPATCH_TIMEOUT, BNDispatchHandle, BNDispatchStatus, DISPATCH_CAPABILITY,
+    BN_DISPATCH_ERROR, BN_DISPATCH_INVALID_HANDLE, BN_DISPATCH_OK, BN_DISPATCH_TIMEOUT,
+    BNDispatchHandle, BNDispatchStatus,
 };
 use crate::dispatch_error::DispatchFailure;
 use crate::dispatch_sync::{Barrier, DispatchGroup, DispatchMutex, DispatchSemaphore};
@@ -93,9 +92,6 @@ fn create<H: ImmutableArcClass>(
                 return BN_DISPATCH_ERROR;
             };
             clear_report(Some(ctx));
-            if !host_allows(ctx, DISPATCH_CAPABILITY) {
-                return BN_DISPATCH_POLICY_DENIED;
-            }
             let value = match made() {
                 Ok(value) => value,
                 Err(failure) => return failed(ctx, operation, &failure),
@@ -130,9 +126,6 @@ fn with_handle<H: ImmutableArcClass, T>(
                     return BN_DISPATCH_INVALID_HANDLE;
                 };
                 clear_report(Some(ctx));
-                if !host_allows(ctx, DISPATCH_CAPABILITY) {
-                    return BN_DISPATCH_POLICY_DENIED;
-                }
                 let cloned = with_immutable_arc::<H, _, _>(
                     ctx,
                     handle,
