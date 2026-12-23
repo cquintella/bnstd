@@ -186,19 +186,28 @@ pub(super) fn client_transfer_with_resolver_and_policy_bounded(
 ) -> Result<crate::web::ClientReply, WebFailure> {
     let deadline = Deadline::after(policy.total_deadline_ms());
     let mut current = crate::web::url::ClientUrl::parse(url)?;
+    let mut current_method = method;
+    let mut current_body = body;
+    let mut current_headers = extra_headers.to_vec();
     for _ in 0..=policy.max_redirects() {
         let reply = client_transfer_once_bounded(
-            method,
+            current_method,
             &current,
-            body,
-            extra_headers,
+            current_body,
+            &current_headers,
             resolver,
             policy,
             deadline,
             max_response_bytes,
         )?;
-        if !(300..=399).contains(&reply.status) {
-            return Ok(reply);
+        match reply.status {
+            301..=303 | 307 | 308 => {}
+            305 => {
+                return Err(WebFailure::RedirectFailed(
+                    "305 Use Proxy redirect is not followed".into(),
+                ));
+            }
+            _ => return Ok(reply),
         }
         let location = reply
             .headers
@@ -206,7 +215,33 @@ pub(super) fn client_transfer_with_resolver_and_policy_bounded(
             .find(|(name, _)| name.eq_ignore_ascii_case("location"))
             .map(|(_, value)| value.clone())
             .ok_or(WebFailure::MissingRedirectLocation)?;
-        current = current.resolve(&location)?;
+        let next = current.resolve(&location)?;
+        if current.scheme() == crate::web::url::Scheme::Https
+            && next.scheme() == crate::web::url::Scheme::Http
+        {
+            return Err(WebFailure::RedirectFailed(
+                "HTTPS to HTTP redirect downgrade is refused".into(),
+            ));
+        }
+        let same_origin = next.scheme() == current.scheme()
+            && next.host().eq_ignore_ascii_case(current.host())
+            && next.port() == current.port();
+        if !same_origin {
+            current_headers.retain(|(name, _)| {
+                !name.eq_ignore_ascii_case("authorization")
+                    && !name.eq_ignore_ascii_case("proxy-authorization")
+                    && !name.eq_ignore_ascii_case("cookie")
+            });
+        }
+        if matches!(reply.status, 301..=303) && matches!(current_method, "POST" | "PUT" | "PATCH") {
+            current_method = "GET";
+            current_body = &[];
+            current_headers.retain(|(name, _)| {
+                !name.eq_ignore_ascii_case("content-type")
+                    && !name.eq_ignore_ascii_case("content-length")
+            });
+        }
+        current = next;
     }
     Err(WebFailure::RedirectLimitExceeded)
 }

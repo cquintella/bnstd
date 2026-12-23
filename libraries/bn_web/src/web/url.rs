@@ -177,6 +177,9 @@ pub fn parse_authority(authority: &str, default_port: u16) -> Result<(String, u1
             .find(']')
             .ok_or_else(|| invalid("client.ipv6_authority"))?;
         let (address, suffix) = host.split_at(close);
+        if address.parse::<std::net::Ipv6Addr>().is_err() {
+            return Err(invalid("client.ipv6_authority"));
+        }
         let port = match suffix.get(1..).filter(|suffix| !suffix.is_empty()) {
             None => default_port,
             Some(suffix) => port_of(
