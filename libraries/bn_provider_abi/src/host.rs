@@ -14,8 +14,8 @@ use std::ptr;
 
 use crate::abi_types::{
     ABI_VERSION, BN_NULL_ARGUMENT, BN_OK, BN_PANICKED, BN_STOP, BnAllows, BnArcRegister,
-    BnArcRelease, BnArcResolve, BnArcRetain, BnLibraryDestructor, BnStringBytes, BnStringNew,
-    BnStringRelease, HOST_STRING_MAX_BYTES, bn_ctx, bn_host_v1, host_table_has_slot,
+    BnArcRelease, BnArcResolve, BnArcRetain, BnFfiPath, BnLibraryDestructor, BnStringBytes,
+    BnStringNew, BnStringRelease, HOST_STRING_MAX_BYTES, bn_ctx, bn_host_v1, host_table_has_slot,
 };
 
 pub const DIAG_ALLOCATION_TOO_LARGE: &CStr = c"ALLOCATION_TOO_LARGE";
@@ -73,6 +73,8 @@ const SLOT_STRING_BYTES: usize = offset_of!(bn_host_v1, string_bytes) + size_of:
 const SLOT_STRING_NEW: usize = offset_of!(bn_host_v1, string_new) + size_of::<BnStringNew>();
 const SLOT_STRING_RELEASE: usize =
     offset_of!(bn_host_v1, string_release) + size_of::<BnStringRelease>();
+
+const SLOT_FFI_PATH: usize = offset_of!(bn_host_v1, ffi_path) + size_of::<BnFfiPath>();
 
 /// Validated non-null raw host table pointer and opaque host context for one
 /// ABI call. Keeping `host` as a raw pointer avoids materializing `&bn_host_v1`
@@ -585,6 +587,35 @@ pub fn release_host_string(ctx: &bn_ctx, value: *mut c_char) {
         return;
     };
     let _ = release(view.host_context, value);
+}
+
+/// The directories in which a library that loads C shared objects by name
+/// searches, in order (`bn_host_v1::ffi_path`). A host without the slot has
+/// none; `None` when the host cannot give one of them.
+#[allow(unsafe_code, reason = "C ABI: invokes a validated host ffi_path slot")]
+#[must_use]
+pub fn ffi_search_paths(ctx: &bn_ctx) -> Option<Vec<std::path::PathBuf>> {
+    let Some(view) = host_view(ctx, SLOT_FFI_PATH) else {
+        return Some(Vec::new());
+    };
+    // SAFETY: `host_view` verified `host` is aligned and covers `SLOT_FFI_PATH`.
+    let ffi_path: BnFfiPath =
+        unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, ffi_path)) }?;
+    let mut directories = Vec::new();
+    for index in 0..=u32::MAX {
+        let mut text: *mut c_char = ptr::null_mut();
+        if ffi_path(view.host_context, index, &raw mut text) != BN_OK {
+            return None;
+        }
+        let directory = read_host_string(ctx, text).map(std::path::PathBuf::from);
+        release_host_string(ctx, text);
+        let directory = directory?;
+        if directory.as_os_str().is_empty() {
+            break;
+        }
+        directories.push(directory);
+    }
+    Some(directories)
 }
 
 /// Records a `BN_STOP` diagnostic directly in `(*ctx).report` using static C

@@ -14,7 +14,8 @@ use bn_core_ffi::ffi::{
 };
 use bn_provider_abi::abi_types::{BN_NULL_ARGUMENT, bn_ctx};
 use bn_provider_abi::host::{
-    Outcome, alloc_host_string, export, export_status, export_with, read_host_string,
+    Outcome, alloc_host_string, export, export_status, export_with, ffi_search_paths,
+    read_host_string,
 };
 
 use crate::array_abi::region_alive;
@@ -156,9 +157,11 @@ pub extern "C" fn bn_ffi_call(
             .ok_or_else(|| invalid(ctx, CALL, "invalid symbol name"))?;
         let args = resolve::<ArgsClass>(ctx, args)
             .ok_or_else(|| invalid(ctx, CALL, "invalid args handle"))?;
+        let paths = ffi_search_paths(ctx)
+            .ok_or_else(|| invalid(ctx, CALL, "invalid library search directory"))?;
         let result =
             resolve_any(ctx, result).ok_or_else(|| invalid(ctx, CALL, "invalid result handle"))?;
-        call_c_function_with_args_record(library, symbol, &[], &args, &result, &|id| {
+        call_c_function_with_args_record(library, symbol, &paths, &args, &result, &|id| {
             region_alive(ctx, id)
         })
         .map_err(|error| failed(ctx, CALL, &error))

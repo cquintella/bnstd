@@ -60,7 +60,6 @@ fn crypto_library() -> Box<dyn bn_interp::provider::Provider> {
 
 /// BNFfi, served by the thunks of its descriptor.
 fn ffi_library() -> Box<dyn bn_interp::provider::Provider> {
-    bn_ffi::set_search_paths(bn_interpret_driver::libraries::current_ffi_paths());
     native_library(
         bn_ffi::LIBRARY_NAME,
         bn_ffi::BINDING_PATH,

@@ -97,6 +97,10 @@ extern "C" fn file_create_staged(_: *mut c_void, _: *const c_char, _: i32, _: *m
     HOST_ERR_INVALID_INPUT
 }
 
+extern "C" fn ffi_path(_: *mut c_void, _: u32, _: *mut *mut c_char) -> i32 {
+    HOST_ERR_INVALID_INPUT
+}
+
 /// A complete host table whose slots refuse.
 #[must_use]
 pub fn table() -> bn_host_v1 {
@@ -126,6 +130,7 @@ pub fn table() -> bn_host_v1 {
         file_seek,
         dir_create_all,
         file_create_staged,
+        ffi_path,
     }
 }
 

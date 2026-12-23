@@ -19,7 +19,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use bn_provider_test::{Provider, ScratchDir, assert_outputs, bnstd_root};
+use bn_provider_test::{
+    Provider, ScratchDir, assert_outputs, bni_bin, bnstd_root, compile_bnc_static,
+};
 
 const FFI: Provider = Provider::new("bn_ffi");
 
@@ -341,4 +343,157 @@ fn a_handle_has_no_public_constructor() {
     let stderr = String::from_utf8_lossy(&checked.stderr);
     assert!(!checked.status.success(), "NEW C.Handle() is refused");
     assert!(stderr.contains("PRIVATE_ACCESS"), "{stderr}");
+}
+
+/// Builds the C library `bnwhich` in `directory`; its `which` returns `answer`.
+fn build_which(directory: &Path, answer: i32) -> PathBuf {
+    fs::create_dir_all(directory).expect("create the library directory");
+    let source = directory.join("which.c");
+    let export = if cfg!(windows) {
+        "__declspec(dllexport) "
+    } else {
+        ""
+    };
+    fs::write(
+        &source,
+        format!("{export}int which(void) {{ return {answer}; }}\n"),
+    )
+    .expect("write which.c");
+    let (name, flags): (&str, &[&str]) = if cfg!(windows) {
+        ("bnwhich.dll", &["-shared"])
+    } else if cfg!(target_os = "macos") {
+        ("libbnwhich.dylib", &["-dynamiclib"])
+    } else {
+        ("libbnwhich.so", &["-shared", "-fPIC"])
+    };
+    let library = directory.join(name);
+    let compiler = std::env::var("CC").unwrap_or_else(|_| "clang".to_owned());
+    let status = Command::new(compiler)
+        .args(flags)
+        .arg("-o")
+        .arg(&library)
+        .arg(&source)
+        .status()
+        .expect("run the C compiler");
+    assert!(status.success(), "the C library builds");
+    library
+}
+
+/// Calls `which` of the library named `bnwhich`, without a path.
+const WHICH: &str = r#"IMPORT BNFfi AS C
+
+FUNCTION Start() AS VOID
+    LET args AS C.Args = NEW C.Args()
+    LET answer AS C.Int32 = NEW C.Int32(0)
+    LET done AS VOID OR Error = C.Call("bnwhich", "which", args, answer)
+    IF done IS Error THEN
+        PRINT "error", done.Code
+    ELSE
+        PRINT answer.Value()
+    END IF
+END FUNCTION
+"#;
+
+fn which_program(dir: &ScratchDir) -> PathBuf {
+    let source = dir.join("main.bn");
+    fs::write(&source, WHICH).expect("write main.bn");
+    source
+}
+
+/// `host.libraries.ffi_paths` is searched in order by the three modes, and a
+/// library in it may be a symbolic link, as C libraries usually are.
+#[test]
+fn a_library_name_is_searched_in_the_configured_directories() {
+    let dir = ScratchDir::new("ffi-paths");
+    let source = which_program(&dir);
+    let library = build_which(&dir.join("versioned"), 1);
+    build_which(&dir.join("second"), 2);
+    let first = dir.join("first");
+    fs::create_dir_all(&first).expect("create the first directory");
+    let entry = first.join(library.file_name().expect("library file name"));
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&library, &entry).expect("link the library");
+    #[cfg(not(unix))]
+    fs::copy(&library, &entry).expect("copy the library");
+    assert_outputs(
+        "ffi-paths",
+        FFI.run_three_modes_with_config(
+            &dir,
+            "ffi-paths",
+            &source,
+            "ffi_paths = [\"first\", \"second\"]",
+        ),
+        "1\n",
+    );
+}
+
+/// The directories of native providers are never searched for a C library.
+#[test]
+fn a_native_root_is_not_searched_for_c_libraries() {
+    let dir = ScratchDir::new("ffi-separate");
+    let source = which_program(&dir);
+    build_which(&dir.join("providers"), 1);
+    assert_outputs(
+        "ffi-separate",
+        FFI.run_three_modes_with_config(&dir, "ffi-separate", &source, ""),
+        "error 2\n",
+    );
+}
+
+/// `--ffi-path` comes before the configured directories.
+#[test]
+fn the_ffi_path_option_comes_before_the_configuration() {
+    let dir = ScratchDir::new("ffi-option");
+    let source = which_program(&dir);
+    build_which(&dir.join("configured"), 1);
+    build_which(&dir.join("option"), 2);
+    let (_, shared) = FFI.ensure_built();
+    let (config, _) = FFI.stage_dynamic_root(&dir, &shared);
+    let staged = fs::read_to_string(&config).expect("read bnconfig.toml");
+    fs::write(&config, format!("{staged}ffi_paths = [\"configured\"]\n"))
+        .expect("write bnconfig.toml");
+    let output = Command::new(bni_bin())
+        .current_dir(dir.path())
+        .env("BN_HOST_CONFIG", &config)
+        .args(["run", "--ffi-path", "option", "--module-path"])
+        .arg(bnstd_root().join("modules/bn"))
+        .arg(&source)
+        .output()
+        .expect("run bni");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "2\n",
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// `BN_LIBRARY_PATH` selects no C library, in a static executable included.
+#[test]
+fn the_environment_selects_no_library() {
+    let dir = ScratchDir::new("ffi-environment");
+    let source = which_program(&dir);
+    let library = build_which(&dir.join("environment"), 1);
+    let (archive, _) = FFI.ensure_built();
+    let artifact = dir.join(format!("app{}", std::env::consts::EXE_SUFFIX));
+    let build = compile_bnc_static(
+        &source,
+        &artifact,
+        archive.parent().expect("archive directory"),
+    );
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = Command::new(&artifact)
+        .current_dir(dir.path())
+        .env_remove("BN_HOST_CONFIG")
+        .env(
+            "BN_LIBRARY_PATH",
+            library.parent().expect("library directory"),
+        )
+        .output()
+        .expect("run the executable");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "error 2\n");
 }

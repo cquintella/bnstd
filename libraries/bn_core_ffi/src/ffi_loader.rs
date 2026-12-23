@@ -50,9 +50,8 @@ fn libraries() -> &'static LoadOnce<LibraryKey, Library> {
 /// Precedence order:
 /// 1. Direct path if name contains `/` or `\`
 /// 2. Given exact filename if name contains `.`
-/// 3. Search `--ffi-path` directories (if supplied)
-/// 4. Search `BN_LIBRARY_PATH` directories
-/// 5. System loader search path
+/// 3. Search `ffi_paths`, in order
+/// 4. System loader search path
 pub fn resolve_library(name: &str, ffi_paths: &[PathBuf]) -> Result<Arc<Library>, FfiError> {
     if name.is_empty() || name.contains('\0') {
         return Err(FfiError::new(
@@ -81,7 +80,7 @@ fn load_library(name: &str, ffi_paths: &[PathBuf]) -> Result<Library, FfiError> 
 
     let mut tried_locations: Vec<String> = Vec::new();
 
-    // 1. Search `--ffi-path` directories.
+    // 1. Search the directories the host gives.
     for dir in ffi_paths {
         let candidate = dir.join(&filename);
         tried_locations.push(candidate.display().to_string());
@@ -90,21 +89,7 @@ fn load_library(name: &str, ffi_paths: &[PathBuf]) -> Result<Library, FfiError> 
         }
     }
 
-    // 2. Search `BN_LIBRARY_PATH` directories.
-    if let Ok(val) = std::env::var("BN_LIBRARY_PATH") {
-        for part in std::env::split_paths(&val) {
-            if part.as_os_str().is_empty() {
-                continue;
-            }
-            let candidate = part.join(&filename);
-            tried_locations.push(candidate.display().to_string());
-            if candidate.is_file() {
-                return load_single_path(&candidate);
-            }
-        }
-    }
-
-    // 3. System loader search path.
+    // 2. System loader search path.
     tried_locations.push(format!("system loader: {filename}"));
     match load_from_system(&filename) {
         Ok(loaded) => Ok(loaded),

@@ -107,6 +107,8 @@ pub type BnFileSeek = extern "C" fn(*mut c_void, u64, i64, i32, *mut u64) -> i32
 pub type BnDirCreateAll = extern "C" fn(*mut c_void, *const c_char) -> i32;
 /// `file_create_staged`: stages an owner-only file, optionally replacing an existing regular file.
 pub type BnFileCreateStaged = extern "C" fn(*mut c_void, *const c_char, i32, *mut u64) -> i32;
+/// `ffi_path`: one search directory for C libraries, empty past the last one.
+pub type BnFfiPath = extern "C" fn(*mut c_void, u32, *mut *mut c_char) -> i32;
 
 #[allow(non_camel_case_types, reason = "C ABI struct name")]
 #[repr(C)]
@@ -137,6 +139,7 @@ pub struct bn_host_v1 {
     pub file_seek: BnFileSeek,
     pub dir_create_all: BnDirCreateAll,
     pub file_create_staged: BnFileCreateStaged,
+    pub ffi_path: BnFfiPath,
 }
 
 #[allow(non_camel_case_types, reason = "C ABI struct name")]
