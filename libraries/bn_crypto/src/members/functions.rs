@@ -8,13 +8,13 @@
 //! derivation, signatures and the post-quantum primitives.
 
 use super::{
-    Aead, Argon2Params, BytesValue, CryptoFailure, Done, Fail, HASH_SHA256, Initial, Input,
-    KeyEntry, KeyValue, MAC_HMAC_SHA256, Outcome, Output, PrivateKeyValue, PublicKeyValue, Zeroize,
-    Zeroizing, bn_ctx, bn_hash, bn_hash_file, bn_mac, bn_mac_verify, boolean, bytes, c_char,
-    catalog, context, crypto, crypto_csprng, crypto_encoding, decode_hex, export_status,
-    export_void, export_with, generate_private_entry, host_text, key_material, new_bytes,
-    new_secret_key, optional_text, policy, private_material, public_material, publish,
-    required_key_length, secret_key_material, sha256_hex, sha512_hex, text, with,
+    Aead, Argon2Params, CryptoFailure, Done, Fail, HASH_SHA256, Initial, Input, KeyEntry, KeyValue,
+    MAC_HMAC_SHA256, Outcome, Output, PrivateKeyValue, PublicKeyValue, Zeroizing, bn_ctx, bn_hash,
+    bn_hash_file, bn_mac, bn_mac_verify, boolean, bytes, c_char, catalog, context, crypto,
+    crypto_csprng, crypto_encoding, decode_hex, export_status, export_void, export_with,
+    generate_private_entry, host_text, key_material, new_bytes, new_secret_key, optional_text,
+    policy, private_material, public_material, publish, required_key_length, secret_key_material,
+    sha256_hex, sha512_hex, text, zeroize_bytes,
 };
 
 // --- Randomness ---------------------------------------------------------------
@@ -167,10 +167,17 @@ stop_member!(bn_crypto_constant_time_equals(left: u64, right: u64) -> i32, |ctx|
     Ok(boolean(crypto::constant_time_equals(&left, &right)))
 });
 
-zeroize_member!(bn_crypto_zeroize(data), |value: BytesValue| value
-    .0
-    .as_mut_slice()
-    .zeroize());
+#[allow(unsafe_code, reason = "C ABI exported symbol")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_crypto_zeroize(ctx: *const bn_ctx, data: u64) {
+    let body = move |ctx_ref: Option<&bn_ctx>| {
+        if let Some(ctx) = ctx_ref {
+            drop(zeroize_bytes(ctx, data));
+        }
+    };
+    // SAFETY: the host passes a readable context for this call.
+    unsafe { export_void(ctx, body) };
+}
 
 member!(bn_crypto_slice(data: u64, start: i32, length: i32) -> u64, |ctx| {
     let data = bytes(ctx, data)?;

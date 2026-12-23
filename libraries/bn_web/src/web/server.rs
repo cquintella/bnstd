@@ -252,7 +252,7 @@ pub struct ServerState {
     rate_limiter: RateLimiter,
     stats: ServerStats,
     /// The `BNDispatch` queue that runs the handlers (`Server.UseQueue`).
-    queue: Option<bn_core_dispatch::Queue>,
+    queue: Option<bn_provider_abi::shared_queue::SharedQueueHandle>,
     /// The server sessions (`Server.UseSessions`).
     sessions: Option<std::sync::Arc<super::sessions::SessionTable>>,
     /// Optional access logger (`Web.Server.New(logger)`).
@@ -397,7 +397,10 @@ impl ServerState {
         }
     }
     /// Runs every handler as a task of `queue` (before `Start`).
-    pub fn use_queue(&mut self, queue: bn_core_dispatch::Queue) -> Result<(), WebFailure> {
+    pub fn use_queue(
+        &mut self,
+        queue: bn_provider_abi::shared_queue::SharedQueueHandle,
+    ) -> Result<(), WebFailure> {
         self.before_start()?;
         self.queue = Some(queue);
         Ok(())
@@ -418,7 +421,7 @@ impl ServerState {
         Ok(())
     }
     #[must_use]
-    pub fn queue(&self) -> Option<bn_core_dispatch::Queue> {
+    pub fn queue(&self) -> Option<bn_provider_abi::shared_queue::SharedQueueHandle> {
         self.queue.clone()
     }
     #[must_use]

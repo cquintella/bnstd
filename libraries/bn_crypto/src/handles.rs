@@ -7,6 +7,8 @@
 //! (`HOST.NativeHandle`). Each payload sits behind a `Mutex`; key material
 //! is `Zeroizing`, so it is erased when the last reference goes.
 
+use std::ffi::c_void;
+
 use bn_core_crypto::KeyEntry;
 use bn_core_crypto::crypto_asymmetric::{PrivateKeyEntry, PublicKeyEntry};
 use bn_core_crypto::crypto_hash::Hasher;
@@ -15,6 +17,10 @@ use bn_core_crypto::crypto_secret::SecretKeyEntry;
 use bn_provider_abi::abi_types::bn_ctx;
 use bn_provider_abi::arc::{ArcClass, publish_arc, with_arc};
 use bn_provider_abi::define_arc_class;
+use bn_provider_abi::shared_bytes::{
+    destroy_shared_bytes, publish_shared_bytes, read_shared_bytes, shared_bytes_len,
+    zeroize_shared_bytes,
+};
 use zeroize::Zeroizing;
 
 use crate::outcome::{Done, Fail};
@@ -26,11 +32,16 @@ pub(crate) type HasherSlot = Option<Hasher>;
 /// A `MacStream`: `None` once `Finish` or `Verify` has taken its result.
 pub(crate) type MacSlot = Option<MacStream>;
 
-define_arc_class!(
-    pub(crate) BytesValue(Buffer),
-    c"BNCrypto.Bytes",
-    bn_crypto_bytes_destroy
-);
+/// Destructor the host ARC invokes when the last `BNCrypto.Bytes` reference ends.
+#[allow(
+    unsafe_code,
+    unreachable_pub,
+    reason = "C ABI exported symbol reached by symbol name"
+)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_crypto_bytes_destroy(payload: *mut c_void) {
+    destroy_shared_bytes(payload);
+}
 define_arc_class!(
     pub(crate) SecretValue(Buffer),
     c"BNCrypto.Secret",
@@ -85,12 +96,28 @@ pub(crate) fn with<T: ArcClass, R>(
 
 /// A copy of the bytes of the `Bytes` handle, erased when dropped.
 pub(crate) fn bytes(ctx: &bn_ctx, handle: u64) -> Done<Buffer> {
-    with(ctx, handle, |value: &mut BytesValue| Ok(value.0.clone()))
+    read_shared_bytes(ctx, handle)
+        .map(Zeroizing::new)
+        .ok_or_else(Fail::contract)
+}
+
+/// The byte length of a `Bytes` handle.
+pub(crate) fn bytes_len(ctx: &bn_ctx, handle: u64) -> Done<usize> {
+    shared_bytes_len(ctx, handle).ok_or_else(Fail::contract)
+}
+
+/// Zeroizes a `Bytes` handle in place.
+pub(crate) fn zeroize_bytes(ctx: &bn_ctx, handle: u64) -> Done<()> {
+    if zeroize_shared_bytes(ctx, handle) {
+        Ok(())
+    } else {
+        Err(Fail::contract())
+    }
 }
 
 /// A new `Bytes` handle holding `data`.
 pub(crate) fn new_bytes(ctx: &bn_ctx, data: Vec<u8>) -> Done<u64> {
-    publish(ctx, BytesValue(Zeroizing::new(data)))
+    publish_shared_bytes(ctx, data).ok_or_else(Fail::contract)
 }
 
 /// The material of the `Key` handle for `algorithm` (an `Alg` code), read by

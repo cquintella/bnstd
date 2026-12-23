@@ -10,17 +10,15 @@
 use std::ffi::c_char;
 use std::sync::{Arc, Mutex};
 
-use bn_provider_abi::host::resolve_arc_ref;
-
 use super::{
-    BN_FALSE, BN_WEB_OK, COOKIE_JAR_ARC_CLASS, DISPATCH_QUEUE_ARC_CLASS, HEADER_VALUES_ARC_CLASS,
-    QUERY_VALUES_ARC_CLASS, SCRAPER_ARC_CLASS, SERVER_ARC_CLASS, SERVER_OPTIONS_ARC_CLASS,
-    SESSION_ARC_CLASS, SESSION_STORE_ARC_CLASS, ServerEntry, TLS_CONFIG_ARC_CLASS, WebFailure,
-    arc_register, attach_server_logger, bn_ctx, bn_web_header_values_destroy,
-    bn_web_query_values_destroy, bn_web_scraper_destroy, bn_web_server_destroy,
-    bn_web_server_options_destroy, bn_web_session_destroy, bn_web_session_store_destroy,
-    bn_web_tls_config_destroy, c_string, guarded, record_failure, string_text, with_arc, with_ctx,
-    with_request, write_handle, write_string,
+    BN_FALSE, BN_WEB_OK, COOKIE_JAR_ARC_CLASS, HEADER_VALUES_ARC_CLASS, QUERY_VALUES_ARC_CLASS,
+    SCRAPER_ARC_CLASS, SERVER_ARC_CLASS, SERVER_OPTIONS_ARC_CLASS, SESSION_ARC_CLASS,
+    SESSION_STORE_ARC_CLASS, ServerEntry, TLS_CONFIG_ARC_CLASS, WebFailure, arc_register,
+    attach_server_logger, bn_ctx, bn_web_header_values_destroy, bn_web_query_values_destroy,
+    bn_web_scraper_destroy, bn_web_server_destroy, bn_web_server_options_destroy,
+    bn_web_session_destroy, bn_web_session_store_destroy, bn_web_tls_config_destroy, c_string,
+    guarded, record_failure, string_text, with_arc, with_ctx, with_request, write_handle,
+    write_string,
 };
 
 fn invalid_arg() -> WebFailure {
@@ -280,12 +278,7 @@ pub extern "C" fn bn_web_server_use_queue(
     guarded(|| {
         let Some(core_queue) = with_ctx(ctx, |c| {
             let c = c?;
-            let queue_arc = resolve_arc_ref::<Arc<bn_core_dispatch::Queue>>(
-                c,
-                queue_handle,
-                DISPATCH_QUEUE_ARC_CLASS,
-            )?;
-            Some((**queue_arc).clone())
+            bn_provider_abi::shared_queue::retain_shared_queue(c, queue_handle)
         }) else {
             return record_failure(
                 ctx,

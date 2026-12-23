@@ -433,8 +433,6 @@ pub(crate) const SERVER_OPTIONS_ARC_CLASS: &CStr = c"BNWeb.ServerOptions";
 pub(crate) const SESSION_ARC_CLASS: &CStr = c"BNWeb.Session";
 pub(crate) const SESSION_STORE_ARC_CLASS: &CStr = c"BNWeb.SessionStore";
 pub(crate) const TLS_CONFIG_ARC_CLASS: &CStr = c"BNWeb.TLSConfig";
-pub(crate) const CRYPTO_BYTES_ARC_CLASS: &CStr = c"BNCrypto.Bytes";
-pub(crate) const DISPATCH_QUEUE_ARC_CLASS: &CStr = c"BNDispatch.Queue";
 pub(crate) const LOG_LOGGER_ARC_CLASS: &CStr = c"BNLog.Logger";
 
 pub(crate) fn arc_register<T: 'static>(
@@ -475,29 +473,19 @@ pub(crate) fn arc_release_handle(ctx: *const bn_ctx, handle: u64) {
     });
 }
 
-extern "C" fn destroy_crypto_bytes(payload: *mut c_void) {
-    if payload.is_null() || !payload.cast::<Mutex<Vec<u8>>>().is_aligned() {
-        return;
-    }
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // SAFETY: `payload` was allocated with `Box::into_raw(Box::new(Mutex::<Vec<u8>>::new(...)))`.
-        let boxed = unsafe { Box::from_raw(payload.cast::<Mutex<Vec<u8>>>()) };
-        if let Ok(mut guard) = boxed.into_inner() {
-            for byte in &mut guard {
-                // SAFETY: volatile zeroization before freeing.
-                unsafe { std::ptr::write_volatile(byte, 0) };
-            }
-            std::sync::atomic::compiler_fence(Ordering::SeqCst);
-        }
-    }));
-}
-
 pub(crate) fn register_crypto_bytes(ctx: *const bn_ctx, bytes: Vec<u8>) -> u64 {
-    arc_register(ctx, CRYPTO_BYTES_ARC_CLASS, bytes, destroy_crypto_bytes)
+    with_ctx(ctx, |c| {
+        let c = c?;
+        bn_provider_abi::shared_bytes::publish_shared_bytes(c, bytes)
+    })
+    .unwrap_or(0)
 }
 
 pub(crate) fn read_crypto_bytes(ctx: *const bn_ctx, handle: u64) -> Option<Vec<u8>> {
-    with_arc::<Vec<u8>, Vec<u8>>(ctx, handle, CRYPTO_BYTES_ARC_CLASS, |buf| buf.clone())
+    with_ctx(ctx, |c| {
+        let c = c?;
+        bn_provider_abi::shared_bytes::read_shared_bytes(c, handle)
+    })
 }
 
 // ---- ARC Destructors (panic-safe + alignment-checked via bn_provider_abi) -

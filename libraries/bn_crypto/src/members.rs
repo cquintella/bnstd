@@ -40,9 +40,9 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::files::{Input, Output};
 use crate::handles::{
-    BytesValue, HasherValue, KeyValue, MacStreamValue, PrivateKeyValue, PublicKeyValue,
-    SecretKeyValue, SecretValue, bytes, key_material, new_bytes, new_secret_key, private_material,
-    public_material, publish, secret_key_material, with,
+    HasherValue, KeyValue, MacStreamValue, PrivateKeyValue, PublicKeyValue, SecretKeyValue,
+    SecretValue, bytes, bytes_len, key_material, new_bytes, new_secret_key, private_material,
+    public_material, publish, secret_key_material, with, zeroize_bytes,
 };
 use crate::outcome::{Done, Fail, boolean, context, count, host_text, optional_text, text};
 
@@ -294,7 +294,7 @@ stop_member!(bn_crypto_mac_stream_verify(stream: u64, tag: u64) -> i32, |ctx| {
 stop_member!(bn_crypto_bytes_new() -> u64, |ctx| new_bytes(ctx, Vec::new()));
 
 stop_member!(bn_crypto_bytes_length(data: u64) -> i64, |ctx| {
-    with(ctx, data, |value: &mut BytesValue| count(value.0.len()))
+    count(bytes_len(ctx, data)?)
 });
 
 stop_member!(bn_crypto_bytes_to_hex(data: u64) -> *mut c_char, |ctx| {
@@ -313,10 +313,17 @@ stop_member!(bn_crypto_bytes_to_base64_url(data: u64) -> *mut c_char, |ctx| {
     host_text(ctx, &crypto_encoding::bn_base64url_encode(&bytes(ctx, data)?))
 });
 
-zeroize_member!(bn_crypto_bytes_zeroize(data), |value: BytesValue| value
-    .0
-    .as_mut_slice()
-    .zeroize());
+#[allow(unsafe_code, reason = "C ABI exported symbol")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_crypto_bytes_zeroize(ctx: *const bn_ctx, data: u64) {
+    let body = move |ctx_ref: Option<&bn_ctx>| {
+        if let Some(ctx) = ctx_ref {
+            drop(zeroize_bytes(ctx, data));
+        }
+    };
+    // SAFETY: the host passes a readable context for this call.
+    unsafe { export_void(ctx, body) };
+}
 
 stop_member!(bn_crypto_bytes_constant_time_equals(data: u64, other: u64) -> i32, |ctx| {
     let left = bytes(ctx, data)?;

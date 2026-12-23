@@ -19,8 +19,11 @@ pub use bn_provider_abi::abi_types::{
 use bn_provider_abi::arc::{publish_immutable_arc, with_immutable_arc};
 use bn_provider_abi::define_immutable_arc_class;
 use bn_provider_abi::host::{
-    clear_report, guarded, host_allows, is_valid_out_ptr, record_error, with_validated_ctx,
-    write_handle_out, write_out_slot,
+    clear_report, destroy_arc_payload, guarded, host_allows, is_valid_out_ptr, record_error,
+    register_arc_payload, resolve_arc_ref, with_validated_ctx, write_handle_out, write_out_slot,
+};
+use bn_provider_abi::shared_queue::{
+    DISPATCH_QUEUE_ARC_CLASS, SharedQueueHeader, SharedQueueVtable,
 };
 
 use crate::dispatch_error::DispatchFailure;
@@ -83,11 +86,156 @@ impl Drop for Queue {
     }
 }
 
-define_immutable_arc_class!(
-    QueueHandle(Arc<Queue>),
-    c"BNDispatch.Queue",
-    bn_dispatch_queue_destroy
-);
+#[repr(C)]
+struct QueuePayload {
+    header: SharedQueueHeader,
+    queue: Arc<Queue>,
+}
+
+struct ForeignJobGuard {
+    user_data: *mut c_void,
+    run: unsafe extern "C" fn(*mut c_void),
+    cancel: unsafe extern "C" fn(*mut c_void),
+    armed: bool,
+}
+
+#[allow(
+    unsafe_code,
+    reason = "C ABI foreign job callback and user_data are Send across worker threads per SharedQueueVtable contract"
+)]
+// SAFETY: `SharedQueueHandle::submit` requires `F: Send + 'static` and passes
+// static function pointers for `run` and `cancel`.
+unsafe impl Send for ForeignJobGuard {}
+
+impl ForeignJobGuard {
+    #[allow(
+        unsafe_code,
+        reason = "C ABI: executes foreign job once and disarms cancel drop guard"
+    )]
+    fn run_once(mut self) {
+        self.armed = false;
+        // SAFETY: `user_data` ownership was transferred on `submit`.
+        unsafe { (self.run)(self.user_data) };
+    }
+}
+
+impl Drop for ForeignJobGuard {
+    #[allow(
+        unsafe_code,
+        reason = "C ABI: cancels unrun foreign job when dropped before execution"
+    )]
+    fn drop(&mut self) {
+        if self.armed {
+            self.armed = false;
+            // SAFETY: `user_data` ownership was transferred on accepted `submit`
+            // and `run_once` was never invoked.
+            unsafe { (self.cancel)(self.user_data) };
+        }
+    }
+}
+
+#[allow(
+    unsafe_code,
+    reason = "C ABI vtable retain for cross-provider BNDispatch.Queue handles"
+)]
+unsafe extern "C" fn queue_vtable_retain(payload: *const c_void) -> *mut c_void {
+    std::panic::catch_unwind(AssertUnwindSafe(|| {
+        let typed = payload.cast::<QueuePayload>();
+        if typed.is_null() || !typed.is_aligned() {
+            return std::ptr::null_mut();
+        }
+        // SAFETY: `typed` is the live `QueuePayload` registered in this binary.
+        let entry = unsafe { &*typed };
+        Arc::into_raw(Arc::clone(&entry.queue))
+            .cast_mut()
+            .cast::<c_void>()
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+#[allow(
+    unsafe_code,
+    reason = "C ABI vtable release for cross-provider BNDispatch.Queue handles"
+)]
+unsafe extern "C" fn queue_vtable_release(queue_ref: *mut c_void) {
+    std::panic::catch_unwind(AssertUnwindSafe(|| {
+        let typed = queue_ref.cast::<Queue>();
+        if typed.is_null() || !typed.is_aligned() {
+            return;
+        }
+        // SAFETY: `queue_ref` came from `Arc::into_raw` in `queue_vtable_retain`.
+        drop(unsafe { Arc::from_raw(typed) });
+    }))
+    .unwrap_or_default();
+}
+
+#[allow(
+    unsafe_code,
+    reason = "C ABI vtable submit for cross-provider BNDispatch.Queue handles"
+)]
+unsafe extern "C" fn queue_vtable_submit(
+    queue_ref: *mut c_void,
+    name_ptr: *const u8,
+    name_len: usize,
+    user_data: *mut c_void,
+    run: unsafe extern "C" fn(*mut c_void),
+    cancel: unsafe extern "C" fn(*mut c_void),
+) -> i32 {
+    let guard = ForeignJobGuard {
+        user_data,
+        run,
+        cancel,
+        armed: true,
+    };
+    std::panic::catch_unwind(AssertUnwindSafe(move || {
+        let typed = queue_ref.cast::<Queue>();
+        if typed.is_null() || !typed.is_aligned() {
+            return -1;
+        }
+        // SAFETY: `queue_ref` is a live retained `Arc<Queue>` reference.
+        let queue = unsafe { &*typed };
+        let name = if name_len == 0 || name_ptr.is_null() {
+            String::new()
+        } else {
+            // SAFETY: caller guarantees `name_ptr..name_ptr+name_len` is valid for this call.
+            let bytes = unsafe { std::slice::from_raw_parts(name_ptr, name_len) };
+            String::from_utf8_lossy(bytes).into_owned()
+        };
+        if queue
+            .core
+            .submit_with(name, move |_ticket| {
+                guard.run_once();
+            })
+            .is_ok()
+        {
+            0
+        } else {
+            -1
+        }
+    }))
+    .unwrap_or(-1)
+}
+
+static QUEUE_VTABLE: SharedQueueVtable = SharedQueueVtable {
+    retain: queue_vtable_retain,
+    release: queue_vtable_release,
+    submit: queue_vtable_submit,
+};
+
+/// Destructor the host ARC invokes when the last `BNDispatch.Queue` handle ends.
+#[allow(
+    unsafe_code,
+    unreachable_pub,
+    reason = "C ABI exported symbol reached by symbol name"
+)]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_dispatch_queue_destroy(payload: *mut c_void) {
+    std::panic::catch_unwind(|| {
+        destroy_arc_payload::<QueuePayload>(payload);
+    })
+    .unwrap_or_default();
+}
+
 define_immutable_arc_class!(
     TicketHandle(Arc<Ticket>),
     c"BNDispatch.Ticket",
@@ -139,7 +287,8 @@ fn read_task_error_message(ptr: *const c_char) -> String {
 }
 
 fn resolve_queue(ctx: &bn_ctx, handle: BNDispatchHandle) -> Option<Arc<Queue>> {
-    with_immutable_arc::<QueueHandle, _, _>(ctx, handle, || (), |h| Ok(Arc::clone(&h.0))).ok()
+    resolve_arc_ref::<QueuePayload>(ctx, handle, DISPATCH_QUEUE_ARC_CLASS)
+        .map(|payload| Arc::clone(&payload.queue))
 }
 
 fn resolve_ticket(ctx: &bn_ctx, handle: BNDispatchHandle) -> Option<Arc<Ticket>> {
@@ -181,9 +330,16 @@ fn new_queue(
                 Ok(queue) => queue,
                 Err(failure) => return failed(ctx, operation, &failure),
             };
-            let Some(handle) =
-                publish_immutable_arc(ctx, QueueHandle(Arc::new(Queue { core: core_queue })))
-            else {
+            let payload = QueuePayload {
+                header: SharedQueueHeader::new(&QUEUE_VTABLE),
+                queue: Arc::new(Queue { core: core_queue }),
+            };
+            let Some(handle) = register_arc_payload(
+                ctx,
+                DISPATCH_QUEUE_ARC_CLASS,
+                payload,
+                bn_dispatch_queue_destroy,
+            ) else {
                 return BN_DISPATCH_ERROR;
             };
             // SAFETY: `out_queue` was validated above and remains writable.
