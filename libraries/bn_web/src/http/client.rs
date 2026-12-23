@@ -96,6 +96,51 @@ pub fn client_transfer_with_policy(
     )
 }
 
+pub fn client_transfer_with_options(
+    method: &str,
+    url: &str,
+    body: &[u8],
+    extra_headers: &[(String, String)],
+    policy: &crate::web::EgressPolicy,
+    max_response_bytes: usize,
+    options: Option<&crate::web_abi::client_options::ClientOptions>,
+) -> Result<crate::web::ClientReply, WebFailure> {
+    let resolver = SystemAddressResolver;
+    let attempts = options.map_or(1, |o| o.retry.attempts.max(1));
+    let delay_ms = options.map_or(0, |o| o.retry.delay_ms);
+    let mut last_err = None;
+    for attempt in 0..attempts {
+        match client_transfer_with_resolver_and_options(
+            method,
+            url,
+            body,
+            extra_headers,
+            &resolver,
+            policy,
+            max_response_bytes,
+            options,
+        ) {
+            Ok(reply) => return Ok(reply),
+            Err(err) => {
+                let retryable = matches!(
+                    err,
+                    WebFailure::ConnectionFailed(_)
+                        | WebFailure::Timeout(_)
+                        | WebFailure::HttpFailed(_)
+                );
+                if !retryable || attempt + 1 >= attempts {
+                    return Err(err);
+                }
+                last_err = Some(err);
+                if delay_ms > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                }
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| WebFailure::HttpFailed("transfer failed".into())))
+}
+
 pub fn client_transfer_with_policy_bounded(
     method: &str,
     url: &str,
@@ -184,6 +229,32 @@ pub(super) fn client_transfer_with_resolver_and_policy_bounded(
     policy: &crate::web::EgressPolicy,
     max_response_bytes: usize,
 ) -> Result<crate::web::ClientReply, WebFailure> {
+    client_transfer_with_resolver_and_options(
+        method,
+        url,
+        body,
+        extra_headers,
+        resolver,
+        policy,
+        max_response_bytes,
+        None,
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "internal transfer driver carrying resolver, policy, limit, and client options"
+)]
+fn client_transfer_with_resolver_and_options(
+    method: &str,
+    url: &str,
+    body: &[u8],
+    extra_headers: &[(String, String)],
+    resolver: &dyn AddressResolver,
+    policy: &crate::web::EgressPolicy,
+    max_response_bytes: usize,
+    options: Option<&crate::web_abi::client_options::ClientOptions>,
+) -> Result<crate::web::ClientReply, WebFailure> {
     let deadline = Deadline::after(policy.total_deadline_ms());
     let mut current = crate::web::url::ClientUrl::parse(url)?;
     let mut current_method = method;
@@ -199,6 +270,7 @@ pub(super) fn client_transfer_with_resolver_and_policy_bounded(
             policy,
             deadline,
             max_response_bytes,
+            options,
         )?;
         match reply.status {
             301..=303 | 307 | 308 => {}
@@ -275,7 +347,8 @@ pub(super) fn client_request_with_resolver_and_policy(
 /// One exchange with the destination of `url`, under `deadline`.
 #[allow(
     clippy::too_many_arguments,
-    reason = "internal transfer step carrying resolved parameters and streaming limit"
+    clippy::too_many_lines,
+    reason = "internal transfer step carrying resolved parameters, proxy, TLS, and streaming limit"
 )]
 pub(super) fn client_transfer_once_bounded(
     method: &str,
@@ -286,6 +359,7 @@ pub(super) fn client_transfer_once_bounded(
     policy: &crate::web::EgressPolicy,
     deadline: Deadline,
     max_response_bytes: usize,
+    options: Option<&crate::web_abi::client_options::ClientOptions>,
 ) -> Result<crate::web::ClientReply, WebFailure> {
     let total_start = std::time::Instant::now();
     let body_limit = crate::web_limits().max_body_bytes;
@@ -295,23 +369,44 @@ pub(super) fn client_transfer_once_bounded(
             limit: body_limit,
         });
     }
+    let http_proxy = options.and_then(|o| o.proxy.as_ref()).filter(|p| {
+        p.kind == crate::web_abi::client_options::ProxyKind::Http
+            && url.scheme() == crate::web::url::Scheme::Http
+    });
+    let (connect_host, connect_port, request_uri, proxy_auth) = if let Some(proxy) = http_proxy {
+        (
+            proxy.host.as_str(),
+            proxy.port,
+            Some(url.to_string()),
+            proxy.basic_auth.as_deref(),
+        )
+    } else {
+        (url.host(), url.port(), None, None)
+    };
     let tls_config = match url.scheme() {
         crate::web::url::Scheme::Https => Some(Arc::new(crate::tls::client_config()?)),
         crate::web::url::Scheme::Http => None,
     };
-    let addresses = resolve_allowed_addresses(
-        url.host(),
-        url.port(),
+    let mut addresses = resolve_allowed_addresses(
+        connect_host,
+        connect_port,
         resolver,
         policy,
         url.scheme().as_str(),
         deadline.remaining()?,
     )?;
+    if let Some(family) = options.map(|o| o.address_family) {
+        if family == crate::codes::ADDRESS_IPV4 {
+            addresses.retain(std::net::IpAddr::is_ipv4);
+        } else if family == crate::codes::ADDRESS_IPV6 {
+            addresses.retain(std::net::IpAddr::is_ipv6);
+        }
+    }
     if addresses.is_empty() {
         return Err(WebFailure::NoResolvedAddresses);
     }
     let connect_start = std::time::Instant::now();
-    let (stream, peer) = connect_first(&addresses, url.port(), deadline)?;
+    let (stream, peer) = connect_first(&addresses, connect_port, deadline)?;
     let (std_stream, permit) = stream.into_std();
     std_stream
         .set_nonblocking(true)
@@ -328,6 +423,8 @@ pub(super) fn client_transfer_once_bounded(
         let exchange = Exchange {
             method,
             url,
+            request_uri: request_uri.as_deref(),
+            proxy_auth,
             body,
             extra_headers,
             deadline,
@@ -404,6 +501,8 @@ fn connect_first(
 struct Exchange<'a> {
     method: &'a str,
     url: &'a crate::web::url::ClientUrl,
+    request_uri: Option<&'a str>,
+    proxy_auth: Option<&'a str>,
     body: &'a [u8],
     extra_headers: &'a [(String, String)],
     deadline: Deadline,
@@ -429,8 +528,11 @@ impl Exchange<'_> {
         });
         let mut builder = Request::builder()
             .method(self.method)
-            .uri(self.url.target())
+            .uri(self.request_uri.unwrap_or_else(|| self.url.target()))
             .header("host", self.url.authority());
+        if let Some(auth) = self.proxy_auth {
+            builder = builder.header("proxy-authorization", auth);
+        }
         for (name, value) in self.extra_headers {
             builder = builder.header(name.as_str(), value.as_str());
         }

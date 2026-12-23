@@ -552,6 +552,113 @@ impl CookieJar {
         self.values
             .remove(&(name.into(), domain.to_ascii_lowercase(), path.into()));
     }
+    /// Formats a `Cookie` request header for `(host, path, is_https)`, pruning
+    /// expired entries.
+    pub fn header_for(&mut self, host: &str, path: &str, is_https: bool) -> Option<String> {
+        let now = Instant::now();
+        self.values
+            .retain(|_, (_, expiry, _)| expiry.is_none_or(|time| now < time));
+        let host_lower = host.to_ascii_lowercase();
+        let req_path = path.split('?').next().unwrap_or("/");
+        let mut pairs: Vec<(&str, &str)> = self
+            .values
+            .iter()
+            .filter(|((_, cookie_domain, cookie_path), (_, _, opts))| {
+                (!opts.secure || is_https)
+                    && (cookie_domain == &host_lower
+                        || host_lower.ends_with(&format!(".{cookie_domain}")))
+                    && (cookie_path == "/"
+                        || req_path == cookie_path
+                        || req_path.starts_with(&format!("{cookie_path}/")))
+            })
+            .map(|((name, _, _), (value, _, _))| (name.as_str(), value.as_str()))
+            .collect();
+        if pairs.is_empty() {
+            return None;
+        }
+        pairs.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        let mut out = String::new();
+        for (idx, (name, value)) in pairs.into_iter().enumerate() {
+            if idx > 0 {
+                out.push_str("; ");
+            }
+            out.push_str(name);
+            out.push('=');
+            out.push_str(value);
+        }
+        Some(out)
+    }
+    /// Parses one `Set-Cookie` response header and stores it in the jar.
+    pub fn ingest_set_cookie(&mut self, header: &str, default_host: &str, default_path: &str) {
+        let mut parts = header.split(';');
+        let Some(first) = parts.next() else {
+            return;
+        };
+        let Some((name, value)) = first.split_once('=') else {
+            return;
+        };
+        let name = name.trim();
+        let value = value.trim();
+        if name.is_empty() {
+            return;
+        }
+        let mut domain = default_host.to_ascii_lowercase();
+        let mut path = default_path.split('?').next().unwrap_or("/").to_owned();
+        if !path.starts_with('/') {
+            "/".clone_into(&mut path);
+        }
+        let mut max_age = Duration::from_secs(3600);
+        let mut secure = false;
+        let mut http_only = false;
+        let mut same_site = SameSite::Lax;
+        for attr in parts {
+            let attr = attr.trim();
+            if attr.eq_ignore_ascii_case("secure") {
+                secure = true;
+            } else if attr.eq_ignore_ascii_case("httponly") {
+                http_only = true;
+            } else if let Some((k, v)) = attr.split_once('=') {
+                let k = k.trim();
+                let v = v.trim();
+                if k.eq_ignore_ascii_case("domain") {
+                    let trimmed = v.trim_start_matches('.').to_ascii_lowercase();
+                    if !trimmed.is_empty() {
+                        domain = trimmed;
+                    }
+                } else if k.eq_ignore_ascii_case("path") && v.starts_with('/') {
+                    v.clone_into(&mut path);
+                } else if k.eq_ignore_ascii_case("max-age")
+                    && let Ok(secs) = v.parse::<i64>()
+                {
+                    max_age = if secs <= 0 {
+                        Duration::ZERO
+                    } else {
+                        Duration::from_secs(secs.cast_unsigned())
+                    };
+                } else if k.eq_ignore_ascii_case("samesite") {
+                    if v.eq_ignore_ascii_case("strict") {
+                        same_site = SameSite::Strict;
+                    } else if v.eq_ignore_ascii_case("none") {
+                        same_site = SameSite::None;
+                    } else {
+                        same_site = SameSite::Lax;
+                    }
+                }
+            }
+        }
+        let _ = self.set_with_options(
+            name,
+            value,
+            &domain,
+            &path,
+            max_age,
+            CookieOptions {
+                secure,
+                http_only,
+                same_site,
+            },
+        );
+    }
 }
 
 #[derive(Debug)]

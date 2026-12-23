@@ -6,7 +6,7 @@ pub extern "C" fn bn_web_cookie_jar_create(ctx: *const bn_ctx) -> u64 {
         arc_register(
             ctx,
             COOKIE_JAR_ARC_CLASS,
-            crate::web_state::CookieJar::default(),
+            Arc::new(Mutex::new(crate::web_state::CookieJar::default())),
             bn_web_cookie_jar_destroy,
         )
     })
@@ -96,21 +96,16 @@ fn set_jar_cookie(
         Err(err) => return record_failure(ctx, operation, &err),
     };
 
-    let Some(res) = with_arc::<crate::web_state::CookieJar, _>(
-        ctx,
-        handle,
-        COOKIE_JAR_ARC_CLASS,
-        |jar| {
-            jar.set_with_options(
-                &name_str,
-                &val_str,
-                &domain_str,
-                &path_str,
-                duration,
-                options,
-            )
-        },
-    ) else {
+    let Some(res) = with_cookie_jar(ctx, handle, |jar| {
+        jar.set_with_options(
+            &name_str,
+            &val_str,
+            &domain_str,
+            &path_str,
+            duration,
+            options,
+        )
+    }) else {
         return record_failure(ctx, operation, &WebFailure::Closed("cookie jar closed".into()));
     };
     match res {
@@ -140,12 +135,9 @@ pub extern "C" fn bn_web_cookie_jar_get(
                 &WebFailure::InvalidArgument("invalid argument".into()),
             );
         };
-        let Some(val) = with_arc::<crate::web_state::CookieJar, _>(
-            ctx,
-            handle,
-            COOKIE_JAR_ARC_CLASS,
-            |jar| jar.get(&name_str, &domain_str, &path_str),
-        ) else {
+        let Some(val) =
+            with_cookie_jar(ctx, handle, |jar| jar.get(&name_str, &domain_str, &path_str))
+        else {
             return record_failure(
                 ctx,
                 "CookieJar.Get",
@@ -163,10 +155,8 @@ pub extern "C" fn bn_web_cookie_jar_get(
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_cookie_jar_count(ctx: *const bn_ctx, handle: u64) -> i32 {
     std::panic::catch_unwind(|| {
-        with_arc::<crate::web_state::CookieJar, _>(ctx, handle, COOKIE_JAR_ARC_CLASS, |jar| {
-            i32::try_from(jar.len()).unwrap_or(i32::MAX)
-        })
-        .unwrap_or(0)
+        with_cookie_jar(ctx, handle, |jar| i32::try_from(jar.len()).unwrap_or(i32::MAX))
+            .unwrap_or(0)
     })
     .unwrap_or(0)
 }
@@ -339,6 +329,7 @@ pub extern "C" fn bn_web_client_new(
         let entry = super::ClientEntry {
             logger,
             closed: false,
+            options: super::client_options::ClientOptions::default(),
         };
         let handle = arc_register(ctx, CLIENT_ARC_CLASS, entry, bn_web_client_destroy);
         write_handle(ctx, out_handle, handle)

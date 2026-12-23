@@ -33,6 +33,8 @@ pub struct Transfer<'a> {
     /// The client's policy; `None` is a client without one, which connects to
     /// any resolved destination.
     pub policy: Option<&'a EgressPolicy>,
+    /// Optional per-client runtime options (proxy, retry, address family, TLS).
+    pub options: Option<&'a crate::web_abi::client_options::ClientOptions>,
 }
 
 /// What a transfer leaves for the access log of its client.
@@ -70,13 +72,14 @@ impl Transfer<'_> {
         let default_policy = EgressPolicy::default();
         let policy = self.policy.unwrap_or(&default_policy);
         let started = std::time::Instant::now();
-        let outcome = crate::http::client_transfer_with_policy_bounded(
+        let outcome = crate::http::client_transfer_with_options(
             self.method,
             self.url,
             self.body,
             &headers,
             policy,
             maximum,
+            self.options,
         );
         let duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
         let access = match &outcome {

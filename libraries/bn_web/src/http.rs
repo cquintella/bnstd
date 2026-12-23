@@ -702,5 +702,6 @@ mod tests;
 #[cfg(test)]
 use client::*;
 pub use client::{
-    client_request_with_policy, client_transfer_with_policy, client_transfer_with_policy_bounded,
+    client_request_with_policy, client_transfer_with_options, client_transfer_with_policy,
+    client_transfer_with_policy_bounded,
 };

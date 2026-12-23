@@ -171,78 +171,39 @@ EXPORT CLASS Form EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION AddFile(name AS STRING, path AS STRING, contentType AS STRING) AS VOID OR Error
 END CLASS
 
-EXPORT CLASS TLSClientConfig
+EXPORT CLASS TLSClientConfig EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
-    END FUNCTION
     PUBLIC STATIC FUNCTION SystemTrust() AS TLSClientConfig OR Error
-        RETURN NEW TLSClientConfig()
-    END FUNCTION
     PUBLIC STATIC FUNCTION Unverified() AS TLSClientConfig OR Error
-        RETURN NEW TLSClientConfig()
-    END FUNCTION
     PUBLIC FUNCTION WithPin(digest AS Crypto.Bytes) AS TLSClientConfig OR Error
-        RETURN NEW TLSClientConfig()
-    END FUNCTION
     PUBLIC FUNCTION AddPin(digest AS Crypto.Bytes) AS TLSClientConfig OR Error
-        RETURN NEW TLSClientConfig()
-    END FUNCTION
     PUBLIC STATIC FUNCTION OnlyTls12() AS TLSClientConfig OR Error
-        RETURN NEW TLSClientConfig()
-    END FUNCTION
 END CLASS
 
-EXPORT CLASS Proxy
+EXPORT CLASS Proxy EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR(url AS STRING)
-    END FUNCTION
     PUBLIC STATIC FUNCTION Http(url AS STRING) AS Proxy OR Error
-        RETURN NEW Proxy(url)
-    END FUNCTION
     PUBLIC STATIC FUNCTION HttpBasic(url AS STRING, user AS STRING, password AS STRING) AS Proxy OR Error
-        RETURN NEW Proxy(url)
-    END FUNCTION
     PUBLIC STATIC FUNCTION Https(url AS STRING) AS Proxy OR Error
-        RETURN NEW Proxy(url)
-    END FUNCTION
     PUBLIC STATIC FUNCTION Socks5(url AS STRING) AS Proxy OR Error
-        RETURN NEW Proxy(url)
-    END FUNCTION
     PUBLIC STATIC FUNCTION Socks5Hostname(url AS STRING) AS Proxy OR Error
-        RETURN NEW Proxy(url)
-    END FUNCTION
 END CLASS
 
-EXPORT CLASS RetryPolicy
+EXPORT CLASS RetryPolicy EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
-    END FUNCTION
     PUBLIC STATIC FUNCTION None() AS RetryPolicy
-        RETURN NEW RetryPolicy()
-    END FUNCTION
     PUBLIC STATIC FUNCTION OnTransport(attempts AS INTEGER, delayMs AS INTEGER) AS RetryPolicy OR Error
-        RETURN NEW RetryPolicy()
-    END FUNCTION
 END CLASS
 
 EXPORT CLASS Client EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
     PUBLIC STATIC FUNCTION New(logger AS Log.Logger) AS Client OR Error
     PUBLIC STATIC FUNCTION NewUnverified(logger AS Log.Logger) AS Client OR Error
-        RETURN NEW Client()
-    END FUNCTION
     PUBLIC FUNCTION UseProxy(proxy AS Proxy) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION UseCookies(jar AS CookieJar) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION UseTLS(config AS TLSClientConfig) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION UseRetry(retry AS RetryPolicy) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION UseAddresses(family AS INTEGER) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION Request(method AS STRING, url AS STRING, body AS STRING) AS Response OR Error
     PUBLIC FUNCTION Get(url AS STRING, maximum AS INTEGER) AS ClientReply OR Error
     PUBLIC FUNCTION GetWithHeaders(url AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error

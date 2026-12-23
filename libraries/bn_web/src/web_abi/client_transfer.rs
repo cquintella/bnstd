@@ -26,11 +26,11 @@ pub(crate) fn do_client_transfer(
     maximum: i32,
     out_reply: *mut u64,
 ) -> i32 {
-    let logger = match super::active_client_logger(ctx, client_handle) {
-        Ok(logger) => logger,
+    let (logger, options) = match super::active_client(ctx, client_handle) {
+        Ok(pair) => pair,
         Err(failure) => return record_failure(ctx, operation, &failure),
     };
-    let headers = if headers_handle == 0 {
+    let mut headers = if headers_handle == 0 {
         Vec::new()
     } else if let Some(entries) =
         with_arc::<crate::web::Headers, _>(ctx, headers_handle, HEADERS_ARC_CLASS, |h| {
@@ -45,6 +45,23 @@ pub(crate) fn do_client_transfer(
             &WebFailure::Closed("headers handle is not live".into()),
         );
     };
+    if let Some(jar_arc) = &options.cookie_jar
+        && !headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("cookie"))
+        && let Ok(parsed) = crate::web::url::ClientUrl::parse(url)
+    {
+        let mut jar = jar_arc
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(cookie_hdr) = jar.header_for(
+            parsed.host(),
+            parsed.target(),
+            parsed.scheme() == crate::web::url::Scheme::Https,
+        ) {
+            headers.push(("cookie".into(), cookie_hdr));
+        }
+    }
     let outcome = crate::web::Transfer {
         method,
         url,
@@ -53,8 +70,22 @@ pub(crate) fn do_client_transfer(
         headers,
         maximum: i64::from(maximum),
         policy: None,
+        options: Some(&options),
     }
     .run();
+    if let Ok(reply) = &outcome.result
+        && let Some(jar_arc) = &options.cookie_jar
+        && let Ok(parsed) = crate::web::url::ClientUrl::parse(url)
+    {
+        let mut jar = jar_arc
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (name, value) in &reply.headers {
+            if name.eq_ignore_ascii_case("set-cookie") {
+                jar.ingest_set_cookie(value, parsed.host(), parsed.target());
+            }
+        }
+    }
     if let Some(access) = &outcome.access {
         log_client_access(ctx, logger, method, url, access);
     }

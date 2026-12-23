@@ -459,20 +459,45 @@ pub(crate) fn read_crypto_bytes(ctx: *const bn_ctx, handle: u64) -> Option<Vec<u
 pub(crate) struct ClientEntry {
     pub(crate) logger: u64,
     pub(crate) closed: bool,
+    pub(crate) options: client_options::ClientOptions,
+}
+
+pub(crate) fn active_client(
+    ctx: *const bn_ctx,
+    client_handle: u64,
+) -> Result<(u64, client_options::ClientOptions), WebFailure> {
+    match with_arc::<ClientEntry, _>(ctx, client_handle, CLIENT_ARC_CLASS, |entry| {
+        (!entry.closed).then(|| (entry.logger, entry.options.clone()))
+    }) {
+        Some(Some(pair)) => Ok(pair),
+        _ => Err(WebFailure::Closed(
+            crate::catalog::text("client.closed").into(),
+        )),
+    }
 }
 
 pub(crate) fn active_client_logger(
     ctx: *const bn_ctx,
     client_handle: u64,
 ) -> Result<u64, WebFailure> {
-    match with_arc::<ClientEntry, _>(ctx, client_handle, CLIENT_ARC_CLASS, |entry| {
-        (!entry.closed).then_some(entry.logger)
-    }) {
-        Some(Some(logger)) => Ok(logger),
-        _ => Err(WebFailure::Closed(
-            crate::catalog::text("client.closed").into(),
-        )),
-    }
+    active_client(ctx, client_handle).map(|(logger, _)| logger)
+}
+
+pub(crate) fn with_cookie_jar<R>(
+    ctx: *const bn_ctx,
+    handle: u64,
+    f: impl FnOnce(&mut crate::web_state::CookieJar) -> R,
+) -> Option<R> {
+    let jar_arc = with_arc::<Arc<Mutex<crate::web_state::CookieJar>>, _>(
+        ctx,
+        handle,
+        COOKIE_JAR_ARC_CLASS,
+        |arc| Arc::clone(arc),
+    )?;
+    let mut guard = jar_arc
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    Some(f(&mut guard))
 }
 
 #[unsafe(no_mangle)]
@@ -487,7 +512,7 @@ pub extern "C" fn bn_web_client_reply_destroy(payload: *mut c_void) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_cookie_jar_destroy(payload: *mut c_void) {
-    destroy_arc_payload::<Mutex<crate::web_state::CookieJar>>(payload);
+    destroy_arc_payload::<Mutex<Arc<Mutex<crate::web_state::CookieJar>>>>(payload);
 }
 
 #[unsafe(no_mangle)]
@@ -1028,6 +1053,8 @@ include!("web_abi/services.rs");
 
 #[path = "web_abi/client_bodies.rs"]
 mod client_bodies;
+#[path = "web_abi/client_options.rs"]
+pub(crate) mod client_options;
 #[path = "web_abi/client_transfer.rs"]
 mod client_transfer;
 #[path = "web_abi/client_values.rs"]
@@ -1036,6 +1063,7 @@ mod client_values;
 mod sessions_abi;
 
 pub use client_bodies::*;
+pub use client_options::*;
 pub use client_transfer::*;
 pub use client_values::*;
 pub use sessions_abi::*;

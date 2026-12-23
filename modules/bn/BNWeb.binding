@@ -31,5 +31,9 @@ symbol	Session.CONSTRUCTOR	bn_web_session_create
 symbol	SessionStore.CONSTRUCTOR	bn_web_session_store_construct
 symbol	TLSConfig.CONSTRUCTOR	bn_web_tls_config_create
 symbol	TLSConfig.FromPEM	bn_web_tls_from_pem
+symbol	TLSClientConfig.CONSTRUCTOR	bn_web_tls_client_config_create
+symbol	Proxy.CONSTRUCTOR	bn_web_proxy_create
+symbol	RetryPolicy.CONSTRUCTOR	bn_web_retry_policy_create
 
 stop	ServerOptions.CONSTRUCTOR
+stop	RetryPolicy.None

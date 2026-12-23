@@ -11,14 +11,13 @@ use std::ffi::c_char;
 use std::sync::{Arc, Mutex};
 
 use super::{
-    BN_FALSE, BN_WEB_OK, COOKIE_JAR_ARC_CLASS, HEADER_VALUES_ARC_CLASS, QUERY_VALUES_ARC_CLASS,
-    SCRAPER_ARC_CLASS, SERVER_ARC_CLASS, SERVER_OPTIONS_ARC_CLASS, SESSION_ARC_CLASS,
-    SESSION_STORE_ARC_CLASS, ServerEntry, TLS_CONFIG_ARC_CLASS, WebFailure, arc_register,
-    attach_server_logger, bn_ctx, bn_web_header_values_destroy, bn_web_query_values_destroy,
-    bn_web_scraper_destroy, bn_web_server_destroy, bn_web_server_options_destroy,
-    bn_web_session_destroy, bn_web_session_store_destroy, bn_web_tls_config_destroy, c_string,
-    guarded, record_failure, string_text, with_arc, with_ctx, with_request, write_handle,
-    write_string,
+    BN_FALSE, BN_WEB_OK, HEADER_VALUES_ARC_CLASS, QUERY_VALUES_ARC_CLASS, SCRAPER_ARC_CLASS,
+    SERVER_ARC_CLASS, SERVER_OPTIONS_ARC_CLASS, SESSION_ARC_CLASS, SESSION_STORE_ARC_CLASS,
+    ServerEntry, TLS_CONFIG_ARC_CLASS, WebFailure, arc_register, attach_server_logger, bn_ctx,
+    bn_web_header_values_destroy, bn_web_query_values_destroy, bn_web_scraper_destroy,
+    bn_web_server_destroy, bn_web_server_options_destroy, bn_web_session_destroy,
+    bn_web_session_store_destroy, bn_web_tls_config_destroy, c_string, guarded, record_failure,
+    string_text, with_arc, with_ctx, with_request, write_handle, write_string,
 };
 
 fn invalid_arg() -> WebFailure {
@@ -839,7 +838,7 @@ pub extern "C" fn bn_web_cookie_jar_delete(
         ) else {
             return record_failure(ctx, "CookieJar.Delete", &invalid_arg());
         };
-        if with_arc::<crate::web_state::CookieJar, _>(ctx, handle, COOKIE_JAR_ARC_CLASS, |jar| {
+        if super::with_cookie_jar(ctx, handle, |jar| {
             jar.delete(&name_str, &domain_str, &path_str);
         })
         .is_none()
