@@ -67,11 +67,17 @@ impl std::fmt::Debug for Queue {
     }
 }
 
+/// What a ticket needs of its queue. It owns no thread, so its last release may
+/// happen on a worker.
+struct QueueShared {
+    state: Mutex<QueueState>,
+    wake: Condvar,
+}
+
 struct QueueInner {
     id: u64,
     workers: usize,
-    state: Mutex<QueueState>,
-    wake: Condvar,
+    shared: Arc<QueueShared>,
     sender: Mutex<Option<JobSender>>,
     worker_handles: Mutex<Vec<JoinHandle<()>>>,
 }
@@ -79,6 +85,16 @@ struct QueueInner {
 struct QueueState {
     closed: bool,
     tickets: HashMap<u64, Arc<TicketInner>>,
+}
+
+impl QueueState {
+    /// Refuses new work and cancels what has not started.
+    fn cancel_all(&mut self) {
+        self.closed = true;
+        for ticket in self.tickets.values() {
+            ticket.cancel_pending();
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -99,7 +115,7 @@ struct TicketInner {
     id: u64,
     state: Mutex<TicketState>,
     wake: Condvar,
-    queue_wake: Weak<QueueInner>,
+    queue: Weak<QueueShared>,
 }
 
 struct TicketState {
@@ -138,11 +154,13 @@ impl Queue {
         let inner = Arc::new(QueueInner {
             id,
             workers,
-            state: Mutex::new(QueueState {
-                closed: false,
-                tickets: HashMap::new(),
+            shared: Arc::new(QueueShared {
+                state: Mutex::new(QueueState {
+                    closed: false,
+                    tickets: HashMap::new(),
+                }),
+                wake: Condvar::new(),
             }),
-            wake: Condvar::new(),
             sender: Mutex::new(Some(sender)),
             worker_handles: Mutex::new(worker_handles),
         });
@@ -161,6 +179,7 @@ impl Queue {
 
     pub fn tickets(&self) -> Vec<Ticket> {
         self.inner
+            .shared
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -181,6 +200,7 @@ impl Queue {
     {
         let mut state = self
             .inner
+            .shared
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -202,7 +222,7 @@ impl Queue {
                 output: String::new(),
             }),
             wake: Condvar::new(),
-            queue_wake: Arc::downgrade(&self.inner),
+            queue: Arc::downgrade(&self.inner.shared),
         });
         state.tickets.insert(id, Arc::clone(&ticket));
         let public_ticket = Ticket {
@@ -234,7 +254,7 @@ impl Queue {
             state.tickets.remove(&id);
             return Err(saturated());
         }
-        self.inner.wake.notify_all();
+        self.inner.shared.wake.notify_all();
         Ok(public_ticket)
     }
 
@@ -243,8 +263,43 @@ impl Queue {
             return Err(DispatchFailure::SelfWait);
         }
         let deadline_instant = deadline(timeout_ms)?;
-        let mut state = self
-            .inner
+        self.wait_until_done(deadline_instant, timeout_ms)
+    }
+
+    pub fn close(&self, timeout_ms: i128) -> Result<(), DispatchFailure> {
+        if self.is_worker_thread() {
+            return Err(DispatchFailure::SelfWait);
+        }
+        let deadline_instant = deadline(timeout_ms)?;
+        {
+            let mut state = self
+                .inner
+                .shared
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.cancel_all();
+        }
+        self.inner
+            .sender
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        self.inner.shared.wake.notify_all();
+        self.wait_until_done(deadline_instant, timeout_ms)?;
+        self.join_workers_until(deadline_instant, timeout_ms)
+    }
+
+    /// Waits until every ticket is done. The tickets are tested and the wait
+    /// starts under one hold of the state lock, which `notify_queue` also
+    /// takes, so an end between the two is never missed.
+    fn wait_until_done(
+        &self,
+        deadline_instant: Instant,
+        timeout_ms: i128,
+    ) -> Result<(), DispatchFailure> {
+        let shared = &self.inner.shared;
+        let mut state = shared
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -256,59 +311,7 @@ impl Queue {
             if remaining.is_zero() {
                 return Err(DispatchFailure::Timeout { ms: timeout_ms });
             }
-            (state, _) = self
-                .inner
-                .wake
-                .wait_timeout(state, remaining)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-        }
-    }
-
-    pub fn close(&self, timeout_ms: i128) -> Result<(), DispatchFailure> {
-        if self.is_worker_thread() {
-            return Err(DispatchFailure::SelfWait);
-        }
-        let deadline_instant = deadline(timeout_ms)?;
-        {
-            let mut state = self
-                .inner
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            state.closed = true;
-            for ticket in state.tickets.values() {
-                ticket.cancel_pending();
-            }
-        }
-        self.inner
-            .sender
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
-        self.inner.wake.notify_all();
-        loop {
-            let all_terminal = {
-                let state = self
-                    .inner
-                    .state
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                state.tickets.values().all(|ticket| ticket.is_terminal())
-            };
-            if all_terminal {
-                return self.join_workers_until(deadline_instant, timeout_ms);
-            }
-            let remaining = deadline_instant.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(DispatchFailure::Timeout { ms: timeout_ms });
-            }
-            let state = self
-                .inner
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let (_state, _) = self
-                .inner
+            (state, _) = shared
                 .wake
                 .wait_timeout(state, remaining)
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -366,6 +369,7 @@ impl Queue {
     #[must_use]
     pub fn is_closed(&self) -> bool {
         self.inner
+            .shared
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -451,6 +455,7 @@ impl Ticket {
         if state.status == PENDING {
             state.status = CANCELLED;
             self.inner.wake.notify_all();
+            drop(state);
             self.inner.notify_queue();
             return Ok(true);
         }
@@ -472,6 +477,8 @@ impl Ticket {
         matches!(self.status(), COMPLETED | FAILED | CANCELLED)
     }
 
+    /// Releases the ticket for its holders. The queue owns the task: a pending
+    /// one still runs, and `Queue::join` waits for it.
     pub fn close(&self) {
         let mut state = self
             .inner
@@ -490,7 +497,7 @@ impl Ticket {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if state.closed || state.status != PENDING {
+        if state.status != PENDING {
             return Err(DispatchFailure::Closed("ticket"));
         }
         state.status = RUNNING;
@@ -506,6 +513,7 @@ impl Ticket {
         if state.status == RUNNING {
             state.status = COMPLETED;
             self.inner.wake.notify_all();
+            drop(state);
             self.inner.notify_queue();
         }
     }
@@ -520,6 +528,7 @@ impl Ticket {
             state.status = FAILED;
             state.error = Some((code, message));
             self.inner.wake.notify_all();
+            drop(state);
             self.inner.notify_queue();
         }
     }
@@ -560,9 +569,10 @@ impl TicketInner {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.closed || matches!(state.status, COMPLETED | FAILED | CANCELLED)
+        matches!(state.status, COMPLETED | FAILED | CANCELLED)
     }
 
+    /// The caller holds the queue state and wakes the queue itself.
     fn cancel_pending(&self) {
         let mut state = self
             .state
@@ -571,23 +581,40 @@ impl TicketInner {
         if state.status == PENDING {
             state.status = CANCELLED;
             self.wake.notify_all();
-            self.notify_queue();
         }
     }
 
+    /// Wakes `join` and `close`. The caller holds no ticket lock: the queue state
+    /// is always locked before a ticket's.
     fn notify_queue(&self) {
-        if let Some(queue) = self.queue_wake.upgrade() {
+        if let Some(queue) = self.queue.upgrade() {
+            let _state = queue
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             queue.wake.notify_all();
         }
     }
 }
 
 impl Drop for QueueInner {
+    /// The last release ends the queue as `close` does. On one of its own
+    /// workers it joins no thread: that worker would wait for itself, or for a
+    /// task that waits for its ticket; the workers end when their channel does.
     fn drop(&mut self) {
+        self.shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .cancel_all();
         if let Ok(sender) = self.sender.get_mut() {
             sender.take();
         }
+        let current = std::thread::current().id();
         if let Ok(workers) = self.worker_handles.get_mut() {
+            if workers.iter().any(|worker| worker.thread().id() == current) {
+                return;
+            }
             for worker in workers.drain(..) {
                 let _ = worker.join();
             }
