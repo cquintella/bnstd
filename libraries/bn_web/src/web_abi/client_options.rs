@@ -488,16 +488,15 @@ pub extern "C" fn bn_web_retry_policy_on_transport(
 // ---- Client.NewUnverified & Client.Use* ----------------------------------
 
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_new_unverified(
+pub extern "C" fn bn_web_client_native_new_unverified(
     ctx: *const bn_ctx,
-    logger: u64,
     out_handle: *mut u64,
 ) -> i32 {
     guarded(|| {
         let mut options = ClientOptions::default();
         options.tls.unverified = true;
         let entry = ClientEntry {
-            logger,
+            access_logs: crate::web::AccessLogQueue::default(),
             closed: false,
             options,
         };

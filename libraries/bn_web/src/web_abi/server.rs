@@ -724,13 +724,13 @@ fn dispatch_unmatched(
                     )
                 }
             });
-            let status = with_response(ctx, resp_handle, |resp| {
+            let (status, body_bytes) = with_response(ctx, resp_handle, |resp| {
                 apply_static_outcome(outcome, resp);
-                resp.status
+                (resp.status, resp.body.len())
             })
-            .unwrap_or(500);
-            if let Ok(state) = state_arc.lock() {
-                state.log_access(method, target, status, None);
+            .unwrap_or((500, 0));
+            if let Ok(mut state) = state_arc.lock() {
+                state.log_access("-", method, target, "HTTP/1.1", status, body_bytes);
             }
             return BN_WEB_OK;
         }
@@ -739,8 +739,8 @@ fn dispatch_unmatched(
     let _ = with_response(ctx, resp_handle, |resp| {
         let _ = resp.set_status(status);
     });
-    if let Ok(state) = state_arc.lock() {
-        state.log_access(method, target, status, None);
+    if let Ok(mut state) = state_arc.lock() {
+        state.log_access("-", method, target, "HTTP/1.1", status, 0);
     }
     BN_WEB_OK
 }
@@ -809,15 +809,15 @@ fn dispatch_matched(
     }
 
     let req_session = with_request(ctx, req_handle, |req| req.session.clone()).flatten();
-    let status = with_response(ctx, resp_handle, |resp| {
+    let (status, body_bytes) = with_response(ctx, resp_handle, |resp| {
         if let Some(session) = req_session {
             let _ = session.apply(resp);
         }
-        resp.status
+        (resp.status, resp.body.len())
     })
-    .unwrap_or(500);
-    if let Ok(state) = state_arc.lock() {
-        state.log_access(method, target, status, request_id.as_deref());
+    .unwrap_or((500, 0));
+    if let Ok(mut state) = state_arc.lock() {
+        state.log_access("-", method, target, "HTTP/1.1", status, body_bytes);
     }
     BN_WEB_OK
 }

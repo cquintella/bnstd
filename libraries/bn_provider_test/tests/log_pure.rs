@@ -783,6 +783,10 @@ END FUNCTION
     let syslog_prefix = "<14>1 - host app - - - ";
     let apache = apache_prefix.len() + (65_536 - apache_prefix.len()) / 2 * 2;
     let syslog = syslog_prefix.len() + (65_536 - syslog_prefix.len()) / 4 * 4;
-    assert_eq!(stdout, format!("{apache} \"\n{syslog} 😀\n"), "bounded output");
+    assert_eq!(
+        stdout,
+        format!("{apache} \"\n{syslog} 😀\n"),
+        "bounded output"
+    );
     Ok(())
 }

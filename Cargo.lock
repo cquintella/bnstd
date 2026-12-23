@@ -308,13 +308,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bn_core_log"
-version = "0.6.14"
-dependencies = [
- "bn_core_string",
-]
-
-[[package]]
 name = "bn_core_math"
 version = "0.6.14"
 
@@ -747,7 +740,6 @@ dependencies = [
  "bn_catalog",
  "bn_catalog_build",
  "bn_core_compress",
- "bn_core_log",
  "bn_core_net",
  "bn_provider_abi",
  "bn_provider_test",
@@ -778,7 +770,6 @@ dependencies = [
  "bn_core_data",
  "bn_core_dispatch",
  "bn_core_ffi",
- "bn_core_log",
  "bn_core_sqlite",
  "bn_crypto",
  "bn_dap",

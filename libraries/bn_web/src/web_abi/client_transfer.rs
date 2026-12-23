@@ -57,7 +57,7 @@ pub(crate) fn run_client_transfer_reply(
     maximum: i32,
     decode: bool,
 ) -> Result<crate::web::ClientReply, WebFailure> {
-    let (logger, options) = super::active_client(ctx, client_handle)?;
+    let options = super::active_client(ctx, client_handle)?;
     let mut headers = if headers_handle == 0 {
         Vec::new()
     } else if let Some(entries) =
@@ -126,7 +126,7 @@ pub(crate) fn run_client_transfer_reply(
         }
     }
     if let Some(access) = &outcome.access {
-        log_client_access(ctx, logger, method, url, access);
+        log_client_access(ctx, client_handle, method, url, access);
     }
     let mut reply = outcome.result?;
     if decode {

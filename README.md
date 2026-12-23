@@ -22,7 +22,7 @@ Each library's API and behaviour are a versioned contract owned by this reposito
 
 - Supports the 8 standard RFC 5424 levels (`Level.EMERG`..`Level.DEBUG`), `FORMAT_SYSLOG` (RFC 5424), and `FORMAT_APACHE` (Apache Combined Log Format with query/fragment URL redaction).
 - Destinations: `Logger.ToFile` (regular files and named pipes), `Logger.ToPipe` (`PIPE_STDOUT`/`PIPE_STDERR`), `Logger.ToSyslogUDP`, and `Logger.ToSyslogTCP`.
-- `libraries/bn_core_log` holds the pure-BN parity suite (`tests/log_pure.rs`) and legacy formatting helpers retained temporarily for `bn_web`.
+- The pure-BN parity suite lives in `libraries/bn_provider_test/tests/log_pure.rs`.
 
 ## `BNPallet` and `BNGraphics` (pure Basic Next)
 
@@ -45,7 +45,7 @@ Build and test the isolated `BNString`, pure-BN `BNLog`, and `BNPallet`/`BNGraph
 ```sh
 cargo build -p bn_string
 cargo build -p bn_string --release
-cargo test -p bn_core_string -p bn_string -p bn_core_log
+cargo test -p bn_core_string -p bn_string -p bn_provider_test --test log_pure
 cargo test -p bn_string --release --test performance
 bash scripts/test-pallet.sh
 ```

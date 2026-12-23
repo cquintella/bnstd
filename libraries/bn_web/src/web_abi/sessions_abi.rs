@@ -8,16 +8,16 @@
 //! `Scraper.Parse`.
 
 use std::ffi::c_char;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use super::{
     BN_FALSE, BN_WEB_OK, HEADER_VALUES_ARC_CLASS, QUERY_VALUES_ARC_CLASS, SCRAPER_ARC_CLASS,
     SERVER_ARC_CLASS, SERVER_OPTIONS_ARC_CLASS, SESSION_ARC_CLASS, SESSION_STORE_ARC_CLASS,
-    ServerEntry, TLS_CONFIG_ARC_CLASS, WebFailure, arc_register, attach_server_logger, bn_ctx,
+    ServerEntry, TLS_CONFIG_ARC_CLASS, WebFailure, arc_register, bn_ctx,
     bn_web_header_values_destroy, bn_web_query_values_destroy, bn_web_scraper_destroy,
-    bn_web_server_destroy, bn_web_server_options_destroy, bn_web_session_destroy,
-    bn_web_session_store_destroy, bn_web_tls_config_destroy, c_string, guarded, record_failure,
-    string_text, with_arc, with_ctx, with_request, write_handle, write_string,
+    bn_web_server_options_destroy, bn_web_session_destroy, bn_web_session_store_destroy,
+    bn_web_tls_config_destroy, c_string, guarded, record_failure, string_text, with_arc, with_ctx,
+    with_request, write_handle, write_string,
 };
 
 fn invalid_arg() -> WebFailure {
@@ -243,30 +243,7 @@ pub extern "C" fn bn_web_tls_from_pem(
     })
 }
 
-// ---- Server.New, Server.UseQueue, Server.Status & Counters ---------------
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_server_new(
-    ctx: *const bn_ctx,
-    logger_handle: u64,
-    out_handle: *mut u64,
-) -> i32 {
-    guarded(|| {
-        let mut server_state = crate::web::ServerState::new();
-        attach_server_logger(ctx, logger_handle, &mut server_state);
-        let handle = arc_register(
-            ctx,
-            SERVER_ARC_CLASS,
-            ServerEntry {
-                state: Arc::new(Mutex::new(server_state)),
-                filters: Vec::new(),
-                routes: Vec::new(),
-            },
-            bn_web_server_destroy,
-        );
-        write_handle(ctx, out_handle, handle)
-    })
-}
+// ---- Server.UseQueue, Server.Status & Counters ---------------------------
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_server_use_queue(

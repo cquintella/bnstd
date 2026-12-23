@@ -10,7 +10,6 @@ description = "Basic Next standard library distribution and migration inventory"
 [workspace]
 members = [
     "libraries/bn_web",
-    "libraries/bn_core_log",
     "libraries/bn_core_crypto",
     "libraries/bn_crypto",
     "libraries/bn_core_compress",
@@ -92,7 +91,6 @@ bn_core_compress = { path = "libraries/bn_core_compress" }
 bn_core_data = { path = "libraries/bn_core_data" }
 bn_core_dispatch = { path = "libraries/bn_core_dispatch" }
 bn_core_ffi = { path = "libraries/bn_core_ffi" }
-bn_core_log = { path = "libraries/bn_core_log" }
 bn_core_sqlite = { path = "libraries/bn_core_sqlite" }
 bn_crypto = { path = "libraries/bn_crypto" }
 bn_diag = { path = "../basicnext/crates/bn_diag" }

@@ -398,7 +398,7 @@ pub(crate) const SERVER_OPTIONS_ARC_CLASS: &CStr = c"BNWeb.ServerOptions";
 pub(crate) const SESSION_ARC_CLASS: &CStr = c"BNWeb.Session";
 pub(crate) const SESSION_STORE_ARC_CLASS: &CStr = c"BNWeb.SessionStore";
 pub(crate) const TLS_CONFIG_ARC_CLASS: &CStr = c"BNWeb.TLSConfig";
-pub(crate) const LOG_LOGGER_ARC_CLASS: &CStr = c"BNLog.Logger";
+pub(crate) const ACCESS_RECORD_ARC_CLASS: &CStr = c"BNWeb.AccessRecord";
 
 pub(crate) fn arc_register<T: 'static>(
     ctx: *const bn_ctx,
@@ -457,7 +457,7 @@ pub(crate) fn read_crypto_bytes(ctx: *const bn_ctx, handle: u64) -> Option<Vec<u
 
 #[derive(Default)]
 pub(crate) struct ClientEntry {
-    pub(crate) logger: u64,
+    pub(crate) access_logs: crate::web::AccessLogQueue,
     pub(crate) closed: bool,
     pub(crate) options: client_options::ClientOptions,
 }
@@ -465,22 +465,20 @@ pub(crate) struct ClientEntry {
 pub(crate) fn active_client(
     ctx: *const bn_ctx,
     client_handle: u64,
-) -> Result<(u64, client_options::ClientOptions), WebFailure> {
+) -> Result<client_options::ClientOptions, WebFailure> {
     match with_arc::<ClientEntry, _>(ctx, client_handle, CLIENT_ARC_CLASS, |entry| {
-        (!entry.closed).then(|| (entry.logger, entry.options.clone()))
+        (!entry.closed).then(|| entry.options.clone())
     }) {
-        Some(Some(pair)) => Ok(pair),
+        Some(Some(options)) => Ok(options),
         _ => Err(WebFailure::Closed(
             crate::catalog::text("client.closed").into(),
         )),
     }
 }
 
-pub(crate) fn active_client_logger(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-) -> Result<u64, WebFailure> {
-    active_client(ctx, client_handle).map(|(logger, _)| logger)
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_web_access_record_destroy(payload: *mut c_void) {
+    destroy_arc_payload::<Mutex<crate::web::AccessLogRecord>>(payload);
 }
 
 pub(crate) fn with_cookie_jar<R>(

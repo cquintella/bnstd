@@ -255,10 +255,8 @@ pub struct ServerState {
     queue: Option<bn_provider_abi::shared_queue::SharedQueueHandle>,
     /// The server sessions (`Server.UseSessions`).
     sessions: Option<std::sync::Arc<super::sessions::SessionTable>>,
-    /// Optional access logger (`Web.Server.New(logger)`).
-    logger: Option<std::sync::Arc<std::sync::Mutex<bn_core_log::Logger>>>,
-    /// The sink through which access records are written.
-    log_sink: Option<std::sync::Arc<dyn bn_core_log::LogSink + Send + Sync>>,
+    /// Optional access log queue paired with a BN-owned `BNLog.Logger` slot (`Web.Server.New(logger)`).
+    access_logs: super::AccessLogQueue,
     /// Registered static file mounts (`Server.Static`).
     static_mounts: Vec<super::static_files::StaticMount>,
     /// File opener for static files.
@@ -275,7 +273,7 @@ impl std::fmt::Debug for ServerState {
             .field("active_connections", &self.active_connections)
             .field("options", &self.options)
             .field("stats", &self.stats)
-            .field("has_logger", &self.logger.is_some())
+            .field("has_logger", &(self.access_logs.slot() > 0))
             .field("static_mounts", &self.static_mounts)
             .finish_non_exhaustive()
     }
@@ -316,8 +314,7 @@ impl ServerState {
             stats: ServerStats::default(),
             queue: None,
             sessions: None,
-            logger: None,
-            log_sink: None,
+            access_logs: super::AccessLogQueue::default(),
             static_mounts: Vec::new(),
             static_opener: None,
         }
@@ -366,35 +363,44 @@ impl ServerState {
         }
         None
     }
-    /// Attaches a logger and its destination sink for access records.
-    pub fn set_logger(
-        &mut self,
-        logger: std::sync::Arc<std::sync::Mutex<bn_core_log::Logger>>,
-        sink: std::sync::Arc<dyn bn_core_log::LogSink + Send + Sync>,
-    ) {
-        self.logger = Some(logger);
-        self.log_sink = Some(sink);
+    /// Attaches a BN-side `BNLog.Logger` registry slot for access records.
+    pub fn attach_logger_slot(&mut self, slot: i32) {
+        self.access_logs.attach_slot(slot);
     }
-    /// Returns the attached logger, if any.
+    /// Returns the attached BN-side logger slot, or `-1` if none.
     #[must_use]
-    pub fn logger(&self) -> Option<std::sync::Arc<std::sync::Mutex<bn_core_log::Logger>>> {
-        self.logger.clone()
+    pub fn logger_slot(&self) -> i32 {
+        self.access_logs.slot()
     }
-    /// Emits an access record for a served request if a logger is configured.
-    pub fn log_access(&self, method: &str, path: &str, status: u16, request_id: Option<&str>) {
-        let (Some(logger), Some(sink)) = (&self.logger, &self.log_sink) else {
-            return;
-        };
-        if let Ok(logger) = logger.lock() {
-            let mut fields = bn_core_log::FieldMap::new();
-            fields.insert("http.method".to_owned(), method.to_owned());
-            fields.insert("http.path".to_owned(), path.to_owned());
-            fields.insert("http.status".to_owned(), status.to_string());
-            if let Some(request_id) = request_id {
-                fields.insert("request_id".to_owned(), request_id.to_owned());
-            }
-            let _ = logger.write_access(sink.as_ref(), &fields);
-        }
+    /// Returns whether queued access records are waiting to be flushed.
+    #[must_use]
+    pub fn has_access_log(&self) -> bool {
+        self.access_logs.has_records()
+    }
+    /// Pops the oldest queued access record, if any.
+    pub fn take_access_log(&mut self) -> Option<super::AccessLogRecord> {
+        self.access_logs.pop()
+    }
+    /// Enqueues an access record for a served request if a logger is configured.
+    pub fn log_access(
+        &mut self,
+        remote: &str,
+        method: &str,
+        path: &str,
+        protocol: &str,
+        status: u16,
+        bytes: usize,
+    ) {
+        self.access_logs.push(super::AccessLogRecord {
+            remote: remote.to_owned(),
+            method: method.to_owned(),
+            path: super::sanitized_path(path),
+            protocol: protocol.to_owned(),
+            status: i64::from(status),
+            bytes: i64::try_from(bytes).unwrap_or(i64::MAX),
+            referrer: String::new(),
+            agent: String::new(),
+        });
     }
     /// Runs every handler as a task of `queue` (before `Start`).
     pub fn use_queue(

@@ -323,233 +323,251 @@ pub extern "C" fn bn_web_client_create(ctx: *const bn_ctx) -> u64 {
     .unwrap_or(0)
 }
 
+// ---- AccessRecord & Logger Slot C ABI ------------------------------------
+
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_new(
+pub extern "C" fn bn_web_access_record_create(ctx: *const bn_ctx) -> u64 {
+    std::panic::catch_unwind(|| {
+        arc_register(
+            ctx,
+            ACCESS_RECORD_ARC_CLASS,
+            crate::web::AccessLogRecord::default(),
+            bn_web_access_record_destroy,
+        )
+    })
+    .unwrap_or(0)
+}
+
+fn access_record_field(
     ctx: *const bn_ctx,
-    logger: u64,
-    out_handle: *mut u64,
+    handle: u64,
+    extract: impl FnOnce(&crate::web::AccessLogRecord) -> &str,
+) -> *mut c_char {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let value = with_arc::<crate::web::AccessLogRecord, _>(
+            ctx,
+            handle,
+            ACCESS_RECORD_ARC_CLASS,
+            |rec| extract(rec).to_owned(),
+        )
+        .unwrap_or_default();
+        c_string(ctx, &value)
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_web_access_record_remote(ctx: *const bn_ctx, handle: u64) -> *mut c_char {
+    access_record_field(ctx, handle, |r| &r.remote)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_web_access_record_method(ctx: *const bn_ctx, handle: u64) -> *mut c_char {
+    access_record_field(ctx, handle, |r| &r.method)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_web_access_record_path(ctx: *const bn_ctx, handle: u64) -> *mut c_char {
+    access_record_field(ctx, handle, |r| &r.path)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_web_access_record_protocol(ctx: *const bn_ctx, handle: u64) -> *mut c_char {
+    access_record_field(ctx, handle, |r| &r.protocol)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_web_access_record_status(ctx: *const bn_ctx, handle: u64) -> i32 {
+    std::panic::catch_unwind(|| {
+        with_arc::<crate::web::AccessLogRecord, _>(ctx, handle, ACCESS_RECORD_ARC_CLASS, |r| {
+            i32::try_from(r.status).unwrap_or(i32::MAX)
+        })
+        .unwrap_or(0)
+    })
+    .unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_web_access_record_bytes(ctx: *const bn_ctx, handle: u64) -> i32 {
+    std::panic::catch_unwind(|| {
+        with_arc::<crate::web::AccessLogRecord, _>(ctx, handle, ACCESS_RECORD_ARC_CLASS, |r| {
+            i32::try_from(r.bytes).unwrap_or(i32::MAX)
+        })
+        .unwrap_or(0)
+    })
+    .unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_web_access_record_referrer(ctx: *const bn_ctx, handle: u64) -> *mut c_char {
+    access_record_field(ctx, handle, |r| &r.referrer)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_web_access_record_agent(ctx: *const bn_ctx, handle: u64) -> *mut c_char {
+    access_record_field(ctx, handle, |r| &r.agent)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_web_client_attach_logger_slot(
+    ctx: *const bn_ctx,
+    handle: u64,
+    slot: i32,
+) {
+    let _ = std::panic::catch_unwind(|| {
+        let _ = with_arc::<super::ClientEntry, _>(ctx, handle, CLIENT_ARC_CLASS, |entry| {
+            entry.access_logs.attach_slot(slot);
+        });
+    });
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_web_client_logger_slot(ctx: *const bn_ctx, handle: u64) -> i32 {
+    std::panic::catch_unwind(|| {
+        with_arc::<super::ClientEntry, _>(ctx, handle, CLIENT_ARC_CLASS, |entry| {
+            entry.access_logs.slot()
+        })
+        .unwrap_or(-1)
+    })
+    .unwrap_or(-1)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_web_client_has_access_log(ctx: *const bn_ctx, handle: u64) -> i32 {
+    std::panic::catch_unwind(|| {
+        let has = with_arc::<super::ClientEntry, _>(ctx, handle, CLIENT_ARC_CLASS, |entry| {
+            entry.access_logs.has_records()
+        })
+        .unwrap_or(false);
+        i32::from(has)
+    })
+    .unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_web_client_take_access_log(
+    ctx: *const bn_ctx,
+    handle: u64,
+    out_record: *mut u64,
 ) -> i32 {
     guarded(|| {
-        let entry = super::ClientEntry {
-            logger,
-            closed: false,
-            options: super::client_options::ClientOptions::default(),
+        let popped = with_arc::<super::ClientEntry, _>(ctx, handle, CLIENT_ARC_CLASS, |entry| {
+            entry.access_logs.pop()
+        })
+        .flatten();
+        let Some(record) = popped else {
+            return record_failure(
+                ctx,
+                "Client.TakeAccessLog",
+                &WebFailure::NotFound("no access record".into()),
+            );
         };
-        let handle = arc_register(ctx, CLIENT_ARC_CLASS, entry, bn_web_client_destroy);
-        write_handle(ctx, out_handle, handle)
+        let rec_handle = arc_register(
+            ctx,
+            ACCESS_RECORD_ARC_CLASS,
+            record,
+            bn_web_access_record_destroy,
+        );
+        write_handle(ctx, out_record, rec_handle)
     })
 }
 
-/// Sink writing straight to stdout/filesystem for the server's background
-/// thread (no active call context; the server has already checked capabilities
-/// when configured).
-struct DirectSink;
-
-impl bn_core_log::LogSink for DirectSink {
-    fn timestamp(&self) -> String {
-        let ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()
-            .and_then(|d| i64::try_from(d.as_millis()).ok())
-            .unwrap_or(0);
-        format_rfc3339(ms)
-    }
-
-    fn console(&self, line: &str) -> std::io::Result<()> {
-        use std::io::Write as _;
-        let mut out = std::io::stdout().lock();
-        out.write_all(line.as_bytes())?;
-        out.write_all(b"\n")
-    }
-
-    fn flush_console(&self) -> std::io::Result<()> {
-        use std::io::Write as _;
-        std::io::stdout().lock().flush()
-    }
-
-    fn open_append(&self, path: &std::path::Path) -> std::io::Result<Box<dyn std::io::Write>> {
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)?;
-        Ok(Box::new(file))
-    }
-}
-
-pub(crate) fn attach_server_logger(
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_web_server_attach_logger_slot(
     ctx: *const bn_ctx,
-    logger_handle: u64,
-    server: &mut crate::web::ServerState,
+    handle: u64,
+    slot: i32,
 ) {
-    if let Some(logger) = with_arc::<bn_core_log::Logger, _>(
-        ctx,
-        logger_handle,
-        LOG_LOGGER_ARC_CLASS,
-        |log| log.clone(),
-    ) {
-        let sink = Arc::new(DirectSink);
-        server.set_logger(Arc::new(Mutex::new(logger)), sink);
-    }
+    let _ = std::panic::catch_unwind(|| {
+        let _ = with_arc::<ServerEntry, _>(ctx, handle, SERVER_ARC_CLASS, |entry| {
+            if let Ok(mut state) = entry.state.lock() {
+                state.attach_logger_slot(slot);
+            }
+        });
+    });
 }
 
-struct HostLogSink {
-    host: bn_host_v1,
-    host_context: *mut c_void,
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_web_server_logger_slot(ctx: *const bn_ctx, handle: u64) -> i32 {
+    std::panic::catch_unwind(|| {
+        with_arc::<ServerEntry, _>(ctx, handle, SERVER_ARC_CLASS, |entry| {
+            entry
+                .state
+                .lock()
+                .map_or(-1, |state| state.logger_slot())
+        })
+        .unwrap_or(-1)
+    })
+    .unwrap_or(-1)
 }
 
-struct HostLogFile {
-    host: bn_host_v1,
-    host_context: *mut c_void,
-    file: u64,
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_web_server_has_access_log(ctx: *const bn_ctx, handle: u64) -> i32 {
+    std::panic::catch_unwind(|| {
+        let has = with_arc::<ServerEntry, _>(ctx, handle, SERVER_ARC_CLASS, |entry| {
+            entry
+                .state
+                .lock()
+                .is_ok_and(|state| state.has_access_log())
+        })
+        .unwrap_or(false);
+        i32::from(has)
+    })
+    .unwrap_or(0)
 }
 
-impl std::io::Write for HostLogFile {
-    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
-        let Ok(length) = i64::try_from(buffer.len()) else {
-            return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_web_server_take_access_log(
+    ctx: *const bn_ctx,
+    handle: u64,
+    out_record: *mut u64,
+) -> i32 {
+    guarded(|| {
+        let popped = with_arc::<ServerEntry, _>(ctx, handle, SERVER_ARC_CLASS, |entry| {
+            entry
+                .state
+                .lock()
+                .ok()
+                .and_then(|mut state| state.take_access_log())
+        })
+        .flatten();
+        let Some(record) = popped else {
+            return record_failure(
+                ctx,
+                "Server.TakeAccessLog",
+                &WebFailure::NotFound("no access record".into()),
+            );
         };
-        let status = (self.host.file_write)(self.host_context, self.file, buffer.as_ptr(), length);
-        if status == BN_OK {
-            Ok(buffer.len())
-        } else {
-            Err(bn_provider_abi::abi_types::io_error_from_host_status(
-                status,
-                std::io::ErrorKind::BrokenPipe,
-            ))
-        }
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-impl Drop for HostLogFile {
-    fn drop(&mut self) {
-        let _ = (self.host.file_close)(self.host_context, self.file);
-    }
-}
-
-fn format_rfc3339(epoch_ms: i64) -> String {
-    let secs = epoch_ms.div_euclid(1000);
-    let millis = epoch_ms.rem_euclid(1000);
-    let days = secs.div_euclid(86_400);
-    let day_secs = secs.rem_euclid(86_400);
-    let hour = day_secs / 3600;
-    let minute = (day_secs % 3600) / 60;
-    let second = day_secs % 60;
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = y + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
-}
-
-impl bn_core_log::LogSink for HostLogSink {
-    fn timestamp(&self) -> String {
-        format_rfc3339((self.host.timestamp_ms)(self.host_context))
-    }
-
-    fn console(&self, line: &str) -> std::io::Result<()> {
-        let bytes = line.as_bytes();
-        let Ok(len) = i64::try_from(bytes.len()) else {
-            return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
-        };
-        let status = (self.host.console_write)(self.host_context, bytes.as_ptr(), len);
-        if status != BN_OK {
-            return Err(bn_provider_abi::abi_types::io_error_from_host_status(
-                status,
-                std::io::ErrorKind::BrokenPipe,
-            ));
-        }
-        let nl = b"\n";
-        let status = (self.host.console_write)(self.host_context, nl.as_ptr(), 1);
-        if status != BN_OK {
-            return Err(bn_provider_abi::abi_types::io_error_from_host_status(
-                status,
-                std::io::ErrorKind::BrokenPipe,
-            ));
-        }
-        Ok(())
-    }
-
-    fn flush_console(&self) -> std::io::Result<()> {
-        let status = (self.host.console_flush)(self.host_context);
-        if status == BN_OK {
-            Ok(())
-        } else {
-            Err(bn_provider_abi::abi_types::io_error_from_host_status(
-                status,
-                std::io::ErrorKind::BrokenPipe,
-            ))
-        }
-    }
-
-    fn open_append(&self, path: &std::path::Path) -> std::io::Result<Box<dyn std::io::Write>> {
-        let Some(text) = path.to_str() else {
-            return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
-        };
-        let Ok(path_c) = std::ffi::CString::new(text) else {
-            return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
-        };
-        let mut file = 0_u64;
-        let status = (self.host.file_open_append)(self.host_context, path_c.as_ptr(), &raw mut file);
-        if status != BN_OK {
-            return Err(bn_provider_abi::abi_types::io_error_from_host_status(
-                status,
-                std::io::ErrorKind::PermissionDenied,
-            ));
-        }
-        Ok(Box::new(HostLogFile {
-            host: self.host,
-            host_context: self.host_context,
-            file,
-        }))
-    }
+        let rec_handle = arc_register(
+            ctx,
+            ACCESS_RECORD_ARC_CLASS,
+            record,
+            bn_web_access_record_destroy,
+        );
+        write_handle(ctx, out_record, rec_handle)
+    })
 }
 
 pub(crate) fn log_client_access(
     ctx: *const bn_ctx,
-    logger: u64,
+    client_handle: u64,
     method: &str,
     url: &str,
     access: &crate::web::ClientAccess,
 ) {
-    if logger == 0 {
-        return;
-    }
-    let Some((host, host_context)) = with_ctx(ctx, |c| {
-        let c = c?;
-        if c.host.is_null() {
-            return None;
-        }
-        // SAFETY: `c.host` is non-null and valid for this call.
-        Some((unsafe { *c.host }, c.host_context))
-    }) else {
-        return;
+    let (remote, path) = crate::web::sanitized_url_parts(url);
+    let record = crate::web::AccessLogRecord {
+        remote,
+        method: method.to_owned(),
+        path,
+        protocol: "HTTP/1.1".to_owned(),
+        status: access.status,
+        bytes: access.bytes,
+        referrer: String::new(),
+        agent: String::new(),
     };
-    let sink = HostLogSink { host, host_context };
-    let header_refs: Vec<(&str, &str)> = access
-        .headers
-        .iter()
-        .map(|(name, value)| (name.as_str(), value.as_str()))
-        .collect();
-    let fields = bn_core_log::http_client_access(
-        method,
-        url,
-        access.status,
-        access.bytes,
-        access.duration_ms,
-        &header_refs,
-    );
-    let _ = with_arc::<bn_core_log::Logger, _>(ctx, logger, LOG_LOGGER_ARC_CLASS, |log| {
-        let _ = log.write_access(&sink, &fields);
+    let _ = with_arc::<super::ClientEntry, _>(ctx, client_handle, CLIENT_ARC_CLASS, |entry| {
+        entry.access_logs.push(record);
     });
 }
 
@@ -572,13 +590,12 @@ pub extern "C" fn bn_web_client_request(
             );
         };
         let body_str = string_text(ctx, body).unwrap_or_default();
-        let logger = match super::active_client_logger(ctx, handle) {
-            Ok(logger) => logger,
-            Err(failure) => return record_failure(ctx, "Client.Request", &failure),
-        };
+        if let Err(failure) = super::active_client(ctx, handle) {
+            return record_failure(ctx, "Client.Request", &failure);
+        }
         let outcome = crate::web::client::request(&method_str, &url_str, &body_str, None);
         if let Some(access) = &outcome.access {
-            log_client_access(ctx, logger, &method_str, &url_str, access);
+            log_client_access(ctx, handle, &method_str, &url_str, access);
         }
         match outcome.result {
             Ok(response) => {
@@ -600,7 +617,7 @@ pub extern "C" fn bn_web_client_close(ctx: *const bn_ctx, handle: u64) -> i32 {
     guarded(|| {
         let _ = with_arc::<super::ClientEntry, _>(ctx, handle, CLIENT_ARC_CLASS, |entry| {
             entry.closed = true;
-            entry.logger = 0;
+            entry.access_logs.attach_slot(-1);
         });
         BN_WEB_OK
     })

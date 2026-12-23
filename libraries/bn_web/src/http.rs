@@ -188,6 +188,11 @@ where
                 crate::web_state::new_request_id(&crate::web_state::SystemEntropy).ok();
             let method = request.method().as_str().to_string();
             let path = request.uri().path().to_string();
+            let protocol = match request.version() {
+                hyper::Version::HTTP_2 => "HTTP/2",
+                _ => "HTTP/1.1",
+            };
+            let remote = peer.map_or_else(|| "-".to_owned(), |addr| addr.to_string());
             let mut response = route_response(
                 request,
                 peer,
@@ -209,8 +214,14 @@ where
             }
             apply_default_security_headers(&mut response, secure_transport);
             let status = response.status().as_u16();
-            if let Ok(server) = state.lock() {
-                server.log_access(&method, &path, status, request_id.as_deref());
+            let body_bytes = usize::try_from(
+                hyper::body::Body::size_hint(response.body())
+                    .exact()
+                    .unwrap_or(0),
+            )
+            .unwrap_or(0);
+            if let Ok(mut server) = state.lock() {
+                server.log_access(&remote, &method, &path, protocol, status, body_bytes);
             }
             Ok::<_, Infallible>(response)
         }

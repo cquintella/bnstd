@@ -677,6 +677,8 @@ pub use routing::{Route, RouteOutcome};
 #[cfg(test)]
 pub(crate) use routing::{allowed_methods, select_route};
 pub(crate) use routing::{dispatch_route, route_for_request, valid_method, valid_route_pattern};
+mod access_log;
+pub use access_log::{AccessLogQueue, AccessLogRecord, sanitized_path, sanitized_url_parts};
 mod drain;
 pub use drain::{DrainNotice, DrainSignal, HandlerTasks, drain_server};
 pub mod client;
