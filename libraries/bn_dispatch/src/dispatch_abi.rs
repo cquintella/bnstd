@@ -569,39 +569,43 @@ pub extern "C" fn bn_dispatch_ticket_await(
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .0;
-            let error = ticket_ref
-                .outcome
-                .error
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .0;
+            let writes_error_out = is_valid_out_ptr(out_error);
+            let stopped = ticket_ref.outcome.stopped.load(Ordering::Acquire);
+            let (error, message, to_release) = {
+                let mut guard = ticket_ref
+                    .outcome
+                    .error
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let error = guard.0;
+                let message = if error.code != 0 || stopped {
+                    read_task_error_message(error.message)
+                } else {
+                    String::new()
+                };
+                let to_release = if (error.code != 0 || stopped)
+                    && !writes_error_out
+                    && !guard.0.message.is_null()
+                {
+                    let ptr = guard.0.message;
+                    guard.0.message = std::ptr::null_mut();
+                    ptr
+                } else {
+                    std::ptr::null_mut()
+                };
+                (error, message, to_release)
+            };
             if is_valid_out_ptr(out_result) {
                 // SAFETY: `out_result` was checked non-null and aligned.
                 unsafe { *out_result = result };
             }
-            let writes_error_out = is_valid_out_ptr(out_error);
             if writes_error_out {
                 // SAFETY: `out_error` was checked non-null and aligned.
                 unsafe { *out_error = error };
             }
-            let message = if error.code != 0 || ticket_ref.outcome.stopped.load(Ordering::Acquire) {
-                let text = read_task_error_message(error.message);
-                if !writes_error_out && !error.message.is_null() {
-                    let mut guard = ticket_ref
-                        .outcome
-                        .error
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    if guard.0.message == error.message {
-                        guard.0.message = std::ptr::null_mut();
-                        drop(guard);
-                        release_host_string(ctx, error.message);
-                    }
-                }
-                text
-            } else {
-                String::new()
-            };
+            if !to_release.is_null() {
+                release_host_string(ctx, to_release);
+            }
             if error.code == BN_DISPATCH_CANCELLED.cast_unsigned()
                 || error.code == BN_DISPATCH_CLOSED.cast_unsigned()
             {
@@ -835,14 +839,21 @@ pub extern "C" fn bn_dispatch_ticket_error(
                     let _ = failed(ctx, "BNDispatch.Ticket.Error", &DispatchFailure::Cancelled);
                     return BN_DISPATCH_ERROR;
                 }
-                let error = ticket_ref
-                    .outcome
-                    .error
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .0;
-                if ticket_ref.outcome.stopped.load(Ordering::Acquire) {
-                    let message = read_task_error_message(error.message);
+                let stopped = ticket_ref.outcome.stopped.load(Ordering::Acquire);
+                let (error_code, message) = {
+                    let guard = ticket_ref
+                        .outcome
+                        .error
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let msg = if stopped || guard.0.code != 0 {
+                        read_task_error_message(guard.0.message)
+                    } else {
+                        String::new()
+                    };
+                    (guard.0.code, msg)
+                };
+                if stopped {
                     let _ = failed(
                         ctx,
                         "BNDispatch.Ticket.Error",
@@ -850,10 +861,9 @@ pub extern "C" fn bn_dispatch_ticket_error(
                     );
                     return BN_DISPATCH_ERROR;
                 }
-                if error.code != 0 {
-                    let message = read_task_error_message(error.message);
+                if error_code != 0 {
                     let failure = DispatchFailure::TaskFailed {
-                        code: i64::from(error.code),
+                        code: i64::from(error_code),
                         message,
                     };
                     let _ = failed(ctx, "BNDispatch.Ticket.Error", &failure);

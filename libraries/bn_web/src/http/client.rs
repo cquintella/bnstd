@@ -260,18 +260,49 @@ fn client_transfer_with_resolver_and_options(
     let mut current_method = method;
     let mut current_body = body;
     let mut current_headers = extra_headers.to_vec();
+    let explicit_cookie = extra_headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("cookie"));
     for _ in 0..=policy.max_redirects() {
+        let mut hop_headers = current_headers.clone();
+        if !explicit_cookie
+            && !hop_headers
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case("cookie"))
+            && let Some(jar_arc) = options.and_then(|o| o.cookie_jar.as_ref())
+        {
+            let mut jar = jar_arc
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(cookie_hdr) = jar.header_for(
+                current.host(),
+                current.target(),
+                current.scheme() == crate::web::url::Scheme::Https,
+            ) {
+                hop_headers.push(("cookie".into(), cookie_hdr));
+            }
+        }
         let reply = client_transfer_once_bounded(
             current_method,
             &current,
             current_body,
-            &current_headers,
+            &hop_headers,
             resolver,
             policy,
             deadline,
             max_response_bytes,
             options,
         )?;
+        if let Some(jar_arc) = options.and_then(|o| o.cookie_jar.as_ref()) {
+            let mut jar = jar_arc
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for (name, value) in &reply.headers {
+                if name.eq_ignore_ascii_case("set-cookie") {
+                    jar.ingest_set_cookie(value, current.host(), current.target());
+                }
+            }
+        }
         match reply.status {
             301..=303 | 307 | 308 => {}
             305 => {
@@ -369,10 +400,20 @@ pub(super) fn client_transfer_once_bounded(
             limit: body_limit,
         });
     }
-    let http_proxy = options.and_then(|o| o.proxy.as_ref()).filter(|p| {
-        p.kind == crate::web_abi::client_options::ProxyKind::Http
-            && url.scheme() == crate::web::url::Scheme::Http
-    });
+    let http_proxy = match options.and_then(|o| o.proxy.as_ref()) {
+        Some(p)
+            if p.kind == crate::web_abi::client_options::ProxyKind::Http
+                && url.scheme() == crate::web::url::Scheme::Http =>
+        {
+            Some(p)
+        }
+        Some(_) => {
+            return Err(WebFailure::Unavailable(
+                "configured proxy mode is not supported for this request".into(),
+            ));
+        }
+        None => None,
+    };
     let (connect_host, connect_port, request_uri, proxy_auth) = if let Some(proxy) = http_proxy {
         (
             proxy.host.as_str(),
@@ -384,7 +425,9 @@ pub(super) fn client_transfer_once_bounded(
         (url.host(), url.port(), None, None)
     };
     let tls_config = match url.scheme() {
-        crate::web::url::Scheme::Https => Some(Arc::new(crate::tls::client_config()?)),
+        crate::web::url::Scheme::Https => Some(Arc::new(crate::tls::client_config_for(
+            options.map(|o| &o.tls),
+        )?)),
         crate::web::url::Scheme::Http => None,
     };
     let mut addresses = resolve_allowed_addresses(

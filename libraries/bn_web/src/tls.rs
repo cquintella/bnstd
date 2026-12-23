@@ -1,17 +1,145 @@
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
-/// Builds a client configuration over the HTTPS client trust roots
-/// (`tls_roots`): the platform store plus at most one extra CA file. With no
-/// usable root there is no configuration, and no mode accepts a certificate
-/// the roots do not vouch for.
-pub(crate) fn client_config() -> Result<rustls::ClientConfig, crate::web_error::WebFailure> {
-    Ok(rustls::ClientConfig::builder()
-        .with_root_certificates(crate::tls_roots::client_roots().map_err(|cause| {
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::{DigitallySignedStruct, SignatureScheme};
+
+#[derive(Debug)]
+struct OptionsCertVerifier {
+    inner: Option<Arc<dyn ServerCertVerifier>>,
+    pins: Vec<[u8; 32]>,
+    schemes: Vec<SignatureScheme>,
+}
+
+impl ServerCertVerifier for OptionsCertVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        server_name: &ServerName<'_>,
+        ocsp_response: &[u8],
+        now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        if let Some(inner) = &self.inner {
+            let _ = inner.verify_server_cert(
+                end_entity,
+                intermediates,
+                server_name,
+                ocsp_response,
+                now,
+            )?;
+        }
+        if !self.pins.is_empty() {
+            let digest = ring::digest::digest(&ring::digest::SHA256, end_entity.as_ref());
+            let matched = self
+                .pins
+                .iter()
+                .any(|pin| pin.as_slice() == digest.as_ref());
+            if !matched {
+                return Err(rustls::Error::InvalidCertificate(
+                    rustls::CertificateError::Other(rustls::OtherError(Arc::new(
+                        std::io::Error::new(
+                            std::io::ErrorKind::PermissionDenied,
+                            "TLS certificate does not match any configured SHA-256 pin",
+                        ),
+                    ))),
+                ));
+            }
+        }
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        if let Some(inner) = &self.inner {
+            inner.verify_tls12_signature(message, cert, dss)
+        } else {
+            Ok(HandshakeSignatureValid::assertion())
+        }
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        if let Some(inner) = &self.inner {
+            inner.verify_tls13_signature(message, cert, dss)
+        } else {
+            Ok(HandshakeSignatureValid::assertion())
+        }
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        if let Some(inner) = &self.inner {
+            inner.supported_verify_schemes()
+        } else {
+            self.schemes.clone()
+        }
+    }
+}
+
+/// Builds a rustls `ClientConfig` honoring `TlsClientOptions` (`only_tls12`,
+/// `unverified`, and SHA-256 certificate `pins`).
+pub(crate) fn client_config_for(
+    options: Option<&crate::web_abi::client_options::TlsClientOptions>,
+) -> Result<rustls::ClientConfig, crate::web_error::WebFailure> {
+    let only_tls12 = options.is_some_and(|o| o.only_tls12);
+    let unverified = options.is_some_and(|o| o.unverified);
+    let pins: Vec<[u8; 32]> = options.map(|o| o.pins.clone()).unwrap_or_default();
+
+    if only_tls12 {
+        return Err(crate::web_error::WebFailure::Unavailable(
+            "TLS 1.2 is not enabled in this TLS 1.3-only build".into(),
+        ));
+    }
+
+    let builder = rustls::ClientConfig::builder();
+
+    if !unverified && pins.is_empty() {
+        let roots = crate::tls_roots::client_roots().map_err(|cause| {
             crate::web_error::WebFailure::HttpFailed(crate::catalog::fill(
                 "tls.trust_failed.message",
                 &[("cause", &cause)],
             ))
-        })?)
+        })?;
+        return Ok(builder.with_root_certificates(roots).with_no_client_auth());
+    }
+
+    let inner: Option<Arc<dyn ServerCertVerifier>> = if unverified {
+        None
+    } else {
+        let roots = crate::tls_roots::client_roots().map_err(|cause| {
+            crate::web_error::WebFailure::HttpFailed(crate::catalog::fill(
+                "tls.trust_failed.message",
+                &[("cause", &cause)],
+            ))
+        })?;
+        let verifier = rustls::client::WebPkiServerVerifier::builder(roots)
+            .build()
+            .map_err(|error| {
+                crate::web_error::WebFailure::TlsHandshakeFailed(format!(
+                    "failed to build TLS verifier: {error}"
+                ))
+            })?;
+        Some(verifier)
+    };
+    let schemes = rustls::crypto::ring::default_provider()
+        .signature_verification_algorithms
+        .supported_schemes();
+    let verifier = Arc::new(OptionsCertVerifier {
+        inner,
+        pins,
+        schemes,
+    });
+    Ok(builder
+        .dangerous()
+        .with_custom_certificate_verifier(verifier)
         .with_no_client_auth())
 }
 

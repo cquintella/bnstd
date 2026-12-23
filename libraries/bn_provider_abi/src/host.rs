@@ -387,9 +387,13 @@ pub fn destroy_arc_payload<T>(payload: *mut c_void) {
     if typed.is_null() || !typed.is_aligned() {
         return;
     }
-    // SAFETY: `payload` came from `Box::into_raw` in `register_arc_payload`,
-    // is non-null and aligned, and the host ARC invokes the destructor at most once.
-    drop(unsafe { Box::from_raw(typed) });
+    drop(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+        || {
+            // SAFETY: `payload` came from `Box::into_raw` in `register_arc_payload`,
+            // is non-null and aligned, and the host ARC invokes the destructor at most once.
+            drop(unsafe { Box::from_raw(typed) });
+        },
+    )));
 }
 
 // ---------------------------------------------------------------------------
