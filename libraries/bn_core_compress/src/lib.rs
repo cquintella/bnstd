@@ -30,8 +30,7 @@ pub mod catalog;
 use flate2::Compression;
 use flate2::read::{DeflateDecoder, GzDecoder};
 use flate2::write::{DeflateEncoder, GzEncoder};
-use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use zip::CompressionMethod;
 use zip::write::SimpleFileOptions;
@@ -50,44 +49,58 @@ pub const CODE_LIMIT_EXCEEDED: i32 = 7;
 /// (bncompress.md, "Limits").
 pub const MAX_DECOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
 
-/// The file access of the calling backend under its execution policy. Both
-/// backends implement it with `bn_rt::FsPolicy`, whose rooted operations
-/// never follow a symlink.
+/// Bounded streaming scratch buffer size (64 KiB) used by `AddFile`,
+/// `ExtractFile`, and `ExtractAll`.
+pub const STREAM_BUFFER_SIZE: usize = 64 * 1024;
+
+/// The file access of the calling provider under the host's live execution
+/// policy. Every file read, staged write, and directory creation goes directly
+/// through this boundary without touching `std::fs` in the provider.
 pub trait FileAccess {
-    /// `Ok` when `path` may be read (`write == false`) or written
-    /// (`write == true`), otherwise the policy's reason, which becomes the
-    /// `Cause` of the `Error`.
-    ///
-    /// # Errors
-    ///
-    /// The policy's reason when it denies `path`.
-    fn check(&self, path: &Path, write: bool) -> Result<(), String>;
-    /// Opens `path` for reading.
+    /// Random-access file stream owned by the host (e.g. `HostHandle`).
+    type File: Read + Write + Seek + 'static;
+
+    /// Opens `path` for reading and seeking.
     ///
     /// # Errors
     ///
     /// The refusal of the policy or the system error.
-    fn open_read(&self, path: &Path) -> io::Result<File>;
-    /// Creates or truncates `path` for writing.
+    fn open_read(&self, path: &Path) -> io::Result<Self::File>;
+
+    /// Stages a new owner-only file for `path`. When `replace` is `true`,
+    /// committing replaces an existing regular file atomically while refusing
+    /// symbolic links and directories.
     ///
     /// # Errors
     ///
     /// The refusal of the policy or the system error.
-    fn create(&self, path: &Path) -> io::Result<File>;
-    /// Creates the directory `path` and its missing ancestors.
+    fn create_staged(&self, path: &Path, replace: bool) -> io::Result<Self::File>;
+
+    /// Closes and publishes a staged file handle.
+    ///
+    /// # Errors
+    ///
+    /// Publication or close failure.
+    fn commit_file(&self, file: Self::File) -> io::Result<()>;
+
+    /// Discards a staged file handle (removing only the private stage) or
+    /// closes a read handle.
+    ///
+    /// # Errors
+    ///
+    /// Discard or close failure.
+    fn discard_file(&self, file: Self::File) -> io::Result<()>;
+
+    /// Creates the directory `path` and its missing ancestors without
+    /// traversing symbolic links.
     ///
     /// # Errors
     ///
     /// The refusal of the policy or the system error.
     fn create_dir_all(&self, path: &Path) -> io::Result<()>;
-    /// Removes the regular file `path`.
-    ///
-    /// # Errors
-    ///
-    /// The refusal of the policy or the system error.
-    fn remove_file(&self, path: &Path) -> io::Result<()>;
+
     /// Whether `error` is a refusal of the policy (a symlink, a path outside
-    /// the roots), reported as `POLICY_DENIED`, not an I/O error.
+    /// the roots, read-only/deny policy), reported as `POLICY_DENIED`.
     fn is_refusal(&self, error: &io::Error) -> bool;
 }
 
@@ -227,55 +240,65 @@ impl From<zip::result::ZipError> for CompressError {
     }
 }
 
-/// Applies the policy to `path`, turning a denial into `POLICY_DENIED`.
-fn authorize(access: &dyn FileAccess, path: &Path, write: bool) -> Result<(), CompressError> {
-    access
-        .check(path, write)
-        .map_err(|reason| CompressError::policy_denied(path, reason))
-}
-
-/// Creates the missing parent directories of `path` after the policy allows
-/// writing the nearest one.
-fn create_parent(access: &dyn FileAccess, path: &Path) -> Result<(), CompressError> {
+/// Creates the missing parent directories of `path` through the host's policy.
+fn create_parent<A: FileAccess>(access: &A, path: &Path) -> Result<(), CompressError> {
     match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() && !parent.exists() => {
-            authorize(access, parent, true)?;
+        Some(parent) if !parent.as_os_str().is_empty() => {
             performed(access, parent, access.create_dir_all(parent))
         }
         _ => Ok(()),
     }
 }
 
+/// Maps an I/O error from `access` on `path` into `POLICY_DENIED` or `CompressError`.
+fn map_io_error<A: FileAccess>(access: &A, path: &Path, error: io::Error) -> CompressError {
+    if access.is_refusal(&error) {
+        CompressError::policy_denied(path, error.to_string())
+    } else {
+        error.into()
+    }
+}
+
 /// The outcome of an operation of `access` on `path`: a refusal of the
 /// policy (a symlink on the way, a path outside the roots) is
 /// `POLICY_DENIED`; any other failure is the I/O error.
-fn performed<T>(
-    access: &dyn FileAccess,
+fn performed<T, A: FileAccess>(
+    access: &A,
     path: &Path,
     result: io::Result<T>,
 ) -> Result<T, CompressError> {
-    result.map_err(|error| {
-        if access.is_refusal(&error) {
-            CompressError::policy_denied(path, error.to_string())
-        } else {
-            error.into()
-        }
-    })
+    result.map_err(|error| map_io_error(access, path, error))
 }
 
-/// Creates or truncates `path` for writing, with its missing parents.
-fn create_file(access: &dyn FileAccess, path: &Path) -> Result<File, CompressError> {
+/// Stages `path` for atomic replacement write, creating missing parent
+/// directories first through the host's policy.
+fn create_staged_file<A: FileAccess>(access: &A, path: &Path) -> Result<A::File, CompressError> {
     create_parent(access, path)?;
-    authorize(access, path, true)?;
-    performed(access, path, access.create(path))
+    performed(access, path, access.create_staged(path, true))
 }
 
-/// Reads all of `path`.
-fn read_file(access: &dyn FileAccess, path: &Path) -> Result<Vec<u8>, CompressError> {
-    authorize(access, path, false)?;
-    let mut content = Vec::new();
-    performed(access, path, access.open_read(path))?.read_to_end(&mut content)?;
-    Ok(content)
+/// Streams from `reader` into `writer` using a bounded [`STREAM_BUFFER_SIZE`]
+/// scratch buffer, returning `Ok(total_bytes)` or `Err(LimitExceeded)` if the
+/// stream produces more than `limit` bytes.
+fn copy_bounded_streaming(
+    reader: &mut impl Read,
+    writer: &mut impl Write,
+    limit: u64,
+) -> Result<u64, CompressError> {
+    let mut scratch = vec![0_u8; STREAM_BUFFER_SIZE];
+    let mut written = 0_u64;
+    loop {
+        let count = reader.read(&mut scratch)?;
+        if count == 0 {
+            return Ok(written);
+        }
+        let next = written.saturating_add(count as u64);
+        if next > limit {
+            return Err(CompressError::limit_exceeded(limit));
+        }
+        writer.write_all(&scratch[..count])?;
+        written = next;
+    }
 }
 
 fn encode(mut encoder: impl Write, data: &[u8]) -> Result<(), CompressError> {
@@ -394,19 +417,19 @@ pub fn encode_hex(bytes: &[u8]) -> String {
 
 /// The state of an archive handle.
 #[derive(Debug)]
-pub enum ZipMode {
-    Reading(Box<zip::ZipArchive<File>>),
-    Writing(Option<Box<zip::ZipWriter<File>>>),
+pub enum ZipMode<F: Read + Write + Seek> {
+    Reading(Box<zip::ZipArchive<F>>),
+    Writing(Option<Box<zip::ZipWriter<F>>>),
     Closed,
 }
 
 /// An open ZIP archive, read or written through the caller's policy.
-pub struct ZipArchiveHandle {
-    mode: ZipMode,
+pub struct ZipArchiveHandle<F: Read + Write + Seek> {
+    mode: ZipMode<F>,
     path: PathBuf,
 }
 
-impl std::fmt::Debug for ZipArchiveHandle {
+impl<F: Read + Write + Seek> std::fmt::Debug for ZipArchiveHandle<F> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mode = match self.mode {
             ZipMode::Reading(_) => "reading",
@@ -420,7 +443,7 @@ impl std::fmt::Debug for ZipArchiveHandle {
     }
 }
 
-impl ZipArchiveHandle {
+impl<F: Read + Write + Seek> ZipArchiveHandle<F> {
     /// A handle that holds no file: the state of an object made by `NEW`
     /// before `Create` or `Open`, and of every handle after `Close`.
     #[must_use]
@@ -431,15 +454,18 @@ impl ZipArchiveHandle {
         }
     }
 
-    /// Creates (or truncates) the archive at `path` for writing.
+    /// Creates (or replaces on close) the archive at `path` for writing.
     ///
     /// # Errors
     ///
     /// `POLICY_DENIED` when the policy does not allow writing `path` or its
     /// missing parent directory; `IO_ERROR` / `NOT_FOUND` from the system.
-    pub fn create(path: impl AsRef<Path>, access: &dyn FileAccess) -> Result<Self, CompressError> {
+    pub fn create<A>(path: impl AsRef<Path>, access: &A) -> Result<Self, CompressError>
+    where
+        A: FileAccess<File = F>,
+    {
         let path = path.as_ref().to_path_buf();
-        let file = create_file(access, &path)?;
+        let file = create_staged_file(access, &path)?;
         Ok(Self {
             mode: ZipMode::Writing(Some(Box::new(zip::ZipWriter::new(file)))),
             path,
@@ -452,9 +478,11 @@ impl ZipArchiveHandle {
     ///
     /// `POLICY_DENIED` when the policy does not allow reading `path`;
     /// `NOT_FOUND`, `IO_ERROR` or `CORRUPT_DATA` otherwise.
-    pub fn open(path: impl AsRef<Path>, access: &dyn FileAccess) -> Result<Self, CompressError> {
+    pub fn open<A>(path: impl AsRef<Path>, access: &A) -> Result<Self, CompressError>
+    where
+        A: FileAccess<File = F>,
+    {
         let path = path.as_ref().to_path_buf();
-        authorize(access, &path, false)?;
         let file = performed(access, &path, access.open_read(&path))?;
         let archive = zip::ZipArchive::new(file)?;
         Ok(Self {
@@ -463,7 +491,7 @@ impl ZipArchiveHandle {
         })
     }
 
-    fn writer(&mut self) -> Result<&mut zip::ZipWriter<File>, CompressError> {
+    fn writer(&mut self) -> Result<&mut zip::ZipWriter<F>, CompressError> {
         match &mut self.mode {
             ZipMode::Writing(Some(writer)) => Ok(writer.as_mut()),
             ZipMode::Writing(None) | ZipMode::Closed => {
@@ -473,7 +501,7 @@ impl ZipArchiveHandle {
         }
     }
 
-    fn reader(&mut self) -> Result<&mut zip::ZipArchive<File>, CompressError> {
+    fn reader(&mut self) -> Result<&mut zip::ZipArchive<F>, CompressError> {
         match &mut self.mode {
             ZipMode::Reading(archive) => Ok(archive),
             ZipMode::Writing(_) => Err(CompressError::state("error.archive_writing.message")),
@@ -507,22 +535,56 @@ impl ZipArchiveHandle {
         Ok(())
     }
 
-    /// Adds the file at `disk_path` as `entry_name` (DEFLATE).
+    /// Streams the file at `disk_path` into the archive as `entry_name`
+    /// (DEFLATE) using a bounded [`STREAM_BUFFER_SIZE`] scratch buffer.
+    ///
+    /// If reading `disk_path` fails after writing has started, the original
+    /// read error is preserved and the staged archive is aborted/discarded so
+    /// no truncated or corrupted entry can ever be published.
     ///
     /// # Errors
     ///
     /// `POLICY_DENIED` when the policy does not allow reading `disk_path`;
     /// otherwise as [`Self::add_bytes`] and the read.
-    pub fn add_file(
+    pub fn add_file<A>(
         &mut self,
         entry_name: &str,
         disk_path: impl AsRef<Path>,
-        access: &dyn FileAccess,
-    ) -> Result<(), CompressError> {
+        access: &A,
+    ) -> Result<(), CompressError>
+    where
+        A: FileAccess<File = F>,
+    {
         let disk_path = disk_path.as_ref();
+        // Verify archive is open for writing before opening the input file.
         self.writer()?;
-        let content = read_file(access, disk_path)?;
-        self.add_bytes(entry_name, &content, false)
+        let mut reader = performed(access, disk_path, access.open_read(disk_path))?;
+        let mut scratch = vec![0_u8; STREAM_BUFFER_SIZE];
+        let mut started = false;
+        let result = (|| -> Result<(), CompressError> {
+            let writer = self.writer()?;
+            writer.start_file(
+                entry_name,
+                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated),
+            )?;
+            started = true;
+            loop {
+                match reader.read(&mut scratch) {
+                    Ok(0) => return Ok(()),
+                    Ok(count) => {
+                        writer.write_all(&scratch[..count])?;
+                    }
+                    Err(read_error) => {
+                        return Err(map_io_error(access, disk_path, read_error));
+                    }
+                }
+            }
+        })();
+        let _ = access.discard_file(reader);
+        if result.is_err() && started {
+            self.abort_with(access);
+        }
+        result
     }
 
     /// Adds `content` as a DEFLATE text entry.
@@ -600,110 +662,148 @@ impl ZipArchiveHandle {
             .map_err(|e| CompressError::corrupt("error.invalid_utf8.message", e.to_string()))
     }
 
-    /// Writes the entry `entry_name` to `disk_path`.
+    /// Streams the entry `entry_name` to `disk_path` through a staged host
+    /// file, enforcing [`MAX_DECOMPRESSED_BYTES`].
     ///
     /// # Errors
     ///
     /// `POLICY_DENIED` when the policy does not allow writing `disk_path` or
-    /// its missing parent directory; otherwise as [`Self::extract_bytes`] and
-    /// the write.
-    pub fn extract_file(
+    /// its missing parent directory; `LIMIT_EXCEEDED`, `NOT_FOUND`,
+    /// `CORRUPT_DATA`, or `IO_ERROR`.
+    pub fn extract_file<A>(
         &mut self,
         entry_name: &str,
         disk_path: impl AsRef<Path>,
-        access: &dyn FileAccess,
-    ) -> Result<(), CompressError> {
+        access: &A,
+    ) -> Result<(), CompressError>
+    where
+        A: FileAccess<File = F>,
+    {
         let path = disk_path.as_ref();
-        let bytes = self.extract_bytes(entry_name)?;
-        create_file(access, path)?.write_all(&bytes)?;
-        Ok(())
+        let mut entry = self.reader()?.by_name(entry_name)?;
+        let mut outfile = create_staged_file(access, path)?;
+        match copy_bounded_streaming(&mut entry, &mut outfile, MAX_DECOMPRESSED_BYTES) {
+            Ok(_) => performed(access, path, access.commit_file(outfile)),
+            Err(error) => {
+                let _ = access.discard_file(outfile);
+                Err(error)
+            }
+        }
     }
 
     /// Extracts every entry into `destination_dir`. An entry whose name
-    /// would leave the directory (Zip Slip) is `ZIP_SLIP`, and every
-    /// directory and file written goes through `access`.
+    /// would leave the directory (Zip Slip) or is a symbolic link is
+    /// `ZIP_SLIP`, and every directory and file written goes through `access`.
     ///
     /// # Errors
     ///
     /// `ZIP_SLIP`, `POLICY_DENIED`, `INVALID_ARGUMENT` when the archive is not
-    /// open for reading, and the errors of reading and writing.
-    pub fn extract_all(
+    /// open for reading, `LIMIT_EXCEEDED`, and the errors of reading and writing.
+    pub fn extract_all<A>(
         &mut self,
         destination_dir: impl AsRef<Path>,
-        access: &dyn FileAccess,
-    ) -> Result<(), CompressError> {
+        access: &A,
+    ) -> Result<(), CompressError>
+    where
+        A: FileAccess<File = F>,
+    {
         self.extract_all_within(destination_dir.as_ref(), access, MAX_DECOMPRESSED_BYTES)
     }
 
-    /// [`Self::extract_all`] with `limit` bytes for all entries together. The
-    /// Unix mode an entry records is never applied: a created file or
-    /// directory has the mode the process umask leaves, so an archive cannot
-    /// install a setuid program. Entries already
-    /// written stay when a later one fails; the file that passes `limit` is
-    /// removed.
-    fn extract_all_within(
+    /// [`Self::extract_all`] with `limit` bytes for all entries together.
+    /// Symbolic-link entries are refused as `ZIP_SLIP`; Unix permission bits
+    /// recorded in the archive are never applied; entries are streamed into
+    /// staged files and discarded if an entry exceeds `limit`.
+    fn extract_all_within<A>(
         &mut self,
-        requested: &Path,
-        access: &dyn FileAccess,
+        dest: &Path,
+        access: &A,
         limit: u64,
-    ) -> Result<(), CompressError> {
-        let dest = requested
-            .canonicalize()
-            .unwrap_or_else(|_| requested.to_path_buf());
+    ) -> Result<(), CompressError>
+    where
+        A: FileAccess<File = F>,
+    {
         let mut budget = limit;
         let archive = self.reader()?;
         for index in 0..archive.len() {
             let mut file = archive.by_index(index)?;
             let name = file.name()?.into_owned();
+            if file.is_symlink() {
+                return Err(CompressError::zip_slip(&name));
+            }
             let enclosed = file
                 .enclosed_name()
                 .ok_or_else(|| CompressError::zip_slip(&name))?;
-            let outpath = dest.join(enclosed);
-            if !outpath.starts_with(&dest) {
+            let outpath = dest.join(&enclosed);
+            if !outpath.starts_with(dest) {
                 return Err(CompressError::zip_slip(&name));
             }
             if file.is_dir() {
-                if !outpath.exists() {
-                    authorize(access, &outpath, true)?;
-                    performed(access, &outpath, access.create_dir_all(&outpath))?;
-                }
+                performed(access, &outpath, access.create_dir_all(&outpath))?;
             } else {
-                let mut outfile = create_file(access, &outpath)?;
-                let written = io::copy(
-                    &mut (&mut file).take(budget.saturating_add(1)),
-                    &mut outfile,
-                )?;
-                if written > budget {
-                    drop(outfile);
-                    let _ = access.remove_file(&outpath);
-                    return Err(CompressError::limit_exceeded(limit));
+                let mut outfile = create_staged_file(access, &outpath)?;
+                match copy_bounded_streaming(&mut file, &mut outfile, budget) {
+                    Ok(written) => {
+                        performed(access, &outpath, access.commit_file(outfile))?;
+                        budget -= written;
+                    }
+                    Err(error) => {
+                        let _ = access.discard_file(outfile);
+                        if error.code == CODE_LIMIT_EXCEEDED {
+                            return Err(CompressError::limit_exceeded(limit));
+                        }
+                        return Err(error);
+                    }
                 }
-                budget -= written;
             }
         }
         Ok(())
     }
 
-    /// Finishes an archive being written (central directory) and closes the
-    /// handle; closing a handle open for reading or already closed succeeds.
+    /// Finishes an archive being written (central directory) and commits the
+    /// staged file, or closes a read handle; closing an already-closed handle
+    /// succeeds.
     ///
     /// # Errors
     ///
-    /// `IO_ERROR` when the central directory cannot be written.
-    pub fn close(&mut self) -> Result<(), CompressError> {
+    /// `IO_ERROR` or `POLICY_DENIED` when finishing or publishing fails.
+    pub fn close_with<A>(&mut self, access: &A) -> Result<(), CompressError>
+    where
+        A: FileAccess<File = F>,
+    {
         let mode = std::mem::replace(&mut self.mode, ZipMode::Closed);
-        if let ZipMode::Writing(Some(writer)) = mode {
-            writer.finish()?;
+        match mode {
+            ZipMode::Writing(Some(writer)) => {
+                let file = writer.finish()?;
+                performed(access, &self.path, access.commit_file(file))
+            }
+            ZipMode::Reading(archive) => {
+                let file = archive.into_inner();
+                performed(access, &self.path, access.discard_file(file))
+            }
+            ZipMode::Writing(None) | ZipMode::Closed => Ok(()),
         }
-        Ok(())
     }
-}
 
-impl Drop for ZipArchiveHandle {
-    fn drop(&mut self) {
-        // A release without `Close()` still finishes the archive; its error
-        // has no caller left to receive it.
-        let _ = self.close();
+    /// Discards an archive being written (leaving the destination untouched)
+    /// or closes a read handle.
+    pub fn abort_with<A>(&mut self, access: &A)
+    where
+        A: FileAccess<File = F>,
+    {
+        let mode = std::mem::replace(&mut self.mode, ZipMode::Closed);
+        match mode {
+            ZipMode::Writing(Some(writer)) => {
+                if let Ok(file) = writer.finish() {
+                    let _ = access.discard_file(file);
+                }
+            }
+            ZipMode::Reading(archive) => {
+                let file = archive.into_inner();
+                let _ = access.discard_file(file);
+            }
+            ZipMode::Writing(None) | ZipMode::Closed => {}
+        }
     }
 }
 
