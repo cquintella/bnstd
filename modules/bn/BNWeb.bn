@@ -1,353 +1,174 @@
-// BNWeb 0.3 external-module interface. Transport implementation is supplied
-// by the Rust provider over HOST.Net and BNLog.
+// BNWeb 0.7 external-module interface (binding 2, ABI 0). Transport
+// implementation is supplied by the Rust provider over HOST.Net and BNLog.
 IMPORT HOST.Net AS Net
 IMPORT BNLog AS Log
 IMPORT BNDispatch AS Dispatch
 IMPORT BNCrypto AS Crypto
 
 // Error codes (language/0.7/bnweb.md "Errors").
+// Code 7 is reserved and unused.
 EXPORT CONST INVALID_ARGUMENT AS INTEGER = 1
 EXPORT CONST NOT_FOUND AS INTEGER = 2
 EXPORT CONST OUT_OF_RANGE AS INTEGER = 3
 EXPORT CONST LIMIT AS INTEGER = 4
 EXPORT CONST CLOSED AS INTEGER = 5
 EXPORT CONST TIMEOUT AS INTEGER = 6
-EXPORT CONST EGRESS_DENIED AS INTEGER = 7
 EXPORT CONST HTTP_FAILED AS INTEGER = 8
 EXPORT CONST UNAVAILABLE AS INTEGER = 9
 EXPORT CONST HTTP_STATUS AS INTEGER = 10
 EXPORT CONST ALREADY_EXISTS AS INTEGER = 11
 EXPORT CONST UNSUPPORTED_ENCODING AS INTEGER = 12
+EXPORT CONST INVALID_URL AS INTEGER = 13
+EXPORT CONST DNS_FAILED AS INTEGER = 14
+EXPORT CONST CONNECTION_FAILED AS INTEGER = 15
+EXPORT CONST TLS_FAILED AS INTEGER = 16
+EXPORT CONST REDIRECT_FAILED AS INTEGER = 17
+EXPORT CONST TOO_MANY_REDIRECTS AS INTEGER = 18
+EXPORT CONST BODY_TOO_LARGE AS INTEGER = 19
+EXPORT CONST BIND_FAILED AS INTEGER = 20
+EXPORT CONST ALREADY_STARTED AS INTEGER = 21
+EXPORT CONST RESPONSE_COMMITTED AS INTEGER = 22
+EXPORT CONST PARSE_FAILED AS INTEGER = 23
+EXPORT CONST FILE_FAILED AS INTEGER = 24
 
 // Address family constants.
 EXPORT CONST ADDRESS_ANY AS INTEGER = 0
 EXPORT CONST ADDRESS_IPV4 AS INTEGER = 1
 EXPORT CONST ADDRESS_IPV6 AS INTEGER = 2
 
-EXPORT CLASS HeaderValues
+EXPORT CLASS HeaderValues EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
-    END FUNCTION
     PUBLIC FUNCTION Count() AS INTEGER
-        RETURN 0
-    END FUNCTION
     PUBLIC FUNCTION Get(index AS INTEGER) AS STRING OR Error
-        RETURN ""
-    END FUNCTION
 END CLASS
 
-EXPORT CLASS QueryValues
+EXPORT CLASS QueryValues EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
-    END FUNCTION
     PUBLIC FUNCTION Count() AS INTEGER
-        RETURN 0
-    END FUNCTION
     PUBLIC FUNCTION Get(index AS INTEGER) AS STRING OR Error
-        RETURN ""
-    END FUNCTION
 END CLASS
 
-EXPORT CLASS Session
+EXPORT CLASS Session EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
-    END FUNCTION
     PUBLIC FUNCTION Id() AS STRING
-        RETURN ""
-    END FUNCTION
     PUBLIC FUNCTION Get(key AS STRING) AS STRING OR Error
-        RETURN ""
-    END FUNCTION
     PUBLIC FUNCTION Set(key AS STRING, value AS STRING) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION Remove(key AS STRING) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION Rotate() AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION End() AS VOID OR Error
-        RETURN
-    END FUNCTION
 END CLASS
 
-EXPORT CLASS Request
+EXPORT CLASS Request EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
-    END FUNCTION
     PUBLIC FUNCTION Method() AS STRING
-        RETURN ""
-    END FUNCTION
     PUBLIC FUNCTION Target() AS STRING
-        RETURN ""
-    END FUNCTION
     PUBLIC FUNCTION Headers(name AS STRING) AS HeaderValues OR Error
-        RETURN NEW HeaderValues()
-    END FUNCTION
     PUBLIC FUNCTION Query(name AS STRING) AS QueryValues OR Error
-        RETURN NEW QueryValues()
-    END FUNCTION
     PUBLIC FUNCTION Body(maximum AS INTEGER) AS STRING OR Error
-        RETURN ""
-    END FUNCTION
     PUBLIC FUNCTION Param(name AS STRING) AS STRING OR Error
-        RETURN ""
-    END FUNCTION
     PUBLIC FUNCTION Cookie(name AS STRING) AS STRING OR Error
-        RETURN ""
-    END FUNCTION
     PUBLIC FUNCTION Session() AS Session OR Error
-        RETURN NEW Session()
-    END FUNCTION
     PUBLIC FUNCTION PeerAddress() AS Net.Address
-        LET parsed AS Net.Address OR Error = Net.Address.Parse("0.0.0.0")
-        IF parsed IS Error THEN
-            STOP 1
-        ELSE
-            RETURN parsed
-        END IF
-    END FUNCTION
     PUBLIC FUNCTION EffectiveClientAddress() AS Net.Address OR Error
-        RETURN Net.Address.Parse("0.0.0.0")
-    END FUNCTION
 END CLASS
 
-EXPORT CLASS Response
+EXPORT CLASS Response EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
-    END FUNCTION
     PUBLIC FUNCTION Status() AS INTEGER
-        RETURN 200
-    END FUNCTION
     PUBLIC FUNCTION SetStatus(status AS INTEGER) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION SetHeader(name AS STRING, value AS STRING) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION Header(name AS STRING) AS STRING OR Error
-        RETURN ""
-    END FUNCTION
     PUBLIC FUNCTION SetCookie(name AS STRING, value AS STRING, domain AS STRING, path AS STRING, maxAgeMs AS INTEGER) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION SetCookieWithPolicy(name AS STRING, value AS STRING, domain AS STRING, path AS STRING, maxAgeMs AS INTEGER, secure AS BOOLEAN, httpOnly AS BOOLEAN, sameSite AS STRING) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION ClearCookie(name AS STRING, domain AS STRING, path AS STRING) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION Write(body AS STRING) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION Commit() AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION IsCommitted() AS BOOLEAN
-        RETURN FALSE
-    END FUNCTION
     PUBLIC FUNCTION Close() AS VOID OR Error
-        RETURN
-    END FUNCTION
 END CLASS
 
-EXPORT CLASS Server
+EXPORT CLASS Server EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
-    END FUNCTION
     PUBLIC STATIC FUNCTION New(logger AS Log.Logger) AS Server OR Error
-        RETURN NEW Server()
-    END FUNCTION
     PUBLIC FUNCTION AddFilter(filter AS FUNCTION(request AS Request, response AS Response) AS VOID) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION Route(method AS STRING, pattern AS STRING, handler AS FUNCTION(request AS Request, response AS Response) AS VOID) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION Static(prefix AS STRING, directory AS STRING) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION UseQueue(queue AS Dispatch.Queue) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION UseSessions(capacity AS INTEGER, idleMs AS INTEGER) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION Start(endpoint AS Net.Endpoint) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION StartWithOptions(endpoint AS Net.Endpoint, options AS ServerOptions) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION StartTLS(endpoint AS Net.Endpoint, config AS TLSConfig) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION StartTLSWithOptions(endpoint AS Net.Endpoint, config AS TLSConfig, options AS ServerOptions) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION Dispatch(request AS Request, response AS Response) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION Stop(timeoutMs AS INTEGER) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION Close(timeoutMs AS INTEGER) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION Status() AS STRING
-        RETURN "Starting"
-    END FUNCTION
     PUBLIC FUNCTION IsReady() AS BOOLEAN
-        RETURN FALSE
-    END FUNCTION
     PUBLIC FUNCTION ActiveConnections() AS INTEGER
-        RETURN 0
-    END FUNCTION
     PUBLIC FUNCTION PendingRequests() AS INTEGER
-        RETURN 0
-    END FUNCTION
     PUBLIC FUNCTION AcceptedRequests() AS INTEGER
-        RETURN 0
-    END FUNCTION
     PUBLIC FUNCTION ActiveRequests() AS INTEGER
-        RETURN 0
-    END FUNCTION
     PUBLIC FUNCTION RejectedRequests() AS INTEGER
-        RETURN 0
-    END FUNCTION
     PUBLIC FUNCTION TimedOutRequests() AS INTEGER
-        RETURN 0
-    END FUNCTION
     PUBLIC FUNCTION CompletedRequests() AS INTEGER
-        RETURN 0
-    END FUNCTION
     PUBLIC FUNCTION FailedRequests() AS INTEGER
-        RETURN 0
-    END FUNCTION
     PUBLIC FUNCTION RateLimitedRequests() AS INTEGER
-        RETURN 0
-    END FUNCTION
     PUBLIC FUNCTION TotalRequestDurationMs() AS INTEGER
-        RETURN 0
-    END FUNCTION
     PUBLIC FUNCTION AverageRequestDurationMs() AS INTEGER
-        RETURN 0
-    END FUNCTION
     PUBLIC FUNCTION MaxRequestDurationMs() AS INTEGER
-        RETURN 0
-    END FUNCTION
 END CLASS
 
-EXPORT CLASS ServerOptions
+EXPORT CLASS ServerOptions EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR(activeConnections AS INTEGER, backlog AS INTEGER, pendingWork AS INTEGER, workerCount AS INTEGER, maxHeaderBytes AS INTEGER, maxHeaderFields AS INTEGER, maxTargetBytes AS INTEGER, maxBodyBytes AS INTEGER, tlsHandshakeMs AS INTEGER, headerReadMs AS INTEGER, bodyReadMs AS INTEGER, idleKeepAliveMs AS INTEGER, connectionTotalMs AS INTEGER, stopDrainMs AS INTEGER, rateLimitBurst AS INTEGER, rateLimitRefillPerSecond AS INTEGER, rateLimitKeyCapacity AS INTEGER, trustedProxy AS BOOLEAN)
-    END FUNCTION
     PUBLIC STATIC FUNCTION New(activeConnections AS INTEGER, backlog AS INTEGER, pendingWork AS INTEGER, workerCount AS INTEGER, maxHeaderBytes AS INTEGER, maxHeaderFields AS INTEGER, maxTargetBytes AS INTEGER, maxBodyBytes AS INTEGER, tlsHandshakeMs AS INTEGER, headerReadMs AS INTEGER, bodyReadMs AS INTEGER, idleKeepAliveMs AS INTEGER, connectionTotalMs AS INTEGER, stopDrainMs AS INTEGER, rateLimitBurst AS INTEGER, rateLimitRefillPerSecond AS INTEGER, rateLimitKeyCapacity AS INTEGER, trustedProxy AS BOOLEAN) AS ServerOptions OR Error
-        RETURN NEW ServerOptions(activeConnections, backlog, pendingWork, workerCount, maxHeaderBytes, maxHeaderFields, maxTargetBytes, maxBodyBytes, tlsHandshakeMs, headerReadMs, bodyReadMs, idleKeepAliveMs, connectionTotalMs, stopDrainMs, rateLimitBurst, rateLimitRefillPerSecond, rateLimitKeyCapacity, trustedProxy)
-    END FUNCTION
 END CLASS
 
-EXPORT CLASS ClientReply
+EXPORT CLASS ClientReply EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
-    END FUNCTION
     PUBLIC FUNCTION Status() AS INTEGER
-        RETURN 200
-    END FUNCTION
     PUBLIC FUNCTION HttpVersion() AS STRING
-        RETURN "HTTP/1.1"
-    END FUNCTION
     PUBLIC FUNCTION BodySize() AS INTEGER
-        RETURN 0
-    END FUNCTION
     PUBLIC FUNCTION TotalMs() AS INTEGER
-        RETURN 0
-    END FUNCTION
     PUBLIC FUNCTION ConnectMs() AS INTEGER
-        RETURN 0
-    END FUNCTION
     PUBLIC FUNCTION Header(name AS STRING) AS STRING OR Error
-        RETURN ""
-    END FUNCTION
     PUBLIC FUNCTION HeaderCount() AS INTEGER
-        RETURN 0
-    END FUNCTION
     PUBLIC FUNCTION HeaderName(index AS INTEGER) AS STRING OR Error
-        RETURN ""
-    END FUNCTION
     PUBLIC FUNCTION HeaderValue(index AS INTEGER) AS STRING OR Error
-        RETURN ""
-    END FUNCTION
     PUBLIC FUNCTION BodyText(maximum AS INTEGER) AS STRING OR Error
-        RETURN ""
-    END FUNCTION
     PUBLIC FUNCTION BodyBytes(maximum AS INTEGER) AS Crypto.Bytes OR Error
-        RETURN NEW Crypto.Bytes()
-    END FUNCTION
     PUBLIC FUNCTION BodyDecodedText(maximum AS INTEGER) AS STRING OR Error
-        RETURN ""
-    END FUNCTION
     PUBLIC FUNCTION BodyDecodedBytes(maximum AS INTEGER) AS Crypto.Bytes OR Error
-        RETURN NEW Crypto.Bytes()
-    END FUNCTION
     PUBLIC FUNCTION PeerAddress() AS Net.Address OR Error
-        RETURN Net.Address.Parse("0.0.0.0")
-    END FUNCTION
 END CLASS
 
-EXPORT CLASS Headers
+EXPORT CLASS Headers EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
-    END FUNCTION
     PUBLIC STATIC FUNCTION New() AS Headers OR Error
-        RETURN NEW Headers()
-    END FUNCTION
     PUBLIC FUNCTION Add(name AS STRING, value AS STRING) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION Set(name AS STRING, value AS STRING) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION Count() AS INTEGER
-        RETURN 0
-    END FUNCTION
     PUBLIC FUNCTION Get(name AS STRING) AS STRING OR Error
-        RETURN ""
-    END FUNCTION
 END CLASS
 
-EXPORT CLASS Query
+EXPORT CLASS Query EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
-    END FUNCTION
     PUBLIC STATIC FUNCTION New() AS Query OR Error
-        RETURN NEW Query()
-    END FUNCTION
     PUBLIC FUNCTION Add(name AS STRING, value AS STRING) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION Encode() AS STRING OR Error
-        RETURN ""
-    END FUNCTION
 END CLASS
 
-EXPORT CLASS Fields
+EXPORT CLASS Fields EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
-    END FUNCTION
     PUBLIC STATIC FUNCTION New() AS Fields OR Error
-        RETURN NEW Fields()
-    END FUNCTION
     PUBLIC FUNCTION Add(name AS STRING, value AS STRING) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION Encode() AS STRING OR Error
-        RETURN ""
-    END FUNCTION
 END CLASS
 
-EXPORT CLASS Form
+EXPORT CLASS Form EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
-    END FUNCTION
     PUBLIC STATIC FUNCTION New() AS Form OR Error
-        RETURN NEW Form()
-    END FUNCTION
     PUBLIC FUNCTION AddField(name AS STRING, value AS STRING) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION AddFile(name AS STRING, path AS STRING, contentType AS STRING) AS VOID OR Error
-        RETURN
-    END FUNCTION
 END CLASS
 
 EXPORT CLASS TLSClientConfig
@@ -401,17 +222,11 @@ EXPORT CLASS RetryPolicy
     END FUNCTION
 END CLASS
 
-EXPORT CLASS Client
+EXPORT CLASS Client EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
-    END FUNCTION
     PUBLIC STATIC FUNCTION New(logger AS Log.Logger) AS Client OR Error
-        RETURN NEW Client()
-    END FUNCTION
     PUBLIC STATIC FUNCTION NewUnverified(logger AS Log.Logger) AS Client OR Error
         RETURN NEW Client()
-    END FUNCTION
-    PUBLIC FUNCTION UsePolicy(policy AS EgressPolicy) AS VOID OR Error
-        RETURN
     END FUNCTION
     PUBLIC FUNCTION UseProxy(proxy AS Proxy) AS VOID OR Error
         RETURN
@@ -429,89 +244,32 @@ EXPORT CLASS Client
         RETURN
     END FUNCTION
     PUBLIC FUNCTION Request(method AS STRING, url AS STRING, body AS STRING) AS Response OR Error
-        RETURN NEW Response()
-    END FUNCTION
-    PUBLIC FUNCTION RequestWithPolicy(method AS STRING, url AS STRING, body AS STRING, policy AS EgressPolicy) AS Response OR Error
-        RETURN NEW Response()
-    END FUNCTION
     PUBLIC FUNCTION Get(url AS STRING, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION GetWithHeaders(url AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION GetDecoded(url AS STRING, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION GetDecodedWithHeaders(url AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION GetQuery(url AS STRING, query AS Query, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION GetQueryWithHeaders(url AS STRING, query AS Query, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION Head(url AS STRING, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION HeadWithHeaders(url AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION Delete(url AS STRING, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION DeleteWithHeaders(url AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION Options(url AS STRING, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION OptionsWithHeaders(url AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION Post(url AS STRING, body AS STRING, contentType AS STRING, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION PostWithHeaders(url AS STRING, body AS STRING, contentType AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION PostBytes(url AS STRING, body AS Crypto.Bytes, contentType AS STRING, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION PostBytesWithHeaders(url AS STRING, body AS Crypto.Bytes, contentType AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION PostFields(url AS STRING, fields AS Fields, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION PostFieldsWithHeaders(url AS STRING, fields AS Fields, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION PostForm(url AS STRING, form AS Form, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION PostFormWithHeaders(url AS STRING, form AS Form, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION PostJson(url AS STRING, json AS STRING, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION PostJsonWithHeaders(url AS STRING, json AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION Put(url AS STRING, body AS STRING, contentType AS STRING, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION PutWithHeaders(url AS STRING, body AS STRING, contentType AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION PutBytes(url AS STRING, body AS Crypto.Bytes, contentType AS STRING, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION PutBytesWithHeaders(url AS STRING, body AS Crypto.Bytes, contentType AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION PutFile(url AS STRING, path AS STRING, contentType AS STRING, maximum AS INTEGER) AS ClientReply OR Error
         RETURN NEW ClientReply()
     END FUNCTION
@@ -519,20 +277,10 @@ EXPORT CLASS Client
         RETURN NEW ClientReply()
     END FUNCTION
     PUBLIC FUNCTION Patch(url AS STRING, body AS STRING, contentType AS STRING, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION PatchWithHeaders(url AS STRING, body AS STRING, contentType AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION PatchBytes(url AS STRING, body AS Crypto.Bytes, contentType AS STRING, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION PatchBytesWithHeaders(url AS STRING, body AS Crypto.Bytes, contentType AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION RequestMethod(method AS STRING, url AS STRING, body AS STRING, contentType AS STRING, headers AS Headers, maximum AS INTEGER) AS ClientReply OR Error
-        RETURN NEW ClientReply()
-    END FUNCTION
     PUBLIC FUNCTION Download(url AS STRING, path AS STRING, maximum AS INTEGER) AS ClientReply OR Error
         RETURN NEW ClientReply()
     END FUNCTION
@@ -558,103 +306,35 @@ EXPORT CLASS Client
         RETURN NEW ClientReply()
     END FUNCTION
     PUBLIC FUNCTION Close() AS VOID OR Error
-        RETURN
-    END FUNCTION
 END CLASS
 
-EXPORT CLASS EgressPolicy
-    PUBLIC FUNCTION CONSTRUCTOR(schemes AS STRING, cidrs AS STRING, ports AS STRING, maxRedirects AS INTEGER, totalDeadlineMs AS INTEGER)
-    END FUNCTION
-    PUBLIC STATIC FUNCTION New(schemes AS STRING, cidrs AS STRING, ports AS STRING, maxRedirects AS INTEGER, totalDeadlineMs AS INTEGER) AS EgressPolicy OR Error
-        RETURN NEW EgressPolicy(schemes, cidrs, ports, maxRedirects, totalDeadlineMs)
-    END FUNCTION
-    PUBLIC STATIC FUNCTION WithConnect(schemes AS STRING, cidrs AS STRING, ports AS STRING, maxRedirects AS INTEGER, totalDeadlineMs AS INTEGER, connectMs AS INTEGER) AS EgressPolicy OR Error
-        RETURN NEW EgressPolicy(schemes, cidrs, ports, maxRedirects, totalDeadlineMs)
-    END FUNCTION
-    PUBLIC STATIC FUNCTION PreserveMethod(schemes AS STRING, cidrs AS STRING, ports AS STRING, maxRedirects AS INTEGER, totalDeadlineMs AS INTEGER) AS EgressPolicy OR Error
-        RETURN NEW EgressPolicy(schemes, cidrs, ports, maxRedirects, totalDeadlineMs)
-    END FUNCTION
-    PUBLIC STATIC FUNCTION WithCrossHostAuthorization(schemes AS STRING, cidrs AS STRING, ports AS STRING, maxRedirects AS INTEGER, totalDeadlineMs AS INTEGER) AS EgressPolicy OR Error
-        RETURN NEW EgressPolicy(schemes, cidrs, ports, maxRedirects, totalDeadlineMs)
-    END FUNCTION
-    PUBLIC STATIC FUNCTION WithStall(schemes AS STRING, cidrs AS STRING, ports AS STRING, maxRedirects AS INTEGER, totalDeadlineMs AS INTEGER, minimumBytesPerSecond AS INTEGER, windowMs AS INTEGER) AS EgressPolicy OR Error
-        RETURN NEW EgressPolicy(schemes, cidrs, ports, maxRedirects, totalDeadlineMs)
-    END FUNCTION
-END CLASS
-
-EXPORT CLASS TLSConfig
+EXPORT CLASS TLSConfig EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR(certificatePem AS STRING, privateKeyPem AS STRING)
-    END FUNCTION
     PUBLIC STATIC FUNCTION FromPEM(certificatePem AS STRING, privateKeyPem AS STRING) AS TLSConfig OR Error
-        RETURN NEW TLSConfig(certificatePem, privateKeyPem)
-    END FUNCTION
 END CLASS
 
-EXPORT CLASS CookieJar
+EXPORT CLASS CookieJar EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
-    END FUNCTION
     PUBLIC FUNCTION Set(name AS STRING, value AS STRING, domain AS STRING, path AS STRING, maxAgeMs AS INTEGER) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION SetWithPolicy(name AS STRING, value AS STRING, domain AS STRING, path AS STRING, maxAgeMs AS INTEGER, secure AS BOOLEAN, httpOnly AS BOOLEAN, sameSite AS STRING) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION Get(name AS STRING, domain AS STRING, path AS STRING) AS STRING OR Error
-        RETURN ""
-    END FUNCTION
     PUBLIC FUNCTION Delete(name AS STRING, domain AS STRING, path AS STRING) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION Count() AS INTEGER
-        RETURN 0
-    END FUNCTION
 END CLASS
 
-EXPORT CLASS SessionStore
+EXPORT CLASS SessionStore EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR(capacity AS INTEGER, idleMs AS INTEGER)
-    END FUNCTION
     PUBLIC STATIC FUNCTION New(capacity AS INTEGER, idleMs AS INTEGER) AS SessionStore OR Error
-        RETURN NEW SessionStore(capacity, idleMs)
-    END FUNCTION
     PUBLIC FUNCTION Create(value AS STRING) AS STRING OR Error
-        RETURN ""
-    END FUNCTION
     PUBLIC FUNCTION Get(identifier AS STRING) AS STRING OR Error
-        RETURN ""
-    END FUNCTION
     PUBLIC FUNCTION Set(identifier AS STRING, value AS STRING) AS VOID OR Error
-        RETURN
-    END FUNCTION
     PUBLIC FUNCTION Rotate(identifier AS STRING, value AS STRING) AS STRING OR Error
-        RETURN ""
-    END FUNCTION
     PUBLIC FUNCTION Delete(identifier AS STRING) AS VOID OR Error
-        RETURN
-    END FUNCTION
 END CLASS
 
-EXPORT CLASS Scraper
+EXPORT CLASS Scraper EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR(html AS STRING)
-    END FUNCTION
     PUBLIC STATIC FUNCTION Parse(html AS STRING) AS Scraper OR Error
-        RETURN NEW Scraper(html)
-    END FUNCTION
     PUBLIC FUNCTION Text(selector AS STRING) AS STRING OR Error
-        RETURN ""
-    END FUNCTION
-END CLASS
-
-EXPORT CLASS ACL
-    PUBLIC FUNCTION CONSTRUCTOR()
-    END FUNCTION
-    PUBLIC FUNCTION Allow(cidr AS Net.CIDR) AS VOID OR Error
-        RETURN
-    END FUNCTION
-    PUBLIC FUNCTION Deny(cidr AS Net.CIDR) AS VOID OR Error
-        RETURN
-    END FUNCTION
-    PUBLIC FUNCTION Check(address AS Net.Address) AS BOOLEAN OR Error
-        RETURN FALSE
-    END FUNCTION
 END CLASS
 // HTTP operations are supplied by the native Rust provider over HOST.Net.

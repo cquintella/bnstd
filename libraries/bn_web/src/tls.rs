@@ -32,8 +32,8 @@ pub fn server_config_from_pem(
             limit: MAX_TLS_MATERIAL_BYTES,
         });
     }
-    let cert = pem_block(certificate_pem, "CERTIFICATE").map_err(WebFailure::InvalidArgument)?;
-    let key = pem_block(private_key_pem, "PRIVATE KEY").map_err(WebFailure::InvalidArgument)?;
+    let cert = pem_block(certificate_pem, "CERTIFICATE").map_err(WebFailure::TlsHandshakeFailed)?;
+    let key = pem_block(private_key_pem, "PRIVATE KEY").map_err(WebFailure::TlsHandshakeFailed)?;
     let certs = vec![rustls::pki_types::CertificateDer::from(cert)];
     let key =
         rustls::pki_types::PrivateKeyDer::Pkcs8(rustls::pki_types::PrivatePkcs8KeyDer::from(key));
@@ -41,7 +41,7 @@ pub fn server_config_from_pem(
         .with_no_client_auth()
         .with_single_cert(certs, key)
         .map_err(|error| {
-            WebFailure::InvalidArgument(format!("invalid TLS certificate or key: {error}"))
+            WebFailure::TlsHandshakeFailed(format!("invalid TLS certificate or key: {error}"))
         })?;
     config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     Ok(config)

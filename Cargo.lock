@@ -212,12 +212,10 @@ dependencies = [
 name = "bn_compress"
 version = "0.6.14"
 dependencies = [
- "bn_abi",
  "bn_core_compress",
- "bn_rt",
+ "bn_provider_abi",
+ "bn_provider_test",
  "bn_thunk_build",
- "bn_types",
- "libc",
 ]
 
 [[package]]
@@ -413,16 +411,10 @@ dependencies = [
 name = "bn_dispatch"
 version = "0.6.14"
 dependencies = [
- "bn_abi",
- "bn_catalog",
- "bn_copy_abi",
  "bn_core_dispatch",
- "bn_limits",
- "bn_rt",
+ "bn_provider_abi",
+ "bn_provider_test",
  "bn_thunk_build",
- "bn_types",
- "libc",
- "ring",
 ]
 
 [[package]]
@@ -752,14 +744,14 @@ dependencies = [
 name = "bn_web"
 version = "0.6.14"
 dependencies = [
- "bn_abi",
  "bn_catalog",
  "bn_catalog_build",
  "bn_core_compress",
  "bn_core_dispatch",
  "bn_core_log",
  "bn_core_net",
- "bn_rt",
+ "bn_provider_abi",
+ "bn_provider_test",
  "bn_thunk_build",
  "bn_types",
  "http-body-util",

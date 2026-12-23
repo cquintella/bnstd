@@ -190,6 +190,22 @@ pub enum WebFailure {
     // 12: UNSUPPORTED_ENCODING
     /// Response body Content-Encoding is not supported.
     UnsupportedEncoding(String),
+
+    // 14: DNS_FAILED
+    /// DNS resolution error.
+    DnsFailed(String),
+
+    // 17: REDIRECT_FAILED
+    /// Redirect refused or malformed (downgrade, 305, invalid Location).
+    RedirectFailed(String),
+
+    // 20: BIND_FAILED
+    /// Server failed to bind address/port.
+    BindFailed(String),
+
+    // 24: FILE_FAILED
+    /// File I/O failure through HOST.FileSystem.
+    FileFailed(String),
 }
 
 impl WebFailure {
@@ -200,7 +216,6 @@ impl WebFailure {
             Self::InvalidArgument(_)
             | Self::UnsupportedMethod(_)
             | Self::InvalidStatus(_)
-            | Self::InvalidUrl(_)
             | Self::InvalidHeader(_)
             | Self::InvalidRoute(_)
             | Self::NegativeCookieAge
@@ -213,10 +228,7 @@ impl WebFailure {
             | Self::RouteHandlerMustBeFunction
             | Self::InvalidCidr(_)
             | Self::InvalidCookieBounds
-            | Self::UnsupportedSelector(_)
-            | Self::MalformedHtml
             | Self::InvalidServerOptions
-            | Self::ServerAlreadyStarted
             | Self::InvalidSessionEntry => web::INVALID_ARGUMENT,
 
             Self::NotFound(_)
@@ -233,9 +245,6 @@ impl WebFailure {
 
             Self::LimitExceeded(_)
             | Self::FilterLimitExceeded
-            | Self::BodyLimitExceeded(_)
-            | Self::TooLarge { .. }
-            | Self::RedirectLimitExceeded
             | Self::HeaderLimitExceeded
             | Self::SessionValueTooLarge
             | Self::SessionKeyLimit => web::LIMIT,
@@ -243,7 +252,6 @@ impl WebFailure {
             Self::Closed(_)
             | Self::ServerNotAccepting
             | Self::ServerStoppingOrClosed
-            | Self::ResponseCommittedOrClosed
             | Self::ResponseClosed => web::CLOSED,
 
             Self::Timeout(_)
@@ -251,13 +259,9 @@ impl WebFailure {
             | Self::ListenerJoinTimeout
             | Self::WorkerDrainTimeout => web::TIMEOUT,
 
-            Self::EgressDenied(_) | Self::SsrfDenied(_) => web::EGRESS_DENIED,
-
-            Self::HttpFailed(_)
-            | Self::TlsHandshakeFailed(_)
-            | Self::ConnectionFailed(_)
-            | Self::NoResolvedAddresses
-            | Self::MissingRedirectLocation
+            Self::EgressDenied(_)
+            | Self::SsrfDenied(_)
+            | Self::HttpFailed(_)
             | Self::RequestDispatchFailed
             | Self::ListenerJoinFailed => web::HTTP_FAILED,
 
@@ -269,6 +273,18 @@ impl WebFailure {
             Self::HttpStatus(_) => web::HTTP_STATUS,
             Self::AlreadyExists(_) => web::ALREADY_EXISTS,
             Self::UnsupportedEncoding(_) => web::UNSUPPORTED_ENCODING,
+            Self::InvalidUrl(_) => web::INVALID_URL,
+            Self::NoResolvedAddresses | Self::DnsFailed(_) => web::DNS_FAILED,
+            Self::ConnectionFailed(_) => web::CONNECTION_FAILED,
+            Self::TlsHandshakeFailed(_) => web::TLS_FAILED,
+            Self::MissingRedirectLocation | Self::RedirectFailed(_) => web::REDIRECT_FAILED,
+            Self::RedirectLimitExceeded => web::TOO_MANY_REDIRECTS,
+            Self::BodyLimitExceeded(_) | Self::TooLarge { .. } => web::BODY_TOO_LARGE,
+            Self::BindFailed(_) => web::BIND_FAILED,
+            Self::ServerAlreadyStarted => web::ALREADY_STARTED,
+            Self::ResponseCommittedOrClosed => web::RESPONSE_COMMITTED,
+            Self::MalformedHtml | Self::UnsupportedSelector(_) => web::PARSE_FAILED,
+            Self::FileFailed(_) => web::FILE_FAILED,
         }
     }
 
@@ -294,7 +310,11 @@ impl WebFailure {
             | Self::HttpFailed(reason)
             | Self::TlsHandshakeFailed(reason)
             | Self::ConnectionFailed(reason)
-            | Self::Unavailable(reason) => reason.clone(),
+            | Self::Unavailable(reason)
+            | Self::DnsFailed(reason)
+            | Self::RedirectFailed(reason)
+            | Self::BindFailed(reason)
+            | Self::FileFailed(reason) => reason.clone(),
 
             Self::UnsupportedMethod(m) => {
                 crate::catalog::fill("method.unsupported.message", &[("method", m)])
@@ -501,19 +521,23 @@ impl WebFailure {
             Self::UnsupportedEncoding(_) => {
                 crate::catalog::text("transfer.unsupported_encoding.cause").into()
             }
+            Self::DnsFailed(_) => "DNS resolution failed for the target host".into(),
+            Self::RedirectFailed(_) => "the HTTP redirect could not be followed".into(),
+            Self::BindFailed(_) => "the server could not bind the requested endpoint".into(),
+            Self::FileFailed(_) => "a file operation failed under HOST.FileSystem".into(),
         }
     }
 }
 
-/// The failure of binding a server listener. The contract names no code for
-/// it; a socket quota is `LIMIT` and any other refusal keeps the
-/// `INVALID_ARGUMENT` it has always had, with the system's reason.
+/// The failure of binding a server listener: socket quota exhaustion maps to
+/// `Web.LIMIT`; any other bind refusal (in use, permission denied, unavailable)
+/// maps to `Web.BIND_FAILED` (BDFL decision, 2026-12-23).
 #[must_use]
 pub fn listen_failure(error: &std::io::Error) -> WebFailure {
     if bn_core_net::is_quota_error(error) {
         WebFailure::LimitExceeded(error.to_string())
     } else {
-        WebFailure::InvalidArgument(error.to_string())
+        WebFailure::BindFailed(error.to_string())
     }
 }
 
@@ -546,10 +570,49 @@ mod tests {
         assert_eq!(to.code(), web::TIMEOUT);
 
         let egress = WebFailure::SsrfDenied("blocked private address".into());
-        assert_eq!(egress.code(), web::EGRESS_DENIED);
+        assert_eq!(egress.code(), web::HTTP_FAILED);
 
         let http = WebFailure::NoResolvedAddresses;
-        assert_eq!(http.code(), web::HTTP_FAILED);
+        assert_eq!(http.code(), web::DNS_FAILED);
+
+        assert_eq!(
+            WebFailure::InvalidUrl("bad".into()).code(),
+            web::INVALID_URL
+        );
+        assert_eq!(
+            WebFailure::ConnectionFailed("refused".into()).code(),
+            web::CONNECTION_FAILED
+        );
+        assert_eq!(
+            WebFailure::TlsHandshakeFailed("cert".into()).code(),
+            web::TLS_FAILED
+        );
+        assert_eq!(
+            WebFailure::RedirectFailed("downgrade".into()).code(),
+            web::REDIRECT_FAILED
+        );
+        assert_eq!(
+            WebFailure::RedirectLimitExceeded.code(),
+            web::TOO_MANY_REDIRECTS
+        );
+        assert_eq!(
+            WebFailure::BodyLimitExceeded("cap".into()).code(),
+            web::BODY_TOO_LARGE
+        );
+        assert_eq!(
+            WebFailure::BindFailed("in use".into()).code(),
+            web::BIND_FAILED
+        );
+        assert_eq!(
+            WebFailure::ServerAlreadyStarted.code(),
+            web::ALREADY_STARTED
+        );
+        assert_eq!(
+            WebFailure::ResponseCommittedOrClosed.code(),
+            web::RESPONSE_COMMITTED
+        );
+        assert_eq!(WebFailure::MalformedHtml.code(), web::PARSE_FAILED);
+        assert_eq!(WebFailure::FileFailed("io".into()).code(), web::FILE_FAILED);
 
         let unavail = WebFailure::ProviderUnavailable("BNWeb");
         assert_eq!(unavail.code(), web::UNAVAILABLE);

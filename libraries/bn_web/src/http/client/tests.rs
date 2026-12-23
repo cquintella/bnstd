@@ -32,8 +32,8 @@ fn client_connect_failure_due_to_socket_quota_returns_web_limit() {
     let refused = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
     assert_eq!(
         super::connect_failure(&refused).code(),
-        crate::codes::HTTP_FAILED,
-        "a refused connection must map to Web.HTTP_FAILED"
+        crate::codes::CONNECTION_FAILED,
+        "a refused connection must map to Web.CONNECTION_FAILED"
     );
 }
 

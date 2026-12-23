@@ -90,7 +90,7 @@ canonicalization and route selection but before the handler. A filter may:
 
 Filters do not rewrite malformed URLs, re-run route matching, execute hidden
 network requests, or mutate committed responses. Built-in policy covers
-request/URL limits, trusted-proxy provenance, ACL, and rate/overload decisions.
+request/URL limits, trusted-proxy provenance, and rate/overload decisions.
 Application filters use ordinary typed function values; there is no second
 plugin or middleware activation model.
 
@@ -235,8 +235,8 @@ not part of this 0.3 grammar or support claim; it is described in the internal
 ## Client and security policy
 
 `Client.New(logger AS Log.Logger)` keeps that logger for the client
-(BDFL decision, 2026-10-17). Each `Client.Request` and
-`Client.RequestWithPolicy` writes one access record through it, at level
+(BDFL decision, 2026-10-17). Each `Client.Request` and high-level client
+transfer writes one access record through it, at level
 HTTP, in the logger's format ([bnlog.md](bnlog.md), "Formats"). The record
 carries the method, the path of the URL the call names with the query
 removed, the protocol `HTTP/1.1`, the status, and the response body size.
@@ -251,21 +251,15 @@ response bodies, decompression policy, cookie jars, and connection reuse.
 HTTPS servers never silently downgrade and retain the accepted
 certificate/SNI/ALPN policy.
 
-**Egress policy.** `EgressPolicy.New(schemes AS STRING, cidrs AS STRING,
-ports AS STRING, maxRedirects AS INTEGER, totalDeadlineMs AS INTEGER) AS
-EgressPolicy OR Error` narrows where `Client.RequestWithPolicy` may connect.
-`schemes`, `cidrs` and `ports` are comma-separated lists of at most 64
-items each: the schemes `http` and `https`, IPv4 or IPv6 CIDR blocks, and
-ports `1..65535`. A request is allowed only when its scheme, its port and
-one resolved address are in the lists; an empty `cidrs` or `ports` list
-allows nothing (BDFL decision, 2026-11-06). A client without an explicit
-policy connects to any resolved destination. `maxRedirects` is `0..10`; 0 follows no redirect.
-`totalDeadlineMs` is `1..600000` and bounds the whole request with its
-redirects. A setting outside these bounds, an empty or unsupported scheme
-list, port 0, an unparsable CIDR, or a list of more than 64 items returns
-`Web.INVALID_ARGUMENT`
-(BDFL decision, 2026-11-06). `Client.Request` uses no lists, at most 10
-redirects and a 120000 ms deadline.
+**Network admission and transport bounds** (BDFL decision, 2026-12-12;
+2026-12-22). The operating system firewall owns network ingress and egress
+admission; `BNWeb` does not expose application-level ingress/egress admission
+policies (`EgressPolicy`, `ACL`, `Client.UsePolicy`, `Client.RequestWithPolicy`,
+`Web.EGRESS_DENIED` are removed). `Client.Request` and high-level transfers
+retain independent HTTP, TLS, timeout, redirect, and resource-bound rules:
+at most 10 redirects, a 120000 ms total deadline, no silent HTTPS-to-HTTP
+downgrade, and no automatic cross-host `Authorization` forwarding. Exceeding
+the redirect limit returns `Web.TOO_MANY_REDIRECTS`.
 
 **HTTPS client trust roots** (BDFL decision, 2026-11-06). An HTTPS request
 verifies the server's certificate chain against these roots, and against
@@ -296,7 +290,7 @@ provider-owned for the configuration lifetime and excluded from logs.
 
 ## State, audit, and static parsing
 
-0.3 includes isolated cookie jars, bounded in-memory sessions, ordered ACL,
+0.3 includes isolated cookie jars, bounded in-memory sessions,
 static non-executing HTML parsing, and access/error records through `BNLog`.
 Geolocation is not part of the 0.3 support claim and no MMDB dataset is bundled
 or downloaded. Scripts, event handlers, subresources,
@@ -305,9 +299,8 @@ identifiers, query values, and TLS private material are not logged by default.
 
 The public state surface is explicit: `CookieJar` provides bounded set/get/
 delete operations; `SessionStore` provides bounded create/get/set/delete with
-idle expiry; `Scraper.Parse` and `Text(selector)` perform static extraction;
-`ACL` stores ordered allow/deny CIDRs and checks an address. These types hold
-no hidden network or filesystem capability.
+idle expiry; `Scraper.Parse` and `Text(selector)` perform static extraction.
+These types hold no hidden network or filesystem capability.
 
 Templates, WebSocket, ORM, OAuth, persistent/distributed sessions, browser
 automation, and HTTP/3 are outside 0.3.
@@ -316,8 +309,8 @@ automation, and HTTP/3 are outside 0.3.
 
 Conformance uses local clients, servers, DNS/resolver doubles, and certificate
 fixtures. Tests cover canonicalization, ambiguous URL rejection, routes,
-filters, response commit, HTTP/1.1/2 parity, TLS, limits, timeouts, SSRF,
-sessions, ACL, logging, static non-execution, stop, and cleanup without a public
+filters, response commit, HTTP/1.1/2 parity, TLS, limits, timeouts,
+sessions, logging, static non-execution, stop, and cleanup without a public
 Internet dependency.
 
 ### Client transfer, verbs, and reply data
@@ -365,31 +358,43 @@ Configuration:
 
 Client transfer methods:
 - `Client.NewUnverified(logger AS Log.Logger) AS Client OR Error`
-- `Client.UsePolicy(policy AS EgressPolicy) AS VOID OR Error`
 - `Client.UseProxy(proxy AS Proxy) AS VOID OR Error`
 - `Client.UseCookies(jar AS CookieJar) AS VOID OR Error`
 - `Client.UseTLS(config AS TLSClientConfig) AS VOID OR Error`
 - `Client.UseRetry(retry AS RetryPolicy) AS VOID OR Error`
 - `Client.UseAddresses(family AS INTEGER) AS VOID OR Error`
 - HTTP verbs: `Get`, `GetDecoded`, `GetQuery`, `Head`, `Delete`, `Options`, `Post`, `PostBytes`, `PostFields`, `PostForm`, `PostJson`, `Put`, `PutBytes`, `PutFile`, `Patch`, `PatchBytes`, `RequestMethod`, `Download`, `DownloadReplace`, `DownloadResume`, `DownloadDecoded`, and their `*WithHeaders` variants taking `headers AS Headers` before `maximum`.
+- **Decoded transfers (`GetDecoded`, `DownloadDecoded`, and `*WithHeaders` variants)** (BDFL decision, 2026-12-22; 2026-12-23): send `Accept-Encoding: gzip, deflate` unless the caller supplied `Accept-Encoding`; decode `gzip` and `deflate` responses while enforcing `maximum` on the decoded byte count (`Web.BODY_TOO_LARGE` on overflow); pass through `identity` or unencoded responses unchanged; reject unknown `Content-Encoding` tokens with `Web.UNSUPPORTED_ENCODING`. For `GetDecoded*`, the returned `ClientReply` holds the decoded body (`BodyText`/`BodyBytes` return the decoded payload directly) and `BodySize` reports the decoded byte length. For `DownloadDecoded*`, the decoded bytes are written to the destination file.
 
 ## Errors
 
 Every function and method in `BNWeb` that returns `T OR Error` yields an
-`Error` value on failure with `Code`, `Operation`, `Message`, and `Cause`.
-`Code` is one of:
+`Error` value on failure with `Code`, `Operation`, `Message`, and `Cause`
+(dedicated per-problem codes added by BDFL decision, 2026-12-23; code `7` is
+reserved and unused). `Code` is one of:
 
 | Constant | Value | When |
 | --- | ---: | --- |
-| `Web.INVALID_ARGUMENT` | 1 | A status outside 100..599; an unsupported method; a negative cookie age; an invalid SameSite policy or `SameSite=None` without `Secure`; an invalid session idle timeout; a route handler or filter that is not a FUNCTION; an `EgressPolicy` setting outside its bounds |
-| `Web.NOT_FOUND` | 2 | A cookie, session, header, or route that does not exist |
-| `Web.OUT_OF_RANGE` | 3 | An index outside a collection |
-| `Web.LIMIT` | 4 | Too many filters, handlers, or connections |
-| `Web.CLOSED` | 5 | The server is not accepting requests (stopped or not started) |
-| `Web.TIMEOUT` | 6 | A request, response, or egress call ran past its deadline |
-| `Web.EGRESS_DENIED` | 7 | The egress policy denies the destination or the redirect |
-| `Web.HTTP_FAILED` | 8 | An outbound request failed (connection, TLS, protocol); `Cause` carries the Net or TLS reason |
-| `Web.UNAVAILABLE` | 9 | The provider (TLS, session store, scraper, …) is not in this build |
-| `Web.HTTP_STATUS` | 10 | An exchange or download failed because the server returned an unexpected HTTP status code outside 200..299 on a `--fail` style transfer |
+| `Web.INVALID_ARGUMENT` | 1 | A status outside 100..599; an unsupported method; a negative cookie age; an invalid SameSite policy or `SameSite=None` without `Secure`; an invalid session idle timeout; invalid server or client options; a `Server.Stop`/`Close` timeout outside `1..60000` |
+| `Web.NOT_FOUND` | 2 | A cookie, session, session key, header, route parameter, or route that does not exist, or a scraper selector with no match |
+| `Web.OUT_OF_RANGE` | 3 | An index outside a collection (`HeaderValues.Get`, `QueryValues.Get`, `ClientReply.HeaderName`/`HeaderValue`) |
+| `Web.LIMIT` | 4 | Too many filters, headers, session keys, or connections; socket quota exhausted on `Server.Start*`; blocked `<script>` in `Scraper.Parse` |
+| `Web.CLOSED` | 5 | A client, server, response, cookie jar, or session store is closed or not accepting requests |
+| `Web.TIMEOUT` | 6 | A connect, handshake, read, total transfer deadline, or `Server.Stop`/`Close` drain ran past its deadline |
+| `Web.HTTP_FAILED` | 8 | A generic HTTP protocol or transport failure not covered by a more specific code |
+| `Web.UNAVAILABLE` | 9 | A required capability (`FileSystem`) or optional service (sessions not enabled) is unavailable |
+| `Web.HTTP_STATUS` | 10 | An exchange or download failed because the server returned an HTTP status outside 200..299 when success was required |
 | `Web.ALREADY_EXISTS` | 11 | A download target file exists and overwrite was not requested |
-| `Web.UNSUPPORTED_ENCODING` | 12 | A response body Content-Encoding is not supported (only gzip and deflate are decoded) |
+| `Web.UNSUPPORTED_ENCODING` | 12 | A response body `Content-Encoding` is not supported (only `gzip`, `deflate`, and `identity`) |
+| `Web.INVALID_URL` | 13 | A malformed URL, unsupported scheme, or invalid bracketed host |
+| `Web.DNS_FAILED` | 14 | DNS resolution failed or yielded no IP addresses |
+| `Web.CONNECTION_FAILED` | 15 | TCP or proxy connection to the target failed |
+| `Web.TLS_FAILED` | 16 | TLS handshake failed, untrusted certificate, pin mismatch, or invalid TLS PEM material |
+| `Web.REDIRECT_FAILED` | 17 | Invalid redirect (`Location` missing/malformed, disallowed HTTPS-to-HTTP downgrade, `305`) |
+| `Web.TOO_MANY_REDIRECTS` | 18 | The redirect limit was exceeded |
+| `Web.BODY_TOO_LARGE` | 19 | Request, response, or decoded body exceeded `maximum` or configured byte cap |
+| `Web.BIND_FAILED` | 20 | `Server.Start*` could not bind the requested address/port (in use, permission denied, unavailable) |
+| `Web.ALREADY_STARTED` | 21 | `Server.Start*` called on an already-started server |
+| `Web.RESPONSE_COMMITTED` | 22 | Attempted to mutate status, headers, cookies, or body after `Response.Commit()` |
+| `Web.PARSE_FAILED` | 23 | `Scraper` failed to parse HTML, selector, or an oversized document |
+| `Web.FILE_FAILED` | 24 | File I/O failure through `HOST.FileSystem` in `Download*`, `PutFile*`, `Form.AddFile`, or `Server.Static` |
