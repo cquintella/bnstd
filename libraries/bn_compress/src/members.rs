@@ -183,15 +183,19 @@ stop_member!(bn_compress_raw_zip_new() -> u64, |ctx| {
 member!(bn_compress_native_zip_create(path: *const c_char) -> u64, "ZipArchive.Create", |ctx| {
     let path = text(ctx, path)?;
     let access = HostAccess { ctx };
-    let archive = with_host_io(ctx, || ZipArchiveHandle::create(path, &access))?;
-    publish_zip(ctx, archive)
+    with_host_io(ctx, || {
+        let archive = ZipArchiveHandle::create(path, &access)?;
+        publish_zip(ctx, archive)
+    })
 });
 
 member!(bn_compress_native_zip_open(path: *const c_char) -> u64, "ZipArchive.Open", |ctx| {
     let path = text(ctx, path)?;
     let access = HostAccess { ctx };
-    let archive = with_host_io(ctx, || ZipArchiveHandle::open(path, &access))?;
-    publish_zip(ctx, archive)
+    with_host_io(ctx, || {
+        let archive = ZipArchiveHandle::open(path, &access)?;
+        publish_zip(ctx, archive)
+    })
 });
 
 void_member!(
