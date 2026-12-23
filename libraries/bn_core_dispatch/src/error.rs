@@ -39,6 +39,8 @@ pub enum DispatchFailure {
     SelfWait,
     /// The system cannot provide what the operation needs (`reason`).
     Unavailable(&'static str),
+    /// The worker executed `STOP` (0.7.md, "`STOP`"); `message` names the stop code.
+    Stopped { message: String },
 }
 
 impl DispatchFailure {
@@ -57,6 +59,7 @@ impl DispatchFailure {
             | Self::NotOwner
             | Self::SelfWait => dispatch::INVALID_STATE,
             Self::Unavailable(_) => dispatch::UNAVAILABLE,
+            Self::Stopped { .. } => dispatch::STOPPED,
         }
     }
 
@@ -74,6 +77,13 @@ impl DispatchFailure {
             Self::NotOwner => "cannot unlock the mutex".into(),
             Self::SelfWait => "cannot wait for the queue from its own worker".into(),
             Self::Unavailable(_) => "the operation is not available".into(),
+            Self::Stopped { message } => {
+                if message.is_empty() {
+                    "the task stopped".into()
+                } else {
+                    message.clone()
+                }
+            }
         }
     }
 
@@ -105,6 +115,7 @@ impl DispatchFailure {
             Self::NotOwner => "only the task that locked the mutex can unlock it".into(),
             Self::SelfWait => "the worker would wait for itself".into(),
             Self::Unavailable(reason) => (*reason).into(),
+            Self::Stopped { .. } => "the worker executed STOP".into(),
         }
     }
 }

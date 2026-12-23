@@ -59,6 +59,7 @@ unsafe impl Send for SendError {}
 struct Outcome {
     result: Mutex<SendValue>,
     error: Mutex<SendError>,
+    stopped: std::sync::atomic::AtomicBool,
 }
 
 struct Ticket {
@@ -319,6 +320,7 @@ pub extern "C" fn bn_dispatch_queue_async(
             let outcome = Arc::new(Outcome {
                 result: Mutex::new(SendValue(BNValue::null())),
                 error: Mutex::new(SendError(BNDispatchError::empty())),
+                stopped: std::sync::atomic::AtomicBool::new(false),
             });
             let task_outcome = Arc::clone(&outcome);
             let submit_res =
@@ -346,6 +348,9 @@ pub extern "C" fn bn_dispatch_queue_async(
                         );
                         crate::dispatch_sync_abi::unlock_held_mutexes_for_current_thread();
                         if core_ticket.status() != bn_core_dispatch::CANCELLED {
+                            if status == bn_core_dispatch::codes::STOPPED.cast_unsigned() {
+                                task_outcome.stopped.store(true, Ordering::Release);
+                            }
                             *task_outcome
                                 .result
                                 .lock()
@@ -436,6 +441,10 @@ pub extern "C" fn bn_dispatch_ticket_await(
                 || error.code == BN_DISPATCH_CLOSED.cast_unsigned()
             {
                 return failed(ctx, OPERATION, &DispatchFailure::Cancelled);
+            }
+            if ticket_ref.outcome.stopped.load(Ordering::Acquire) {
+                let message = read_task_error_message(error.message);
+                return failed(ctx, OPERATION, &DispatchFailure::Stopped { message });
             }
             if error.code != 0 {
                 let message = read_task_error_message(error.message);
@@ -661,6 +670,15 @@ pub extern "C" fn bn_dispatch_ticket_error(
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .0;
+                if ticket_ref.outcome.stopped.load(Ordering::Acquire) {
+                    let message = read_task_error_message(error.message);
+                    let _ = failed(
+                        ctx,
+                        "BNDispatch.Ticket.Error",
+                        &DispatchFailure::Stopped { message },
+                    );
+                    return BN_DISPATCH_ERROR;
+                }
                 if error.code != 0 {
                     let message = read_task_error_message(error.message);
                     let failure = DispatchFailure::TaskFailed {
