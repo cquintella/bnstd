@@ -20,7 +20,8 @@ use bn_provider_abi::arc::{publish_immutable_arc, with_immutable_arc};
 use bn_provider_abi::define_immutable_arc_class;
 use bn_provider_abi::host::{
     clear_report, destroy_arc_payload, guarded, is_valid_out_ptr, record_error,
-    register_arc_payload, resolve_arc_ref, with_validated_ctx, write_handle_out, write_out_slot,
+    register_arc_payload, release_host_string, resolve_arc_ref, with_validated_ctx,
+    write_handle_out, write_out_slot,
 };
 use bn_provider_abi::shared_queue::{
     DISPATCH_QUEUE_ARC_CLASS, SharedQueueHeader, SharedQueueVtable,
@@ -578,21 +579,38 @@ pub extern "C" fn bn_dispatch_ticket_await(
                 // SAFETY: `out_result` was checked non-null and aligned.
                 unsafe { *out_result = result };
             }
-            if is_valid_out_ptr(out_error) {
+            let writes_error_out = is_valid_out_ptr(out_error);
+            if writes_error_out {
                 // SAFETY: `out_error` was checked non-null and aligned.
                 unsafe { *out_error = error };
             }
+            let message = if error.code != 0 || ticket_ref.outcome.stopped.load(Ordering::Acquire) {
+                let text = read_task_error_message(error.message);
+                if !writes_error_out && !error.message.is_null() {
+                    let mut guard = ticket_ref
+                        .outcome
+                        .error
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if guard.0.message == error.message {
+                        guard.0.message = std::ptr::null_mut();
+                        drop(guard);
+                        release_host_string(ctx, error.message);
+                    }
+                }
+                text
+            } else {
+                String::new()
+            };
             if error.code == BN_DISPATCH_CANCELLED.cast_unsigned()
                 || error.code == BN_DISPATCH_CLOSED.cast_unsigned()
             {
                 return failed(ctx, OPERATION, &DispatchFailure::Cancelled);
             }
             if ticket_ref.outcome.stopped.load(Ordering::Acquire) {
-                let message = read_task_error_message(error.message);
                 return failed(ctx, OPERATION, &DispatchFailure::Stopped { message });
             }
             if error.code != 0 {
-                let message = read_task_error_message(error.message);
                 return failed(
                     ctx,
                     OPERATION,
@@ -617,14 +635,12 @@ pub extern "C" fn bn_dispatch_ticket_wait(
     ticket: BNDispatchHandle,
     timeout_ms: i32,
 ) -> BNDispatchStatus {
-    let mut result = BNValue::null();
-    let mut error = BNDispatchError::empty();
     bn_dispatch_ticket_await(
         ctx,
         ticket,
         i64::from(timeout_ms),
-        &raw mut result,
-        &raw mut error,
+        std::ptr::null_mut(),
+        std::ptr::null_mut(),
     )
 }
 
@@ -645,6 +661,19 @@ pub extern "C" fn bn_dispatch_ticket_close(
                 clear_report(Some(ctx));
                 if let Some(ticket_ref) = resolve_ticket(ctx, ticket) {
                     ticket_ref.core.close();
+                    let msg = {
+                        let mut guard = ticket_ref
+                            .outcome
+                            .error
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        let ptr = guard.0.message;
+                        guard.0.message = std::ptr::null_mut();
+                        ptr
+                    };
+                    if !msg.is_null() {
+                        release_host_string(ctx, msg);
+                    }
                 }
                 BN_DISPATCH_OK
             })

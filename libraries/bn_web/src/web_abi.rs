@@ -26,8 +26,8 @@ use bn_provider_abi::abi_types::{
 };
 use bn_provider_abi::host::{
     alloc_host_string, destroy_arc_payload, guarded, host_allows, is_valid_out_ptr,
-    read_host_string, record_error, register_arc_payload, release_arc_handle, resolve_arc_ref,
-    with_validated_ctx,
+    read_host_string, record_error, register_arc_payload, release_arc_handle, release_host_string,
+    resolve_arc_ref, with_validated_ctx,
 };
 
 use crate::web_error::WebFailure;
@@ -201,7 +201,7 @@ impl CallbackHandler {
         }))
     }
 
-    pub(crate) fn call(&self, req_handle: u64, resp_handle: u64) -> bool {
+    pub(crate) fn call(&self, ctx: *const bn_ctx, req_handle: u64, resp_handle: u64) -> bool {
         let Some(task) = self.0.task else {
             return false;
         };
@@ -219,9 +219,29 @@ impl CallbackHandler {
                 },
             },
         ];
+        if ctx.is_null() {
+            // Live worker thread under `bni`: pass null result/error slots so
+            // `interp_callback_trampoline` never allocates an error string that
+            // cannot be released without a host context.
+            let status = task(
+                self.0.context,
+                args.as_ptr(),
+                2,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            );
+            return status == 0;
+        }
         let mut out = BnCallbackValue::null();
         let mut err = BnCallbackError::empty();
         let status = task(self.0.context, args.as_ptr(), 2, &raw mut out, &raw mut err);
+        if !err.message.is_null() {
+            with_ctx(ctx, |c| {
+                if let Some(c) = c {
+                    release_host_string(c, err.message);
+                }
+            });
+        }
         status == 0
     }
 }

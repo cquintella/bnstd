@@ -750,3 +750,52 @@ pub unsafe fn export_or_na<T: Copy + Default + std::panic::RefUnwindSafe>(
     // SAFETY: the caller upholds `export_or_na_with`'s contract.
     unsafe { export_or_na_with(ctx, out, na, T::default(), body) }
 }
+
+#[cfg(test)]
+#[allow(
+    unsafe_code,
+    reason = "test constructs zeroed bn_host_v1 and reads static CStr capability names"
+)]
+mod tests {
+    use super::*;
+
+    extern "C" fn allow_only_filesystem(_host: *mut c_void, capability: *const c_char) -> i32 {
+        if capability.is_null() {
+            return 1;
+        }
+        // SAFETY: test passes static NUL-terminated C strings.
+        let name = unsafe { CStr::from_ptr(capability) };
+        if name == c"FileSystem" { BN_OK } else { 1 }
+    }
+
+    #[test]
+    fn host_allows_treats_bn_ok_as_granted_and_nonzero_or_null_as_denied() {
+        let mut raw = std::mem::MaybeUninit::<bn_host_v1>::zeroed();
+        let host_ptr = raw.as_mut_ptr();
+        let header_ptr = host_ptr.cast::<u32>();
+        // SAFETY: `raw` is properly aligned for `bn_host_v1` and writable for its header.
+        unsafe { header_ptr.write(ABI_VERSION) };
+        // SAFETY: offset 1 (`u32`) is the `size` field inside `bn_host_v1`.
+        let size_ptr = unsafe { header_ptr.add(1) };
+        // SAFETY: `size_ptr` is aligned and writable inside `raw`.
+        unsafe { size_ptr.write(u32::try_from(size_of::<bn_host_v1>()).unwrap_or(0)) };
+
+        let ctx = bn_ctx {
+            abi_version: ABI_VERSION,
+            size: u32::try_from(size_of::<bn_ctx>()).unwrap_or(0),
+            host: raw.as_ptr(),
+            host_context: ptr::null_mut(),
+            copy: ptr::null_mut(),
+            report: ptr::null_mut(),
+        };
+        assert!(!host_allows(&ctx, c"FileSystem"));
+
+        // SAFETY: `allows` is a valid field offset of `bn_host_v1`.
+        let allows_slot = unsafe { &raw mut (*host_ptr).allows };
+        // SAFETY: `allows_slot` points to the aligned `allows` slot inside `raw`.
+        unsafe { allows_slot.write(allow_only_filesystem) };
+        assert!(host_allows(&ctx, c"FileSystem"));
+        assert!(!host_allows(&ctx, c"Console"));
+        assert!(!host_allows(&ctx, c"dispatch"));
+    }
+}

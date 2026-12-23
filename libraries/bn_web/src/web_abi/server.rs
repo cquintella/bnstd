@@ -385,10 +385,21 @@ fn start_server_internal(
             )
         };
 
+        let mut filter_failed = false;
         for filter in &filters {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let _ = filter.call(req_handle, resp_handle);
-            }));
+            let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                filter.call(worker_ctx, req_handle, resp_handle)
+            }))
+            .unwrap_or(false);
+            if !ok {
+                filter_failed = true;
+                let _ = with_response(worker_ctx, resp_handle, |r| {
+                    if !r.is_committed() {
+                        let _ = r.set_status(500);
+                    }
+                });
+                break;
+            }
             let committed = with_response(worker_ctx, resp_handle, |r| r.is_committed())
                 .unwrap_or(false);
             if committed {
@@ -399,7 +410,7 @@ fn start_server_internal(
         let is_committed =
             with_response(worker_ctx, resp_handle, |r| r.is_committed()).unwrap_or(false);
 
-        if !is_committed {
+        if !filter_failed && !is_committed {
             let matched_pattern = {
                 let state = handler_state.lock().ok();
                 state.and_then(|s| s.matched_route_pattern(&req.method, &req.target.path))
@@ -411,7 +422,7 @@ fn start_server_internal(
                     .map(|(_, _, f)| f.clone());
                 if let Some(handler_fn) = handler_fn {
                     let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        handler_fn.call(req_handle, resp_handle)
+                        handler_fn.call(worker_ctx, req_handle, resp_handle)
                     }))
                     .unwrap_or(false);
                     if !ok {
@@ -533,7 +544,7 @@ fn invoke_dispatch_callback(
     resp_handle: u64,
 ) -> bool {
     if capture_static_host_table(ctx).is_some() {
-        return callback.call(req_handle, resp_handle);
+        return callback.call(ctx, req_handle, resp_handle);
     }
     let Some(req_clone) = with_request(ctx, req_handle, |r| r.clone()) else {
         return false;
@@ -543,7 +554,7 @@ fn invoke_dispatch_callback(
     };
     let tmp_req = insert_worker_request(req_clone);
     let tmp_resp = insert_worker_response(resp_clone);
-    let ok = callback.call(tmp_req, tmp_resp);
+    let ok = callback.call(ctx, tmp_req, tmp_resp);
     if let Some(modified_resp) = take_worker_response(tmp_resp) {
         let _ = with_response(ctx, resp_handle, |r| {
             *r = modified_resp;
