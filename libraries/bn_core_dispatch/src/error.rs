@@ -124,7 +124,7 @@ pub fn deadline(timeout_ms: i128) -> Result<Instant, DispatchFailure> {
     Ok(Instant::now() + Duration::from_millis(u64::try_from(timeout_ms).unwrap_or_default()))
 }
 
-fn count(what: &'static str, value: i128, max: usize) -> Result<usize, DispatchFailure> {
+pub fn count(what: &'static str, value: i128, max: usize) -> Result<usize, DispatchFailure> {
     usize::try_from(value)
         .ok()
         .filter(|count| (1..=max).contains(count))
@@ -141,6 +141,22 @@ pub fn worker_count(value: i128) -> Result<usize, DispatchFailure> {
         "worker count",
         value,
         bn_limits::dispatch_limits().worker_count_max,
+    )
+}
+
+pub fn barrier_parties(value: i128) -> Result<usize, DispatchFailure> {
+    count(
+        "number of barrier parties",
+        value,
+        bn_limits::dispatch_limits().worker_count_max,
+    )
+}
+
+pub fn semaphore_permits(value: i128) -> Result<usize, DispatchFailure> {
+    count(
+        "number of semaphore permits",
+        value,
+        bn_limits::dispatch_limits().pending_tickets_max,
     )
 }
 

@@ -9,72 +9,14 @@
 //! "Synchronization"): the one implementation of `Group`, `Barrier`,
 //! `Semaphore`, and `Mutex`, used by the interpreter provider and the C ABI.
 
-use std::sync::{Condvar, Mutex};
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::ThreadId;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use crate::dispatch_error::DispatchFailure;
-
-/// The instant `timeout_ms` from now; the timeout must be within bounds.
-///
-/// # Errors
-///
-/// [`DispatchFailure::OutOfRange`] outside the timeout bounds.
-pub fn deadline(timeout_ms: i128) -> Result<Instant, DispatchFailure> {
-    let limits = bn_limits::dispatch_limits();
-    let (min, max) = (limits.timeout_min_ms, limits.timeout_max_ms);
-    if !(min..=max).contains(&timeout_ms) {
-        return Err(DispatchFailure::OutOfRange {
-            what: "timeout in milliseconds",
-            value: timeout_ms,
-            min,
-            max,
-        });
-    }
-    // Validated above: `timeout_ms` is positive and fits a `u64`.
-    Ok(Instant::now() + Duration::from_millis(u64::try_from(timeout_ms).unwrap_or_default()))
-}
-
-/// `value` as a count within `1..=max`, or why it is not one.
-fn count(what: &'static str, value: i128, max: usize) -> Result<usize, DispatchFailure> {
-    usize::try_from(value)
-        .ok()
-        .filter(|count| (1..=max).contains(count))
-        .ok_or(DispatchFailure::OutOfRange {
-            what,
-            value,
-            min: 1,
-            max: i128::try_from(max).unwrap_or(i128::MAX),
-        })
-}
-
-/// `value` as a worker count for `Queue.Concurrent`.
-///
-/// # Errors
-///
-/// [`DispatchFailure::OutOfRange`] outside 1 through the worker maximum.
-pub fn worker_count(value: i128) -> Result<usize, DispatchFailure> {
-    count(
-        "worker count",
-        value,
-        bn_limits::dispatch_limits().worker_count_max,
-    )
-}
-
-/// The worker count of `Queue.Auto`: one per available processor.
-///
-/// # Errors
-///
-/// [`DispatchFailure::Unavailable`] when the system reports no count.
-pub fn auto_worker_count() -> Result<usize, DispatchFailure> {
-    std::thread::available_parallelism()
-        .map(|count| {
-            count
-                .get()
-                .min(bn_limits::dispatch_limits().worker_count_max)
-        })
-        .map_err(|_| DispatchFailure::Unavailable("the system reports no processor count"))
-}
+pub use bn_core_dispatch::{
+    DispatchFailure, auto_worker_count, barrier_parties, deadline, semaphore_permits, worker_count,
+};
 
 #[derive(Default)]
 pub struct DispatchGroup {
@@ -130,6 +72,10 @@ impl DispatchGroup {
     }
 }
 
+const ROUND_PENDING: u8 = 0;
+const ROUND_COMPLETED: u8 = 1;
+const ROUND_TIMED_OUT: u8 = 2;
+
 pub struct Barrier {
     parties: usize,
     state: Mutex<BarrierState>,
@@ -138,8 +84,7 @@ pub struct Barrier {
 
 struct BarrierState {
     arrived: usize,
-    generation: u64,
-    broken_generation: Option<u64>,
+    round: Arc<AtomicU8>,
 }
 
 impl std::fmt::Debug for Barrier {
@@ -154,41 +99,51 @@ impl Barrier {
     ///
     /// [`DispatchFailure::OutOfRange`] outside 1 through the worker maximum.
     pub fn new(parties: i128) -> Result<Self, DispatchFailure> {
-        let parties = count(
-            "number of barrier parties",
-            parties,
-            bn_limits::dispatch_limits().worker_count_max,
-        )?;
+        let parties = barrier_parties(parties)?;
         Ok(Self {
             parties,
             state: Mutex::new(BarrierState {
                 arrived: 0,
-                generation: 0,
-                broken_generation: None,
+                round: Arc::new(AtomicU8::new(ROUND_PENDING)),
             }),
             wake: Condvar::new(),
         })
     }
+
     pub fn wait(&self, timeout_ms: i128) -> Result<bool, DispatchFailure> {
+        self.wait_with_hooks(timeout_ms, || {}, || {})
+    }
+
+    /// Waits on the barrier with optional deterministic test hooks invoked
+    /// immediately after entering the round (before sleeping) and immediately
+    /// after waking (after releasing the mutex, before reading the round result).
+    pub fn wait_with_hooks(
+        &self,
+        timeout_ms: i128,
+        on_entered: impl FnOnce(),
+        on_after_wake: impl FnOnce(),
+    ) -> Result<bool, DispatchFailure> {
         let deadline = deadline(timeout_ms)?;
         let mut state = self
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let generation = state.generation;
+        let my_round = Arc::clone(&state.round);
         state.arrived += 1;
         if state.arrived == self.parties {
+            my_round.store(ROUND_COMPLETED, Ordering::Release);
             state.arrived = 0;
-            state.generation += 1;
+            state.round = Arc::new(AtomicU8::new(ROUND_PENDING));
             self.wake.notify_all();
             return Ok(true);
         }
-        while generation == state.generation {
+        on_entered();
+        while my_round.load(Ordering::Acquire) == ROUND_PENDING {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
+                my_round.store(ROUND_TIMED_OUT, Ordering::Release);
                 state.arrived = 0;
-                state.broken_generation = Some(generation);
-                state.generation += 1;
+                state.round = Arc::new(AtomicU8::new(ROUND_PENDING));
                 self.wake.notify_all();
                 return Err(DispatchFailure::Timeout { ms: timeout_ms });
             }
@@ -197,7 +152,9 @@ impl Barrier {
                 .wait_timeout(state, remaining)
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
-        if state.broken_generation == Some(generation) {
+        drop(state);
+        on_after_wake();
+        if my_round.load(Ordering::Acquire) == ROUND_TIMED_OUT {
             Err(DispatchFailure::Timeout { ms: timeout_ms })
         } else {
             Ok(false)
@@ -226,11 +183,7 @@ impl DispatchSemaphore {
     /// [`DispatchFailure::OutOfRange`] outside 1 through the pending-ticket
     /// maximum.
     pub fn new(permits: i128) -> Result<Self, DispatchFailure> {
-        let permits = count(
-            "number of semaphore permits",
-            permits,
-            bn_limits::dispatch_limits().pending_tickets_max,
-        )?;
+        let permits = semaphore_permits(permits)?;
         Ok(Self {
             state: Mutex::new(SemaphoreState {
                 initial: permits,
@@ -338,6 +291,7 @@ impl DispatchMutex {
 mod tests {
     use super::*;
     use crate::dispatch_error::DispatchFailure;
+    use std::time::Duration;
 
     #[test]
     fn barrier_timeout_releases_the_next_generation() {

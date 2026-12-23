@@ -36,7 +36,10 @@ pub mod codes {
     include!(concat!(env!("OUT_DIR"), "/module_constants.rs"));
 }
 pub mod error;
-pub use error::{DispatchFailure, auto_worker_count, deadline, worker_count};
+pub use error::{
+    DispatchFailure, auto_worker_count, barrier_parties, count, deadline, semaphore_permits,
+    worker_count,
+};
 
 thread_local! {
     /// Non-zero queue handle whose worker executes on this thread.
