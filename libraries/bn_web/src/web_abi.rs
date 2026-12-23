@@ -547,7 +547,7 @@ pub extern "C" fn bn_web_response_destroy(payload: *mut c_void) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_scraper_destroy(payload: *mut c_void) {
-    destroy_arc_payload::<Mutex<crate::web_state::Scraper>>(payload);
+    destroy_arc_payload::<Mutex<Result<crate::web_state::Scraper, WebFailure>>>(payload);
 }
 
 #[unsafe(no_mangle)]

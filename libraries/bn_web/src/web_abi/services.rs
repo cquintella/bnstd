@@ -262,10 +262,11 @@ pub extern "C" fn bn_web_session_store_get(
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_scraper_create(ctx: *const bn_ctx, html: *const c_char) -> u64 {
     std::panic::catch_unwind(|| {
-        let html_str = string_text(ctx, html).unwrap_or_default();
-        let scraper = crate::web_state::Scraper::parse(&html_str)
-            .unwrap_or_else(|_| crate::web_state::Scraper::empty());
-        arc_register(ctx, SCRAPER_ARC_CLASS, scraper, bn_web_scraper_destroy)
+        let parsed = match string_text(ctx, html) {
+            Some(html_str) => crate::web_state::Scraper::parse(&html_str),
+            None => Err(WebFailure::InvalidArgument("invalid html".into())),
+        };
+        arc_register(ctx, SCRAPER_ARC_CLASS, parsed, bn_web_scraper_destroy)
     })
     .unwrap_or(0)
 }
@@ -285,11 +286,14 @@ pub extern "C" fn bn_web_scraper_text(
                 &WebFailure::InvalidArgument("invalid selector".into()),
             );
         };
-        let Some(res) = with_arc::<crate::web_state::Scraper, _>(
+        let Some(res) = with_arc::<Result<crate::web_state::Scraper, WebFailure>, _>(
             ctx,
             handle,
             SCRAPER_ARC_CLASS,
-            |scraper| scraper.text(&sel_str),
+            |parsed| match parsed {
+                Ok(scraper) => scraper.text(&sel_str),
+                Err(err) => Err(err.clone()),
+            },
         ) else {
             return record_failure(
                 ctx,

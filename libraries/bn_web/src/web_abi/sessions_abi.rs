@@ -964,7 +964,12 @@ pub extern "C" fn bn_web_scraper_parse(
         };
         match crate::web_state::Scraper::parse(&html_str) {
             Ok(scraper) => {
-                let h = arc_register(ctx, SCRAPER_ARC_CLASS, scraper, bn_web_scraper_destroy);
+                let h = arc_register(
+                    ctx,
+                    SCRAPER_ARC_CLASS,
+                    Ok::<crate::web_state::Scraper, WebFailure>(scraper),
+                    bn_web_scraper_destroy,
+                );
                 write_handle(ctx, out_handle, h)
             }
             Err(err) => record_failure(ctx, "Scraper.Parse", &err),
