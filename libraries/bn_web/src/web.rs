@@ -803,14 +803,21 @@ impl ClientReply {
     pub fn body_decoded_bytes(&self, maximum: i64) -> Result<Vec<u8>, WebFailure> {
         let maximum = client::body_maximum(maximum)?;
         let encoding = self.header("content-encoding").unwrap_or("").trim();
+        let map_compress = |err: bn_core_compress::CompressError, fallback: &str| {
+            if err.code == bn_core_compress::CODE_LIMIT_EXCEEDED {
+                WebFailure::BodyLimitExceeded(format!(">{maximum}"))
+            } else {
+                WebFailure::InvalidArgument(fallback.into())
+            }
+        };
         let decoded = if encoding.is_empty() || encoding.eq_ignore_ascii_case("identity") {
             self.body.clone()
         } else if encoding.eq_ignore_ascii_case("gzip") {
             bn_core_compress::gunzip_bounded(&self.body, maximum as u64)
-                .map_err(|_| WebFailure::InvalidArgument("gunzip_failed".into()))?
+                .map_err(|err| map_compress(err, "gunzip_failed"))?
         } else if encoding.eq_ignore_ascii_case("deflate") {
             bn_core_compress::inflate_bounded(&self.body, maximum as u64)
-                .map_err(|_| WebFailure::InvalidArgument("inflate_failed".into()))?
+                .map_err(|err| map_compress(err, "inflate_failed"))?
         } else {
             return Err(WebFailure::UnsupportedEncoding(encoding.to_owned()));
         };
@@ -822,6 +829,17 @@ impl ClientReply {
             )));
         }
         Ok(decoded)
+    }
+
+    /// Decodes the reply body in place under `maximum` decoded bytes (`B18`),
+    /// updating `body`/`body_size` and stripping `Content-Encoding`.
+    pub fn decode_body_in_place(&mut self, maximum: i64) -> Result<(), WebFailure> {
+        let decoded = self.body_decoded_bytes(maximum)?;
+        self.body_size = decoded.len();
+        self.body = decoded;
+        self.headers
+            .retain(|(name, _)| !name.eq_ignore_ascii_case("content-encoding"));
+        Ok(())
     }
 
     pub fn body_decoded_text(&self, maximum: i64) -> Result<String, WebFailure> {

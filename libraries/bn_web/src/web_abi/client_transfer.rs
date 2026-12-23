@@ -26,10 +26,38 @@ pub(crate) fn do_client_transfer(
     maximum: i32,
     out_reply: *mut u64,
 ) -> i32 {
-    let (logger, options) = match super::active_client(ctx, client_handle) {
-        Ok(pair) => pair,
-        Err(failure) => return record_failure(ctx, operation, &failure),
-    };
+    do_client_transfer_with_decode(
+        ctx,
+        operation,
+        client_handle,
+        method,
+        url,
+        body,
+        content_type,
+        headers_handle,
+        maximum,
+        false,
+        out_reply,
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "shared C ABI transfer helper carrying optional decoded-body flag"
+)]
+pub(crate) fn run_client_transfer_reply(
+    ctx: *const bn_ctx,
+    client_handle: u64,
+    method: &str,
+    url: &str,
+    body: &[u8],
+    content_type: Option<&str>,
+    headers_handle: u64,
+    extra_headers: &[(&str, &str)],
+    maximum: i32,
+    decode: bool,
+) -> Result<crate::web::ClientReply, WebFailure> {
+    let (logger, options) = super::active_client(ctx, client_handle)?;
     let mut headers = if headers_handle == 0 {
         Vec::new()
     } else if let Some(entries) =
@@ -39,12 +67,23 @@ pub(crate) fn do_client_transfer(
     {
         entries
     } else {
-        return record_failure(
-            ctx,
-            operation,
-            &WebFailure::Closed("headers handle is not live".into()),
-        );
+        return Err(WebFailure::Closed("headers handle is not live".into()));
     };
+    for &(name, value) in extra_headers {
+        if !headers
+            .iter()
+            .any(|(existing, _)| existing.eq_ignore_ascii_case(name))
+        {
+            headers.push((name.into(), value.into()));
+        }
+    }
+    if decode
+        && !headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("accept-encoding"))
+    {
+        headers.push(("accept-encoding".into(), "gzip, deflate".into()));
+    }
     if let Some(jar_arc) = &options.cookie_jar
         && !headers
             .iter()
@@ -89,7 +128,42 @@ pub(crate) fn do_client_transfer(
     if let Some(access) = &outcome.access {
         log_client_access(ctx, logger, method, url, access);
     }
-    match outcome.result {
+    let mut reply = outcome.result?;
+    if decode {
+        reply.decode_body_in_place(i64::from(maximum))?;
+    }
+    Ok(reply)
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "shared C ABI transfer helper carrying optional decoded-body flag"
+)]
+fn do_client_transfer_with_decode(
+    ctx: *const bn_ctx,
+    operation: &str,
+    client_handle: u64,
+    method: &str,
+    url: &str,
+    body: &[u8],
+    content_type: Option<&str>,
+    headers_handle: u64,
+    maximum: i32,
+    decode: bool,
+    out_reply: *mut u64,
+) -> i32 {
+    match run_client_transfer_reply(
+        ctx,
+        client_handle,
+        method,
+        url,
+        body,
+        content_type,
+        headers_handle,
+        &[],
+        maximum,
+        decode,
+    ) {
         Ok(reply) => {
             let reply_handle = arc_register(
                 ctx,
@@ -176,13 +250,24 @@ pub extern "C" fn bn_web_client_get_decoded(
     out_reply: *mut u64,
 ) -> i32 {
     guarded(|| {
-        client_get(
+        let Some(url_str) = string_text(ctx, url) else {
+            return record_failure(
+                ctx,
+                "Client.GetDecoded",
+                &WebFailure::InvalidArgument("invalid_url".into()),
+            );
+        };
+        do_client_transfer_with_decode(
             ctx,
             "Client.GetDecoded",
             client_handle,
-            url,
+            "GET",
+            &url_str,
+            &[],
+            None,
             0,
             maximum,
+            true,
             out_reply,
         )
     })
@@ -198,13 +283,24 @@ pub extern "C" fn bn_web_client_get_decoded_with_headers(
     out_reply: *mut u64,
 ) -> i32 {
     guarded(|| {
-        client_get(
+        let Some(url_str) = string_text(ctx, url) else {
+            return record_failure(
+                ctx,
+                "Client.GetDecodedWithHeaders",
+                &WebFailure::InvalidArgument("invalid_url".into()),
+            );
+        };
+        do_client_transfer_with_decode(
             ctx,
             "Client.GetDecodedWithHeaders",
             client_handle,
-            url,
+            "GET",
+            &url_str,
+            &[],
+            None,
             headers,
             maximum,
+            true,
             out_reply,
         )
     })
