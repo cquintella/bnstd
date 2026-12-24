@@ -682,18 +682,17 @@ impl Exchange<'_> {
         let effective_limit = self
             .max_response_bytes
             .min(crate::web_limits().max_response_body_bytes);
-        if let Some(cl) = response
-            .headers()
-            .get(hyper::header::CONTENT_LENGTH)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.trim().parse::<u64>().ok())
-            && cl > u64::try_from(effective_limit).unwrap_or(u64::MAX)
+        let mut incoming = response.into_body();
+        // The length of the body that comes, not the one a header tells: a reply
+        // to `HEAD` and a `304` tell the size of a body they do not have.
+        let announced = hyper::body::Body::size_hint(&incoming).exact();
+        if let Some(length) = announced
+            && length > u64::try_from(effective_limit).unwrap_or(u64::MAX)
         {
             return Err(WebFailure::BodyLimitExceeded(format!(
-                "{cl}/{effective_limit}"
+                "{length}/{effective_limit}"
             )));
         }
-        let mut incoming = response.into_body();
         let mut body_bytes = Vec::new();
         while let Some(frame_res) = deadline
             .within(incoming.frame(), timeout_of("client.body_timeout"))
