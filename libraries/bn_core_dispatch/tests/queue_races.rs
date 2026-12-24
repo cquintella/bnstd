@@ -36,7 +36,7 @@ fn count_panics() {
 
 #[test]
 fn join_wakes_when_the_last_ticket_ends() {
-    let queue = Queue::new(2).expect("queue");
+    let queue = queue_after_the_ended(2);
     for round in 0..ROUNDS {
         queue.submit(|| {}).expect("ticket");
         let started = Instant::now();
@@ -48,7 +48,7 @@ fn join_wakes_when_the_last_ticket_ends() {
 #[test]
 fn close_wakes_when_the_running_ticket_ends() {
     for round in 0..ROUNDS / 50 {
-        let queue = Queue::new(2).expect("queue");
+        let queue = queue_after_the_ended(2);
         for _ in 0..4 {
             queue.submit(|| {}).expect("ticket");
         }
@@ -61,6 +61,7 @@ fn close_wakes_when_the_running_ticket_ends() {
 /// A queue, once the threads of the ended ones are back. A queue that ends on its
 /// own worker waits for no thread, so for a moment those still count; a thread
 /// that never comes back fails here at the limit.
+/// Every test of this file asks here: they share the limit of the process.
 fn queue_after_the_ended(workers: i128) -> Queue {
     let limit = Instant::now() + TASK_LIMIT;
     loop {
@@ -87,7 +88,7 @@ fn the_last_queue_reference_may_end_on_any_thread() {
 
 #[test]
 fn a_queue_that_ends_on_its_own_worker_cancels_what_is_pending() {
-    let queue = Queue::new(1).expect("queue");
+    let queue = queue_after_the_ended(1);
     let gate = Arc::new(Barrier::new(2));
     let (held, worker_gate) = (queue.clone(), Arc::clone(&gate));
     let first = queue
@@ -109,7 +110,7 @@ fn a_queue_that_ends_on_its_own_worker_cancels_what_is_pending() {
 
 #[test]
 fn a_closed_pending_ticket_still_runs_and_join_waits_for_it() {
-    let queue = Queue::new(1).expect("queue");
+    let queue = queue_after_the_ended(1);
     let gate = Arc::new(Barrier::new(2));
     let worker_gate = Arc::clone(&gate);
     queue
