@@ -148,7 +148,7 @@ serially. An internal bounded
 `ASYNC`/`AWAIT` syntax or concurrent handler execution. The explicit `Server.Dispatch`
 operation invokes BN filters and route handlers; HTTP transport adapters use
 the approved Rust callback bridge at its verified boundary.
-Transport-to-BN callback projection waits for the `BNDispatch` integration. Start, dispatch, overload, graceful
+Start, dispatch, overload, graceful
 stop, cleanup, and idempotent close have explicit time and queue bounds.
 
 `Server.Stop` and `Server.Close` accept nothing more and let the handlers that
@@ -286,11 +286,6 @@ outside them `UseSessions` is `INVALID_ARGUMENT`. A `Session` built with
 `NEW` reaches no server: its members are `UNAVAILABLE`. The in-process
 `Server.Dispatch` runs the handler in the caller, never on the queue, and
 keeps sessions as the network server does.
-
-The 0.4 design may add opt-in asynchronous named functions scheduled on an
-explicit `BNDispatch` queue and awaited through bounded tickets. That design is
-not part of this 0.3 grammar or support claim; it is described in the internal
-0.4 async/await design.
 
 ## Client and security policy
 
