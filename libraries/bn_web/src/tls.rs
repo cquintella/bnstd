@@ -2,7 +2,8 @@ use crate::catalog::generated::web as txt;
 use std::sync::{Arc, OnceLock};
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureScheme};
 
 #[derive(Debug)]
@@ -159,6 +160,10 @@ pub(crate) fn client_config_for(
 /// The largest certificate or private key PEM text a server configuration takes.
 pub const MAX_TLS_MATERIAL_BYTES: usize = 64 * 1024;
 
+const ENCRYPTED_KEY_LABEL: &str = "-----BEGIN ENCRYPTED PRIVATE KEY-----";
+const PROC_TYPE_HEADER: &str = "Proc-Type:";
+const ENCRYPTED_PROC_TYPE: &str = "ENCRYPTED";
+
 /// Builds a bounded Rustls server configuration from PEM text.
 pub fn server_config_from_pem(
     certificate_pem: &str,
@@ -173,73 +178,55 @@ pub fn server_config_from_pem(
             limit: MAX_TLS_MATERIAL_BYTES,
         });
     }
-    let cert = pem_block(certificate_pem, "CERTIFICATE").map_err(WebFailure::TlsHandshakeFailed)?;
-    let key = pem_block(private_key_pem, "PRIVATE KEY").map_err(WebFailure::TlsHandshakeFailed)?;
-    let certs = vec![rustls::pki_types::CertificateDer::from(cert)];
-    let key =
-        rustls::pki_types::PrivateKeyDer::Pkcs8(rustls::pki_types::PrivatePkcs8KeyDer::from(key));
+    let chain = certificate_chain(certificate_pem)?;
+    let key = private_key(private_key_pem)?;
     let mut config = rustls::ServerConfig::builder()
         .with_no_client_auth()
-        .with_single_cert(certs, key)
+        .with_single_cert(chain, key)
         .map_err(|error| {
-            WebFailure::TlsHandshakeFailed(format!("invalid TLS certificate or key: {error}"))
+            WebFailure::TlsHandshakeFailed(crate::catalog::fill(
+                "tls.material_refused.message",
+                &[("error", &error)],
+            ))
         })?;
     config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     Ok(config)
 }
 
-fn pem_block(input: &str, label: &str) -> Result<Vec<u8>, String> {
-    let begin = format!("-----BEGIN {label}-----");
-    let end = format!("-----END {label}-----");
-    let body = input
-        .split_once(&begin)
-        .and_then(|(_, rest)| rest.split_once(&end).map(|(body, _)| body))
-        .ok_or_else(|| format!("missing PEM {label} block"))?;
-    let encoded: String = body.chars().filter(|c| !c.is_ascii_whitespace()).collect();
-    decode_base64(&encoded)
+/// Every certificate of `pem`, in the order of the text.
+fn certificate_chain(
+    pem: &str,
+) -> Result<Vec<CertificateDer<'static>>, crate::web_error::WebFailure> {
+    let chain = CertificateDer::pem_slice_iter(pem.as_bytes()).collect::<Result<Vec<_>, _>>();
+    match chain {
+        Ok(chain) if !chain.is_empty() => Ok(chain),
+        Ok(_) | Err(_) => Err(material_failure("tls.no_certificate.message")),
+    }
 }
 
-#[allow(clippy::cast_possible_truncation)] // each extraction is limited to one byte by the bit layout.
-fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
-    if input.is_empty() || !input.len().is_multiple_of(4) {
-        return Err("invalid PEM base64".into());
+/// The first private key of `pem`. The reader's own error is left out: it may
+/// quote a line of the key.
+fn private_key(pem: &str) -> Result<PrivateKeyDer<'static>, crate::web_error::WebFailure> {
+    if is_encrypted(pem) {
+        return Err(material_failure("tls.encrypted_key.message"));
     }
-    let mut out = Vec::with_capacity(input.len() * 3 / 4);
-    let bytes = input.as_bytes();
-    for chunk in bytes.as_chunks::<4>().0 {
-        if (chunk[0..2]).contains(&b'=') || (chunk[2] == b'=' && chunk[3] != b'=') {
-            return Err("invalid PEM base64".into());
-        }
-        let mut value = 0u32;
-        let mut padding = 0;
-        for &byte in chunk {
-            value <<= 6;
-            if byte == b'=' {
-                padding += 1;
-            } else {
-                let digit = match byte {
-                    b'A'..=b'Z' => byte - b'A',
-                    b'a'..=b'z' => byte - b'a' + 26,
-                    b'0'..=b'9' => byte - b'0' + 52,
-                    b'+' => 62,
-                    b'/' => 63,
-                    _ => return Err("invalid PEM base64".into()),
-                };
-                value |= u32::from(digit);
-            }
-        }
-        if padding > 2 {
-            return Err("invalid PEM base64".into());
-        }
-        out.push((value >> 16) as u8);
-        if padding < 2 {
-            out.push((value >> 8) as u8);
-        }
-        if padding == 0 {
-            out.push(value as u8);
-        }
-    }
-    Ok(out)
+    PrivateKeyDer::from_pem_slice(pem.as_bytes())
+        .map_err(|_| material_failure("tls.no_key.message"))
+}
+
+/// Whether `pem` holds an encrypted key: PKCS#8 says it in the label (RFC 7468,
+/// section 11), the older formats in a header (RFC 1421, section 4.6.1.1).
+fn is_encrypted(pem: &str) -> bool {
+    pem.lines().map(str::trim).any(|line| {
+        line == ENCRYPTED_KEY_LABEL
+            || line
+                .strip_prefix(PROC_TYPE_HEADER)
+                .is_some_and(|value| value.trim_end().ends_with(ENCRYPTED_PROC_TYPE))
+    })
+}
+
+fn material_failure(key: &str) -> crate::web_error::WebFailure {
+    crate::web_error::WebFailure::TlsHandshakeFailed(crate::catalog::text(key).into())
 }
 
 /// Installs the approved Rustls `ring` provider exactly once. A provider
@@ -284,7 +271,5 @@ mod tests {
     fn pem_loader_rejects_missing_or_oversized_material() {
         assert!(super::server_config_from_pem("", "").is_err());
         assert!(super::server_config_from_pem(&"x".repeat(65 * 1024), "").is_err());
-        assert!(super::decode_base64("T=Q=").is_err());
-        assert_eq!(super::decode_base64("TQ==").unwrap(), b"M");
     }
 }

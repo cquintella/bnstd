@@ -419,6 +419,17 @@ strings, and `Server.StartTLS(endpoint, config)` starts the synchronous handler
 pipeline over Rustls with HTTP/1.1 and HTTP/2 ALPN. Private key material is
 provider-owned for the configuration lifetime and excluded from logs.
 
+The two texts (BDFL decision, 2026-12-24):
+
+* `certificatePem` holds the certificate of the server first, then the
+  intermediate ones, as in the `fullchain.pem` of a certificate authority. All of
+  them go to the client, in that order.
+* `privateKeyPem` holds the key of the first certificate, without a passphrase:
+  `PRIVATE KEY` (PKCS#8), `EC PRIVATE KEY` (SEC 1) or `RSA PRIVATE KEY` (PKCS#1).
+* A text without the block it should hold, an encrypted key, and a key that is
+  not the one of the first certificate are refused with `Web.TLS_FAILED`. The
+  message says which, and never repeats the text of a key.
+
 ## State, audit, and static parsing
 
 0.3 includes isolated cookie jars, bounded in-memory sessions,

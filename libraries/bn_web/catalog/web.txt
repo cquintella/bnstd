@@ -53,6 +53,10 @@ tls.ca_file_empty.cause = the CA file {path} holds no valid certificate
 tls.no_roots.cause = no trusted CA certificate is available: the system trust store holds none and no extra CA file was given
 tls.trust_failed.message = TLS trust roots unavailable: {cause}
 tls.platform_unreadable.cause = the system trust store cannot be read ({error}) and no extra CA file was given
+tls.no_certificate.message = the certificate text holds no valid CERTIFICATE block
+tls.no_key.message = the private key text holds no valid PRIVATE KEY block
+tls.encrypted_key.message = the private key is encrypted: give TLSConfig the key without a passphrase
+tls.material_refused.message = invalid TLS certificate or key: {error}
 
 # Transfers and client failures (bn_web web_error).
 transfer.http_status.message = unexpected HTTP status {status}

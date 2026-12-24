@@ -159,14 +159,7 @@ libraries/bn_web/src/http.rs	prose	server is stopping
 libraries/bn_web/src/http.rs	prose	static file exceeds configured body limit
 libraries/bn_web/src/lib.rs	identifier	BNWeb
 libraries/bn_web/src/lib.rs	identifier	BNWeb.binding
-libraries/bn_web/src/tls.rs	prose	PRIVATE KEY
 libraries/bn_web/src/tls.rs	prose	a non-ring Rustls crypto provider is already installed
-libraries/bn_web/src/tls.rs	prose	invalid PEM base64
-libraries/bn_web/src/tls.rs	prose	invalid PEM base64
-libraries/bn_web/src/tls.rs	prose	invalid PEM base64
-libraries/bn_web/src/tls.rs	prose	invalid PEM base64
-libraries/bn_web/src/tls.rs	prose	invalid TLS certificate or key: {error}
-libraries/bn_web/src/tls.rs	prose	missing PEM {label} block
 libraries/bn_web/src/tls_roots.rs	identifier	BN_CA_FILE
 libraries/bn_web/src/web.rs	prose	ambiguous path segment
 libraries/bn_web/src/web.rs	prose	destination is outside the egress policy
