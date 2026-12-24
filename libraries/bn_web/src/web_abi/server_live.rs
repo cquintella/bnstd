@@ -104,6 +104,7 @@ impl Exchange {
         });
         release_arc_handle(host, self.request);
         release_arc_handle(host, self.response);
+        // The caller answers 500 for a response that is gone.
         response.ok()
     }
 }

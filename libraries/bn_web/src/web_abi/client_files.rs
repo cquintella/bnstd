@@ -87,6 +87,22 @@ fn sent_file_failure(path: &str, limit: usize, error: StaticFileError) -> WebFai
     }
 }
 
+/// The bytes `DownloadResume` continues from: none when there is no local file.
+/// A file that is there and cannot be taken is a failure, or the transfer would
+/// start over on top of it.
+fn local_part(ctx: &bn_ctx, path: &str, maximum: usize) -> Result<Vec<u8>, WebFailure> {
+    match read_static_with_ctx(ctx, Path::new(path), maximum) {
+        Ok(file) => Ok(file.bytes),
+        Err(StaticFileError::NotFound) => Ok(Vec::new()),
+        Err(StaticFileError::TooLarge) => Err(WebFailure::BodyLimitExceeded(maximum.to_string())),
+        Err(StaticFileError::Forbidden) => Err(WebFailure::FileFailed(crate::catalog::fill(
+            "msg.file_denied",
+            &[("path", &path)],
+        ))),
+        Err(StaticFileError::Io(message)) => Err(WebFailure::FileFailed(message)),
+    }
+}
+
 /// The arguments the file members share.
 #[derive(Clone, Copy)]
 struct FileTransfer {
@@ -118,9 +134,7 @@ impl FileTransfer {
         let (url, path) = (text(ctx, self.url)?, text(ctx, self.path)?);
         let maximum = crate::web::client::body_maximum(i64::from(self.maximum))?;
         let existing = if mode == DownloadMode::Resume {
-            read_static_with_ctx(ctx, Path::new(path), maximum)
-                .map(|file| file.bytes)
-                .unwrap_or_default()
+            local_part(ctx, path, maximum)?
         } else {
             Vec::new()
         };

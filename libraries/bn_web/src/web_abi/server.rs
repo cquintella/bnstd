@@ -222,12 +222,13 @@ void_member!(
         let (prefix, directory) = (text(ctx, prefix)?, text(ctx, directory)?);
         authorize_path(ctx, directory, false).map_err(|_| denied())?;
         let host = capture_static_host_table(ctx);
-        let root = std::fs::canonicalize(directory).ok();
         Ok(server_state(ctx, handle, |state| {
             state.add_static(prefix, directory)?;
             if let Some(host) = host {
                 state.set_static_opener(Arc::new(HostTableStaticOpener(host)));
-            } else if let Some(canonical_root) = root {
+            } else {
+                let canonical_root = std::fs::canonicalize(directory)
+                    .map_err(|error| WebFailure::FileFailed(error.to_string()))?;
                 state.set_static_opener(Arc::new(AuthorizedRootOpener { canonical_root }));
             }
             Ok(())

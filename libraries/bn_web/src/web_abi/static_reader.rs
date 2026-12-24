@@ -72,6 +72,8 @@ pub(crate) fn read_regular_file(
     if metadata.len() > limit {
         return Err(StaticFileError::TooLarge);
     }
+    // A file system without times, or a time before 1970, dates the file at the
+    // epoch: it only makes a client ask for the file again.
     let mtime_secs = metadata
         .modified()
         .ok()

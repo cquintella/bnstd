@@ -129,9 +129,9 @@ stop_member!(bn_web_cookie_jar_count(handle: u64) -> i64, |ctx| {
 const CONSTRUCTOR_IDLE_MS: std::ops::RangeInclusive<i32> = 1..=1_800_000;
 const CONSTRUCTOR_CAPACITY: std::ops::RangeInclusive<i32> = 1..=10_000;
 
-/// The time of `milliseconds`, at least one.
+/// A negative idle time becomes zero, which the store refuses.
 fn idle(milliseconds: i32) -> Duration {
-    Duration::from_millis(u64::from(milliseconds.max(1).unsigned_abs()))
+    Duration::from_millis(u64::try_from(milliseconds).unwrap_or(0))
 }
 
 fn store<R>(
@@ -144,6 +144,8 @@ fn store<R>(
     })
 }
 
+// TODO (normative gap): the constructor has no `OR Error`, and `bnweb.md` does
+// not say what it does with a value out of range; it takes the nearest bound.
 stop_member!(bn_web_session_store_construct(capacity: i32, idle_ms: i32) -> u64, |ctx| {
     let capacity = capacity.clamp(*CONSTRUCTOR_CAPACITY.start(), *CONSTRUCTOR_CAPACITY.end());
     let idle_ms = idle_ms.clamp(*CONSTRUCTOR_IDLE_MS.start(), *CONSTRUCTOR_IDLE_MS.end());

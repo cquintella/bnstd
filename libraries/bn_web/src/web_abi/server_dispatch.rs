@@ -152,6 +152,7 @@ impl Dispatch<'_> {
             }
             Ok::<bool, WebFailure>(completed)
         }))
+        // A panic and a handle that is gone count as a function that stopped.
         .is_ok_and(|completed| completed.unwrap_or(false))
     }
 
@@ -173,6 +174,8 @@ impl Dispatch<'_> {
         for filter in &self.filters {
             let _ = self.call(filter);
         }
+        // Without entropy the request goes on, with no `X-Request-ID` and an empty
+        // id in the log: the id only names it.
         let id = crate::web_state::new_request_id(&crate::web_state::SystemEntropy).ok();
         if let Some(id) = &id {
             let _ = self.with_response(|response| response.set_header("X-Request-ID", id));
@@ -207,6 +210,7 @@ impl Dispatch<'_> {
         };
         let (none_match, modified_since) = self.with_request(|request| {
             let first = |name: &str| {
+                // A header the request does not carry sets no condition.
                 let values = request.header(name).ok();
                 values.and_then(|values| values.get(0).map(str::to_owned))
             };
@@ -247,6 +251,7 @@ impl Dispatch<'_> {
                 status: i64::from(status),
                 bytes: i64::try_from(bytes).unwrap_or(i64::MAX),
                 duration_ms: crate::web::elapsed_ms(started),
+                // Empty: the request got no id, as above.
                 request_id: id.unwrap_or_default(),
                 ..AccessLogRecord::default()
             });

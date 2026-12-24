@@ -18,6 +18,7 @@ impl SendHostTable {
     pub(crate) fn make_ctx(self) -> bn_ctx {
         bn_ctx {
             abi_version: ABI_VERSION,
+            // The size of the structure fits; a zero would only be refused.
             size: u32::try_from(std::mem::size_of::<bn_ctx>()).unwrap_or(0),
             host: self.0,
             host_context: std::ptr::null_mut(),
