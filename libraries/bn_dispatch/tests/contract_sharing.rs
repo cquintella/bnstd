@@ -217,6 +217,35 @@ fn the_end_of_a_core_task_unlocks_its_mutex() {
     );
 }
 
+/// Contract: Mutex.
+///
+/// The tasks run on one thread, so a lock held by the thread would pass to the
+/// next task.
+#[test]
+fn a_later_task_on_the_same_thread_holds_no_lock_of_an_earlier_one() {
+    holds(
+        "contract-mutex-thread",
+        "FUNCTION Lock(mutex AS Dispatch.Mutex) AS INTEGER OR Error
+    RETURN Code(mutex.Lock(20000))
+END FUNCTION
+
+FUNCTION Unlock(mutex AS Dispatch.Mutex) AS INTEGER OR Error
+    RETURN Code(mutex.Unlock())
+END FUNCTION",
+        "    LET queue AS Dispatch.Queue = Made(Dispatch.Queue.Serial())
+    LET mutex AS Dispatch.Mutex = NewMutex()
+    LET locker AS Dispatch.Ticket = Sent(queue.Async(Lock, mutex))
+    LET locked AS INTEGER OR Error = AWAIT locker(20000)
+    LET next AS Dispatch.Ticket = Sent(queue.Async(Unlock, mutex))
+    LET unlocked AS INTEGER OR Error = AWAIT next(20000)
+    PRINT locked, unlocked, Code(mutex.Lock(1))
+    LET other AS Dispatch.Ticket = Sent(queue.Async(Unlock, mutex))
+    LET refused AS INTEGER OR Error = AWAIT other(20000)
+    PRINT refused, Code(mutex.Unlock())",
+        "0 7 0\n7 0\n",
+    );
+}
+
 /// Contract: Barrier.
 #[test]
 fn the_end_of_a_task_that_holds_a_barrier_changes_no_round() {
