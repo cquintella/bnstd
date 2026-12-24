@@ -48,3 +48,38 @@ fn a_descriptor_cannot_escape_the_library_archive_directory() {
     );
     assert_eq!(fs::read_to_string(sentinel).expect("sentinel"), "unchanged");
 }
+
+/// `canonicalize` names a Windows folder `\\?\C:\home`. It is that folder, or
+/// refused where there is none, never a new one inside the current folder.
+#[test]
+fn a_canonical_windows_path_is_no_folder_of_the_current_one() {
+    let library = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let core = library
+        .parent()
+        .expect("workspace parent")
+        .join("basicnext");
+    let scratch = support::TestDir::new("stage-canonical").expect("fresh test directory");
+    let current = scratch.join("current");
+    fs::create_dir_all(&current).expect("current folder");
+    let home = scratch.join("home");
+    let is_windows = cfg!(windows);
+    let destinations = if is_windows {
+        vec![home.to_str().expect("a UTF-8 path").to_owned()]
+    } else {
+        vec![r"\\?\C:\home".to_owned(), r"\\server\home".to_owned()]
+    };
+    for destination in destinations {
+        let output = Command::new("bash")
+            .current_dir(&current)
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .arg(library.join("scripts/stage-home.sh"))
+            .arg(&core)
+            .arg(&destination)
+            .output()
+            .expect("run staging");
+        assert_eq!(output.status.success(), is_windows, "{destination}");
+        let created = fs::read_dir(&current).expect("current folder").count();
+        assert_eq!(created, 0, "{destination}: nothing in the current folder");
+    }
+    assert_eq!(home.join("share/bn/modules/bn").is_dir(), is_windows);
+}

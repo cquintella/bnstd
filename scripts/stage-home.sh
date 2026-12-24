@@ -41,7 +41,12 @@ invalid_destination() {
     exit 2
 }
 [ -n "$destination" ] || invalid_destination
+# The canonical form of a Windows path: \\?\C:\home.
 case $destination in
+    '\\?\'[A-Za-z]:*) destination=${destination#'\\?\'} ;;
+esac
+case $destination in
+    '\'*) invalid_destination ;;
     [A-Za-z]:[\\/]*)
         command -v cygpath >/dev/null || invalid_destination
         destination=$(cygpath -u -- "$destination") || invalid_destination
