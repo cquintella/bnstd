@@ -16,8 +16,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{c_char, c_void};
+use std::io::{BufRead as _, BufReader, Write as _};
+use std::net::TcpListener;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc;
+use std::sync::{OnceLock, mpsc};
 use std::time::Duration;
 
 use bn_provider_abi::abi_types::{
@@ -215,6 +217,30 @@ fn hostile_cases(member: &Member) -> Vec<Hostile> {
     cases
 }
 
+/// The URL of a server that answers every request with one byte. A closed port
+/// would do for a refusal, but Windows tries one for two seconds.
+fn answering_url() -> &'static str {
+    static URL: OnceLock<String> = OnceLock::new();
+    URL.get_or_init(|| {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind a port");
+        let address = listener.local_addr().expect("the address of the server");
+        std::thread::spawn(move || {
+            for connection in listener.incoming().flatten() {
+                let mut head = BufReader::new(&connection).lines();
+                // A client that leaves early is no concern of the server.
+                while matches!(head.next(), Some(Ok(line)) if !line.is_empty()) {}
+                let _ = (&connection).write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nConnection: close\r\n\r\na",
+                );
+            }
+        });
+        format!("http://{address}/")
+    })
+}
+
+/// Stands for [`answering_url`] in [`GOOD_TEXTS`].
+const ANSWERING_URL: &str = "<answering url>";
+
 /// The good texts of a call, in the order of its parameters; the last one
 /// serves the rest.
 const GOOD_TEXTS: &[&[&str]] = &[
@@ -229,7 +255,7 @@ const GOOD_TEXTS: &[&[&str]] = &[
     &["/a"],
     &["GET", "/a"],
     &["127.0.0.1"],
-    &["http://127.0.0.1:1/"],
+    &[ANSWERING_URL],
     &["a", "a, b"],
 ];
 /// The good whole numbers of a call: counts, places, sizes of keys and salts.
@@ -478,7 +504,10 @@ impl Surface {
                     Some(Hostile::InvalidUtf8(_)) => texts.add(b"a\xff\xfe"),
                     Some(Hostile::LongText(_)) => texts.add(&vec![b'a'; HOST_STRING_MAX_BYTES + 1]),
                     _ if *kind == Kind::Address => texts.add(b"127.0.0.1"),
-                    _ => texts.add(good_texts.next().unwrap_or(&last_text).as_bytes()),
+                    _ => texts.add(match *good_texts.next().unwrap_or(&last_text) {
+                        ANSWERING_URL => answering_url().as_bytes(),
+                        text => text.as_bytes(),
+                    }),
                 },
                 Kind::Int32 | Kind::Int64 => number(good.integer),
                 Kind::Length => number(1),

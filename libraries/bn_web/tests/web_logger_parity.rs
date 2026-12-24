@@ -35,8 +35,11 @@ fn bn_web_client_and_server_log_to_real_bnlog_file_in_all_three_modes() {
     let dir = ScratchDir::new(label);
     let server_log = dir.join("server.log");
     let client_log = dir.join("client.log");
-    let server_log_str = server_log.to_str().expect("utf8 server log path");
-    let client_log_str = client_log.to_str().expect("utf8 client log path");
+    let quoted = |path: &std::path::Path| {
+        let path = path.to_str().expect("a UTF-8 log path");
+        path.replace('\\', "\\\\")
+    };
+    let (server_log_str, client_log_str) = (quoted(&server_log), quoted(&client_log));
 
     let program = format!(
         r#"IMPORT BNWeb AS Web
