@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Once};
 use std::time::{Duration, Instant};
 
-use bn_core_dispatch::{CANCELLED, COMPLETED, Queue};
+use bn_core_dispatch::{CANCELLED, COMPLETED, DispatchFailure, Queue};
 
 const ROUNDS: usize = 100_000;
 const TIMEOUT_MS: i128 = 2_000;
@@ -58,11 +58,26 @@ fn close_wakes_when_the_running_ticket_ends() {
     }
 }
 
+/// A queue, once the threads of the ended ones are back. A queue that ends on its
+/// own worker waits for no thread, so for a moment those still count; a thread
+/// that never comes back fails here at the limit.
+fn queue_after_the_ended(workers: i128) -> Queue {
+    let limit = Instant::now() + TASK_LIMIT;
+    loop {
+        match Queue::new(workers) {
+            Err(DispatchFailure::ThreadLimit { .. }) if Instant::now() < limit => {
+                std::thread::yield_now();
+            }
+            made => return made.expect("queue"),
+        }
+    }
+}
+
 #[test]
 fn the_last_queue_reference_may_end_on_any_thread() {
     count_panics();
     for _ in 0..ROUNDS / 50 {
-        let queue = Queue::new(2).expect("queue");
+        let queue = queue_after_the_ended(2);
         let kept = queue.clone();
         queue.submit(move || drop(kept)).expect("ticket");
         drop(queue);
