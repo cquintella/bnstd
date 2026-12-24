@@ -13,7 +13,7 @@
 )]
 
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
 
@@ -255,20 +255,42 @@ fn post_until(port: u16, size: usize, status: &str) -> String {
     last
 }
 
-/// Fills the server at `port` up to `left` bytes, then asks at the bound and
-/// one byte past it, and again once the bodies are gone.
+/// A request the server at `port` keeps waiting for: its body lacks one byte.
+fn hold(port: u16) -> TcpStream {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .write_all(&request(BODY, BODY - 1))
+        .expect("send a body but its last byte");
+    stream
+}
+
+/// Whether the server still waits for the body of `held`: an answer or an end
+/// means that it refused it.
+fn waits(held: &TcpStream) -> bool {
+    held.set_nonblocking(true).expect("do not wait");
+    held.peek(&mut [0])
+        .is_err_and(|error| error.kind() == ErrorKind::WouldBlock)
+}
+
+/// Fills the server at `port` up to one byte for each body held, then asks at
+/// the bound and one byte past it, and again once the bodies are gone.
 fn fill(port: u16) -> String {
     let holders = IN_FLIGHT / BODY;
-    let held: Vec<TcpStream> = (0..holders)
-        .map(|_| {
-            let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
-            stream
-                .write_all(&request(BODY, BODY - 1))
-                .expect("send a body but its last byte");
-            stream
-        })
-        .collect();
-    let past = post_until(port, holders + 1, "503");
+    let mut held: Vec<TcpStream> = (0..holders).map(|_| hold(port)).collect();
+    // Asked while a body is still being read, the server gives the last bytes to
+    // the question and refuses the body: that one is sent again.
+    let mut past = String::new();
+    for _ in 0..200 {
+        past = post(port, holders + 1);
+        let refused: Vec<usize> = (0..holders).filter(|&at| !waits(&held[at])).collect();
+        if past == "503" && refused.is_empty() {
+            break;
+        }
+        for at in refused {
+            held[at] = hold(port);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let bound = post(port, holders);
     drop(held);
     let after = post_until(port, holders + 1, "200");

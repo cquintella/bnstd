@@ -104,14 +104,22 @@ impl Parameter for f64 {
     }
 }
 
-impl Parameter for *const c_char {
-    fn of(argument: Argument) -> Self {
-        match argument {
-            Argument::Text(text) => text,
-            other => mismatch(other),
+// `c_char` is `u8` on some systems and `i8` on others, and a list of elements is
+// `*const u8`: there one type takes both arguments.
+macro_rules! byte_parameters {
+    ($($byte:ty),*) => {$(
+        impl Parameter for *const $byte {
+            fn of(argument: Argument) -> Self {
+                match argument {
+                    Argument::Text(text) => text.cast(),
+                    Argument::Pointer(pointer) => pointer.cast_const().cast(),
+                    other => mismatch(other),
+                }
+            }
         }
-    }
+    )*};
 }
+byte_parameters!(u8, i8);
 
 impl Parameter for Option<BnCallbackFn> {
     fn of(argument: Argument) -> Self {
@@ -147,7 +155,6 @@ macro_rules! pointer_parameters {
 pointer_parameters!(
     *mut c_void,
     *const BnCallbackValue,
-    *const u8,
     *mut u8,
     *mut i32,
     *mut i64,

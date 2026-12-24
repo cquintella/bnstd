@@ -26,6 +26,8 @@ use std::{
 mod support;
 use support::{TestDir, bni, compile_native, run};
 
+const MACOS_C_LIBRARY: &str = "libSystem.B.dylib";
+
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(30);
 
 fn shared_library_filename_for_os(base_name: &str, target_os: &str) -> String {
@@ -138,7 +140,15 @@ fn ffi_full_suite_parity_on_both_backends() {
 fn ffi_strlen_system_library_parity() {
     let root = manifest_dir();
     let temp_dir = TestDir::new("bnffi-strlen").expect("create test dir");
-    let bn_source = root.join("tests/ffi/test_strlen.bn");
+    // The program names the C library of macOS; each system has its own.
+    let program = fs::read_to_string(root.join("tests/ffi/test_strlen.bn"))
+        .expect("read test_strlen.bn")
+        .replace(
+            MACOS_C_LIBRARY,
+            bn_core_ffi::ffi_loader::system_c_library_name(),
+        );
+    let bn_source = temp_dir.join("test_strlen.bn");
+    fs::write(&bn_source, program).expect("write test_strlen.bn");
 
     // 1. bni run
     let mut bni_cmd = bni();
