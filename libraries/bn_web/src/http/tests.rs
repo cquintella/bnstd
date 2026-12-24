@@ -265,7 +265,6 @@ fn a_request_waits_for_the_serial_turn_until_its_deadline() {
             ..crate::web::ServerOptions::default()
         })
         .unwrap();
-    state.install_worker_pool().unwrap();
     let state = Arc::new(Mutex::new(state));
     let gate = state.lock().expect("server lock").serial_gate();
     let slot = gate.try_acquire().expect("occupy the serial turn");
@@ -301,10 +300,7 @@ fn a_request_waits_for_the_serial_turn_until_its_deadline() {
     );
     assert!(!called.load(std::sync::atomic::Ordering::SeqCst));
     let mut state = state.lock().expect("server lock");
-    state.begin_stop(1000).expect("stop worker pool");
-    while !state.workers_finished() {
-        std::thread::yield_now();
-    }
+    state.begin_stop(1000).expect("stop the server");
 }
 
 #[test]

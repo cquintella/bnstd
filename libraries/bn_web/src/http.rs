@@ -60,32 +60,7 @@ pub(crate) fn serve_connection_with_handler(
     state: Arc<Mutex<ServerState>>,
     handler: Option<Handler>,
 ) -> io::Result<()> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_io()
-        .enable_time()
-        .build()
-        .map_err(io::Error::other)?;
-    serve_connection_with_runtime(stream, state, handler, &runtime)
-}
-
-pub fn serve_connection_with_runtime(
-    stream: TcpStream,
-    state: Arc<Mutex<ServerState>>,
-    handler: Option<Handler>,
-    runtime: &tokio::runtime::Runtime,
-) -> io::Result<()> {
-    let options = state
-        .lock()
-        .map_err(|_| io::Error::other("server state unavailable"))?
-        .options();
-    let peer = peer_of(&stream);
-    let (std_stream, permit) = stream.into_std();
-    std_stream.set_nonblocking(true)?;
-    runtime.block_on(async move {
-        let _permit = permit;
-        let io = TokioIo::new(tokio::net::TcpStream::from_std(std_stream)?);
-        serve_hyper_connection(io, peer, state, handler, false, options).await
-    })
+    on_this_thread(serve_stream(stream, state, None, handler))
 }
 
 #[cfg(test)]
@@ -95,20 +70,24 @@ pub(crate) fn serve_tls_connection_with_handler(
     config: Arc<rustls::ServerConfig>,
     handler: Option<Handler>,
 ) -> io::Result<()> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_io()
-        .enable_time()
-        .build()
-        .map_err(io::Error::other)?;
-    serve_tls_connection_with_runtime(stream, state, config, handler, &runtime)
+    on_this_thread(serve_stream(stream, state, Some(config), handler))
 }
 
-pub fn serve_tls_connection_with_runtime(
+#[cfg(test)]
+fn on_this_thread(served: impl Future<Output = io::Result<()>>) -> io::Result<()> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .enable_time()
+        .build()?
+        .block_on(served)
+}
+
+/// Serves one accepted connection to its end, over TLS when `tls` is given.
+pub(crate) async fn serve_stream(
     stream: TcpStream,
     state: Arc<Mutex<ServerState>>,
-    config: Arc<rustls::ServerConfig>,
+    tls: Option<Arc<rustls::ServerConfig>>,
     handler: Option<Handler>,
-    runtime: &tokio::runtime::Runtime,
 ) -> io::Result<()> {
     let (options, stop_notice) = {
         let server = state
@@ -116,37 +95,53 @@ pub fn serve_tls_connection_with_runtime(
             .map_err(|_| io::Error::other("server state unavailable"))?;
         (server.options(), server.stop_notice())
     };
+    let peer = peer_of(&stream);
+    // The permit is given back after the socket closes.
+    let (stream, _permit) = stream.into_std();
+    stream.set_nonblocking(true)?;
+    let stream = tokio::net::TcpStream::from_std(stream)?;
+    let Some(config) = tls else {
+        let io = TokioIo::new(stream);
+        return serve_hyper_connection(io, peer, state, handler, false, options).await;
+    };
+    let timeout = std::time::Duration::from_millis(options.tls_handshake_ms);
+    let Some(stream) = shake_hands(stream, config, timeout, stop_notice).await? else {
+        return Ok(());
+    };
+    serve_hyper_connection(TokioIo::new(stream), peer, state, handler, true, options).await
+}
+
+/// The TLS session of a client; `None` when `Stop` began first, because it
+/// asked for nothing yet.
+async fn shake_hands(
+    stream: tokio::net::TcpStream,
+    config: Arc<rustls::ServerConfig>,
+    timeout: std::time::Duration,
+    stop_notice: crate::web::StopNotice,
+) -> io::Result<Option<tokio_rustls::server::TlsStream<tokio::net::TcpStream>>> {
     if !crate::tls::supports_http_alpn(&config.alpn_protocols) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "TLS configuration must advertise h2 or http/1.1",
         ));
     }
-    let peer = peer_of(&stream);
-    let (std_stream, permit) = stream.into_std();
-    std_stream.set_nonblocking(true)?;
-    runtime.block_on(async move {
-        let _permit = permit;
-        let stream = tokio::net::TcpStream::from_std(std_stream)?;
-        let mut handshake = std::pin::pin!(tokio::time::timeout(
-            std::time::Duration::from_millis(options.tls_handshake_ms),
-            TlsAcceptor::from(config).accept(stream),
-        ));
-        let mut stop_begins = std::pin::pin!(stop_notice.reached(StopPhase::Draining));
-        let shaken = std::future::poll_fn(|context| match handshake.as_mut().poll(context) {
-            Poll::Ready(shaken) => Poll::Ready(Some(shaken)),
-            Poll::Pending => stop_begins.as_mut().poll(context).map(|()| None),
-        })
-        .await;
-        // It asked for nothing yet.
-        let Some(shaken) = shaken else {
-            return Ok(());
-        };
-        let stream = shaken
-            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "TLS handshake timed out"))?
-            .map_err(io::Error::other)?;
-        serve_hyper_connection(TokioIo::new(stream), peer, state, handler, true, options).await
+    let mut handshake = std::pin::pin!(tokio::time::timeout(
+        timeout,
+        TlsAcceptor::from(config).accept(stream),
+    ));
+    let mut stop_begins = std::pin::pin!(stop_notice.reached(StopPhase::Draining));
+    let shaken = std::future::poll_fn(|context| match handshake.as_mut().poll(context) {
+        Poll::Ready(shaken) => Poll::Ready(Some(shaken)),
+        Poll::Pending => stop_begins.as_mut().poll(context).map(|()| None),
     })
+    .await;
+    shaken
+        .map(|shaken| {
+            shaken
+                .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "TLS handshake timed out"))?
+                .map_err(io::Error::other)
+        })
+        .transpose()
 }
 
 /// The address of the client of `stream`; `None` when it is gone.
@@ -163,6 +158,22 @@ fn body_length(response: &Response<Full<Bytes>>) -> usize {
 /// What ends a connection that Hyper serves.
 type ServeError = Box<dyn std::error::Error + Send + Sync>;
 
+/// `error` as the input or output error that ended a connection: of the kind
+/// `TimedOut` when the client was too slow to ask.
+fn connection_failure(error: ServeError) -> io::Error {
+    let error = match error.downcast::<io::Error>() {
+        Ok(error) => return *error,
+        Err(error) => error,
+    };
+    let too_slow = error
+        .downcast_ref::<hyper::Error>()
+        .is_some_and(hyper::Error::is_timeout);
+    if too_slow {
+        return io::Error::new(io::ErrorKind::TimedOut, error);
+    }
+    io::Error::other(error)
+}
+
 /// Whether `error` is the end a stop gives a connection that asked for nothing
 /// yet, which is no failure.
 fn ended_by_stop(error: &(dyn std::error::Error + 'static)) -> bool {
@@ -173,12 +184,13 @@ fn ended_by_stop(error: &(dyn std::error::Error + 'static)) -> bool {
 
 /// Serves `connection` to its end, which `Stop` brings: at once when nothing was
 /// `asked` on it, after the answers it owes otherwise, and as it is when the time
-/// is over.
-/// `finish` asks the connection to take no other request.
+/// is over. One that asked for nothing by `patience` has timed out. `finish` tells
+/// the connection to take no other request.
 async fn until_stopped<C>(
     mut connection: std::pin::Pin<&mut C>,
     finish: impl Fn(std::pin::Pin<&mut C>),
     asked: &AtomicBool,
+    patience: tokio::time::Instant,
     stop_notice: crate::web::StopNotice,
 ) -> Result<(), ServeError>
 where
@@ -186,6 +198,7 @@ where
 {
     let mut stop_begins = std::pin::pin!(stop_notice.clone().reached(StopPhase::Draining));
     let mut time_is_over = std::pin::pin!(stop_notice.reached(StopPhase::Cutting));
+    let mut patience_is_over = std::pin::pin!(tokio::time::sleep_until(patience));
     let mut stopping = false;
     std::future::poll_fn(|context| {
         if !stopping && stop_begins.as_mut().poll(context).is_ready() {
@@ -199,13 +212,16 @@ where
         if stopping && time_is_over.as_mut().poll(context).is_ready() {
             return Poll::Ready(Ok(()));
         }
-        connection
-            .as_mut()
-            .poll(context)
-            .map(|served| match served {
-                Err(error) if ended_by_stop(error.as_ref()) => Ok(()),
-                served => served,
-            })
+        match connection.as_mut().poll(context) {
+            Poll::Ready(Err(error)) if ended_by_stop(error.as_ref()) => Poll::Ready(Ok(())),
+            Poll::Ready(served) => Poll::Ready(served),
+            // Looked at after the connection, which may have just asked.
+            Poll::Pending if !asked.load(Ordering::Acquire) => patience_is_over
+                .as_mut()
+                .poll(context)
+                .map(|()| Err(io::Error::from(io::ErrorKind::TimedOut).into())),
+            Poll::Pending => Poll::Pending,
+        }
     })
     .await
 }
@@ -228,7 +244,8 @@ where
     // connection deadline, which then closed the connection with no response
     // instead of the `408` below. With the same instant, `Timeout` polls the
     // connection (and so the timed-out handler) before its own timer.
-    let deadline = tokio::time::Instant::now() + connection_timeout;
+    let opened = tokio::time::Instant::now();
+    let deadline = opened + connection_timeout;
     let header_timeout = std::time::Duration::from_millis(options.header_read_ms);
     let idle_timeout = std::time::Duration::from_millis(options.idle_keep_alive_ms);
     let (serial_gate, active_handler_tasks, stop_notice) = {
@@ -311,12 +328,13 @@ where
         connection.as_mut(),
         |connection| connection.graceful_shutdown(),
         &asked,
+        opened + header_timeout,
         stop_notice,
     );
     tokio::time::timeout_at(deadline, served)
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "connection deadline exceeded"))?
-        .map_err(io::Error::other)
+        .map_err(connection_failure)
 }
 
 fn apply_default_security_headers(response: &mut Response<Full<Bytes>>, secure_transport: bool) {
@@ -581,25 +599,15 @@ async fn route_response(
             )
         };
         if let Some((mount, subpath, opener)) = static_mount_data {
-            let if_none_match = request
-                .header("If-None-Match")
-                .ok()
-                .and_then(|h| h.get(0).map(str::to_owned));
-            let if_modified_since = request
-                .header("If-Modified-Since")
-                .ok()
-                .and_then(|h| h.get(0).map(str::to_owned));
-            let outcome = crate::web::serve_static_file(
-                &mount,
-                &target,
-                &subpath,
-                &request.method,
-                if_none_match.as_deref(),
-                if_modified_since.as_deref(),
+            return serve_mount(
+                mount,
+                target,
+                subpath,
+                request,
                 options.max_body_bytes,
-                opener.as_ref(),
-            );
-            return static_outcome_to_response(outcome);
+                opener,
+            )
+            .await;
         }
     }
     let body = match status {
@@ -608,6 +616,40 @@ async fn route_response(
         _ => "",
     };
     response_with_allow(status, body, allow.as_deref())
+}
+
+/// The file of `mount` that `request` asks for, read off the transport threads,
+/// so a slow disk holds only its own client.
+async fn serve_mount(
+    mount: crate::web::StaticMount,
+    target: String,
+    subpath: String,
+    request: crate::web::Request,
+    max_body_bytes: usize,
+    opener: crate::web::SharedOpener,
+) -> Response<Full<Bytes>> {
+    let served = tokio::task::spawn_blocking(move || {
+        let condition = |name: &str| {
+            let values = request.header(name).ok()?;
+            values.get(0).map(str::to_owned)
+        };
+        crate::web::serve_static_file(
+            &mount,
+            &target,
+            &subpath,
+            &request.method,
+            condition("If-None-Match").as_deref(),
+            condition("If-Modified-Since").as_deref(),
+            max_body_bytes,
+            opener.as_ref(),
+        )
+    })
+    .await;
+    static_outcome_to_response(
+        served.unwrap_or_else(|error| {
+            crate::web::StaticServeOutcome::InternalError(error.to_string())
+        }),
+    )
 }
 
 fn static_outcome_to_response(outcome: crate::web::StaticServeOutcome) -> Response<Full<Bytes>> {

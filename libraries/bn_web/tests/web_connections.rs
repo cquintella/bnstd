@@ -24,6 +24,9 @@ const WEB: Provider = Provider::new("bn_web").with_companions(&["bn_crypto", "bn
 /// Bounds the wait for a server that says nothing.
 const PATIENCE: Duration = Duration::from_secs(20);
 
+/// The workers of a server with default options.
+const WORKERS: usize = 8;
+
 fn free_port() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind a loopback port");
     listener.local_addr().expect("local address").port()
@@ -144,5 +147,38 @@ fn a_server_goes_on_after_a_connection_no_socket_was_left_for() {
         without_a_place,
         "    Fill(other, 254)\n",
         "ended",
+    );
+}
+
+/// As many connections as a server has workers say nothing while another asks.
+fn beside_silent_ones(port: u16) -> String {
+    let silent: Vec<TcpStream> = (0..WORKERS).map(|_| connect(port)).collect();
+    let mut client = connect(port);
+    client
+        .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .expect("write the request");
+    let mut reply = String::new();
+    client.read_to_string(&mut reply).expect("read the reply");
+    let open = silent
+        .iter()
+        .filter(|stream| {
+            stream.set_nonblocking(true).expect("do not wait");
+            (&**stream)
+                .read(&mut [0_u8; 1])
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::WouldBlock)
+        })
+        .count();
+    format!("{} {open}", reply.ends_with("served"))
+}
+
+/// The answer comes while the silent connections are still open, so it did not
+/// wait for the server to give them up.
+#[test]
+fn silent_connections_do_not_keep_the_others_waiting() {
+    assert_served(
+        "web-connections-silent",
+        beside_silent_ones,
+        "    Fill(other, 0)\n",
+        &format!("true {WORKERS}"),
     );
 }

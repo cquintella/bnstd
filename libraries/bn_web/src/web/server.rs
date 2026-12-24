@@ -244,9 +244,8 @@ pub struct ServerState {
     /// Tells each connection how far `Stop` has gone.
     stop_phase: tokio::sync::watch::Sender<super::StopPhase>,
     listener: Option<std::thread::JoinHandle<()>>,
-    connection_workers: Vec<std::thread::JoinHandle<()>>,
-    work_sender: Option<std::sync::mpsc::SyncSender<ConnectionWork>>,
-    http_runtime: Option<std::sync::Arc<tokio::runtime::Runtime>>,
+    /// Serves the connections, from the start to the end of the drain.
+    runtime: Option<super::listener::ServerRuntime>,
     /// The bytes of the request bodies this server holds.
     bodies: bn_provider_abi::budget::SharedBytes,
     /// One permit: without a queue, handlers run one at a time
@@ -284,8 +283,6 @@ impl std::fmt::Debug for ServerState {
     }
 }
 
-pub type ConnectionWork = Box<dyn FnOnce() + Send + 'static>;
-
 impl Default for ServerState {
     fn default() -> Self {
         Self::new()
@@ -306,9 +303,7 @@ impl ServerState {
             active_connections: 0,
             stop_phase: tokio::sync::watch::Sender::default(),
             listener: None,
-            connection_workers: Vec::new(),
-            work_sender: None,
-            http_runtime: None,
+            runtime: None,
             bodies: bn_provider_abi::budget::SharedBytes::new(
                 crate::web_limits().bodies_in_flight_bytes,
             ),
@@ -453,66 +448,12 @@ impl ServerState {
         self.started = true;
         Ok(())
     }
-    pub fn install_worker_pool(&mut self) -> Result<(), WebFailure> {
-        if self.work_sender.is_some() {
-            return Err(WebFailure::InvalidArgument(
-                "server worker pool is already installed".into(),
-            ));
-        }
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(self.options.worker_count)
-            .enable_io()
-            .enable_time()
-            .build()
-            .map_err(|_| WebFailure::InvalidArgument("failed to start server runtime".into()))?;
-        let (sender, receiver) = std::sync::mpsc::sync_channel(self.options.pending_work);
-        let receiver = std::sync::Arc::new(std::sync::Mutex::new(receiver));
-        let mut workers = Vec::with_capacity(self.options.worker_count);
-        for index in 0..self.options.worker_count {
-            let worker_receiver = std::sync::Arc::clone(&receiver);
-            let exit_notice = self.drain_signal.notify_on_drop();
-            let worker = std::thread::Builder::new()
-                .name(format!("bnweb-worker-{index}"))
-                .spawn(move || {
-                    let _exit_notice = exit_notice;
-                    loop {
-                        let work = match worker_receiver.lock() {
-                            Ok(receiver) => receiver.recv(),
-                            Err(_) => return,
-                        };
-                        match work {
-                            Ok(work) => {
-                                let _ =
-                                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
-                            }
-                            Err(_) => return,
-                        }
-                    }
-                })
-                .map_err(|_| {
-                    WebFailure::InvalidArgument("failed to start server worker pool".into())
-                })?;
-            workers.push(worker);
-        }
-        self.work_sender = Some(sender);
-        self.http_runtime = Some(std::sync::Arc::new(runtime));
-        self.serial_gate = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
-        self.connection_workers.extend(workers);
-        Ok(())
+    pub(super) fn install_runtime(&mut self, runtime: super::listener::ServerRuntime) {
+        self.runtime = Some(runtime);
     }
-    pub fn submit_connection_work(&self, work: ConnectionWork) -> Result<(), &'static str> {
-        let sender = self
-            .work_sender
-            .as_ref()
-            .ok_or("server worker pool is unavailable")?;
-        sender.try_send(work).map_err(|error| match error {
-            std::sync::mpsc::TrySendError::Full(_) => "server worker queue is full",
-            std::sync::mpsc::TrySendError::Disconnected(_) => "server worker pool is unavailable",
-        })
-    }
-    #[must_use]
-    pub fn http_runtime(&self) -> Option<std::sync::Arc<tokio::runtime::Runtime>> {
-        self.http_runtime.clone()
+    /// The runtime of a server that drained, to end it without the state lock.
+    pub(super) fn take_runtime(&mut self) -> Option<super::listener::ServerRuntime> {
+        self.runtime.take()
     }
     /// The share of one request in the bodies this server holds.
     pub(crate) fn body_share(&self) -> bn_provider_abi::budget::Share {
@@ -525,7 +466,7 @@ impl ServerState {
         std::sync::Arc::clone(&self.active_handler_tasks)
     }
     /// What `Server.Stop` waits on: it is notified when a connection, handler
-    /// task, worker or listener ends.
+    /// task or listener ends.
     #[must_use]
     pub fn drain_signal(&self) -> std::sync::Arc<super::DrainSignal> {
         std::sync::Arc::clone(&self.drain_signal)
@@ -655,42 +596,6 @@ impl ServerState {
         self.listener = Some(listener);
         Ok(())
     }
-    #[cfg(test)]
-    pub(crate) fn track_connection_worker(&mut self, worker: std::thread::JoinHandle<()>) {
-        self.connection_workers.push(worker);
-    }
-    pub fn run_connection_worker<F>(state: &std::sync::Arc<std::sync::Mutex<Self>>, work: F)
-    where
-        F: FnOnce(),
-    {
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
-        if let Ok(mut server) = state.lock() {
-            server.release_connection();
-        }
-    }
-    #[cfg(test)]
-    pub(crate) fn tracked_worker_count(&self) -> usize {
-        self.connection_workers.len()
-    }
-    #[cfg(test)]
-    pub(crate) fn worker_capacity_available(&self) -> bool {
-        self.connection_workers.len() < self.options.worker_count
-    }
-    pub(crate) fn reap_finished_workers(&mut self) {
-        let mut unfinished = Vec::with_capacity(self.connection_workers.len());
-        for worker in self.connection_workers.drain(..) {
-            if worker.is_finished() {
-                let _ = worker.join();
-            } else {
-                unfinished.push(worker);
-            }
-        }
-        self.connection_workers = unfinished;
-    }
-    pub(crate) fn workers_finished(&mut self) -> bool {
-        self.reap_finished_workers();
-        self.connection_workers.is_empty()
-    }
     pub(crate) fn begin_stop(&mut self, timeout_ms: i128) -> Result<(), WebFailure> {
         if !(1..=60_000).contains(&timeout_ms) {
             return Err(stop_timeout_outside_bounds());
@@ -700,8 +605,6 @@ impl ServerState {
         }
         self.stopping = true;
         self.pending = 0;
-        self.work_sender.take();
-        self.http_runtime.take();
         // Requests still waiting for their turn answer 503.
         self.serial_gate.close();
         self.stop_phase.send_replace(super::StopPhase::Draining);
@@ -712,7 +615,6 @@ impl ServerState {
         if self.closed {
             return Ok(());
         }
-        self.reap_finished_workers();
         if self.active_handler_tasks.running() != 0 {
             return Err(StopPending::Handlers);
         }
@@ -815,125 +717,6 @@ impl ServerState {
         self.finish_request();
         Ok(())
     }
-}
-
-/// How long the listener rests after an accept that failed. The process had no
-/// socket left, or the client gave up: the next one may be served.
-const ACCEPT_RETRY: std::time::Duration = std::time::Duration::from_millis(25);
-
-/// Held by the listener thread: a panic there leaves the server failed, so its
-/// status does not say that it still accepts.
-pub(super) struct ListenerGuard(pub(super) std::sync::Arc<std::sync::Mutex<ServerState>>);
-
-impl Drop for ListenerGuard {
-    fn drop(&mut self) {
-        if std::thread::panicking() {
-            self.0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .mark_failed();
-        }
-    }
-}
-
-/// Spawns the background listener thread and attaches it to the server state.
-pub fn spawn_listener_thread(
-    state: &std::sync::Arc<std::sync::Mutex<ServerState>>,
-    listener: bn_core_net::TcpListener,
-    handler: crate::http::Handler,
-    tls_config: Option<std::sync::Arc<rustls::ServerConfig>>,
-) -> Result<(), WebFailure> {
-    let accept_state = std::sync::Arc::clone(state);
-    let exit_notice = accept_state
-        .lock()
-        .ok()
-        .map(|server| server.drain_signal().notify_on_drop());
-    let thread_name = if tls_config.is_some() {
-        "bnweb-tls-listener"
-    } else {
-        "bnweb-listener"
-    };
-    let listener_handle = std::thread::Builder::new()
-        .name(thread_name.into())
-        .spawn(move || {
-            let _exit_notice = exit_notice;
-            let _guard = ListenerGuard(std::sync::Arc::clone(&accept_state));
-            loop {
-                let stopped = accept_state
-                    .lock()
-                    .map_or(true, |server| server.is_stopping() || server.is_closed());
-                if stopped {
-                    break;
-                }
-                match listener.accept_timeout(std::time::Duration::from_millis(25)) {
-                    Ok(Some(stream)) => {
-                        let admitted = accept_state
-                            .lock()
-                            .is_ok_and(|mut server| server.admit_connection().is_ok());
-                        if !admitted {
-                            continue;
-                        }
-                        let Some(http_runtime) = accept_state
-                            .lock()
-                            .ok()
-                            .and_then(|server| server.http_runtime())
-                        else {
-                            if let Ok(mut server) = accept_state.lock() {
-                                server.release_connection();
-                            }
-                            continue;
-                        };
-                        let connection_state = std::sync::Arc::clone(&accept_state);
-                        let connection_handler = std::sync::Arc::clone(&handler);
-                        let tls = tls_config.clone();
-                        let work: ConnectionWork = Box::new(move || {
-                            ServerState::run_connection_worker(&connection_state, || {
-                                let result = if let Some(tls) = &tls {
-                                    crate::http::serve_tls_connection_with_runtime(
-                                        stream,
-                                        std::sync::Arc::clone(&connection_state),
-                                        std::sync::Arc::clone(tls),
-                                        Some(connection_handler),
-                                        &http_runtime,
-                                    )
-                                } else {
-                                    crate::http::serve_connection_with_runtime(
-                                        stream,
-                                        std::sync::Arc::clone(&connection_state),
-                                        Some(connection_handler),
-                                        &http_runtime,
-                                    )
-                                };
-                                if let Err(error) = result
-                                    && let Ok(mut server) = connection_state.lock()
-                                {
-                                    server.record_connection_error(
-                                        error.kind() == std::io::ErrorKind::TimedOut,
-                                    );
-                                }
-                            });
-                        });
-                        if !accept_state
-                            .lock()
-                            .is_ok_and(|server| server.submit_connection_work(work).is_ok())
-                            && let Ok(mut server) = accept_state.lock()
-                        {
-                            server.release_connection();
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(_) => std::thread::sleep(ACCEPT_RETRY),
-                }
-            }
-        })
-        .map_err(|_| {
-            WebFailure::InvalidArgument(crate::catalog::text("server.listener_spawn_failed").into())
-        })?;
-    state
-        .lock()
-        .map_err(|_| WebFailure::ServerStateUnavailable)?
-        .install_listener(listener_handle)
-        .map_err(|reason| WebFailure::InvalidArgument(reason.into()))
 }
 
 /// What still runs when a server is asked to finish stopping.

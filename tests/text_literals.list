@@ -159,7 +159,6 @@ libraries/bn_web/src/http.rs	prose	server is stopping
 libraries/bn_web/src/http.rs	prose	server state unavailable
 libraries/bn_web/src/http.rs	prose	server state unavailable
 libraries/bn_web/src/http.rs	prose	server state unavailable
-libraries/bn_web/src/http.rs	prose	server state unavailable
 libraries/bn_web/src/http.rs	prose	static file exceeds configured body limit
 libraries/bn_web/src/lib.rs	identifier	BNWeb
 libraries/bn_web/src/lib.rs	identifier	BNWeb.binding
@@ -194,8 +193,6 @@ libraries/bn_web/src/web.rs	prose	request body exceeds declared limit
 libraries/bn_web/src/web.rs	prose	request headers exceed bounds
 libraries/bn_web/src/web.rs	prose	request target must be an origin-form path
 libraries/bn_web/src/web/drain.rs	prose	server listener is already installed
-libraries/bn_web/src/web/server.rs	prose	failed to start server runtime
-libraries/bn_web/src/web/server.rs	prose	failed to start server worker pool
 libraries/bn_web/src/web/server.rs	prose	invalid route
 libraries/bn_web/src/web/server.rs	prose	rate limit exceeded
 libraries/bn_web/src/web/server.rs	prose	server connection limit reached
@@ -206,10 +203,6 @@ libraries/bn_web/src/web/server.rs	prose	server listener is already installed
 libraries/bn_web/src/web/server.rs	prose	server options are outside the configured bounds
 libraries/bn_web/src/web/server.rs	prose	server request queue is full
 libraries/bn_web/src/web/server.rs	prose	server request queue is full
-libraries/bn_web/src/web/server.rs	prose	server worker pool is already installed
-libraries/bn_web/src/web/server.rs	prose	server worker pool is unavailable
-libraries/bn_web/src/web/server.rs	prose	server worker pool is unavailable
-libraries/bn_web/src/web/server.rs	prose	server worker queue is full
 libraries/bn_web/src/web/server.rs	prose	stop timeout is outside 1..60000 ms
 libraries/bn_web/src/web/static_files.rs	prose	application/javascript; charset=utf-8
 libraries/bn_web/src/web/static_files.rs	prose	directory cannot be empty

@@ -160,6 +160,11 @@ turn or for its body answers `503`. A connection that asked for nothing yet
 closes at once. At the timeout the connections left are cut and the call is
 `Web.TIMEOUT`.
 
+A connection that waits holds no thread: silent clients do not keep the server
+from the others. One whose first request is not complete `headerReadMs` after it
+opened, or after its TLS handshake, is closed without an answer, whatever it sent
+until then.
+
 ### Static directories
 
 `Server.Static(prefix, directory)` serves the files of `directory` under

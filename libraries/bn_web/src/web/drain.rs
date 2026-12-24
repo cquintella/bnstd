@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 const DRAIN_RECHECK: Duration = Duration::from_millis(10);
 
 /// What a drain waits on: whatever it is waiting for (a connection, a handler
-/// task, a worker or the listener ending) calls [`DrainSignal::notify`]. The
+/// task or the listener ending) calls [`DrainSignal::notify`]. The
 /// generation counter means a notice sent between the drain's check and its
 /// wait is not lost.
 #[derive(Debug, Default)]
@@ -220,23 +220,17 @@ fn drain_within(
         };
         match result {
             Ok(()) => {
-                let workers_finished = state
-                    .lock()
-                    .map_err(|_| WebFailure::ServerStateUnavailable)?
-                    .workers_finished();
-                if !workers_finished {
-                    if std::time::Instant::now() >= deadline {
-                        return Err(WebFailure::WorkerDrainTimeout);
-                    }
-                    signal.wait_for_change(seen, deadline);
-                    continue;
-                }
-                if close {
-                    state
+                let runtime = {
+                    let mut server = state
                         .lock()
-                        .map_err(|_| WebFailure::ServerStateUnavailable)?
-                        .mark_closed();
-                }
+                        .map_err(|_| WebFailure::ServerStateUnavailable)?;
+                    if close {
+                        server.mark_closed();
+                    }
+                    server.take_runtime()
+                };
+                // Its threads may still end a task that needs the state lock.
+                drop(runtime);
                 return Ok(());
             }
             Err(pending @ (StopPending::Connections | StopPending::Handlers)) => {
@@ -261,21 +255,10 @@ mod tests {
     #[test]
     fn drain_server_times_out_without_holding_the_state_lock() {
         let state = Arc::new(Mutex::new(ServerState::new()));
-        let release = Arc::new(AtomicBool::new(false));
         {
             let mut server = state.lock().unwrap();
             server.start().unwrap();
             server.admit_connection().unwrap();
-        }
-        let worker_release = std::sync::Arc::clone(&release);
-        let worker = std::thread::spawn(move || {
-            while !worker_release.load(Ordering::Acquire) {
-                std::thread::yield_now();
-            }
-        });
-        {
-            let mut server = state.lock().unwrap();
-            server.track_connection_worker(worker);
         }
         let started = Instant::now();
         assert_eq!(
@@ -284,19 +267,8 @@ mod tests {
         );
         assert!(started.elapsed() < std::time::Duration::from_secs(1));
 
-        release.store(true, Ordering::Release);
         state.lock().unwrap().release_connection();
-        loop {
-            let finished = {
-                let mut server = state.lock().unwrap();
-                server.reap_finished_workers();
-                server.tracked_worker_count() == 0
-            };
-            if finished {
-                break;
-            }
-            std::thread::yield_now();
-        }
+        drain_server(&state, 1, false).unwrap();
     }
 
     #[test]

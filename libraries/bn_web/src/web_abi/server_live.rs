@@ -204,7 +204,6 @@ pub(super) fn start(ctx: &bn_ctx, handle: u64, listen: Listen) -> Done<()> {
     {
         let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
         state.start_with_options(options)?;
-        state.install_worker_pool()?;
     }
     let handler: crate::http::Handler = Arc::new(move |request, response| {
         program.serve(request, response);

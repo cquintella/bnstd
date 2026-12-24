@@ -392,68 +392,14 @@ fn server_admission_rejects_n_plus_one_with_bounded_pool() {
             ..ServerOptions::default()
         })
         .unwrap();
-    server.install_worker_pool().unwrap();
     server.admit_connection().unwrap();
     server.admit_connection().unwrap();
     assert_eq!(
         server.admit_connection(),
         Err("server connection limit reached")
     );
-    assert_eq!(server.tracked_worker_count(), 1);
-    server.begin_stop(1000).unwrap();
     server.release_connection();
-    server.release_connection();
-    while !server.workers_finished() {
-        std::thread::yield_now();
-    }
-}
-
-#[test]
-fn server_worker_capacity_is_checked_before_spawn() {
-    let mut server = ServerState::new();
-    let options = ServerOptions {
-        worker_count: 1,
-        ..ServerOptions::default()
-    };
-    server.start_with_options(options).unwrap();
-    let worker = std::thread::spawn(|| std::thread::sleep(std::time::Duration::from_millis(20)));
-    server.track_connection_worker(worker);
-    assert!(!server.worker_capacity_available());
-}
-
-#[test]
-fn server_worker_pool_has_fixed_workers_and_bounded_queue() {
-    let mut server = ServerState::new();
-    server
-        .start_with_options(ServerOptions {
-            worker_count: 1,
-            pending_work: 1,
-            ..ServerOptions::default()
-        })
-        .unwrap();
-    server.install_worker_pool().unwrap();
-    assert_eq!(server.tracked_worker_count(), 1);
-
-    let (started_sender, started_receiver) = std::sync::mpsc::channel();
-    let (release_sender, release_receiver) = std::sync::mpsc::channel();
-    server
-        .submit_connection_work(Box::new(move || {
-            started_sender.send(()).unwrap();
-            release_receiver.recv().unwrap();
-        }))
-        .unwrap();
-    started_receiver.recv().unwrap();
-    server.submit_connection_work(Box::new(|| {})).unwrap();
-    assert_eq!(
-        server.submit_connection_work(Box::new(|| {})),
-        Err("server worker queue is full")
-    );
-
-    server.begin_stop(1000).unwrap();
-    release_sender.send(()).unwrap();
-    while !server.workers_finished() {
-        std::thread::yield_now();
-    }
+    server.admit_connection().unwrap();
 }
 
 /// Without a queue, one handler runs at a time; `Stop` closes the gate so
@@ -462,7 +408,6 @@ fn server_worker_pool_has_fixed_workers_and_bounded_queue() {
 fn the_serial_gate_admits_one_handler_and_closes_on_stop() {
     let mut server = ServerState::new();
     server.start().unwrap();
-    server.install_worker_pool().unwrap();
     let gate = server.serial_gate();
     let turn = gate.try_acquire().expect("first handler turn");
     assert!(gate.try_acquire().is_err(), "a second handler waits");
@@ -470,9 +415,6 @@ fn the_serial_gate_admits_one_handler_and_closes_on_stop() {
     drop(gate.try_acquire().expect("the turn is reusable"));
     server.begin_stop(1000).unwrap();
     assert!(gate.is_closed());
-    while !server.workers_finished() {
-        std::thread::yield_now();
-    }
 }
 
 #[test]

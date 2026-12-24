@@ -1,0 +1,156 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! The transport of a running server: the thread that accepts connections, and
+//! the runtime that serves each one as a task, so a connection that waits holds
+//! no thread.
+
+use std::io;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use tokio::runtime::{Handle, Runtime};
+
+use super::ServerState;
+use crate::web_error::WebFailure;
+
+/// How long the listener waits for a client before it looks for a stop.
+const ACCEPT_WAIT: Duration = Duration::from_millis(25);
+
+/// How long the listener rests after an accept that failed. The process had no
+/// socket left, or the client gave up: the next one may be served.
+const ACCEPT_RETRY: Duration = Duration::from_millis(25);
+
+/// The threads that serve the connections of one server.
+#[derive(Debug)]
+pub(super) struct ServerRuntime(Option<Runtime>);
+
+impl ServerRuntime {
+    fn new(threads: usize) -> io::Result<(Self, Handle)> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(threads)
+            .thread_name("bnweb-worker")
+            .enable_io()
+            .enable_time()
+            .build()?;
+        let tasks = runtime.handle().clone();
+        Ok((Self(Some(runtime)), tasks))
+    }
+}
+
+impl Drop for ServerRuntime {
+    /// Does not wait: the last owner of the server may be one of its own tasks,
+    /// where waiting for a runtime panics. A server that stopped has no
+    /// connection left here.
+    fn drop(&mut self) {
+        if let Some(runtime) = self.0.take() {
+            runtime.shutdown_background();
+        }
+    }
+}
+
+/// The place of one connection in the limit of its server, given back when the
+/// connection ends, also by a panic.
+pub(super) struct ConnectionPlace(Arc<Mutex<ServerState>>);
+
+impl ConnectionPlace {
+    /// `None` when the server has no place left or takes no more connections.
+    pub(super) fn take(server: &Arc<Mutex<ServerState>>) -> Option<Self> {
+        locked(server).admit_connection().ok()?;
+        Some(Self(Arc::clone(server)))
+    }
+}
+
+impl Drop for ConnectionPlace {
+    fn drop(&mut self) {
+        locked(&self.0).release_connection();
+    }
+}
+
+/// Held by the listener thread: a panic there leaves the server failed, so its
+/// status does not say that it still accepts.
+pub(super) struct ListenerGuard(pub(super) Arc<Mutex<ServerState>>);
+
+impl Drop for ListenerGuard {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            locked(&self.0).mark_failed();
+        }
+    }
+}
+
+fn locked(server: &Mutex<ServerState>) -> MutexGuard<'_, ServerState> {
+    server.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Serves `stream` to its end; the socket closes before its place is given back.
+async fn serve(
+    stream: bn_core_net::TcpStream,
+    place: ConnectionPlace,
+    tls: Option<Arc<rustls::ServerConfig>>,
+    handler: crate::http::Handler,
+) {
+    let served = crate::http::serve_stream(stream, Arc::clone(&place.0), tls, Some(handler)).await;
+    if let Err(error) = served {
+        locked(&place.0).record_connection_error(error.kind() == io::ErrorKind::TimedOut);
+    }
+}
+
+/// Starts the transport of a started server: its runtime and the thread that
+/// accepts from `listener`.
+pub fn spawn_listener_thread(
+    state: &Arc<Mutex<ServerState>>,
+    listener: bn_core_net::TcpListener,
+    handler: crate::http::Handler,
+    tls_config: Option<Arc<rustls::ServerConfig>>,
+) -> Result<(), WebFailure> {
+    let accept_state = Arc::clone(state);
+    let (exit_notice, threads) = {
+        let server = locked(state);
+        (
+            server.drain_signal().notify_on_drop(),
+            server.options().worker_count,
+        )
+    };
+    let (runtime, tasks) = ServerRuntime::new(threads).map_err(|_| {
+        WebFailure::InvalidArgument(crate::catalog::text("server.runtime_failed").into())
+    })?;
+    let thread_name = if tls_config.is_some() {
+        "bnweb-tls-listener"
+    } else {
+        "bnweb-listener"
+    };
+    let accepting = std::thread::Builder::new()
+        .name(thread_name.into())
+        .spawn(move || {
+            let _exit_notice = exit_notice;
+            let _guard = ListenerGuard(Arc::clone(&accept_state));
+            while !locked(&accept_state).is_stopping() {
+                match listener.accept_timeout(ACCEPT_WAIT) {
+                    Ok(Some(stream)) => {
+                        // Without a place, the stream closes here.
+                        if let Some(place) = ConnectionPlace::take(&accept_state) {
+                            tasks.spawn(serve(
+                                stream,
+                                place,
+                                tls_config.clone(),
+                                Arc::clone(&handler),
+                            ));
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(_) => std::thread::sleep(ACCEPT_RETRY),
+                }
+            }
+        })
+        .map_err(|_| {
+            WebFailure::InvalidArgument(crate::catalog::text("server.listener_spawn_failed").into())
+        })?;
+    let mut server = locked(state);
+    server.install_runtime(runtime);
+    server
+        .install_listener(accepting)
+        .map_err(|reason| WebFailure::InvalidArgument(reason.into()))
+}

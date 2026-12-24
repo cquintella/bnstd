@@ -97,3 +97,52 @@ fn opt_in_concurrent_handler_timeout_maps_to_request_timeout() {
         "{response}"
     );
 }
+
+/// Serves one connection that sends `said` and then waits; answers how the
+/// server ended it.
+fn ended_after(said: &[u8]) -> Option<std::io::ErrorKind> {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind a silent listener");
+    let mut client = std::net::TcpStream::connect(listener.local_addr().expect("local address"))
+        .expect("connect the silent client");
+    client.write_all(said).expect("write a part of a request");
+    let (stream, _) = listener.accept().expect("accept the silent client");
+    let mut state = ServerState::new();
+    state
+        .start_with_options(crate::web::ServerOptions {
+            header_read_ms: 100,
+            connection_total_ms: 20_000,
+            ..crate::web::ServerOptions::default()
+        })
+        .expect("start");
+    let started = std::time::Instant::now();
+    let served = serve_connection_with_handler(
+        TcpStream::from_std(stream).expect("tcp stream"),
+        Arc::new(Mutex::new(state)),
+        None,
+    );
+    assert!(started.elapsed() < Duration::from_secs(10), "{said:?}");
+    let mut told = Vec::new();
+    client
+        .read_to_end(&mut told)
+        .expect("the connection closed");
+    assert!(!told.starts_with(b"HTTP/"), "answered {said:?}");
+    served.err().map(|error| error.kind())
+}
+
+/// `headerReadMs` counts from the start of the connection: before the first
+/// byte, and while the bytes may still be the preface of HTTP/2.
+#[test]
+fn a_connection_without_a_whole_request_ends_at_the_header_timeout() {
+    for said in [
+        &b""[..],
+        b"PRI * HTTP/2.0\r\n",
+        b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n",
+        b"GET / HTTP/1.1\r\nHost: local",
+    ] {
+        assert_eq!(
+            ended_after(said),
+            Some(std::io::ErrorKind::TimedOut),
+            "{said:?}"
+        );
+    }
+}

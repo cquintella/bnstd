@@ -25,6 +25,7 @@ session.key_limit.cause = a session holds at most 64 keys
 session.entropy_unavailable = session entropy provider unavailable
 response.session_cookie_failed = session cookie failed
 queue.closed = handler queue closed
+server.runtime_failed = failed to start server runtime
 server.listener_spawn_failed = failed to spawn listener thread
 server.state_unavailable = server state unavailable
 server.options_not_live = ServerOptions handle is not live

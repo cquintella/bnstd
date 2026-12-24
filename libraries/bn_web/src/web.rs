@@ -717,6 +717,8 @@ pub use drain::{DrainNotice, DrainSignal, HandlerTasks, StopNotice, StopPhase, d
 pub mod client;
 mod client_forms;
 pub(crate) mod html_nesting;
+mod listener;
+pub use listener::spawn_listener_thread;
 #[cfg(test)]
 pub(crate) mod policy_opener;
 mod server;
@@ -725,10 +727,7 @@ pub(crate) mod static_files;
 pub mod url;
 pub use client::{ClientAccess, RequestOutcome, Transfer, TransferOutcome};
 pub use client_forms::{Fields, Form, Headers, Query};
-pub use server::{
-    ConnectionWork, SERVER_OPTION_INTEGERS, ServerOptions, ServerState, ServerStats, ServerStatus,
-    spawn_listener_thread,
-};
+pub use server::{SERVER_OPTION_INTEGERS, ServerOptions, ServerState, ServerStats, ServerStatus};
 pub use static_files::{
     SharedOpener, StaticFileContent, StaticFileError, StaticFileOpener, StaticMount,
     StaticServeOutcome, serve_static_file,
