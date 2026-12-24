@@ -547,3 +547,21 @@ END FUNCTION",
         "CORE.Task 1 AWAIT the task result does not match the expected AWAIT type\nthe task returned a value of another type, and it stays for an AWAIT of that type\nTRUE TRUE TRUE 1\nkept 5 2\n",
     );
 }
+
+/// Contract: `AWAIT ticket(timeoutMs)`
+#[test]
+fn an_await_followed_by_as_names_the_result_of_its_ticket() {
+    holds(
+        "contract-await-as",
+        "ASYNC FUNCTION Twice(n AS INTEGER) AS INTEGER OR Error
+    RETURN n * 2
+END FUNCTION",
+        "    LET queue AS Dispatch.Queue = Made(Dispatch.Queue.Serial())
+    LET ticket AS Dispatch.Ticket OR Error = ASYNC queue Twice(21)
+    IF ticket IS Error THEN
+        STOP 1
+    END IF
+    PRINT AWAIT ticket(20000) AS INTEGER, AWAIT ticket(20000) AS STRING IS Error",
+        "42 TRUE\n",
+    );
+}
