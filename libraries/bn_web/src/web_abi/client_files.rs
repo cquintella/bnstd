@@ -23,6 +23,7 @@ use super::handles::{ReplyValue, active_client, publish};
 use super::outcome::{Done, Fail, text};
 use super::static_reader::read_static_with_ctx;
 use crate::catalog::generated::web as txt;
+use crate::web::ClientReply;
 use crate::web::static_files::StaticFileError;
 use crate::web_error::WebFailure;
 
@@ -30,6 +31,8 @@ use crate::web_error::WebFailure;
 const SUCCESS: std::ops::RangeInclusive<u16> = 200..=299;
 /// The status of a reply that carries the range asked for.
 const PARTIAL_CONTENT: u16 = 206;
+const CONTENT_RANGE: &str = "content-range";
+const BYTES_UNIT: &str = "bytes";
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum DownloadMode {
@@ -103,6 +106,50 @@ fn local_part(ctx: &bn_ctx, path: &str, maximum: usize) -> Result<Vec<u8>, WebFa
     }
 }
 
+/// Whether the only `Content-Range` of `reply` says that its body is the rest of
+/// a file of which `local` bytes are here: it starts at `local`, is as long as the
+/// range and reaches the end of the file when the server says where that is.
+fn follows(reply: &ClientReply, local: usize) -> bool {
+    let mut ranges = reply
+        .headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case(CONTENT_RANGE));
+    let (Some((_, range)), None) = (ranges.next(), ranges.next()) else {
+        return false;
+    };
+    let Some((start, end, total)) = byte_range(range) else {
+        return false;
+    };
+    let size = local.saturating_add(reply.body.len());
+    // A range names its last byte, so an empty part cannot be written as one.
+    start == local && end.checked_add(1) == Some(size) && total.is_none_or(|total| total == size)
+}
+
+/// The first byte, the last byte and the size of `bytes 8-11/12`; the size is
+/// `None` for `*`.
+fn byte_range(range: &str) -> Option<(usize, usize, Option<usize>)> {
+    let (unit, range) = range.trim().split_once(' ')?;
+    if !unit.eq_ignore_ascii_case(BYTES_UNIT) {
+        return None;
+    }
+    let (part, total) = range.split_once('/')?;
+    let (start, end) = part.split_once('-')?;
+    let total = match total {
+        "*" => None,
+        total => Some(digits(total)?),
+    };
+    Some((digits(start)?, digits(end)?, total))
+}
+
+/// A number written with digits only; `str::parse` alone takes a sign.
+fn digits(text: &str) -> Option<usize> {
+    if text.bytes().all(|byte| byte.is_ascii_digit()) {
+        text.parse().ok()
+    } else {
+        None
+    }
+}
+
 /// The arguments the file members share.
 #[derive(Clone, Copy)]
 struct FileTransfer {
@@ -149,6 +196,15 @@ impl FileTransfer {
         .reply(ctx)?;
         if !SUCCESS.contains(&reply.status) {
             return Err(WebFailure::HttpStatus(i128::from(reply.status)).into());
+        }
+        if mode == DownloadMode::Resume
+            && reply.status == PARTIAL_CONTENT
+            && !follows(&reply, existing.len())
+        {
+            return Err(WebFailure::HttpFailed(
+                crate::catalog::text("client.part_does_not_follow").into(),
+            )
+            .into());
         }
         let kept: &[u8] = if reply.status == PARTIAL_CONTENT {
             &existing

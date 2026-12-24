@@ -411,6 +411,13 @@ Client transfer methods:
 - `Client.UseRetry(retry AS RetryPolicy) AS VOID OR Error`
 - `Client.UseAddresses(family AS INTEGER) AS VOID OR Error`
 - HTTP verbs: `Get`, `GetDecoded`, `GetQuery`, `Head`, `Delete`, `Options`, `Post`, `PostBytes`, `PostFields`, `PostForm`, `PostJson`, `Put`, `PutBytes`, `PutFile`, `Patch`, `PatchBytes`, `RequestMethod`, `Download`, `DownloadReplace`, `DownloadResume`, `DownloadDecoded`, and their `*WithHeaders` variants taking `headers AS Headers` before `maximum`.
+- `DownloadResume` asks for the bytes after those of the local file. A `206` is
+  joined to the file only when its one `Content-Range` starts at the local size,
+  is as long as the body and reaches the end of the file, if the server gives its
+  size; otherwise the call is `Web.HTTP_FAILED`. A `200` replaces the file. On
+  any `Error` the local file stays as it was. The client keeps no validator of
+  the local file: a program that has one sends `If-Range` by
+  `DownloadResumeWithHeaders`.
 - **Decoded transfers (`GetDecoded`, `DownloadDecoded`, and `*WithHeaders` variants)** (BDFL decision, 2026-12-22; 2026-12-23): send `Accept-Encoding: gzip, deflate` unless the caller supplied `Accept-Encoding`; decode `gzip` and `deflate` responses while enforcing `maximum` on the decoded byte count (`Web.BODY_TOO_LARGE` on overflow); pass through `identity` or unencoded responses unchanged; reject unknown `Content-Encoding` tokens with `Web.UNSUPPORTED_ENCODING`. For `GetDecoded*`, the returned `ClientReply` holds the decoded body (`BodyText`/`BodyBytes` return the decoded payload directly) and `BodySize` reports the decoded byte length. For `DownloadDecoded*`, the decoded bytes are written to the destination file.
 
 #### Cookies a client receives (0.7.7)

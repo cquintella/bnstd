@@ -72,7 +72,7 @@ fn spawn_files_server(expected_requests: usize) -> (u16, thread::JoinHandle<()>)
                         .any(|l| l.to_ascii_lowercase().starts_with("range: bytes=5-"));
                     if has_range {
                         drop(stream.write_all(
-                            b"HTTP/1.1 206 Partial Content\r\nContent-Length: 5\r\nConnection: close\r\n\r\nWORLD",
+                            b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 5-9/10\r\nContent-Length: 5\r\nConnection: close\r\n\r\nWORLD",
                         ));
                     } else {
                         drop(stream.write_all(
