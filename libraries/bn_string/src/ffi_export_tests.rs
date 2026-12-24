@@ -21,30 +21,44 @@ extern "C" fn failing_string_bytes(
 #[test]
 fn module_to_number_exports_fail_closed_on_negative_inputs() {
     let misaligned_ctx = ptr::without_provenance::<bn_ctx>(1);
-    assert_eq!(bn_string_native_to_number_kind(ptr::null(), ptr::null()), 0);
-    assert_eq!(bn_string_native_to_int32(ptr::null(), ptr::null()), 0);
-    assert_eq!(bn_string_native_to_int64(ptr::null(), ptr::null()), 0);
     assert_eq!(
-        bn_string_native_to_float(ptr::null(), ptr::null()).to_bits(),
-        0.0_f64.to_bits()
+        bn_string_native_to_number_kind(ptr::null(), ptr::null()),
+        Err(BN_STOP)
+    );
+    assert_eq!(
+        bn_string_native_to_int32(ptr::null(), ptr::null()),
+        Err(BN_STOP)
+    );
+    assert_eq!(
+        bn_string_native_to_int64(ptr::null(), ptr::null()),
+        Err(BN_STOP)
+    );
+    assert_eq!(
+        bn_string_native_to_float(ptr::null(), ptr::null()).map(f64::to_bits),
+        Err(BN_STOP)
     );
 
     assert_eq!(
         bn_string_native_to_number_kind(misaligned_ctx, ptr::null()),
-        0
+        Err(BN_STOP)
     );
-    assert_eq!(bn_string_native_to_int32(misaligned_ctx, ptr::null()), 0);
-    assert_eq!(bn_string_native_to_int64(misaligned_ctx, ptr::null()), 0);
     assert_eq!(
-        bn_string_native_to_float(misaligned_ctx, ptr::null()).to_bits(),
-        0.0_f64.to_bits()
+        bn_string_native_to_int32(misaligned_ctx, ptr::null()),
+        Err(BN_STOP)
+    );
+    assert_eq!(
+        bn_string_native_to_int64(misaligned_ctx, ptr::null()),
+        Err(BN_STOP)
+    );
+    assert_eq!(
+        bn_string_native_to_float(misaligned_ctx, ptr::null()).map(f64::to_bits),
+        Err(BN_STOP)
     );
 
     for bad_string_bytes in [
         invalid_utf8_bytes,
         over_limit_string_bytes,
         failing_string_bytes,
-        stub_string_bytes,
     ] {
         let mut host = minimal_host_table();
         host.string_bytes = bad_string_bytes;
@@ -52,15 +66,42 @@ fn module_to_number_exports_fail_closed_on_negative_inputs() {
         let ctx = make_ctx(&raw const host, &raw mut report);
         assert_eq!(
             bn_string_native_to_number_kind(&raw const ctx, ptr::null()),
-            0
+            Err(BN_STOP)
         );
-        assert_eq!(bn_string_native_to_int32(&raw const ctx, ptr::null()), 0);
-        assert_eq!(bn_string_native_to_int64(&raw const ctx, ptr::null()), 0);
         assert_eq!(
-            bn_string_native_to_float(&raw const ctx, ptr::null()).to_bits(),
-            0.0_f64.to_bits()
+            bn_string_native_to_int32(&raw const ctx, ptr::null()),
+            Err(BN_STOP)
+        );
+        assert_eq!(
+            bn_string_native_to_int64(&raw const ctx, ptr::null()),
+            Err(BN_STOP)
+        );
+        assert_eq!(
+            bn_string_native_to_float(&raw const ctx, ptr::null()).map(f64::to_bits),
+            Err(BN_STOP)
         );
     }
+
+    // A readable text that is no number has the kind `NA` and no number to read.
+    let host = minimal_host_table();
+    let mut report = empty_report();
+    let ctx = make_ctx(&raw const host, &raw mut report);
+    assert_eq!(
+        bn_string_native_to_number_kind(&raw const ctx, ptr::null()),
+        Ok(0)
+    );
+    assert_eq!(
+        bn_string_native_to_int32(&raw const ctx, ptr::null()),
+        Err(BN_STOP)
+    );
+    assert_eq!(
+        bn_string_native_to_int64(&raw const ctx, ptr::null()),
+        Err(BN_STOP)
+    );
+    assert_eq!(
+        bn_string_native_to_float(&raw const ctx, ptr::null()).map(f64::to_bits),
+        Err(BN_STOP)
+    );
 
     let mut wrong_abi_host = minimal_host_table();
     wrong_abi_host.abi_version = ABI_VERSION + 1;
@@ -68,15 +109,15 @@ fn module_to_number_exports_fail_closed_on_negative_inputs() {
     let ctx_bad = make_ctx(&raw const wrong_abi_host, &raw mut report);
     assert_eq!(
         bn_string_native_to_int32(&raw const ctx_bad, ptr::null()),
-        0
+        Err(BN_STOP)
     );
     assert_eq!(
         bn_string_native_to_int64(&raw const ctx_bad, ptr::null()),
-        0
+        Err(BN_STOP)
     );
     assert_eq!(
-        bn_string_native_to_float(&raw const ctx_bad, ptr::null()).to_bits(),
-        0.0_f64.to_bits()
+        bn_string_native_to_float(&raw const ctx_bad, ptr::null()).map(f64::to_bits),
+        Err(BN_STOP)
     );
 }
 
@@ -84,32 +125,36 @@ fn module_to_number_exports_fail_closed_on_negative_inputs() {
 fn string_query_and_number_exports_fail_closed_on_negative_inputs() {
     let misaligned_ctx = ptr::without_provenance::<bn_ctx>(1);
     for bad_ctx in [ptr::null(), misaligned_ctx] {
-        assert_eq!(bn_string_string_len(bad_ctx, 1), 0);
-        assert_eq!(bn_string_string_length(bad_ctx, 1), 0);
-        assert_eq!(bn_string_string_is_empty(bad_ctx, 1), 0);
-        assert_eq!(bn_string_string_contains(bad_ctx, 1, ptr::null()), 0);
+        assert_eq!(bn_string_string_len(bad_ctx, 1), Err(BN_STOP));
+        assert_eq!(bn_string_string_length(bad_ctx, 1), Err(BN_STOP));
+        assert_eq!(bn_string_string_is_empty(bad_ctx, 1), Err(BN_STOP));
+        assert_eq!(
+            bn_string_string_contains(bad_ctx, 1, ptr::null()),
+            Err(BN_STOP)
+        );
         assert_eq!(
             bn_string_string_native_index_of(bad_ctx, 1, ptr::null()),
-            -1
+            Err(BN_STOP)
         );
-        assert_eq!(bn_string_string_native_number_kind(bad_ctx, 1), 0);
-        assert_eq!(bn_string_string_native_number_int32(bad_ctx, 1), 0);
-        assert_eq!(bn_string_string_native_number_int64(bad_ctx, 1), 0);
         assert_eq!(
-            bn_string_string_native_number_float(bad_ctx, 1).to_bits(),
-            0.0_f64.to_bits()
+            bn_string_string_native_number_kind(bad_ctx, 1),
+            Err(BN_STOP)
+        );
+        assert_eq!(
+            bn_string_string_native_number_int32(bad_ctx, 1),
+            Err(BN_STOP)
+        );
+        assert_eq!(
+            bn_string_string_native_number_int64(bad_ctx, 1),
+            Err(BN_STOP)
+        );
+        assert_eq!(
+            bn_string_string_native_number_float(bad_ctx, 1).map(f64::to_bits),
+            Err(BN_STOP)
         );
     }
 
-    let mut state = CountingHost {
-        arc_registrations: AtomicUsize::new(0),
-        string_allocs: AtomicUsize::new(0),
-        string_payload: StringValue::new("hello").unwrap_or_else(|_| unreachable!()),
-        empty_string_payload: StringValue::new("").unwrap_or_else(|_| unreachable!()),
-        tokenizer_payload: std::sync::Mutex::new(
-            TokenizerState::new("a,b", ",").unwrap_or_else(|_| unreachable!()),
-        ),
-    };
+    let mut state = new_counting_host();
     let mut host = minimal_host_table();
     host.arc_resolve = resolve_counting_payload;
     let mut report = empty_report();
@@ -117,33 +162,51 @@ fn string_query_and_number_exports_fail_closed_on_negative_inputs() {
     ctx.host_context = (&raw mut state).cast::<c_void>();
 
     // Valid receiver sanity for length alias and non-numeric number conversions.
-    assert_eq!(bn_string_string_length(&raw const ctx, 1), 5);
-    assert_eq!(bn_string_string_native_number_kind(&raw const ctx, 1), 0);
-    assert_eq!(bn_string_string_native_number_int32(&raw const ctx, 1), 0);
-    assert_eq!(bn_string_string_native_number_int64(&raw const ctx, 1), 0);
+    assert_eq!(bn_string_string_length(&raw const ctx, 1), Ok(5));
     assert_eq!(
-        bn_string_string_native_number_float(&raw const ctx, 1).to_bits(),
-        0.0_f64.to_bits()
+        bn_string_string_native_number_kind(&raw const ctx, 1),
+        Ok(0)
+    );
+    assert_eq!(
+        bn_string_string_native_number_int32(&raw const ctx, 1),
+        Err(BN_STOP)
+    );
+    assert_eq!(
+        bn_string_string_native_number_int64(&raw const ctx, 1),
+        Err(BN_STOP)
+    );
+    assert_eq!(
+        bn_string_string_native_number_float(&raw const ctx, 1).map(f64::to_bits),
+        Err(BN_STOP)
     );
 
     // Invalid handle (99) fails closed across all query and number exports.
-    assert_eq!(bn_string_string_len(&raw const ctx, 99), 0);
-    assert_eq!(bn_string_string_length(&raw const ctx, 99), 0);
-    assert_eq!(bn_string_string_is_empty(&raw const ctx, 99), 0);
+    assert_eq!(bn_string_string_len(&raw const ctx, 99), Err(BN_STOP));
+    assert_eq!(bn_string_string_length(&raw const ctx, 99), Err(BN_STOP));
+    assert_eq!(bn_string_string_is_empty(&raw const ctx, 99), Err(BN_STOP));
     assert_eq!(
         bn_string_string_contains(&raw const ctx, 99, ptr::null()),
-        0
+        Err(BN_STOP)
     );
     assert_eq!(
         bn_string_string_native_index_of(&raw const ctx, 99, ptr::null()),
-        -1
+        Err(BN_STOP)
     );
-    assert_eq!(bn_string_string_native_number_kind(&raw const ctx, 99), 0);
-    assert_eq!(bn_string_string_native_number_int32(&raw const ctx, 99), 0);
-    assert_eq!(bn_string_string_native_number_int64(&raw const ctx, 99), 0);
     assert_eq!(
-        bn_string_string_native_number_float(&raw const ctx, 99).to_bits(),
-        0.0_f64.to_bits()
+        bn_string_string_native_number_kind(&raw const ctx, 99),
+        Err(BN_STOP)
+    );
+    assert_eq!(
+        bn_string_string_native_number_int32(&raw const ctx, 99),
+        Err(BN_STOP)
+    );
+    assert_eq!(
+        bn_string_string_native_number_int64(&raw const ctx, 99),
+        Err(BN_STOP)
+    );
+    assert_eq!(
+        bn_string_string_native_number_float(&raw const ctx, 99).map(f64::to_bits),
+        Err(BN_STOP)
     );
 
     // Valid receiver + invalid needle (invalid UTF-8, >16 MiB, host error) fails closed.
@@ -154,10 +217,13 @@ fn string_query_and_number_exports_fail_closed_on_negative_inputs() {
     ] {
         host.string_bytes = bad_needle;
         ctx.host = &raw const host;
-        assert_eq!(bn_string_string_contains(&raw const ctx, 1, ptr::null()), 0);
+        assert_eq!(
+            bn_string_string_contains(&raw const ctx, 1, ptr::null()),
+            Err(BN_STOP)
+        );
         assert_eq!(
             bn_string_string_native_index_of(&raw const ctx, 1, ptr::null()),
-            -1
+            Err(BN_STOP)
         );
     }
 }
@@ -247,8 +313,7 @@ fn handle_returning_exports_reject_null_ctx_out_and_handles() {
     ];
     for bad_out in [ptr::null_mut(), misaligned_u64] {
         for call in out_calls {
-            assert_eq!(call(&ctx, bad_out), BN_STOP);
-            assert_eq!(report_message(&report), "LIBRARY_CONTRACT_BROKEN");
+            assert_eq!(call(&ctx, bad_out), BN_NULL_ARGUMENT);
         }
     }
 
@@ -377,15 +442,12 @@ fn string_out_exports_and_reset_negative_paths_fail_closed() {
         BN_STOP
     );
     assert!(out_str.is_null());
-    assert_eq!(is_na, 1);
 
     is_na = 0;
     assert_eq!(
         bn_string_string_native_char_at(&raw const ctx, 1, 0, misaligned_str, &raw mut is_na),
-        BN_STOP
+        BN_NULL_ARGUMENT
     );
-    assert_eq!(is_na, 1);
-    assert_eq!(report_message(&report), "LIBRARY_CONTRACT_BROKEN");
 
     for oob in [-1, 5] {
         out_str = ptr::without_provenance_mut::<c_char>(8);
@@ -412,7 +474,6 @@ fn string_out_exports_and_reset_negative_paths_fail_closed() {
         BN_STOP
     );
     assert!(out_str.is_null());
-    assert_eq!(is_na, 1);
     assert_eq!(report_message(&report), "LIBRARY_CONTRACT_BROKEN");
 
     bn_string_tokenizer_reset(ptr::null(), 2);
@@ -425,15 +486,12 @@ fn string_out_exports_and_reset_negative_paths_fail_closed() {
         BN_STOP
     );
     assert!(out_str.is_null());
-    assert_eq!(is_na, 1);
 
     is_na = 0;
     assert_eq!(
         bn_string_tokenizer_native_next(&raw const ctx, 2, misaligned_str, &raw mut is_na),
-        BN_STOP
+        BN_NULL_ARGUMENT
     );
-    assert_eq!(is_na, 1);
-    assert_eq!(report_message(&report), "LIBRARY_CONTRACT_BROKEN");
 }
 
 #[test]
@@ -454,15 +512,13 @@ fn str_case_3_module_case_exports_fail_closed_on_negative_inputs() {
 
         assert_eq!(
             export(&raw const ctx, c"Ab".as_ptr(), misaligned_str),
-            BN_STOP
+            BN_NULL_ARGUMENT
         );
-        assert_eq!(report_message(&report), "LIBRARY_CONTRACT_BROKEN");
 
         assert_eq!(
             export(&raw const ctx, c"Ab".as_ptr(), ptr::null_mut()),
-            BN_STOP
+            BN_NULL_ARGUMENT
         );
-        assert_eq!(report_message(&report), "LIBRARY_CONTRACT_BROKEN");
 
         out_str = ptr::without_provenance_mut::<c_char>(8);
         assert_eq!(

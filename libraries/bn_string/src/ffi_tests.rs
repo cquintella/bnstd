@@ -18,17 +18,12 @@ use bn_abi::HOST_ERR_INVALID_INPUT;
 use bn_core_string::{StringValue, TokenizerState};
 
 use crate::abi_types::{
-    ABI_VERSION, BN_OK, BN_STOP, BnLibraryDestructor, BnStringBytes, HOST_STRING_MAX_BYTES, bn_ctx,
-    bn_host_v1, bn_library_info, bn_report,
+    ABI_VERSION, BN_NULL_ARGUMENT, BN_OK, BN_STOP, BnLibraryDestructor, BnStringBytes,
+    HOST_STRING_MAX_BYTES, bn_ctx, bn_host_v1, bn_library_info, bn_report,
 };
 
 use super::{
-    bn_string_native_to_float, bn_string_native_to_int32, bn_string_native_to_int64,
-    bn_string_native_to_number_kind, bn_string_string_concat, bn_string_string_contains,
-    bn_string_string_destroy, bn_string_string_is_empty, bn_string_string_len,
-    bn_string_string_length, bn_string_string_native_char_at, bn_string_string_native_index_of,
-    bn_string_string_native_number_float, bn_string_string_native_number_int32,
-    bn_string_string_native_number_int64, bn_string_string_native_number_kind,
+    bn_string_string_concat, bn_string_string_destroy, bn_string_string_native_char_at,
     bn_string_string_native_tokenizer, bn_string_string_new, bn_string_string_to_lower,
     bn_string_string_to_string, bn_string_string_to_upper, bn_string_string_trim,
     bn_string_to_lower, bn_string_to_upper, bn_string_tokenizer_destroy,
@@ -39,6 +34,38 @@ use super::{
 mod exports;
 #[path = "ffi_tokenizer_tests.rs"]
 mod tokenizer;
+
+/// Calls each member that answers a plain value and gives the value, or the
+/// status of its stop; a stop leaves the out-slot at its initial value.
+macro_rules! answers {
+    ($($name:ident($($arg:ident: $ty:ty),*) -> $out:ty;)*) => {$(
+        fn $name(ctx: *const bn_ctx, $($arg: $ty),*) -> Result<$out, i32> {
+            let mut out = <$out>::default();
+            let status = super::$name(ctx, $($arg,)* &raw mut out);
+            if status == BN_OK {
+                return Ok(out);
+            }
+            assert!(out.to_ne_bytes().iter().all(|byte| *byte == 0));
+            Err(status)
+        }
+    )*};
+}
+
+answers! {
+    bn_string_native_to_float(text: *const c_char) -> f64;
+    bn_string_native_to_int32(text: *const c_char) -> i64;
+    bn_string_native_to_int64(text: *const c_char) -> i64;
+    bn_string_native_to_number_kind(text: *const c_char) -> i64;
+    bn_string_string_contains(handle: u64, needle: *const c_char) -> i32;
+    bn_string_string_is_empty(handle: u64) -> i32;
+    bn_string_string_len(handle: u64) -> i64;
+    bn_string_string_length(handle: u64) -> i64;
+    bn_string_string_native_index_of(handle: u64, needle: *const c_char) -> i64;
+    bn_string_string_native_number_float(handle: u64) -> f64;
+    bn_string_string_native_number_int32(handle: u64) -> i64;
+    bn_string_string_native_number_int64(handle: u64) -> i64;
+    bn_string_string_native_number_kind(handle: u64) -> i64;
+}
 
 struct AllocationProbe;
 
@@ -334,13 +361,11 @@ fn str_err_1_invalid_handle_stops_instead_of_reporting_absence_or_allocation() {
         BN_STOP
     );
     assert!(out.is_null());
-    assert_eq!(is_na, 1);
     assert_eq!(
         bn_string_tokenizer_native_next(&raw const ctx, 99, &raw mut out, &raw mut is_na),
         BN_STOP
     );
     assert!(out.is_null());
-    assert_eq!(is_na, 1);
 }
 
 #[test]
@@ -354,7 +379,10 @@ fn str_abi_1_successful_call_clears_previous_report() {
     };
     let host = minimal_host_table();
     let ctx = make_ctx(&raw const host, &raw mut report);
-    let _ = bn_string_native_to_number_kind(&raw const ctx, ptr::null());
+    assert_eq!(
+        bn_string_native_to_number_kind(&raw const ctx, ptr::null()),
+        Ok(0)
+    );
     assert_eq!(
         report.code, BN_OK,
         "old report code must not survive a new call"
@@ -371,13 +399,13 @@ fn null_context_and_null_destructors_never_panic() {
     bn_string_tokenizer_destroy(ptr::null_mut());
     assert_eq!(
         bn_string_string_len(ptr::null(), 1),
-        0,
-        "null ctx returns 0 length"
+        Err(BN_STOP),
+        "null ctx stops"
     );
     assert_eq!(
         bn_string_native_to_number_kind(ptr::null(), ptr::null()),
-        0,
-        "null ctx returns NA kind"
+        Err(BN_STOP),
+        "null ctx stops"
     );
     let mut handle: u64 = 99;
     assert_eq!(
@@ -420,8 +448,8 @@ fn truncated_host_table_and_wrong_abi_are_refused() {
     let ctx_bad = make_ctx(&raw const wrong_abi_host, &raw mut report);
     assert_eq!(
         bn_string_native_to_number_kind(&raw const ctx_bad, ptr::null()),
-        0,
-        "wrong host ABI returns NA"
+        Err(BN_STOP),
+        "wrong host ABI stops"
     );
 }
 
@@ -568,19 +596,19 @@ fn truncated_ctx_and_misaligned_pointers_fail_closed() {
     let misaligned_ctx = ptr::without_provenance::<bn_ctx>(1);
     assert_eq!(
         bn_string_string_len(misaligned_ctx, 1),
-        0,
-        "misaligned ctx returns 0"
+        Err(BN_STOP),
+        "misaligned ctx stops"
     );
     let misaligned_u64 = ptr::without_provenance_mut::<u64>(1);
     assert_eq!(
         bn_string_string_to_upper(short_ptr, 1, misaligned_u64),
-        BN_STOP,
+        BN_NULL_ARGUMENT,
         "misaligned out handle pointer rejected"
     );
     let misaligned_str = ptr::without_provenance_mut::<*mut c_char>(1);
     assert_eq!(
         bn_string_string_to_string(short_ptr, 1, misaligned_str),
-        BN_STOP,
+        BN_NULL_ARGUMENT,
         "misaligned out string pointer rejected"
     );
 }
@@ -750,7 +778,7 @@ fn truncated_host_table_covering_string_bytes_reads_slot_without_full_ref() {
     let ctx = make_ctx(&raw const host, &raw mut report);
     assert_eq!(
         bn_string_native_to_number_kind(&raw const ctx, ptr::null()),
-        1,
+        Ok(1),
         "truncated ABI-0 host table covering string_bytes still parses INT32 cleanly"
     );
 }
@@ -793,7 +821,7 @@ fn oversized_string_bytes_lengths_are_rejected_before_slicing() {
     let ctx_huge = make_ctx(&raw const host_huge, &raw mut report);
     assert_eq!(
         bn_string_native_to_number_kind(&raw const ctx_huge, ptr::null()),
-        0,
+        Err(BN_STOP),
         "byte_len > isize::MAX rejected safely"
     );
 
@@ -831,38 +859,38 @@ fn null_out_pointers_never_allocate_register_or_advance_tokenizer() {
 
     assert_eq!(
         bn_string_string_to_lower(&raw const ctx, 1, ptr::null_mut()),
-        BN_STOP
+        BN_NULL_ARGUMENT
     );
     assert_eq!(
         bn_string_string_to_upper(&raw const ctx, 1, ptr::null_mut()),
-        BN_STOP
+        BN_NULL_ARGUMENT
     );
     assert_eq!(
         bn_string_string_concat(&raw const ctx, 1, ptr::null(), ptr::null_mut()),
-        BN_STOP
+        BN_NULL_ARGUMENT
     );
     assert_eq!(
         bn_string_string_to_string(&raw const ctx, 1, ptr::null_mut()),
-        BN_STOP
+        BN_NULL_ARGUMENT
     );
 
     let mut out_str: *mut c_char = ptr::null_mut();
     let mut is_na: u8 = 0;
     assert_eq!(
         bn_string_string_native_char_at(&raw const ctx, 1, 0, &raw mut out_str, ptr::null_mut()),
-        BN_STOP
+        BN_NULL_ARGUMENT
     );
     assert_eq!(
         bn_string_string_native_char_at(&raw const ctx, 1, 0, ptr::null_mut(), &raw mut is_na),
-        BN_STOP
+        BN_NULL_ARGUMENT
     );
     assert_eq!(
         bn_string_tokenizer_native_next(&raw const ctx, 2, &raw mut out_str, ptr::null_mut()),
-        BN_STOP
+        BN_NULL_ARGUMENT
     );
     assert_eq!(
         bn_string_tokenizer_native_next(&raw const ctx, 2, ptr::null_mut(), &raw mut is_na),
-        BN_STOP
+        BN_NULL_ARGUMENT
     );
 
     assert_eq!(
@@ -887,18 +915,18 @@ fn null_out_pointers_never_allocate_register_or_advance_tokenizer() {
 
     assert_eq!(
         bn_string_string_is_empty(&raw const ctx, 1),
-        0,
+        Ok(0),
         "non-empty string returns FALSE (0)"
     );
     assert_eq!(
         bn_string_string_is_empty(&raw const ctx, 3),
-        1,
+        Ok(1),
         "empty string returns TRUE (1)"
     );
     assert_eq!(
         bn_string_string_is_empty(&raw const ctx, 99),
-        0,
-        "unknown handle fails closed to 0"
+        Err(BN_STOP),
+        "unknown handle stops"
     );
 }
 

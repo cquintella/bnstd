@@ -5,29 +5,29 @@
 
 //! Exported `extern "C"` ABI-0 symbols for `BNString`.
 //!
-//! Every entry point is guarded with [`std::panic::catch_unwind`] so no panic
-//! can unwind across the C ABI boundary.
+//! Every member enters through the shared forms of `bn_provider_abi::member`:
+//! the out-slots, the context and panics are checked before its code runs, and
+//! a failure is a stop, never a value.
 
 #![allow(
     clippy::not_unsafe_ptr_arg_deref,
     reason = "C ABI callers own output slots"
 )]
 
-use crate::catalog::generated::string as txt;
 use std::ffi::{CStr, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::ptr;
 use std::sync::{Mutex, PoisonError};
 
 use bn_core_string::{CaseMapping, ParsedNumber, StringValue, TokenizerState, parse_number};
+use bn_provider_abi::member::MemberFailure;
+use bn_provider_abi::{na_member, stop_member, void_stop_member};
 
-use crate::abi_types::{BN_OK, BN_STOP, BnLibraryDestructor, bn_ctx};
-
+use crate::abi_types::{BnLibraryDestructor, bn_ctx};
+use crate::catalog::generated::string as txt;
 use crate::host::{
     DIAG_ALLOCATION_TOO_LARGE, DIAG_LIBRARY_CONTRACT_BROKEN, HostStringFailure, alloc_host_string,
-    destroy_arc_payload, is_valid_out_ptr, read_host_string, read_host_string_checked, record_stop,
-    register_arc_payload, release_arc_handle, release_host_string, resolve_arc_ref,
-    with_validated_ctx, write_handle_out,
+    destroy_arc_payload, read_host_string_checked, record_stop, register_arc_payload,
+    release_host_string, resolve_arc_ref,
 };
 
 /// Qualified ARC class name for `BNString.String`.
@@ -36,36 +36,127 @@ const STRING_CLASS: &CStr = bn_provider_abi::c_text!(txt::CLASS_STRING);
 const TOKENIZER_CLASS: &CStr = bn_provider_abi::c_text!(txt::CLASS_TOKENIZER);
 
 /// Tag constants shared with `BNString.bn` for `ToNumber`.
-const NUMBER_KIND_NA: i32 = 0;
-const NUMBER_KIND_INT32: i32 = 1;
-const NUMBER_KIND_INT64: i32 = 2;
-const NUMBER_KIND_FLOAT64: i32 = 3;
+const NUMBER_KIND_NA: i64 = 0;
+const NUMBER_KIND_INT32: i64 = 1;
+const NUMBER_KIND_INT64: i64 = 2;
+const NUMBER_KIND_FLOAT64: i64 = 3;
 
 /// Sentinel returned by `NativeIndexOf` when the needle is not found.
-const INDEX_NOT_FOUND: i32 = -1;
+const INDEX_NOT_FOUND: i64 = -1;
 
 /// Bounded retries after a concurrent Reset or Next changes the cursor.
 const TOKEN_COMMIT_RETRIES: usize = 16;
 
-fn guard<T>(fallback: T, body: impl FnOnce() -> T) -> T {
-    catch_unwind(AssertUnwindSafe(body)).unwrap_or(fallback)
+/// What the body of a member yields.
+type Done<T> = Result<T, Fail>;
+
+/// The two ways a `BNString` member stops the program.
+#[derive(Clone, Copy)]
+enum Fail {
+    /// The host broke the contract of the call.
+    Contract,
+    /// A text passes the bound of a host string.
+    TooLarge,
 }
 
-#[allow(unsafe_code, reason = "C ABI: validates a call-scoped context")]
-fn guard_ctx<T>(ctx: *const bn_ctx, fallback: T, body: impl FnOnce(Option<&bn_ctx>) -> T) -> T {
-    catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: the ABI caller keeps its context alive for this native call.
-        unsafe {
-            with_validated_ctx(ctx, |ctx_ref| {
-                crate::host::clear_report(ctx_ref);
-                body(ctx_ref)
-            })
-        }
-    }))
-    .unwrap_or(fallback)
+impl MemberFailure for Fail {
+    fn no_context() -> Self {
+        Self::Contract
+    }
+
+    /// `CharAt` and `Next` stop as every other member does (`bnstring.md`).
+    fn report(self, ctx: Option<&bn_ctx>, _operation: &str) -> i32 {
+        self.stop(ctx)
+    }
+
+    fn stop(self, ctx: Option<&bn_ctx>) -> i32 {
+        let diagnostic = match self {
+            Self::Contract => DIAG_LIBRARY_CONTRACT_BROKEN,
+            Self::TooLarge => DIAG_ALLOCATION_TOO_LARGE,
+        };
+        record_stop(ctx, diagnostic)
+    }
 }
 
-const fn number_kind(parsed: ParsedNumber) -> i32 {
+fn text(ctx: &bn_ctx, text: *const c_char) -> Done<&str> {
+    read_host_string_checked(ctx, text).map_err(|failure| match failure {
+        HostStringFailure::TooLarge => Fail::TooLarge,
+        HostStringFailure::Contract => Fail::Contract,
+    })
+}
+
+fn host_text(ctx: &bn_ctx, text: &str) -> Done<*mut c_char> {
+    alloc_host_string(ctx, text).ok_or(Fail::Contract)
+}
+
+fn string(ctx: &bn_ctx, handle: u64) -> Done<&StringValue> {
+    resolve_arc_ref(ctx, handle, STRING_CLASS).ok_or(Fail::Contract)
+}
+
+fn tokenizer(ctx: &bn_ctx, handle: u64) -> Done<&Mutex<TokenizerState>> {
+    resolve_arc_ref(ctx, handle, TOKENIZER_CLASS).ok_or(Fail::Contract)
+}
+
+fn publish<T>(
+    ctx: &bn_ctx,
+    class: &'static CStr,
+    payload: T,
+    destructor: BnLibraryDestructor,
+) -> Done<u64> {
+    register_arc_payload(ctx, class, payload, destructor).ok_or(Fail::Contract)
+}
+
+/// The handle of a new `String`; its only failure to be made is its size.
+fn new_string<E>(ctx: &bn_ctx, value: Result<StringValue, E>) -> Done<u64> {
+    let value = value.map_err(|_| Fail::TooLarge)?;
+    publish(ctx, STRING_CLASS, value, bn_string_string_destroy)
+}
+
+/// The handle of a new `Tokenizer`, as [`new_string`].
+fn new_tokenizer<E>(ctx: &bn_ctx, state: Result<TokenizerState, E>) -> Done<u64> {
+    let state = Mutex::new(state.map_err(|_| Fail::TooLarge)?);
+    publish(ctx, TOKENIZER_CLASS, state, bn_string_tokenizer_destroy)
+}
+
+// ---------------------------------------------------------------------------
+// Destructors
+// ---------------------------------------------------------------------------
+
+fn destroy<T>(payload: *mut c_void) {
+    catch_unwind(AssertUnwindSafe(|| destroy_arc_payload::<T>(payload))).unwrap_or_default();
+}
+
+#[allow(unsafe_code, reason = "C ABI exported ARC destructor")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_string_string_destroy(payload: *mut c_void) {
+    destroy::<StringValue>(payload);
+}
+
+#[allow(unsafe_code, reason = "C ABI exported ARC destructor")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_string_tokenizer_destroy(payload: *mut c_void) {
+    destroy::<Mutex<TokenizerState>>(payload);
+}
+
+// ---------------------------------------------------------------------------
+// Module functions
+// ---------------------------------------------------------------------------
+
+fn map_text_case(ctx: &bn_ctx, source: *const c_char, mapping: CaseMapping) -> Done<*mut c_char> {
+    let source = text(ctx, source)?;
+    let mapped = mapping.apply(source, source.is_ascii());
+    host_text(ctx, &mapped.map_err(|_| Fail::TooLarge)?.text)
+}
+
+stop_member!(bn_string_to_lower(source: *const c_char) -> *mut c_char, |ctx| {
+    map_text_case(ctx, source, CaseMapping::Lower)
+});
+
+stop_member!(bn_string_to_upper(source: *const c_char) -> *mut c_char, |ctx| {
+    map_text_case(ctx, source, CaseMapping::Upper)
+});
+
+const fn number_kind(parsed: ParsedNumber) -> i64 {
     match parsed {
         ParsedNumber::Na => NUMBER_KIND_NA,
         ParsedNumber::Int32(_) => NUMBER_KIND_INT32,
@@ -74,622 +165,184 @@ const fn number_kind(parsed: ParsedNumber) -> i32 {
     }
 }
 
-fn read_string_for_stop(ctx: &bn_ctx, text: *const c_char) -> Result<&str, &'static CStr> {
-    read_host_string_checked(ctx, text).map_err(|failure| match failure {
-        HostStringFailure::TooLarge => DIAG_ALLOCATION_TOO_LARGE,
-        HostStringFailure::Contract => DIAG_LIBRARY_CONTRACT_BROKEN,
-    })
-}
+// The module reads a number only after its kind, so a number of another kind
+// is a broken contract.
 
-#[allow(
-    unsafe_code,
-    reason = "C ABI: clears a validated caller-owned handle slot"
-)]
-fn handle_call_context(ctx: Option<&bn_ctx>, out: *mut u64) -> Result<&bn_ctx, i32> {
-    // SAFETY: write_handle_out checks the slot for null and alignment.
-    if !unsafe { write_handle_out(out, 0) } {
-        return Err(record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN));
+fn int32(parsed: ParsedNumber) -> Done<i64> {
+    match parsed {
+        ParsedNumber::Int32(value) => Ok(value.into()),
+        _ => Err(Fail::Contract),
     }
-    ctx.ok_or_else(|| record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN))
 }
 
-#[allow(
-    unsafe_code,
-    reason = "C ABI: publishes a registered handle through a validated slot"
-)]
-fn publish_handle<T>(
-    ctx: &bn_ctx,
-    class: &'static CStr,
-    payload: T,
-    destructor: BnLibraryDestructor,
-    out: *mut u64,
-) -> i32 {
-    let Some(handle) = register_arc_payload(ctx, class, payload, destructor) else {
-        return record_stop(Some(ctx), DIAG_LIBRARY_CONTRACT_BROKEN);
-    };
-    // SAFETY: every caller cleared and validated `out` before allocating.
-    if !unsafe { write_handle_out(out, handle) } {
-        release_arc_handle(ctx, handle);
-        return record_stop(Some(ctx), DIAG_LIBRARY_CONTRACT_BROKEN);
+fn int64(parsed: ParsedNumber) -> Done<i64> {
+    match parsed {
+        ParsedNumber::Int64(value) => Ok(value),
+        _ => Err(Fail::Contract),
     }
-    BN_OK
 }
 
-#[allow(
-    unsafe_code,
-    reason = "C ABI: writes STRING pointer result into caller-provided aligned out pointer"
-)]
-fn write_string_out(out: *mut *mut c_char, value: *mut c_char) -> bool {
-    if !is_valid_out_ptr(out) {
-        return false;
+fn float(parsed: ParsedNumber) -> Done<f64> {
+    match parsed {
+        ParsedNumber::Float64(value) => Ok(value),
+        _ => Err(Fail::Contract),
     }
-    // SAFETY: `out` was checked non-null and aligned, and is an ABI out-slot owned by the caller.
-    unsafe {
-        *out = value;
+}
+
+stop_member!(bn_string_native_to_number_kind(source: *const c_char) -> i64, |ctx| {
+    Ok(number_kind(parse_number(text(ctx, source)?)))
+});
+
+stop_member!(bn_string_native_to_int32(source: *const c_char) -> i64, |ctx| {
+    int32(parse_number(text(ctx, source)?))
+});
+
+stop_member!(bn_string_native_to_int64(source: *const c_char) -> i64, |ctx| {
+    int64(parse_number(text(ctx, source)?))
+});
+
+stop_member!(bn_string_native_to_float(source: *const c_char) -> f64, |ctx| {
+    float(parse_number(text(ctx, source)?))
+});
+
+// ---------------------------------------------------------------------------
+// BNString.String
+// ---------------------------------------------------------------------------
+
+stop_member!(bn_string_string_new(source: *const c_char) -> u64, |ctx| {
+    new_string(ctx, StringValue::new(text(ctx, source)?))
+});
+
+stop_member!(bn_string_string_len(handle: u64) -> i64, |ctx| {
+    Ok(string(ctx, handle)?.scalar_len().into())
+});
+
+stop_member!(bn_string_string_length(handle: u64) -> i64, |ctx| {
+    Ok(string(ctx, handle)?.scalar_len().into())
+});
+
+stop_member!(bn_string_string_is_empty(handle: u64) -> i32, |ctx| {
+    Ok(string(ctx, handle)?.is_empty().into())
+});
+
+stop_member!(bn_string_string_to_lower(handle: u64) -> u64, |ctx| {
+    new_string(ctx, string(ctx, handle)?.map_case(CaseMapping::Lower))
+});
+
+stop_member!(bn_string_string_to_upper(handle: u64) -> u64, |ctx| {
+    new_string(ctx, string(ctx, handle)?.map_case(CaseMapping::Upper))
+});
+
+na_member!(
+    bn_string_string_native_char_at(handle: u64, index: i32) -> *mut c_char,
+    txt::CLASS_STRING,
+    |ctx| {
+        let Some(scalar) = string(ctx, handle)?.char_at(index) else {
+            return Ok(None);
+        };
+        let mut utf8 = [0_u8; char::MAX.len_utf8()];
+        host_text(ctx, scalar.encode_utf8(&mut utf8)).map(Some)
     }
-    true
-}
+);
 
-#[allow(
-    unsafe_code,
-    reason = "C ABI: writes NA flag into caller-provided out pointer"
-)]
-fn write_na_out(is_na: *mut u8, flag: u8) -> bool {
-    if !is_valid_out_ptr(is_na) {
-        return false;
+stop_member!(bn_string_string_concat(handle: u64, other: *const c_char) -> u64, |ctx| {
+    new_string(ctx, string(ctx, handle)?.concat(text(ctx, other)?))
+});
+
+stop_member!(bn_string_string_contains(handle: u64, needle: *const c_char) -> i32, |ctx| {
+    Ok(string(ctx, handle)?.contains(text(ctx, needle)?).into())
+});
+
+stop_member!(
+    bn_string_string_native_index_of(handle: u64, needle: *const c_char) -> i64,
+    |ctx| {
+        let found = string(ctx, handle)?.index_of(text(ctx, needle)?);
+        Ok(found.map_or(INDEX_NOT_FOUND, i64::from))
     }
-    // SAFETY: `is_na` was checked non-null and aligned, and is an ABI out-slot owned by the caller.
-    unsafe {
-        *is_na = flag;
+);
+
+stop_member!(bn_string_string_trim(handle: u64) -> u64, |ctx| {
+    publish(
+        ctx,
+        STRING_CLASS,
+        string(ctx, handle)?.trim_ascii(),
+        bn_string_string_destroy,
+    )
+});
+
+// Zero-copy `BNString.String.Tokenizer(sep)`: shares the underlying `Arc<str>`
+// buffer in O(1) without copying the string bytes.
+stop_member!(
+    bn_string_string_native_tokenizer(handle: u64, sep: *const c_char) -> u64,
+    |ctx| {
+        let source = string(ctx, handle)?.shared_text();
+        new_tokenizer(ctx, TokenizerState::from_shared(source, text(ctx, sep)?))
     }
-    true
-}
+);
+
+stop_member!(bn_string_string_native_number_kind(handle: u64) -> i64, |ctx| {
+    Ok(number_kind(string(ctx, handle)?.to_number()))
+});
+
+stop_member!(bn_string_string_native_number_int32(handle: u64) -> i64, |ctx| {
+    int32(string(ctx, handle)?.to_number())
+});
+
+stop_member!(bn_string_string_native_number_int64(handle: u64) -> i64, |ctx| {
+    int64(string(ctx, handle)?.to_number())
+});
+
+stop_member!(bn_string_string_native_number_float(handle: u64) -> f64, |ctx| {
+    float(string(ctx, handle)?.to_number())
+});
+
+stop_member!(bn_string_string_to_string(handle: u64) -> *mut c_char, |ctx| {
+    host_text(ctx, string(ctx, handle)?.as_str())
+});
 
 // ---------------------------------------------------------------------------
-// Module-level case mapping
+// BNString.Tokenizer
 // ---------------------------------------------------------------------------
 
-fn map_text_case(
-    ctx: *const bn_ctx,
-    text: *const c_char,
-    out: *mut *mut c_char,
-    mapping: CaseMapping,
-) -> i32 {
-    guard_ctx(ctx, BN_STOP, |ctx| {
-        if !write_string_out(out, ptr::null_mut()) {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
+stop_member!(
+    bn_string_tokenizer_new(source: *const c_char, sep: *const c_char) -> u64,
+    |ctx| new_tokenizer(ctx, TokenizerState::new(text(ctx, source)?, text(ctx, sep)?))
+);
+
+void_stop_member!(bn_string_tokenizer_reset(handle: u64), |ctx| {
+    let state = tokenizer(ctx, handle)?;
+    state.lock().unwrap_or_else(PoisonError::into_inner).reset();
+    Ok(())
+});
+
+/// The next token; the cursor moves only once the host holds its text.
+fn next_token(ctx: &bn_ctx, state: &Mutex<TokenizerState>) -> Done<Option<*mut c_char>> {
+    for _ in 0..TOKEN_COMMIT_RETRIES {
+        let preview = state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .preview();
+        let Some(preview) = preview else {
+            return Ok(None);
+        };
+        let token = host_text(ctx, preview.text().ok_or(Fail::Contract)?)?;
+        let committed = state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .commit(&preview);
+        if committed {
+            return Ok(Some(token));
         }
-        let Some(ctx_ref) = ctx else {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
-        };
-        let slice = match read_string_for_stop(ctx_ref, text) {
-            Ok(slice) => slice,
-            Err(diag) => return record_stop(ctx, diag),
-        };
-        let Ok(mapped) = mapping.apply(slice, slice.is_ascii()) else {
-            return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
-        };
-        let Some(host_str) = alloc_host_string(ctx_ref, &mapped.text) else {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
-        };
-        let _ = write_string_out(out, host_str);
-        BN_OK
-    })
+        release_host_string(ctx, token);
+    }
+    Err(Fail::Contract)
 }
 
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_to_lower(
-    ctx: *const bn_ctx,
-    text: *const c_char,
-    out: *mut *mut c_char,
-) -> i32 {
-    map_text_case(ctx, text, out, CaseMapping::Lower)
-}
-
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_to_upper(
-    ctx: *const bn_ctx,
-    text: *const c_char,
-    out: *mut *mut c_char,
-) -> i32 {
-    map_text_case(ctx, text, out, CaseMapping::Upper)
-}
-
-// ---------------------------------------------------------------------------
-// Module-level ToNumber helpers
-// ---------------------------------------------------------------------------
-
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_native_to_number_kind(ctx: *const bn_ctx, text: *const c_char) -> i32 {
-    guard_ctx(ctx, NUMBER_KIND_NA, |ctx| {
-        let Some(ctx_ref) = ctx else {
-            return NUMBER_KIND_NA;
-        };
-        let Some(slice) = read_host_string(ctx_ref, text) else {
-            return NUMBER_KIND_NA;
-        };
-        number_kind(parse_number(slice))
-    })
-}
-
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_native_to_int32(ctx: *const bn_ctx, text: *const c_char) -> i32 {
-    guard_ctx(ctx, 0, |ctx| {
-        let Some(ctx_ref) = ctx else {
-            return 0;
-        };
-        let Some(slice) = read_host_string(ctx_ref, text) else {
-            return 0;
-        };
-        match parse_number(slice) {
-            ParsedNumber::Int32(value) => value,
-            _ => 0,
-        }
-    })
-}
-
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_native_to_int64(ctx: *const bn_ctx, text: *const c_char) -> i64 {
-    guard_ctx(ctx, 0, |ctx| {
-        let Some(ctx_ref) = ctx else {
-            return 0;
-        };
-        let Some(slice) = read_host_string(ctx_ref, text) else {
-            return 0;
-        };
-        match parse_number(slice) {
-            ParsedNumber::Int64(value) => value,
-            _ => 0,
-        }
-    })
-}
-
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_native_to_float(ctx: *const bn_ctx, text: *const c_char) -> f64 {
-    guard_ctx(ctx, 0.0, |ctx| {
-        let Some(ctx_ref) = ctx else {
-            return 0.0;
-        };
-        let Some(slice) = read_host_string(ctx_ref, text) else {
-            return 0.0;
-        };
-        match parse_number(slice) {
-            ParsedNumber::Float64(value) => value,
-            _ => 0.0,
-        }
-    })
-}
-
-// ---------------------------------------------------------------------------
-// BNString.String handle lifecycle and methods
-// ---------------------------------------------------------------------------
-
-#[allow(unsafe_code, reason = "C ABI exported ARC destructor")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_string_destroy(payload: *mut c_void) {
-    guard((), || destroy_arc_payload::<StringValue>(payload));
-}
-
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_string_new(
-    ctx: *const bn_ctx,
-    text: *const c_char,
-    out: *mut u64,
-) -> i32 {
-    guard_ctx(ctx, BN_STOP, |ctx| {
-        let ctx_ref = match handle_call_context(ctx, out) {
-            Ok(ctx_ref) => ctx_ref,
-            Err(status) => return status,
-        };
-        let slice = match read_string_for_stop(ctx_ref, text) {
-            Ok(slice) => slice,
-            Err(diag) => return record_stop(ctx, diag),
-        };
-        let Ok(value) = StringValue::new(slice) else {
-            return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
-        };
-        publish_handle(ctx_ref, STRING_CLASS, value, bn_string_string_destroy, out)
-    })
-}
-
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_string_len(ctx: *const bn_ctx, handle: u64) -> i32 {
-    guard_ctx(ctx, 0, |ctx| {
-        ctx.and_then(|ctx_ref| resolve_arc_ref::<StringValue>(ctx_ref, handle, STRING_CLASS))
-            .map_or(0, StringValue::scalar_len)
-    })
-}
-
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_string_length(ctx: *const bn_ctx, handle: u64) -> i32 {
-    bn_string_string_len(ctx, handle)
-}
-
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_string_is_empty(ctx: *const bn_ctx, handle: u64) -> i32 {
-    guard_ctx(ctx, 0, |ctx| {
-        ctx.and_then(|ctx_ref| resolve_arc_ref::<StringValue>(ctx_ref, handle, STRING_CLASS))
-            .map_or(0, |value| i32::from(value.is_empty()))
-    })
-}
-
-fn map_handle_case(ctx: *const bn_ctx, handle: u64, out: *mut u64, mapping: CaseMapping) -> i32 {
-    guard_ctx(ctx, BN_STOP, |ctx| {
-        let ctx_ref = match handle_call_context(ctx, out) {
-            Ok(ctx_ref) => ctx_ref,
-            Err(status) => return status,
-        };
-        let Some(current) = resolve_arc_ref::<StringValue>(ctx_ref, handle, STRING_CLASS) else {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
-        };
-        let Ok(mapped) = current.map_case(mapping) else {
-            return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
-        };
-        publish_handle(ctx_ref, STRING_CLASS, mapped, bn_string_string_destroy, out)
-    })
-}
-
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_string_to_lower(ctx: *const bn_ctx, handle: u64, out: *mut u64) -> i32 {
-    map_handle_case(ctx, handle, out, CaseMapping::Lower)
-}
-
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_string_to_upper(ctx: *const bn_ctx, handle: u64, out: *mut u64) -> i32 {
-    map_handle_case(ctx, handle, out, CaseMapping::Upper)
-}
-
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_string_native_char_at(
-    ctx: *const bn_ctx,
-    handle: u64,
-    index: i32,
-    out: *mut *mut c_char,
-    is_na: *mut u8,
-) -> i32 {
-    guard_ctx(ctx, BN_STOP, |ctx| {
-        let out_ok = write_string_out(out, ptr::null_mut());
-        let na_ok = write_na_out(is_na, 1);
-        if !out_ok || !na_ok {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
-        }
-        let Some(ctx_ref) = ctx else {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
-        };
-        let Some(current) = resolve_arc_ref::<StringValue>(ctx_ref, handle, STRING_CLASS) else {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
-        };
-        let Some(scalar) = current.char_at(index) else {
-            return BN_OK;
-        };
-        let mut utf8_buf = [0u8; 4];
-        let scalar_str = scalar.encode_utf8(&mut utf8_buf);
-        let Some(host_str) = alloc_host_string(ctx_ref, scalar_str) else {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
-        };
-        let _ = write_string_out(out, host_str);
-        let _ = write_na_out(is_na, 0);
-        BN_OK
-    })
-}
-
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_string_concat(
-    ctx: *const bn_ctx,
-    handle: u64,
-    other: *const c_char,
-    out: *mut u64,
-) -> i32 {
-    guard_ctx(ctx, BN_STOP, |ctx| {
-        let ctx_ref = match handle_call_context(ctx, out) {
-            Ok(ctx_ref) => ctx_ref,
-            Err(status) => return status,
-        };
-        let Some(current) = resolve_arc_ref::<StringValue>(ctx_ref, handle, STRING_CLASS) else {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
-        };
-        let suffix = match read_string_for_stop(ctx_ref, other) {
-            Ok(value) => value,
-            Err(diag) => return record_stop(ctx, diag),
-        };
-        let Ok(joined) = current.concat(suffix) else {
-            return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
-        };
-        publish_handle(ctx_ref, STRING_CLASS, joined, bn_string_string_destroy, out)
-    })
-}
-
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_string_contains(
-    ctx: *const bn_ctx,
-    handle: u64,
-    needle: *const c_char,
-) -> i32 {
-    guard_ctx(ctx, 0, |ctx| {
-        let Some(ctx_ref) = ctx else {
-            return 0;
-        };
-        let Some(current) = resolve_arc_ref::<StringValue>(ctx_ref, handle, STRING_CLASS) else {
-            return 0;
-        };
-        let Some(pattern) = read_host_string(ctx_ref, needle) else {
-            return 0;
-        };
-        i32::from(current.contains(pattern))
-    })
-}
-
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_string_native_index_of(
-    ctx: *const bn_ctx,
-    handle: u64,
-    needle: *const c_char,
-) -> i32 {
-    guard_ctx(ctx, INDEX_NOT_FOUND, |ctx| {
-        let Some(ctx_ref) = ctx else {
-            return INDEX_NOT_FOUND;
-        };
-        let Some(current) = resolve_arc_ref::<StringValue>(ctx_ref, handle, STRING_CLASS) else {
-            return INDEX_NOT_FOUND;
-        };
-        let Some(pattern) = read_host_string(ctx_ref, needle) else {
-            return INDEX_NOT_FOUND;
-        };
-        current.index_of(pattern).unwrap_or(INDEX_NOT_FOUND)
-    })
-}
-
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_string_trim(ctx: *const bn_ctx, handle: u64, out: *mut u64) -> i32 {
-    guard_ctx(ctx, BN_STOP, |ctx| {
-        let ctx_ref = match handle_call_context(ctx, out) {
-            Ok(ctx_ref) => ctx_ref,
-            Err(status) => return status,
-        };
-        let Some(current) = resolve_arc_ref::<StringValue>(ctx_ref, handle, STRING_CLASS) else {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
-        };
-        let trimmed = current.trim_ascii();
-        publish_handle(
-            ctx_ref,
-            STRING_CLASS,
-            trimmed,
-            bn_string_string_destroy,
-            out,
-        )
-    })
-}
-
-/// Zero-copy `BNString.String.Tokenizer(sep)`: shares the underlying `Arc<str>`
-/// buffer in O(1) without copying the string bytes.
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_string_native_tokenizer(
-    ctx: *const bn_ctx,
-    handle: u64,
-    sep: *const c_char,
-    out: *mut u64,
-) -> i32 {
-    guard_ctx(ctx, BN_STOP, |ctx| {
-        let ctx_ref = match handle_call_context(ctx, out) {
-            Ok(ctx_ref) => ctx_ref,
-            Err(status) => return status,
-        };
-        let Some(current) = resolve_arc_ref::<StringValue>(ctx_ref, handle, STRING_CLASS) else {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
-        };
-        let delimiter = match read_string_for_stop(ctx_ref, sep) {
-            Ok(delimiter) => delimiter,
-            Err(diag) => return record_stop(ctx, diag),
-        };
-        let Ok(state) = TokenizerState::from_shared(current.shared_text(), delimiter) else {
-            return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
-        };
-        publish_handle(
-            ctx_ref,
-            TOKENIZER_CLASS,
-            Mutex::new(state),
-            bn_string_tokenizer_destroy,
-            out,
-        )
-    })
-}
-
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_string_native_number_kind(ctx: *const bn_ctx, handle: u64) -> i32 {
-    guard_ctx(ctx, NUMBER_KIND_NA, |ctx| {
-        ctx.and_then(|ctx_ref| resolve_arc_ref::<StringValue>(ctx_ref, handle, STRING_CLASS))
-            .map_or(NUMBER_KIND_NA, |value| number_kind(value.to_number()))
-    })
-}
-
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_string_native_number_int32(ctx: *const bn_ctx, handle: u64) -> i32 {
-    guard_ctx(ctx, 0, |ctx| {
-        ctx.and_then(|ctx_ref| resolve_arc_ref::<StringValue>(ctx_ref, handle, STRING_CLASS))
-            .map_or(0, |value| match value.to_number() {
-                ParsedNumber::Int32(number) => number,
-                _ => 0,
-            })
-    })
-}
-
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_string_native_number_int64(ctx: *const bn_ctx, handle: u64) -> i64 {
-    guard_ctx(ctx, 0, |ctx| {
-        ctx.and_then(|ctx_ref| resolve_arc_ref::<StringValue>(ctx_ref, handle, STRING_CLASS))
-            .map_or(0, |value| match value.to_number() {
-                ParsedNumber::Int64(number) => number,
-                _ => 0,
-            })
-    })
-}
-
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_string_native_number_float(ctx: *const bn_ctx, handle: u64) -> f64 {
-    guard_ctx(ctx, 0.0, |ctx| {
-        ctx.and_then(|ctx_ref| resolve_arc_ref::<StringValue>(ctx_ref, handle, STRING_CLASS))
-            .map_or(0.0, |value| match value.to_number() {
-                ParsedNumber::Float64(number) => number,
-                _ => 0.0,
-            })
-    })
-}
-
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_string_to_string(
-    ctx: *const bn_ctx,
-    handle: u64,
-    out: *mut *mut c_char,
-) -> i32 {
-    guard_ctx(ctx, BN_STOP, |ctx| {
-        if !write_string_out(out, ptr::null_mut()) {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
-        }
-        let Some(ctx_ref) = ctx else {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
-        };
-        let Some(current) = resolve_arc_ref::<StringValue>(ctx_ref, handle, STRING_CLASS) else {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
-        };
-        let Some(host_str) = alloc_host_string(ctx_ref, current.as_str()) else {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
-        };
-        let _ = write_string_out(out, host_str);
-        BN_OK
-    })
-}
-
-// ---------------------------------------------------------------------------
-// BNString.Tokenizer handle lifecycle and methods
-// ---------------------------------------------------------------------------
-
-#[allow(unsafe_code, reason = "C ABI exported ARC destructor")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_tokenizer_destroy(payload: *mut c_void) {
-    guard((), || {
-        destroy_arc_payload::<Mutex<TokenizerState>>(payload);
-    });
-}
-
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_tokenizer_new(
-    ctx: *const bn_ctx,
-    text: *const c_char,
-    sep: *const c_char,
-    out: *mut u64,
-) -> i32 {
-    guard_ctx(ctx, BN_STOP, |ctx| {
-        let ctx_ref = match handle_call_context(ctx, out) {
-            Ok(ctx_ref) => ctx_ref,
-            Err(status) => return status,
-        };
-        let source = match read_string_for_stop(ctx_ref, text) {
-            Ok(source) => source,
-            Err(diag) => return record_stop(ctx, diag),
-        };
-        let delimiter = match read_string_for_stop(ctx_ref, sep) {
-            Ok(delimiter) => delimiter,
-            Err(diag) => return record_stop(ctx, diag),
-        };
-        let Ok(state) = TokenizerState::new(source, delimiter) else {
-            return record_stop(ctx, DIAG_ALLOCATION_TOO_LARGE);
-        };
-        publish_handle(
-            ctx_ref,
-            TOKENIZER_CLASS,
-            Mutex::new(state),
-            bn_string_tokenizer_destroy,
-            out,
-        )
-    })
-}
-
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_tokenizer_reset(ctx: *const bn_ctx, handle: u64) {
-    guard_ctx(ctx, (), |ctx| {
-        if let Some(mutex) = ctx.and_then(|ctx_ref| {
-            resolve_arc_ref::<Mutex<TokenizerState>>(ctx_ref, handle, TOKENIZER_CLASS)
-        }) {
-            mutex.lock().unwrap_or_else(PoisonError::into_inner).reset();
-        }
-    });
-}
-
-#[allow(unsafe_code, reason = "C ABI exported symbol")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_string_tokenizer_native_next(
-    ctx: *const bn_ctx,
-    handle: u64,
-    out: *mut *mut c_char,
-    is_na: *mut u8,
-) -> i32 {
-    guard_ctx(ctx, BN_STOP, |ctx| {
-        let out_ok = write_string_out(out, ptr::null_mut());
-        let na_ok = write_na_out(is_na, 1);
-        if !out_ok || !na_ok {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
-        }
-        let Some(ctx_ref) = ctx else {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
-        };
-        let Some(mutex) =
-            resolve_arc_ref::<Mutex<TokenizerState>>(ctx_ref, handle, TOKENIZER_CLASS)
-        else {
-            return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
-        };
-        for _ in 0..TOKEN_COMMIT_RETRIES {
-            let preview = {
-                let state = mutex.lock().unwrap_or_else(PoisonError::into_inner);
-                state.preview()
-            };
-            let Some(preview) = preview else {
-                return BN_OK;
-            };
-            let Some(token) = preview.text() else {
-                return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
-            };
-            let Some(host_str) = alloc_host_string(ctx_ref, token) else {
-                return record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN);
-            };
-            let committed = {
-                let mut state = mutex.lock().unwrap_or_else(PoisonError::into_inner);
-                state.commit(&preview)
-            };
-            if committed {
-                let _ = write_string_out(out, host_str);
-                let _ = write_na_out(is_na, 0);
-                return BN_OK;
-            }
-            release_host_string(ctx_ref, host_str);
-        }
-        record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN)
-    })
-}
+na_member!(
+    bn_string_tokenizer_native_next(handle: u64) -> *mut c_char,
+    txt::CLASS_TOKENIZER,
+    |ctx| next_token(ctx, tokenizer(ctx, handle)?)
+);
 
 #[cfg(test)]
 #[path = "ffi_tests.rs"]

@@ -32,7 +32,6 @@ fn str_token_1_failed_host_allocation_preserves_next_token() {
         "failed string_new must stop"
     );
     assert!(out.is_null());
-    assert_eq!(is_na, 1);
     assert_eq!(
         state
             .tokenizer_payload
@@ -219,8 +218,8 @@ fn misaligned_arc_payloads_and_zeroed_host_slots_fail_closed() {
     host.arc_resolve = misaligned_resolve;
     let mut report = empty_report();
     let ctx = make_ctx(&raw const host, &raw mut report);
-    assert_eq!(bn_string_string_len(&raw const ctx, 1), 0);
-    assert_eq!(bn_string_string_is_empty(&raw const ctx, 1), 0);
+    assert_eq!(bn_string_string_len(&raw const ctx, 1), Err(BN_STOP));
+    assert_eq!(bn_string_string_is_empty(&raw const ctx, 1), Err(BN_STOP));
     bn_string_tokenizer_reset(&raw const ctx, 2);
 
     // Zeroed bn_host_v1 slots with valid header must not dereference NULL fn pointers.
@@ -237,8 +236,8 @@ fn misaligned_arc_payloads_and_zeroed_host_slots_fail_closed() {
         BN_STOP
     );
     assert_eq!(handle, 0);
-    assert_eq!(bn_string_string_len(&raw const ctx2, 1), 0);
-    assert_eq!(bn_string_string_is_empty(&raw const ctx2, 1), 0);
+    assert_eq!(bn_string_string_len(&raw const ctx2, 1), Err(BN_STOP));
+    assert_eq!(bn_string_string_is_empty(&raw const ctx2, 1), Err(BN_STOP));
     handle = 99;
     assert_eq!(
         bn_string_string_native_tokenizer(&raw const ctx2, 1, ptr::null(), &raw mut handle),
@@ -389,7 +388,6 @@ fn tokenizer_next_retry_exhaustion_stops_and_releases_strings() {
         BN_STOP
     );
     assert!(out_str.is_null());
-    assert_eq!(is_na, 1);
     assert_eq!(report_message(&retry_report), "LIBRARY_CONTRACT_BROKEN");
     assert_eq!(
         retry_state.allocations.load(Ordering::SeqCst),

@@ -4,7 +4,8 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! Isolated C ABI of `BNDispatch.Queue` and `BNDispatch.Ticket` on Basic Next
-//! ABI 0 (`binding 2`), using `bn_provider_abi::arc` and `bn_provider_abi::host`.
+//! ABI 0 (`binding 2`), whose members enter through the shared forms of
+//! `bn_provider_abi::member`.
 
 use bn_core_dispatch::catalog::generated::dispatch as txt;
 use std::ffi::c_void;
@@ -17,31 +18,32 @@ pub use bn_provider_abi::abi_types::{
     BnCallbackValue as BNValue, BnCallbackValueKind as BNValueKind, bn_ctx,
 };
 use bn_provider_abi::arc::{ImmutableArcClass, publish_immutable_arc, with_immutable_arc};
-use bn_provider_abi::define_immutable_arc_class;
 use bn_provider_abi::host::{
-    StringRelease, clear_report, destroy_arc_payload, guarded, is_valid_out_ptr, record_error,
-    record_forwarded_error, register_arc_payload, resolve_arc_ref, with_validated_ctx,
-    write_handle_out, write_out_slot,
+    DIAG_LIBRARY_CONTRACT_BROKEN, StringRelease, destroy_arc_payload, is_valid_out_ptr,
+    record_error, record_forwarded_error, record_stop, register_arc_payload, resolve_arc_ref,
 };
+use bn_provider_abi::member::MemberFailure;
 use bn_provider_abi::shared_queue::{
     DISPATCH_QUEUE_ARC_CLASS, SharedQueueHeader, SharedQueueVtable,
+};
+use bn_provider_abi::{
+    define_immutable_arc_class, member, stop_member, void_member, void_stop_member,
 };
 
 use bn_core_dispatch::Queue;
 
 use crate::dispatch_error::DispatchFailure;
-use crate::task_outcome_abi::{Arguments, Outcome};
+use crate::task_outcome_abi::{Arguments, Outcome, WorkerError};
 
 pub type BNDispatchHandle = u64;
-pub(crate) type BNDispatchStatus = i32;
+type BNDispatchStatus = i32;
 
-pub(crate) const BN_DISPATCH_OK: BNDispatchStatus = 0;
-pub(crate) const BN_DISPATCH_ERROR: BNDispatchStatus = 1;
-pub(crate) const BN_DISPATCH_TIMEOUT: BNDispatchStatus = 2;
-pub(crate) const BN_DISPATCH_CANCELLED: BNDispatchStatus = 3;
-pub(crate) const BN_DISPATCH_CLOSED: BNDispatchStatus = 4;
-pub(crate) const BN_DISPATCH_INVALID_HANDLE: BNDispatchStatus = 5;
-pub(crate) const BN_DISPATCH_LIMIT: BNDispatchStatus = 6;
+const BN_DISPATCH_ERROR: BNDispatchStatus = 1;
+const BN_DISPATCH_TIMEOUT: BNDispatchStatus = 2;
+const BN_DISPATCH_CANCELLED: BNDispatchStatus = 3;
+const BN_DISPATCH_CLOSED: BNDispatchStatus = 4;
+const BN_DISPATCH_INVALID_HANDLE: BNDispatchStatus = 5;
+const BN_DISPATCH_LIMIT: BNDispatchStatus = 6;
 
 /// The owner of the codes `AWAIT` itself gives (`error.md`, "Canonical domains").
 const AWAIT_DOMAIN: &str = "CORE.Task";
@@ -212,29 +214,65 @@ define_immutable_arc_class!(
     bn_dispatch_ticket_destroy
 );
 
-/// Records `failure` of `operation`, a member of this module.
-pub(crate) fn failed(ctx: &bn_ctx, operation: &str, failure: &DispatchFailure) -> BNDispatchStatus {
-    let _recorded = record_error(
-        Some(ctx),
-        failure.code(),
-        operation,
-        &failure.message(),
-        &failure.cause(),
-    );
-    status_of(failure)
+/// What the body of a member yields.
+pub(crate) type Done<T> = Result<T, Fail>;
+
+/// How a member of this module fails.
+pub(crate) enum Fail {
+    /// A failure of the member itself.
+    Member(DispatchFailure),
+    /// A failure of `AWAIT`: core owns it, not this module.
+    Await(DispatchFailure),
+    /// The `Error` the worker returned, handed over whole.
+    Worker(WorkerError),
 }
 
-/// A failure of `AWAIT` itself: core owns it, not this module.
-fn await_failed(ctx: &bn_ctx, failure: &DispatchFailure) -> BNDispatchStatus {
-    let _recorded = record_forwarded_error(
-        Some(ctx),
-        AWAIT_DOMAIN,
-        failure.code(),
-        AWAIT_OPERATION,
-        &failure.message(),
-        &failure.cause(),
-    );
-    status_of(failure)
+impl From<DispatchFailure> for Fail {
+    fn from(failure: DispatchFailure) -> Self {
+        Self::Member(failure)
+    }
+}
+
+impl MemberFailure for Fail {
+    fn no_context() -> Self {
+        Self::Member(DispatchFailure::NoObject)
+    }
+
+    fn report(self, ctx: Option<&bn_ctx>, operation: &str) -> i32 {
+        match self {
+            Self::Member(failure) => {
+                let (message, cause) = (failure.message(), failure.cause());
+                let _recorded = record_error(ctx, failure.code(), operation, &message, &cause);
+                status_of(&failure)
+            }
+            Self::Await(failure) => {
+                let _recorded = record_forwarded_error(
+                    ctx,
+                    AWAIT_DOMAIN,
+                    failure.code(),
+                    AWAIT_OPERATION,
+                    &failure.message(),
+                    &failure.cause(),
+                );
+                status_of(&failure)
+            }
+            Self::Worker(error) => {
+                let _recorded = record_forwarded_error(
+                    ctx,
+                    &error.domain,
+                    error.code,
+                    &error.operation,
+                    &error.message,
+                    &error.cause,
+                );
+                BN_DISPATCH_ERROR
+            }
+        }
+    }
+
+    fn stop(self, ctx: Option<&bn_ctx>) -> i32 {
+        record_stop(ctx, DIAG_LIBRARY_CONTRACT_BROKEN)
+    }
 }
 
 fn status_of(failure: &DispatchFailure) -> BNDispatchStatus {
@@ -248,164 +286,69 @@ fn status_of(failure: &DispatchFailure) -> BNDispatchStatus {
     }
 }
 
-/// Runs `body` for one call of `operation` with a validated context and a
-/// clear report.
-#[allow(unsafe_code, reason = "C ABI: validates the caller's ctx")]
-fn with_call(
-    ctx: *const bn_ctx,
-    body: impl FnOnce(&bn_ctx) -> BNDispatchStatus,
-) -> BNDispatchStatus {
-    guarded(AssertUnwindSafe(|| {
-        let body = |ctx: Option<&bn_ctx>| {
-            let Some(ctx) = ctx else {
-                return BN_DISPATCH_ERROR;
-            };
-            clear_report(Some(ctx));
-            body(ctx)
-        };
-        // SAFETY: `ctx` is validated for alignment, version, and readable size.
-        unsafe { with_validated_ctx(ctx, body) }
-    }))
-}
-
-/// Runs `body` on the object `resolve` finds. A handle that names none is a
-/// failure with its reason, never an answer about a task.
-fn with_object<T>(
-    ctx: *const bn_ctx,
-    operation: &str,
-    resolve: impl FnOnce(&bn_ctx) -> Option<Arc<T>>,
-    body: impl FnOnce(&bn_ctx, &Arc<T>) -> BNDispatchStatus,
-) -> BNDispatchStatus {
-    with_call(ctx, |ctx| match resolve(ctx) {
-        Some(object) => body(ctx, &object),
-        None => failed(ctx, operation, &DispatchFailure::NoObject),
-    })
-}
-
-/// [`with_object`] for the classes whose payload is one shared object.
-pub(crate) fn with_handle<H: ImmutableArcClass, T>(
-    ctx: *const bn_ctx,
-    operation: &str,
+/// The shared object of `handle`. A handle that names none is a failure with
+/// its reason, never an answer about a task.
+pub(crate) fn object<H: ImmutableArcClass, T>(
+    ctx: &bn_ctx,
     handle: BNDispatchHandle,
-    object: impl FnOnce(&H) -> &Arc<T>,
-    body: impl FnOnce(&bn_ctx, &Arc<T>) -> BNDispatchStatus,
-) -> BNDispatchStatus {
-    let resolve = |ctx: &bn_ctx| {
-        with_immutable_arc::<H, _, _>(ctx, handle, || (), |held| Ok(Arc::clone(object(held)))).ok()
-    };
-    with_object(ctx, operation, resolve, body)
-}
-
-fn with_ticket(
-    ctx: *const bn_ctx,
-    operation: &str,
-    ticket: BNDispatchHandle,
-    body: impl FnOnce(&bn_ctx, &Arc<Ticket>) -> BNDispatchStatus,
-) -> BNDispatchStatus {
-    with_handle::<TicketHandle, _>(ctx, operation, ticket, |held| &held.0, body)
-}
-
-fn with_queue(
-    ctx: *const bn_ctx,
-    operation: &str,
-    queue: BNDispatchHandle,
-    body: impl FnOnce(&bn_ctx, &Arc<Queue>) -> BNDispatchStatus,
-) -> BNDispatchStatus {
-    let resolve = |ctx: &bn_ctx| {
-        resolve_arc_ref::<QueuePayload>(ctx, queue, DISPATCH_QUEUE_ARC_CLASS)
-            .map(|payload| Arc::clone(&payload.queue))
-    };
-    with_object(ctx, operation, resolve, body)
-}
-
-/// Makes an object and gives its handle through `out`.
-#[allow(unsafe_code, reason = "C ABI: validates the handle out-slot")]
-pub(crate) fn create(
-    ctx: *const bn_ctx,
-    operation: &str,
-    out: *mut BNDispatchHandle,
-    register: impl FnOnce(&bn_ctx) -> Result<Option<BNDispatchHandle>, DispatchFailure>,
-) -> BNDispatchStatus {
-    // SAFETY: `out` is validated for non-null and alignment before writing.
-    if !unsafe { write_handle_out(out, 0) } {
-        return BN_DISPATCH_ERROR;
-    }
-    with_call(ctx, |ctx| match register(ctx) {
-        Ok(Some(handle)) => {
-            // SAFETY: `out` was validated above and remains writable.
-            let _written = unsafe { write_handle_out(out, handle) };
-            BN_DISPATCH_OK
-        }
-        Ok(None) => failed(
-            ctx,
-            operation,
-            &DispatchFailure::Unavailable(txt::MSG_THE_HOST_CANNOT_HOLD_ANOTHER_OBJECT),
-        ),
-        Err(failure) => failed(ctx, operation, &failure),
-    })
-}
-
-fn new_queue(
-    ctx: *const bn_ctx,
-    operation: &str,
-    workers: Result<usize, DispatchFailure>,
-    out_queue: *mut BNDispatchHandle,
-) -> BNDispatchStatus {
-    create(ctx, operation, out_queue, |ctx| {
-        let workers = i128::try_from(workers?).unwrap_or(i128::MAX);
-        let payload = QueuePayload {
-            header: SharedQueueHeader::new(&QUEUE_VTABLE),
-            queue: Arc::new(Queue::new(workers)?),
-        };
-        Ok(register_arc_payload(
-            ctx,
-            DISPATCH_QUEUE_ARC_CLASS,
-            payload,
-            bn_dispatch_queue_destroy,
-        ))
-    })
-}
-
-/// `Queue.Concurrent(workers)`.
-#[allow(unsafe_code, reason = "C ABI export")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_dispatch_queue_concurrent(
-    ctx: *const bn_ctx,
-    workers: i32,
-    out_queue: *mut BNDispatchHandle,
-) -> BNDispatchStatus {
-    new_queue(
+    held: impl FnOnce(&H) -> &Arc<T>,
+) -> Result<Arc<T>, DispatchFailure> {
+    with_immutable_arc::<H, _, _>(
         ctx,
-        "BNDispatch.Queue.Concurrent",
-        crate::dispatch_sync::worker_count(i128::from(workers)),
-        out_queue,
+        handle,
+        || DispatchFailure::NoObject,
+        |payload| Ok(Arc::clone(held(payload))),
     )
 }
 
-/// `Queue.Serial()`: one worker.
-#[allow(unsafe_code, reason = "C ABI export")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_dispatch_queue_serial(
-    ctx: *const bn_ctx,
-    out_queue: *mut BNDispatchHandle,
-) -> BNDispatchStatus {
-    new_queue(ctx, txt::OP_QUEUE_SERIAL, Ok(1), out_queue)
+fn ticket(ctx: &bn_ctx, handle: BNDispatchHandle) -> Result<Arc<Ticket>, DispatchFailure> {
+    object(ctx, handle, |held: &TicketHandle| &held.0)
 }
 
-/// `Queue.Auto()`: one worker per available processor.
-#[allow(unsafe_code, reason = "C ABI export")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_dispatch_queue_auto(
-    ctx: *const bn_ctx,
-    out_queue: *mut BNDispatchHandle,
-) -> BNDispatchStatus {
-    new_queue(
-        ctx,
-        "BNDispatch.Queue.Auto",
-        crate::dispatch_sync::auto_worker_count(),
-        out_queue,
-    )
+fn queue(ctx: &bn_ctx, handle: BNDispatchHandle) -> Result<Arc<Queue>, DispatchFailure> {
+    resolve_arc_ref::<QueuePayload>(ctx, handle, DISPATCH_QUEUE_ARC_CLASS)
+        .map(|payload| Arc::clone(&payload.queue))
+        .ok_or(DispatchFailure::NoObject)
 }
+
+/// The handle the host gave, or the failure of a host that holds no more.
+fn registered(handle: Option<BNDispatchHandle>) -> Done<BNDispatchHandle> {
+    let full = DispatchFailure::Unavailable(txt::MSG_THE_HOST_CANNOT_HOLD_ANOTHER_OBJECT);
+    Ok(handle.ok_or(full)?)
+}
+
+/// Registers `payload` with the host and gives its handle.
+pub(crate) fn publish<H: ImmutableArcClass>(ctx: &bn_ctx, payload: H) -> Done<BNDispatchHandle> {
+    registered(publish_immutable_arc(ctx, payload))
+}
+
+fn new_queue(ctx: &bn_ctx, workers: usize) -> Done<BNDispatchHandle> {
+    let workers = i128::try_from(workers).unwrap_or(i128::MAX);
+    let payload = QueuePayload {
+        header: SharedQueueHeader::new(&QUEUE_VTABLE),
+        queue: Arc::new(Queue::new(workers)?),
+    };
+    registered(register_arc_payload(
+        ctx,
+        DISPATCH_QUEUE_ARC_CLASS,
+        payload,
+        bn_dispatch_queue_destroy,
+    ))
+}
+
+member!(
+    bn_dispatch_queue_concurrent(workers: i32) -> u64,
+    "BNDispatch.Queue.Concurrent",
+    |ctx| new_queue(ctx, crate::dispatch_sync::worker_count(i128::from(workers))?)
+);
+
+// `Queue.Serial()`: one worker.
+member!(bn_dispatch_queue_serial() -> u64, txt::OP_QUEUE_SERIAL, |ctx| new_queue(ctx, 1));
+
+// `Queue.Auto()`: one worker per available processor.
+member!(bn_dispatch_queue_auto() -> u64, "BNDispatch.Queue.Auto", |ctx| {
+    new_queue(ctx, crate::dispatch_sync::auto_worker_count()?)
+});
 
 struct ContextDropGuard {
     context: *mut c_void,
@@ -427,259 +370,157 @@ impl Drop for ContextDropGuard {
     }
 }
 
-/// `queue.Async(Fn, args…)`: submits a task and gives its ticket.
-#[allow(
-    unsafe_code,
-    reason = "C ABI export: reads the validated argument array"
-)]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_dispatch_queue_async(
-    ctx: *const bn_ctx,
-    queue: BNDispatchHandle,
-    task: Option<BNDispatchTaskFn>,
-    context: *mut c_void,
-    drop_context: BnCallbackDropFn,
-    arguments: *const BNValue,
-    argument_count: u32,
-    out_ticket: *mut BNDispatchHandle,
-) -> BNDispatchStatus {
-    const OPERATION: &str = "BNDispatch.Queue.Async";
-    let guard = ContextDropGuard {
-        context,
-        drop_fn: drop_context,
-    };
-    let Some(task) = task else {
-        return BN_DISPATCH_ERROR;
-    };
-    if argument_count > 0 && (arguments.is_null() || !arguments.is_aligned()) {
-        return BN_DISPATCH_ERROR;
-    }
-    with_queue(ctx, OPERATION, queue, |ctx, queue| {
-        let given: &[BNValue] = if argument_count == 0 {
-            &[]
-        } else {
-            // SAFETY: `arguments` is non-null, aligned, and holds `argument_count` values for this call.
-            unsafe { std::slice::from_raw_parts(arguments, argument_count as usize) }
-        };
-        create(ctx, OPERATION, out_ticket, |ctx| {
-            let arguments = Arguments::copy_of(ctx, given).ok_or(DispatchFailure::Unavailable(
-                txt::MSG_A_STRING_ARGUMENT_CANNOT_BE_COPIED,
-            ))?;
-            let strings = StringRelease::of(ctx);
-            let outcome = Arc::new(Outcome::default());
-            let task_outcome = Arc::clone(&outcome);
-            let core = queue.submit(move || {
-                let guard = guard;
-                // Taken whole: the strings end after the task.
-                let arguments = arguments;
-                let values = arguments.as_slice();
-                let mut result = BNValue::null();
-                let mut error = BNDispatchError::empty();
-                let status = task(
-                    guard.context,
-                    values.as_ptr(),
-                    u32::try_from(values.len()).unwrap_or(u32::MAX),
-                    &raw mut result,
-                    &raw mut error,
-                );
-                task_outcome.store(status, &result, &error, strings);
-            })?;
-            Ok(publish_immutable_arc(
-                ctx,
-                TicketHandle(Arc::new(Ticket { core, outcome })),
-            ))
-        })
-    })
+/// The argument array of an `Async` call.
+#[derive(Clone, Copy)]
+struct Given {
+    values: *const BNValue,
+    count: u32,
 }
 
-/// `AWAIT ticket(timeoutMs)`: writes the worker's result through `out_result`,
-/// or records the failure on `ctx`. A null `out_result` discards the result.
-/// `out_error` is the slot of the host's `AWAIT` shape; the failure travels in
-/// the report, so it stays as the caller left it.
-#[allow(unsafe_code, reason = "C ABI export")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_dispatch_ticket_await(
-    ctx: *const bn_ctx,
-    ticket: BNDispatchHandle,
-    timeout_ms: i64,
-    out_result: *mut BNValue,
-    _out_error: *mut BNDispatchError,
-) -> BNDispatchStatus {
-    with_ticket(ctx, AWAIT_OPERATION, ticket, |ctx, ticket| {
-        let awaited = ticket.core.wait(i128::from(timeout_ms)).and_then(|()| {
-            if is_valid_out_ptr(out_result) {
-                ticket.outcome.value_for(ctx).map(Some)
-            } else {
-                ticket.outcome.completion().map(|()| None)
-            }
-        });
-        match awaited {
-            Ok(Some(value)) => {
-                // SAFETY: `out_result` was checked non-null and aligned.
-                unsafe { *out_result = value };
-                BN_DISPATCH_OK
-            }
-            Ok(None) => BN_DISPATCH_OK,
-            Err(failure) => await_failed(ctx, &failure),
-        }
-    })
-}
-
-/// `ticket.Wait(timeoutMs)`: the completion of the task, without its result.
-#[allow(unsafe_code, reason = "C ABI export")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_dispatch_ticket_wait(
-    ctx: *const bn_ctx,
-    ticket: BNDispatchHandle,
-    timeout_ms: i32,
-) -> BNDispatchStatus {
-    const OPERATION: &str = "BNDispatch.Ticket.Wait";
-    with_ticket(ctx, OPERATION, ticket, |ctx, ticket| {
-        let waited = ticket.core.wait(i128::from(timeout_ms));
-        status(
-            ctx,
-            OPERATION,
-            waited.and_then(|()| ticket.outcome.completion()),
-        )
-    })
-}
-
-/// `ticket.Close()`.
-#[allow(unsafe_code, reason = "C ABI export")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_dispatch_ticket_close(
-    ctx: *const bn_ctx,
-    ticket: BNDispatchHandle,
-) -> BNDispatchStatus {
-    with_ticket(ctx, txt::OP_TICKET_CLOSE, ticket, |_ctx, ticket| {
-        ticket.close();
-        BN_DISPATCH_OK
-    })
-}
-
-/// `ticket.Cancel()`.
-#[allow(unsafe_code, reason = "C ABI export")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_dispatch_ticket_cancel(
-    ctx: *const bn_ctx,
-    ticket: BNDispatchHandle,
-    out_cancelled: *mut i32,
-) -> BNDispatchStatus {
-    const OPERATION: &str = "BNDispatch.Ticket.Cancel";
-    // SAFETY: `out_cancelled` is validated for non-null and alignment before writing.
-    if unsafe { write_out_slot(out_cancelled, 0) } != BN_OK {
-        return BN_DISPATCH_ERROR;
-    }
-    with_ticket(ctx, OPERATION, ticket, |ctx, ticket| {
-        match ticket.core.cancel() {
-            Ok(cancelled) => {
-                // SAFETY: `out_cancelled` was validated above and remains writable.
-                unsafe { write_out_slot(out_cancelled, i32::from(cancelled)) }
-            }
-            Err(failure) => failed(ctx, OPERATION, &failure),
-        }
-    })
-}
-
-/// `ticket.Status()`.
-#[allow(unsafe_code, reason = "C ABI export")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_dispatch_ticket_status(
-    ctx: *const bn_ctx,
-    ticket: BNDispatchHandle,
-    out_status: *mut i64,
-) -> BNDispatchStatus {
-    // SAFETY: `out_status` is validated for non-null and alignment before writing.
-    if unsafe { write_out_slot(out_status, 0) } != BN_OK {
-        return BN_DISPATCH_ERROR;
-    }
-    with_ticket(ctx, txt::OP_TICKET_STATUS, ticket, |_ctx, ticket| {
-        let status = match ticket.core.status() {
-            bn_core_dispatch::COMPLETED if ticket.outcome.has_failed() => bn_core_dispatch::FAILED,
-            status => status,
-        };
-        // SAFETY: `out_status` was validated above and remains writable.
-        unsafe { write_out_slot(out_status, i64::from(status)) }
-    })
-}
-
-/// `ticket.IsDone()`.
-#[allow(unsafe_code, reason = "C ABI export")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_dispatch_ticket_is_done(
-    ctx: *const bn_ctx,
-    ticket: BNDispatchHandle,
-    out_done: *mut i32,
-) -> BNDispatchStatus {
-    // SAFETY: `out_done` is validated for non-null and alignment before writing.
-    if unsafe { write_out_slot(out_done, 0) } != BN_OK {
-        return BN_DISPATCH_ERROR;
-    }
-    with_ticket(ctx, txt::OP_TICKET_IS_DONE, ticket, |_ctx, ticket| {
-        // SAFETY: `out_done` was validated above and remains writable.
-        unsafe { write_out_slot(out_done, i32::from(ticket.core.is_done())) }
-    })
-}
-
-/// `ticket.Error()`: the `Error` the worker returned, whole, or `NA`.
-#[allow(unsafe_code, reason = "C ABI export")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_dispatch_ticket_error(
-    ctx: *const bn_ctx,
-    ticket: BNDispatchHandle,
-) -> BNDispatchStatus {
-    with_ticket(ctx, "BNDispatch.Ticket.Error", ticket, |ctx, ticket| {
-        let Some(error) = ticket.outcome.worker_error() else {
-            return BN_DISPATCH_OK;
-        };
-        let _recorded = record_forwarded_error(
-            Some(ctx),
-            &error.domain,
-            error.code,
-            &error.operation,
-            &error.message,
-            &error.cause,
-        );
-        BN_DISPATCH_ERROR
-    })
-}
-
-/// `queue.Close(timeoutMs)`: cancels pending tickets, then waits for running ones.
-#[allow(unsafe_code, reason = "C ABI export")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_dispatch_queue_close(
-    ctx: *const bn_ctx,
-    queue: BNDispatchHandle,
-    timeout_ms: i32,
-) -> BNDispatchStatus {
-    const OPERATION: &str = "BNDispatch.Queue.Close";
-    with_queue(ctx, OPERATION, queue, |ctx, queue| {
-        status(ctx, OPERATION, queue.close(i128::from(timeout_ms)))
-    })
-}
-
-/// `queue.Join(timeoutMs)`: waits until every ticket is done.
-#[allow(unsafe_code, reason = "C ABI export")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_dispatch_queue_join(
-    ctx: *const bn_ctx,
-    queue: BNDispatchHandle,
-    timeout_ms: i32,
-) -> BNDispatchStatus {
-    const OPERATION: &str = "BNDispatch.Queue.Join";
-    with_queue(ctx, OPERATION, queue, |ctx, queue| {
-        status(ctx, OPERATION, queue.join(i128::from(timeout_ms)))
-    })
-}
-
-/// The status of a member whose success has no value.
-pub(crate) fn status(
+/// Submits `task` with its own copy of the arguments and gives its ticket.
+#[allow(unsafe_code, reason = "C ABI: reads the validated argument array")]
+fn submit(
     ctx: &bn_ctx,
-    operation: &str,
-    outcome: Result<(), DispatchFailure>,
-) -> BNDispatchStatus {
-    match outcome {
-        Ok(()) => BN_DISPATCH_OK,
-        Err(failure) => failed(ctx, operation, &failure),
-    }
+    queue: &Queue,
+    task: BNDispatchTaskFn,
+    guard: ContextDropGuard,
+    given: Given,
+) -> Done<BNDispatchHandle> {
+    let given: &[BNValue] = if given.count == 0 {
+        &[]
+    } else {
+        // SAFETY: the caller checked that `values` is non-null and aligned; it
+        // holds `count` values for this call.
+        unsafe { std::slice::from_raw_parts(given.values, given.count as usize) }
+    };
+    let arguments = Arguments::copy_of(ctx, given).ok_or(DispatchFailure::Unavailable(
+        txt::MSG_A_STRING_ARGUMENT_CANNOT_BE_COPIED,
+    ))?;
+    let strings = StringRelease::of(ctx);
+    let outcome = Arc::new(Outcome::default());
+    let task_outcome = Arc::clone(&outcome);
+    let core = queue.submit(move || {
+        let guard = guard;
+        // Taken whole: the strings end after the task.
+        let arguments = arguments;
+        let values = arguments.as_slice();
+        let mut result = BNValue::null();
+        let mut error = BNDispatchError::empty();
+        let status = task(
+            guard.context,
+            values.as_ptr(),
+            u32::try_from(values.len()).unwrap_or(u32::MAX),
+            &raw mut result,
+            &raw mut error,
+        );
+        task_outcome.store(status, &result, &error, strings);
+    })?;
+    publish(ctx, TicketHandle(Arc::new(Ticket { core, outcome })))
 }
+
+// `queue.Async(Fn, args…)`: submits a task and gives its ticket.
+member!(
+    bn_dispatch_queue_async(
+        handle: u64,
+        task: Option<BNDispatchTaskFn>,
+        context: *mut c_void,
+        drop_context: BnCallbackDropFn,
+        arguments: *const BNValue,
+        argument_count: u32
+    ) -> u64,
+    "BNDispatch.Queue.Async",
+    |ctx| {
+        let guard = ContextDropGuard {
+            context,
+            drop_fn: drop_context,
+        };
+        let unusable = argument_count > 0 && (arguments.is_null() || !arguments.is_aligned());
+        let task = task
+            .filter(|_| !unusable)
+            .ok_or(DispatchFailure::NoObject)?;
+        let given = Given {
+            values: arguments,
+            count: argument_count,
+        };
+        submit(ctx, &*queue(ctx, handle)?, task, guard, given)
+    }
+);
+
+// `AWAIT ticket(timeoutMs)`: writes the worker's result through `out_result`,
+// or records the failure on `ctx`. A null `out_result` discards the result.
+// `out_error` is the slot of the host's `AWAIT` shape; the failure travels in
+// the report, so it stays as the caller left it.
+void_member!(
+    bn_dispatch_ticket_await(
+        handle: u64,
+        timeout_ms: i64,
+        out_result: *mut BNValue,
+        _out_error: *mut BNDispatchError
+    ),
+    AWAIT_OPERATION,
+    |ctx| {
+        let ticket = ticket(ctx, handle).map_err(Fail::Member)?;
+        ticket.core.wait(i128::from(timeout_ms)).map_err(Fail::Await)?;
+        if !is_valid_out_ptr(out_result) {
+            return ticket.outcome.completion().map_err(Fail::Await);
+        }
+        let value = ticket.outcome.value_for(ctx).map_err(Fail::Await)?;
+        // SAFETY: `out_result` was checked non-null and aligned; the host
+        // makes it writable for this call.
+        unsafe { *out_result = value };
+        Ok(())
+    }
+);
+
+// `ticket.Wait(timeoutMs)`: the completion of the task, without its result.
+void_member!(
+    bn_dispatch_ticket_wait(handle: u64, timeout_ms: i32),
+    "BNDispatch.Ticket.Wait",
+    |ctx| {
+        let ticket = ticket(ctx, handle)?;
+        ticket.core.wait(i128::from(timeout_ms))?;
+        Ok(ticket.outcome.completion()?)
+    }
+);
+
+void_stop_member!(bn_dispatch_ticket_close(handle: u64), |ctx| {
+    ticket(ctx, handle)?.close();
+    Ok(())
+});
+
+member!(bn_dispatch_ticket_cancel(handle: u64) -> i32, "BNDispatch.Ticket.Cancel", |ctx| {
+    Ok(ticket(ctx, handle)?.core.cancel()?.into())
+});
+
+stop_member!(bn_dispatch_ticket_status(handle: u64) -> i64, |ctx| {
+    let ticket = ticket(ctx, handle)?;
+    let status = match ticket.core.status() {
+        bn_core_dispatch::COMPLETED if ticket.outcome.has_failed() => bn_core_dispatch::FAILED,
+        status => status,
+    };
+    Ok(status.into())
+});
+
+stop_member!(bn_dispatch_ticket_is_done(handle: u64) -> i32, |ctx| {
+    Ok(ticket(ctx, handle)?.core.is_done().into())
+});
+
+// `ticket.Error()`: the `Error` the worker returned, whole, or `NA`.
+void_member!(bn_dispatch_ticket_error(handle: u64), "BNDispatch.Ticket.Error", |ctx| {
+    let error = ticket(ctx, handle)?.outcome.worker_error();
+    error.map_or(Ok(()), |error| Err(Fail::Worker(error)))
+});
+
+// `queue.Close(timeoutMs)`: cancels pending tickets, then waits for running ones.
+void_member!(
+    bn_dispatch_queue_close(handle: u64, timeout_ms: i32),
+    "BNDispatch.Queue.Close",
+    |ctx| Ok(queue(ctx, handle)?.close(i128::from(timeout_ms))?)
+);
+
+// `queue.Join(timeoutMs)`: waits until every ticket is done.
+void_member!(
+    bn_dispatch_queue_join(handle: u64, timeout_ms: i32),
+    "BNDispatch.Queue.Join",
+    |ctx| Ok(queue(ctx, handle)?.join(i128::from(timeout_ms))?)
+);

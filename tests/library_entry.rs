@@ -64,3 +64,116 @@ fn the_member_macros_have_one_home() {
         "declare members with {HOME}: {copies:#?}"
     );
 }
+
+/// The attribute that makes a function an export.
+const EXPORTED: &str = "#[unsafe(no_mangle)]";
+const EXTERN_FN: &str = "extern \"C\" fn ";
+/// The entries of `bn_provider_abi::host`: they check the out-slots and the
+/// context, clear the report and contain panics; the member macros expand to
+/// them.
+const ENTRIES: [&str; 6] = [
+    "export(",
+    "export_with(",
+    "export_status(",
+    "export_void(",
+    "export_or_na(",
+    "export_or_na_with(",
+];
+/// The suffix of a destructor: the host ARC calls it with a payload, without a
+/// context.
+const DESTRUCTOR: &str = "_destroy";
+/// The exports that read nothing the host passes.
+const WITHOUT_ARGUMENTS: [&str; 1] = ["bn_std_archive_version"];
+
+/// The text of the function that starts at `text`, to its closing brace.
+fn function(text: &str) -> &str {
+    let mut depth = 0_usize;
+    for (at, letter) in text.char_indices() {
+        match letter {
+            '{' => depth += 1,
+            '}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return &text[..=at];
+                }
+            }
+            _ => {}
+        }
+    }
+    text
+}
+
+/// Each function a source exports by hand: its name, and whether it hands its
+/// call to a shared entry.
+fn exports(source: &str) -> Vec<(String, bool)> {
+    source
+        .split(EXPORTED)
+        .skip(1)
+        .filter_map(|item| {
+            let start = item.find(EXTERN_FN)?;
+            // Another item (a `static`) ends before the next function starts.
+            if item[..start].contains([';', '{', '}']) {
+                return None;
+            }
+            let body = function(&item[start + EXTERN_FN.len()..]);
+            let name = body[..body.find('(')?].trim().to_owned();
+            let entered = ENTRIES.iter().any(|entry| {
+                body.match_indices(entry).any(|(at, _)| {
+                    !body[..at].ends_with(|before: char| before.is_alphanumeric() || before == '_')
+                })
+            });
+            Some((name, entered))
+        })
+        .collect()
+}
+
+/// Whether the export `name` needs the entry of a member.
+fn is_member(name: &str) -> bool {
+    !name.ends_with(DESTRUCTOR) && !WITHOUT_ARGUMENTS.contains(&name)
+}
+
+#[test]
+fn every_exported_member_uses_the_shared_entry() {
+    let mut scanned = 0;
+    let mut outside = Vec::new();
+    for path in library_sources() {
+        let text = fs::read_to_string(&path).expect("read a source file");
+        for (name, entered) in exports(&text) {
+            scanned += 1;
+            if is_member(&name) && !entered {
+                outside.push(format!("{}: {name}", path.display()));
+            }
+        }
+    }
+    assert!(scanned > 0, "no export was read");
+    assert!(
+        outside.is_empty(),
+        "exports outside the entry of {HOME}: {outside:#?}"
+    );
+}
+
+#[test]
+fn a_planted_export_outside_the_entry_is_found() {
+    let planted = r#"
+#[unsafe(no_mangle)]
+pub static bn_x_library_info: u32 = 0;
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_x_len(ctx: *const bn_ctx, handle: u64) -> i32 {
+    resolve(ctx, handle).map_or(0, |value| { my_export(value) })
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_x_size(ctx: *const bn_ctx, out: *mut i64) -> i32 {
+    unsafe { export(ctx, out, body) }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_x_destroy(payload: *mut c_void) {}
+"#;
+    let found = exports(planted);
+    let outside: Vec<&str> = found
+        .iter()
+        .filter(|(name, entered)| is_member(name) && !entered)
+        .map(|(name, _)| name.as_str())
+        .collect();
+    assert_eq!(found.len(), 3);
+    assert_eq!(outside, ["bn_x_len"]);
+}

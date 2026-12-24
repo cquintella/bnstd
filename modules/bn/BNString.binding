@@ -1,7 +1,7 @@
 # BNString binding descriptor (binding 2, ABI 0).
 # All shapes, default symbols (`bn_string_<class>_<member>`) and destructors
-# (`bn_string_<class>_destroy`) are derived from BNString.bn; only `stop`
-# allocation-limit contracts are declared explicitly below.
+# (`bn_string_<class>_destroy`) are derived from BNString.bn. A member without
+# an `Error` alternative has a `stop` record, so a failure is never a value.
 binding	2
 abi	0
 archive	bn_string
@@ -16,3 +16,17 @@ stop	String.Concat	ALLOCATION_TOO_LARGE
 stop	String.Trim	ALLOCATION_TOO_LARGE
 stop	String.NativeTokenizer	ALLOCATION_TOO_LARGE
 stop	String.ToString	ALLOCATION_TOO_LARGE
+stop	String.Contains	ALLOCATION_TOO_LARGE
+stop	String.NativeIndexOf	ALLOCATION_TOO_LARGE
+stop	NativeToNumberKind	ALLOCATION_TOO_LARGE
+stop	NativeToInt32	ALLOCATION_TOO_LARGE
+stop	NativeToInt64	ALLOCATION_TOO_LARGE
+stop	NativeToFloat	ALLOCATION_TOO_LARGE
+stop	String.Len
+stop	String.Length
+stop	String.IsEmpty
+stop	String.NativeNumberKind
+stop	String.NativeNumberInt32
+stop	String.NativeNumberInt64
+stop	String.NativeNumberFloat
+stop	Tokenizer.Reset
