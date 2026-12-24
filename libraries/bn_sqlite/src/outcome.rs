@@ -15,6 +15,7 @@ use bn_provider_abi::host::{
     DIAG_ALLOCATION_TOO_LARGE, DIAG_LIBRARY_CONTRACT_BROKEN, alloc_host_text, read_host_text,
     record_error, record_stop,
 };
+use bn_provider_abi::member::MemberFailure;
 
 /// Why a member call did not produce its result.
 #[derive(Debug)]
@@ -37,10 +38,16 @@ impl Fail {
     pub(crate) const fn contract() -> Self {
         Self::Stop(DIAG_LIBRARY_CONTRACT_BROKEN)
     }
+}
+
+impl MemberFailure for Fail {
+    fn no_context() -> Self {
+        Self::contract()
+    }
 
     /// The status of a `T OR Error` member of `operation`: a failure
     /// becomes its `Error`.
-    pub(crate) fn report(self, ctx: Option<&bn_ctx>, operation: &str) -> i32 {
+    fn report(self, ctx: Option<&bn_ctx>, operation: &str) -> i32 {
         match self {
             Self::Sqlite(failure) => record_error(
                 ctx,
@@ -55,7 +62,7 @@ impl Fail {
 
     /// The status of a member with a `stop` record: every failure stops, a
     /// `BNSqlite` failure with `LIBRARY_CONTRACT_BROKEN`.
-    pub(crate) fn stop(self, ctx: Option<&bn_ctx>) -> i32 {
+    fn stop(self, ctx: Option<&bn_ctx>) -> i32 {
         match self {
             Self::Sqlite(_) => BN_NULL_ARGUMENT,
             Self::Stop(diagnostic) => record_stop(ctx, diagnostic),
@@ -65,11 +72,6 @@ impl Fail {
 
 /// What a member body yields.
 pub(crate) type Done<T> = Result<T, Fail>;
-
-/// The validated context of a call.
-pub(crate) fn context(ctx: Option<&bn_ctx>) -> Done<&bn_ctx> {
-    ctx.ok_or_else(Fail::contract)
-}
 
 /// A `STRING` argument borrowed for the call.
 pub(crate) fn text(ctx: &bn_ctx, value: *const c_char) -> Done<&str> {

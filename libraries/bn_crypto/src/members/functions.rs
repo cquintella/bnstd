@@ -8,13 +8,13 @@
 //! derivation, signatures and the post-quantum primitives.
 
 use super::{
-    Aead, Argon2Params, CryptoFailure, Done, Fail, HASH_SHA256, Initial, Input, KeyEntry, KeyValue,
-    MAC_HMAC_SHA256, Outcome, Output, PrivateKeyValue, PublicKeyValue, Zeroizing, bn_ctx, bn_hash,
-    bn_hash_file, bn_mac, bn_mac_verify, boolean, bytes, c_char, catalog, context, crypto,
-    crypto_csprng, crypto_encoding, decode_hex, export_status, export_void, export_with,
-    generate_private_entry, host_text, key_material, new_bytes, new_secret_key, optional_text,
-    policy, private_material, public_material, publish, required_key_length, secret_key_material,
-    sha256_hex, sha512_hex, text, zeroize_bytes,
+    Aead, Argon2Params, CryptoFailure, Done, Fail, HASH_SHA256, Input, KeyEntry, KeyValue,
+    MAC_HMAC_SHA256, Output, PrivateKeyValue, PublicKeyValue, Zeroizing, bn_ctx, bn_hash,
+    bn_hash_file, bn_mac, bn_mac_verify, boolean, bytes, c_char, catalog, crypto, crypto_csprng,
+    crypto_encoding, decode_hex, export_void, generate_private_entry, host_text, key_material,
+    member, new_bytes, new_secret_key, optional_text, policy, private_material, public_material,
+    publish, required_key_length, secret_key_material, sha256_hex, sha512_hex, stop_member, text,
+    void_member, zeroize_bytes,
 };
 use bn_core_crypto::catalog::generated::crypto as txt;
 

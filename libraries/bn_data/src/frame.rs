@@ -10,10 +10,11 @@ use bn_core_data::catalog::generated::data as txt;
 use std::ffi::c_char;
 
 use bn_core_data::{DataFailure, DataFrameResource, StoredValue};
-use bn_provider_abi::abi_types::{HOST_STRING_MAX_BYTES, bn_ctx};
+use bn_provider_abi::abi_types::{BN_NULL_ARGUMENT, HOST_STRING_MAX_BYTES, bn_ctx};
 use bn_provider_abi::arc::{publish_arc, with_arc, with_two_arcs};
 use bn_provider_abi::define_arc_class;
-use bn_provider_abi::host::{Outcome, alloc_host_text, read_host_text, record_error};
+use bn_provider_abi::host::{alloc_host_text, read_host_text, record_error};
+use bn_provider_abi::member::MemberFailure;
 
 /// A frame's cells.
 pub(crate) type Frame = DataFrameResource<StoredValue>;
@@ -30,30 +31,39 @@ pub(crate) type Operation = &'static str;
 /// Host string transfer bound (`HOST_STRING_MAX_BYTES`).
 const TEXT_BOUND: usize = HOST_STRING_MAX_BYTES;
 
-/// Reports `failure` as the `Error` of `operation` and returns its status.
-pub(crate) fn failed(ctx: Option<&bn_ctx>, operation: Operation, failure: &DataFailure) -> i32 {
-    record_error(
-        ctx,
-        failure.code(),
-        operation,
-        &failure.message(),
-        &failure.cause(),
-    )
+/// What a member body yields.
+pub(crate) type Done<T> = Result<T, DataFailure>;
+
+/// A `DataFailure` as it crosses the boundary.
+pub(crate) struct Fail(DataFailure);
+
+impl From<DataFailure> for Fail {
+    fn from(failure: DataFailure) -> Self {
+        Self(failure)
+    }
 }
 
-/// The `Outcome` of a `DataFailure` result for `operation`.
-pub(crate) fn report<T>(
-    ctx: Option<&bn_ctx>,
-    operation: Operation,
-    result: Result<T, DataFailure>,
-) -> Outcome<T> {
-    result.map_err(|failure| failed(ctx, operation, &failure))
-}
+impl MemberFailure for Fail {
+    /// A call without a context cannot reach the host: a broken contract,
+    /// reported as an invalid handle.
+    fn no_context() -> Self {
+        Self(DataFailure::InvalidHandle)
+    }
 
-/// The validated context of a call: a call without one cannot reach the
-/// host, which is a broken contract reported as an invalid handle.
-pub(crate) fn context(ctx: Option<&bn_ctx>) -> Result<&bn_ctx, DataFailure> {
-    ctx.ok_or(DataFailure::InvalidHandle)
+    fn report(self, ctx: Option<&bn_ctx>, operation: &str) -> i32 {
+        record_error(
+            ctx,
+            self.0.code(),
+            operation,
+            &self.0.message(),
+            &self.0.cause(),
+        )
+    }
+
+    /// The host stops with `LIBRARY_CONTRACT_BROKEN`.
+    fn stop(self, _ctx: Option<&bn_ctx>) -> i32 {
+        BN_NULL_ARGUMENT
+    }
 }
 
 /// A `STRING` argument borrowed for the call.

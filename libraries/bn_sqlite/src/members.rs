@@ -21,71 +21,11 @@ use bn_core_sqlite::{
     commit, exec, last_insert_rowid, open_connection, query, rollback,
 };
 use bn_provider_abi::abi_types::bn_ctx;
-use bn_provider_abi::arc::InitialOut as Initial;
-use bn_provider_abi::host::{Outcome, export_status, export_with};
 use bn_provider_abi::host_file::authorize_path;
+use bn_provider_abi::{member, stop_member, void_member};
 
 use crate::handles::{ConnectionValue, RowsValue, StatementValue, connection, publish, with};
-use crate::outcome::{Done, Fail, context, count, host_text, index, text};
-
-/// One `T OR Error` export of `$operation` whose value travels through `out`.
-macro_rules! member {
-    ($export:ident($($arg:ident: $ty:ty),*) -> $out:ty, $operation:expr, |$ctx:ident| $body:expr) => {
-        #[allow(unsafe_code, reason = "C ABI exported symbol")]
-        #[unsafe(no_mangle)]
-        pub extern "C" fn $export(ctx: *const bn_ctx, $($arg: $ty,)* out: *mut $out) -> i32 {
-            let body = move |ctx_ref: Option<&bn_ctx>| -> Outcome<$out> {
-                let run = || -> Done<$out> {
-                    let $ctx = context(ctx_ref)?;
-                    $body
-                };
-                run().map_err(|fail| fail.report(ctx_ref, $operation))
-            };
-            // SAFETY: the host passes a readable context and an out-slot for
-            // this call.
-            unsafe { export_with(ctx, out, <$out as Initial>::INITIAL, body) }
-        }
-    };
-}
-
-/// One export with a `stop` record whose value travels through `out`.
-macro_rules! stop_member {
-    ($export:ident($($arg:ident: $ty:ty),*) -> $out:ty, |$ctx:ident| $body:expr) => {
-        #[allow(unsafe_code, reason = "C ABI exported symbol")]
-        #[unsafe(no_mangle)]
-        pub extern "C" fn $export(ctx: *const bn_ctx, $($arg: $ty,)* out: *mut $out) -> i32 {
-            let body = move |ctx_ref: Option<&bn_ctx>| -> Outcome<$out> {
-                let run = || -> Done<$out> {
-                    let $ctx = context(ctx_ref)?;
-                    $body
-                };
-                run().map_err(|fail| fail.stop(ctx_ref))
-            };
-            // SAFETY: the host passes a readable context and an out-slot for
-            // this call.
-            unsafe { export_with(ctx, out, <$out as Initial>::INITIAL, body) }
-        }
-    };
-}
-
-/// One `VOID OR Error` export of `$operation`.
-macro_rules! void_member {
-    ($export:ident($($arg:ident: $ty:ty),*), $operation:expr, |$ctx:ident| $body:expr) => {
-        #[allow(unsafe_code, reason = "C ABI exported symbol")]
-        #[unsafe(no_mangle)]
-        pub extern "C" fn $export(ctx: *const bn_ctx, $($arg: $ty),*) -> i32 {
-            let body = move |ctx_ref: Option<&bn_ctx>| -> Outcome<()> {
-                let run = || -> Done<()> {
-                    let $ctx = context(ctx_ref)?;
-                    $body
-                };
-                run().map_err(|fail| fail.report(ctx_ref, $operation))
-            };
-            // SAFETY: the host passes a readable context for this call.
-            unsafe { export_status(ctx, body) }
-        }
-    };
-}
+use crate::outcome::{Done, Fail, count, host_text, index, text};
 
 // --- Opening ------------------------------------------------------------------
 

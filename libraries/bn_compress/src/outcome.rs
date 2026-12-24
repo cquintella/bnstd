@@ -13,6 +13,7 @@ use bn_provider_abi::host::{
     DIAG_ALLOCATION_TOO_LARGE, DIAG_LIBRARY_CONTRACT_BROKEN, alloc_host_text, read_host_text,
     record_error, record_stop,
 };
+use bn_provider_abi::member::MemberFailure;
 
 /// Why a member call did not produce its result.
 #[derive(Debug)]
@@ -33,8 +34,14 @@ impl Fail {
     pub(crate) const fn contract() -> Self {
         Self::Stop(DIAG_LIBRARY_CONTRACT_BROKEN)
     }
+}
 
-    pub(crate) fn report(self, ctx: Option<&bn_ctx>, operation: &str) -> i32 {
+impl MemberFailure for Fail {
+    fn no_context() -> Self {
+        Self::contract()
+    }
+
+    fn report(self, ctx: Option<&bn_ctx>, operation: &str) -> i32 {
         match self {
             Self::Compress(failure) => record_error(
                 ctx,
@@ -47,7 +54,7 @@ impl Fail {
         }
     }
 
-    pub(crate) fn stop(self, ctx: Option<&bn_ctx>) -> i32 {
+    fn stop(self, ctx: Option<&bn_ctx>) -> i32 {
         match self {
             Self::Compress(_) => BN_NULL_ARGUMENT,
             Self::Stop(diagnostic) => record_stop(ctx, diagnostic),
@@ -56,10 +63,6 @@ impl Fail {
 }
 
 pub(crate) type Done<T> = Result<T, Fail>;
-
-pub(crate) fn context(ctx: Option<&bn_ctx>) -> Done<&bn_ctx> {
-    ctx.ok_or_else(Fail::contract)
-}
 
 pub(crate) fn text(ctx: &bn_ctx, value: *const c_char) -> Done<&str> {
     read_host_text(ctx, value, HOST_STRING_MAX_BYTES).map_err(|_| Fail::contract())

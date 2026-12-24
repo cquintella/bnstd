@@ -15,85 +15,11 @@ use std::ffi::c_char;
 use bn_core_compress::{
     CompressError, ZipArchiveHandle, decode_hex, deflate, encode_hex, gunzip, gzip, inflate,
 };
-use bn_provider_abi::abi_types::bn_ctx;
-use bn_provider_abi::arc::InitialOut as Initial;
-use bn_provider_abi::host::{Outcome, export_status, export_with};
 use bn_provider_abi::host_file::with_host_io;
+use bn_provider_abi::{member, stop_member, void_member, void_stop_member};
 
 use crate::handles::{HostAccess, publish_bytes, publish_zip, with_bytes, with_zip};
-use crate::outcome::{Done, context, count, host_text, index, text};
-
-macro_rules! member {
-    ($export:ident($($arg:ident: $ty:ty),*) -> $out:ty, $operation:literal, |$ctx:ident| $body:expr) => {
-        #[allow(unsafe_code, reason = "C ABI exported symbol")]
-        #[unsafe(no_mangle)]
-        pub extern "C" fn $export(ctx: *const bn_ctx, $($arg: $ty,)* out: *mut $out) -> i32 {
-            let body = move |ctx_ref: Option<&bn_ctx>| -> Outcome<$out> {
-                let run = || -> Done<$out> {
-                    let $ctx = context(ctx_ref)?;
-                    $body
-                };
-                run().map_err(|failure| failure.report(ctx_ref, $operation))
-            };
-            // SAFETY: the caller owns `ctx` and `out` for this call.
-            unsafe { export_with(ctx, out, <$out as Initial>::INITIAL, body) }
-        }
-    };
-}
-
-macro_rules! stop_member {
-    ($export:ident($($arg:ident: $ty:ty),*) -> $out:ty, |$ctx:ident| $body:expr) => {
-        #[allow(unsafe_code, reason = "C ABI exported symbol")]
-        #[unsafe(no_mangle)]
-        pub extern "C" fn $export(ctx: *const bn_ctx, $($arg: $ty,)* out: *mut $out) -> i32 {
-            let body = move |ctx_ref: Option<&bn_ctx>| -> Outcome<$out> {
-                let run = || -> Done<$out> {
-                    let $ctx = context(ctx_ref)?;
-                    $body
-                };
-                run().map_err(|failure| failure.stop(ctx_ref))
-            };
-            // SAFETY: the caller owns `ctx` and `out` for this call.
-            unsafe { export_with(ctx, out, <$out as Initial>::INITIAL, body) }
-        }
-    };
-}
-
-macro_rules! void_member {
-    ($export:ident($($arg:ident: $ty:ty),*), $operation:literal, |$ctx:ident| $body:expr) => {
-        #[allow(unsafe_code, reason = "C ABI exported symbol")]
-        #[unsafe(no_mangle)]
-        pub extern "C" fn $export(ctx: *const bn_ctx, $($arg: $ty),*) -> i32 {
-            let body = move |ctx_ref: Option<&bn_ctx>| -> Outcome<()> {
-                let run = || -> Done<()> {
-                    let $ctx = context(ctx_ref)?;
-                    $body
-                };
-                run().map_err(|failure| failure.report(ctx_ref, $operation))
-            };
-            // SAFETY: the caller owns `ctx` for this call.
-            unsafe { export_status(ctx, body) }
-        }
-    };
-}
-
-macro_rules! void_stop_member {
-    ($export:ident($($arg:ident: $ty:ty),*), |$ctx:ident| $body:expr) => {
-        #[allow(unsafe_code, reason = "C ABI exported symbol")]
-        #[unsafe(no_mangle)]
-        pub extern "C" fn $export(ctx: *const bn_ctx, $($arg: $ty),*) -> i32 {
-            let body = move |ctx_ref: Option<&bn_ctx>| -> Outcome<()> {
-                let run = || -> Done<()> {
-                    let $ctx = context(ctx_ref)?;
-                    $body
-                };
-                run().map_err(|failure| failure.stop(ctx_ref))
-            };
-            // SAFETY: the caller owns `ctx` for this call.
-            unsafe { export_status(ctx, body) }
-        }
-    };
-}
+use crate::outcome::{Done, Fail, count, host_text, index, text};
 
 // --- Bytes ---
 

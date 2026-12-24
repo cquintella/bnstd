@@ -15,118 +15,23 @@
 
 use bn_core_data::catalog::generated::data as txt;
 use std::ffi::c_char;
-use std::ptr;
 
 use bn_core_data::{
     CellKind, DataFailure, DataFrameJoin, DataFrameJoinConfig, FillCells, StoredValue,
 };
 use bn_core_math::Reduction;
-use bn_provider_abi::abi_types::{BN_NULL_ARGUMENT, bn_ctx};
-use bn_provider_abi::host::{Outcome, export_or_na_with, export_status, export_with};
+use bn_provider_abi::abi_types::bn_ctx;
 use bn_provider_abi::numeric::{
     NumericElement, Region, Typed, with_booleans, with_elements, with_elements_of, with_region,
     with_string_pointers,
 };
+use bn_provider_abi::{member, na_member, stop_member, void_member};
 
 use crate::csv;
 use crate::frame::{
-    Frame, Operation, context, host_text, publish, report, text, with_frame, with_frame_mut,
+    Done, Fail, Frame, Operation, host_text, publish, text, with_frame, with_frame_mut,
     with_two_frames,
 };
-
-/// One `T OR Error` export whose value travels through `out`, starting at
-/// `$initial`. `$body` sees the validated context as `$ctx` and yields a
-/// `Result<$out, DataFailure>`, reported as the `Error` of `$operation`.
-macro_rules! member {
-    (
-        $export:ident($($arg:ident: $ty:ty),*) -> $out:ty = $initial:expr,
-        $operation:expr, |$ctx:ident| $body:expr
-    ) => {
-        #[allow(unsafe_code, reason = "C ABI exported symbol")]
-        #[unsafe(no_mangle)]
-        pub extern "C" fn $export(ctx: *const bn_ctx, $($arg: $ty,)* out: *mut $out) -> i32 {
-            let body = move |ctx_ref: Option<&bn_ctx>| -> Outcome<$out> {
-                let run = || -> Result<$out, DataFailure> {
-                    let $ctx = context(ctx_ref)?;
-                    $body
-                };
-                report(ctx_ref, $operation, run())
-            };
-            // SAFETY: the host passes a readable context and an out-slot for
-            // this call.
-            unsafe { export_with(ctx, out, $initial, body) }
-        }
-    };
-}
-
-/// One `VOID OR Error` export.
-macro_rules! void_member {
-    ($export:ident($($arg:ident: $ty:ty),*), $operation:expr, |$ctx:ident| $body:expr) => {
-        #[allow(unsafe_code, reason = "C ABI exported symbol")]
-        #[unsafe(no_mangle)]
-        pub extern "C" fn $export(ctx: *const bn_ctx, $($arg: $ty),*) -> i32 {
-            let body = move |ctx_ref: Option<&bn_ctx>| -> Outcome<()> {
-                let run = || -> Result<(), DataFailure> {
-                    let $ctx = context(ctx_ref)?;
-                    $body
-                };
-                report(ctx_ref, $operation, run())
-            };
-            // SAFETY: the host passes a readable context for this call.
-            unsafe { export_status(ctx, body) }
-        }
-    };
-}
-
-/// One `T OR NA OR Error` export: `$body` yields `Some(value)` or `None`
-/// for `NA`.
-macro_rules! na_member {
-    (
-        $export:ident($($arg:ident: $ty:ty),*) -> $out:ty = $initial:expr,
-        $operation:expr, |$ctx:ident| $body:expr
-    ) => {
-        #[allow(unsafe_code, reason = "C ABI exported symbol")]
-        #[unsafe(no_mangle)]
-        pub extern "C" fn $export(
-            ctx: *const bn_ctx,
-            $($arg: $ty,)*
-            out: *mut $out,
-            na: *mut u8,
-        ) -> i32 {
-            let body = move |ctx_ref: Option<&bn_ctx>| -> Outcome<Option<$out>> {
-                let run = || -> Result<Option<$out>, DataFailure> {
-                    let $ctx = context(ctx_ref)?;
-                    $body
-                };
-                report(ctx_ref, $operation, run())
-            };
-            // SAFETY: the host passes a readable context, an out-slot and an
-            // NA flag for this call.
-            unsafe { export_or_na_with(ctx, out, na, $initial, body) }
-        }
-    };
-}
-
-/// One export with a stop record: any failure is a non-zero status the host
-/// stops on with `LIBRARY_CONTRACT_BROKEN`.
-macro_rules! stop_member {
-    ($export:ident($($arg:ident: $ty:ty),*) -> $out:ty, |$ctx:ident| $body:expr) => {
-        #[allow(unsafe_code, reason = "C ABI exported symbol")]
-        #[unsafe(no_mangle)]
-        pub extern "C" fn $export(ctx: *const bn_ctx, $($arg: $ty,)* out: *mut $out) -> i32 {
-            let body = move |ctx_ref: Option<&bn_ctx>| -> Outcome<$out> {
-                let run = || -> Result<$out, DataFailure> {
-                    let $ctx = context(ctx_ref)?;
-                    $body
-                };
-                run().map_err(|_| BN_NULL_ARGUMENT)
-            };
-            // SAFETY: the host passes a readable context and an out-slot for
-            // this call.
-            unsafe { export_with(ctx, out, <$out>::default(), body) }
-        }
-    };
-}
 
 const fn operation(member: &'static str) -> Operation {
     member
@@ -311,7 +216,7 @@ void_member!(
 );
 
 member!(
-    bn_data_data_frame_column_name(frame: u64, index: i32) -> *mut c_char = ptr::null_mut(),
+    bn_data_data_frame_column_name(frame: u64, index: i32) -> *mut c_char,
     op!("ColumnName"),
     |ctx| {
         let name = with_frame(ctx, frame, |source| {
@@ -371,7 +276,7 @@ fn type_mismatch(ctx: &bn_ctx, name: *const c_char, expected: &'static str) -> D
 }
 
 na_member!(
-    bn_data_data_frame_get_integer(frame: u64, row: i32, name: *const c_char) -> i64 = 0,
+    bn_data_data_frame_get_integer(frame: u64, row: i32, name: *const c_char) -> i64,
     op!("GetInteger"),
     |ctx| match cell(ctx, frame, row, name)? {
         // An integer cell holds 64 bits; `INTEGER` is `INT32`.
@@ -382,7 +287,7 @@ na_member!(
 );
 
 na_member!(
-    bn_data_data_frame_get_int64(frame: u64, row: i32, name: *const c_char) -> i64 = 0,
+    bn_data_data_frame_get_int64(frame: u64, row: i32, name: *const c_char) -> i64,
     op!("GetInt64"),
     |ctx| match cell(ctx, frame, row, name)? {
         StoredValue::Integer(value) => Ok(Some(value)),
@@ -392,7 +297,7 @@ na_member!(
 );
 
 na_member!(
-    bn_data_data_frame_get_float(frame: u64, row: i32, name: *const c_char) -> f64 = 0.0,
+    bn_data_data_frame_get_float(frame: u64, row: i32, name: *const c_char) -> f64,
     op!("GetFloat"),
     |ctx| match cell(ctx, frame, row, name)? {
         StoredValue::Float(value) => Ok(Some(value)),
@@ -402,7 +307,7 @@ na_member!(
 );
 
 na_member!(
-    bn_data_data_frame_get_boolean(frame: u64, row: i32, name: *const c_char) -> i32 = 0,
+    bn_data_data_frame_get_boolean(frame: u64, row: i32, name: *const c_char) -> i32,
     op!("GetBoolean"),
     |ctx| match cell(ctx, frame, row, name)? {
         StoredValue::Boolean(value) => Ok(Some(i32::from(value))),
@@ -412,8 +317,7 @@ na_member!(
 );
 
 na_member!(
-    bn_data_data_frame_get_string(frame: u64, row: i32, name: *const c_char) -> *mut c_char =
-        ptr::null_mut(),
+    bn_data_data_frame_get_string(frame: u64, row: i32, name: *const c_char) -> *mut c_char,
     op!("GetString"),
     |ctx| match cell(ctx, frame, row, name)? {
         StoredValue::String(bytes) | StoredValue::Bytes(bytes) => {
@@ -486,7 +390,7 @@ const CELLS: FillCells<StoredValue> = FillCells {
 };
 
 member!(
-    bn_data_data_frame_count_na(frame: u64, name: *const c_char) -> i64 = 0,
+    bn_data_data_frame_count_na(frame: u64, name: *const c_char) -> i64,
     op!("CountNA"),
     |ctx| {
         let name = text(ctx, name)?;
@@ -497,7 +401,7 @@ member!(
 );
 
 member!(
-    bn_data_data_frame_drop_na(frame: u64) -> u64 = 0,
+    bn_data_data_frame_drop_na(frame: u64) -> u64,
     op!("DropNA"),
     |ctx| {
         let kept = with_frame(ctx, frame, |source| {
@@ -576,7 +480,7 @@ fn float_statistic(
 macro_rules! statistic {
     ($($export:ident => $method:literal;)*) => {$(
         member!(
-            $export(frame: u64, name: *const c_char) -> f64 = 0.0,
+            $export(frame: u64, name: *const c_char) -> f64,
             op!($method),
             |ctx| float_statistic(ctx, frame, name, $method)
         );
@@ -596,7 +500,7 @@ statistic! {
 }
 
 na_member!(
-    bn_data_data_frame_mode(frame: u64, name: *const c_char) -> f64 = 0.0,
+    bn_data_data_frame_mode(frame: u64, name: *const c_char) -> f64,
     op!("Mode"),
     |ctx| Ok(match reduce(ctx, frame, name, "Mode")? {
         Reduction::Float(value) => Some(value),
@@ -605,7 +509,7 @@ na_member!(
 );
 
 member!(
-    bn_data_data_frame_z_score(frame: u64, name: *const c_char) -> u64 = 0,
+    bn_data_data_frame_z_score(frame: u64, name: *const c_char) -> u64,
     op!("ZScore"),
     |ctx| {
         let name = text(ctx, name)?;
@@ -711,7 +615,7 @@ fn same_stored_type(left: &StoredValue, right: &StoredValue) -> bool {
 }
 
 member!(
-    bn_data_data_frame_append_rows(frame: u64, other: u64) -> u64 = 0,
+    bn_data_data_frame_append_rows(frame: u64, other: u64) -> u64,
     op!("AppendRows"),
     |ctx| {
         let joined = with_two_frames(ctx, frame, other, |left, right| {
@@ -722,7 +626,7 @@ member!(
 );
 
 member!(
-    bn_data_data_frame_append_columns(frame: u64, other: u64) -> u64 = 0,
+    bn_data_data_frame_append_columns(frame: u64, other: u64) -> u64,
     op!("AppendColumns"),
     |ctx| {
         let joined = with_two_frames(ctx, frame, other, bn_core_data::append_columns)?;
@@ -758,7 +662,7 @@ macro_rules! join_member {
     ($($export:ident => $kind:ident, $member:literal;)*) => {$(
         member!(
             $export(frame: u64, other: u64, left_key: *const c_char, right_key: *const c_char)
-                -> u64 = 0,
+                -> u64,
             op!($member),
             |ctx| join(ctx, (frame, other), (left_key, right_key), DataFrameJoin::$kind)
         );
@@ -789,7 +693,7 @@ member!(
         columns_ptr: *const u8,
         columns_len: i32,
         columns_element: i32
-    ) -> u64 = 0,
+    ) -> u64,
     op!("Select"),
     |ctx| {
         let rows = indices(rows_ptr, rows_len, rows_element)?;
@@ -808,7 +712,7 @@ member!(
         row_count: i32,
         start_column: i32,
         column_count: i32
-    ) -> u64 = 0,
+    ) -> u64,
     op!("Slice"),
     |ctx| {
         let sliced = with_frame(ctx, frame, |source| {
@@ -825,7 +729,7 @@ member!(
 );
 
 member!(
-    bn_data_data_frame_transpose(frame: u64) -> u64 = 0,
+    bn_data_data_frame_transpose(frame: u64) -> u64,
     op!("Transpose"),
     |ctx| {
         let flipped = with_frame(ctx, frame, |source| {
@@ -850,7 +754,7 @@ void_member!(
 
 member!(
     bn_data_native_parse_csv(source: *const c_char, has_header: i32, separator: *const c_char)
-        -> u64 = 0,
+        -> u64,
     READ_CSV,
     |ctx| {
         let separator = csv::separator(text(ctx, separator)?)?;
@@ -861,7 +765,7 @@ member!(
 
 member!(
     bn_data_native_format_csv(table: u64, write_header: i32, separator: *const c_char)
-        -> *mut c_char = ptr::null_mut(),
+        -> *mut c_char,
     WRITE_CSV,
     |ctx| {
         let separator = csv::separator(text(ctx, separator)?)?;
@@ -883,7 +787,7 @@ fn io_failed(ctx: &bn_ctx, code: i32, message: *const c_char) -> DataFailure {
 }
 
 member!(
-    bn_data_native_read_failed(code: i32, message: *const c_char) -> u64 = 0,
+    bn_data_native_read_failed(code: i32, message: *const c_char) -> u64,
     READ_CSV,
     |ctx| Err(io_failed(ctx, code, message))
 );

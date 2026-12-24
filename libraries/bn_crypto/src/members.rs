@@ -34,8 +34,8 @@ use bn_core_crypto::crypto_secret::{
 use bn_core_crypto::locked_memory::LockedSecret;
 use bn_core_crypto::{CryptoFailure, CryptoPolicy, crypto, crypto_csprng, crypto_encoding};
 use bn_provider_abi::abi_types::bn_ctx;
-use bn_provider_abi::arc::InitialOut as Initial;
-use bn_provider_abi::host::{Outcome, export_status, export_void, export_with};
+use bn_provider_abi::host::export_void;
+use bn_provider_abi::{member, stop_member, void_member, void_stop_member};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::files::{Input, Output};
@@ -44,85 +44,7 @@ use crate::handles::{
     SecretValue, bytes, bytes_len, key_material, new_bytes, new_secret_key, private_material,
     public_material, publish, secret_key_material, with, zeroize_bytes,
 };
-use crate::outcome::{Done, Fail, boolean, context, count, host_text, optional_text, text};
-
-/// One `T OR Error` export whose value travels through `out`.
-macro_rules! member {
-    ($export:ident($($arg:ident: $ty:ty),*) -> $out:ty, |$ctx:ident| $body:expr) => {
-        #[allow(unsafe_code, reason = "C ABI exported symbol")]
-        #[unsafe(no_mangle)]
-        pub extern "C" fn $export(ctx: *const bn_ctx, $($arg: $ty,)* out: *mut $out) -> i32 {
-            let body = move |ctx_ref: Option<&bn_ctx>| -> Outcome<$out> {
-                let run = || -> Done<$out> {
-                    let $ctx = context(ctx_ref)?;
-                    $body
-                };
-                run().map_err(|fail| fail.report(ctx_ref))
-            };
-            // SAFETY: the host passes a readable context and an out-slot for
-            // this call.
-            unsafe { export_with(ctx, out, <$out as Initial>::INITIAL, body) }
-        }
-    };
-}
-
-/// One export with a `stop` record whose value travels through `out`.
-macro_rules! stop_member {
-    ($export:ident($($arg:ident: $ty:ty),*) -> $out:ty, |$ctx:ident| $body:expr) => {
-        #[allow(unsafe_code, reason = "C ABI exported symbol")]
-        #[unsafe(no_mangle)]
-        pub extern "C" fn $export(ctx: *const bn_ctx, $($arg: $ty,)* out: *mut $out) -> i32 {
-            let body = move |ctx_ref: Option<&bn_ctx>| -> Outcome<$out> {
-                let run = || -> Done<$out> {
-                    let $ctx = context(ctx_ref)?;
-                    $body
-                };
-                run().map_err(|fail| fail.stop(ctx_ref))
-            };
-            // SAFETY: the host passes a readable context and an out-slot for
-            // this call.
-            unsafe { export_with(ctx, out, <$out as Initial>::INITIAL, body) }
-        }
-    };
-}
-
-/// One `VOID OR Error` export.
-macro_rules! void_member {
-    ($export:ident($($arg:ident: $ty:ty),*), |$ctx:ident| $body:expr) => {
-        #[allow(unsafe_code, reason = "C ABI exported symbol")]
-        #[unsafe(no_mangle)]
-        pub extern "C" fn $export(ctx: *const bn_ctx, $($arg: $ty),*) -> i32 {
-            let body = move |ctx_ref: Option<&bn_ctx>| -> Outcome<()> {
-                let run = || -> Done<()> {
-                    let $ctx = context(ctx_ref)?;
-                    $body
-                };
-                run().map_err(|fail| fail.report(ctx_ref))
-            };
-            // SAFETY: the host passes a readable context for this call.
-            unsafe { export_status(ctx, body) }
-        }
-    };
-}
-
-/// One `VOID` export with a `stop` record.
-macro_rules! void_stop_member {
-    ($export:ident($($arg:ident: $ty:ty),*), |$ctx:ident| $body:expr) => {
-        #[allow(unsafe_code, reason = "C ABI exported symbol")]
-        #[unsafe(no_mangle)]
-        pub extern "C" fn $export(ctx: *const bn_ctx, $($arg: $ty),*) -> i32 {
-            let body = move |ctx_ref: Option<&bn_ctx>| -> Outcome<()> {
-                let run = || -> Done<()> {
-                    let $ctx = context(ctx_ref)?;
-                    $body
-                };
-                run().map_err(|fail| fail.stop(ctx_ref))
-            };
-            // SAFETY: the host passes a readable context for this call.
-            unsafe { export_status(ctx, body) }
-        }
-    };
-}
+use crate::outcome::{Done, Fail, boolean, count, host_text, optional_text, text};
 
 /// One `VOID` export with no status (`Zeroize`): it cannot fail, so a
 /// handle the host does not resolve leaves nothing to erase.
