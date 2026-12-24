@@ -8,6 +8,22 @@
 use std::collections::VecDeque;
 
 const MAX_QUEUED_RECORDS: usize = 4096;
+/// `bnweb.md`, "Client and security policy": the headers one record carries.
+const MAX_LOGGED_HEADERS: usize = 32;
+/// A header whose name contains one of these may hold a secret.
+const SENSITIVE_NAME_PARTS: [&str; 9] = [
+    "auth",
+    "cookie",
+    "credential",
+    "key",
+    "password",
+    "secret",
+    "session",
+    "signature",
+    "token",
+];
+/// Headers that carry a URL, whose query or userinfo may hold a secret.
+const URL_HEADERS: [&str; 5] = ["content-location", "link", "location", "referer", "refresh"];
 
 /// Structured HTTP access record drained by `BNWeb.bn` into a `BNLog.Logger`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -20,6 +36,10 @@ pub struct AccessLogRecord {
     pub bytes: i64,
     pub referrer: String,
     pub agent: String,
+    pub duration_ms: i64,
+    pub request_id: String,
+    /// The lines [`logged_headers`] makes.
+    pub headers: String,
 }
 
 /// Bounded queue pairing a native `Server`/`Client` with its BN-owned `Log.Logger` slot.
@@ -60,6 +80,35 @@ impl AccessLogQueue {
     pub fn pop(&mut self) -> Option<AccessLogRecord> {
         self.records.pop_front()
     }
+}
+
+/// Whole milliseconds since `started`, rounded up: an exchange that happened
+/// never reads as an unmeasured one.
+#[must_use]
+pub fn elapsed_ms(started: std::time::Instant) -> i64 {
+    let micros = started.elapsed().as_micros().max(1);
+    i64::try_from(micros.div_ceil(1000)).unwrap_or(i64::MAX)
+}
+
+/// The headers a record may carry, one `name: value` a line. A control
+/// character becomes `?`, so a value never starts another line.
+#[must_use]
+pub fn logged_headers(headers: &[(String, String)]) -> String {
+    headers
+        .iter()
+        .map(|(name, value)| (name.to_ascii_lowercase(), value))
+        .filter(|(name, _)| !is_sensitive(name))
+        .take(MAX_LOGGED_HEADERS)
+        .map(|(name, value)| format!("{name}: {value}").replace(char::is_control, "?"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn is_sensitive(lower_name: &str) -> bool {
+    URL_HEADERS.contains(&lower_name)
+        || SENSITIVE_NAME_PARTS
+            .iter()
+            .any(|part| lower_name.contains(part))
 }
 
 /// Strips query and fragment from a request target path.

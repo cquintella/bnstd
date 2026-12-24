@@ -373,6 +373,7 @@ IF made IS Error THEN
 PRINT "logger-error"
 ELSE
 LET logger AS Log.Logger = made
+LET options AS VOID OR Error = logger.SetSyslogOptions(1, 32473, FALSE)
 LET serverResult AS Web.Server OR Error = Web.Server.New(logger)
 IF serverResult IS Error THEN
 PRINT "server-error"
@@ -455,6 +456,7 @@ PRINT "logger-error"
 STOP 1
 END IF
 LET logger AS Log.Logger = made
+LET options AS VOID OR Error = logger.SetSyslogOptions(1, 32473, FALSE)
 LET serverResult AS Web.Server OR Error = Web.Server.New(logger)
 IF serverResult IS Error THEN
 PRINT "server-error"

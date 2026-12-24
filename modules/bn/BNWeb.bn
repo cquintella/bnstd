@@ -46,6 +46,9 @@ CLASS AccessRecord EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION Bytes() AS INTEGER
     PUBLIC FUNCTION Referrer() AS STRING
     PUBLIC FUNCTION Agent() AS STRING
+    PUBLIC FUNCTION DurationMs() AS INTEGER
+    PUBLIC FUNCTION RequestId() AS STRING
+    PUBLIC FUNCTION Headers() AS STRING
 END CLASS
 
 CLASS LoggerSlot
@@ -111,6 +114,9 @@ FUNCTION EmitAccessRecord(logger AS Log.Logger, rec AS AccessRecord) AS VOID
     entry.bytes = rec.Bytes()
     entry.referrer = rec.Referrer()
     entry.agent = rec.Agent()
+    entry.durationMs = rec.DurationMs()
+    entry.requestId = rec.RequestId()
+    entry.headers = rec.Headers()
     LET ignored AS VOID OR Error = logger.Access(entry)
     IF ignored IS Error THEN
         RETURN

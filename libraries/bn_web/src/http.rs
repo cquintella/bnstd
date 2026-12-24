@@ -184,6 +184,7 @@ where
         let serial_gate = std::sync::Arc::clone(&serial_gate);
         let active_handler_tasks = std::sync::Arc::clone(&active_handler_tasks);
         async move {
+            let started = std::time::Instant::now();
             let request_id =
                 crate::web_state::new_request_id(&crate::web_state::SystemEntropy).ok();
             let method = request.method().as_str().to_string();
@@ -221,7 +222,17 @@ where
             )
             .unwrap_or(0);
             if let Ok(mut server) = state.lock() {
-                server.log_access(&remote, &method, &path, protocol, status, body_bytes);
+                server.log_access(crate::web::AccessLogRecord {
+                    remote,
+                    method,
+                    path,
+                    protocol: protocol.to_owned(),
+                    status: i64::from(status),
+                    bytes: i64::try_from(body_bytes).unwrap_or(i64::MAX),
+                    duration_ms: crate::web::elapsed_ms(started),
+                    request_id: request_id.unwrap_or_default(),
+                    ..crate::web::AccessLogRecord::default()
+                });
             }
             Ok::<_, Infallible>(response)
         }

@@ -410,6 +410,27 @@ pub extern "C" fn bn_web_access_record_agent(ctx: *const bn_ctx, handle: u64) ->
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn bn_web_access_record_duration_ms(ctx: *const bn_ctx, handle: u64) -> i32 {
+    std::panic::catch_unwind(|| {
+        with_arc::<crate::web::AccessLogRecord, _>(ctx, handle, ACCESS_RECORD_ARC_CLASS, |r| {
+            i32::try_from(r.duration_ms).unwrap_or(i32::MAX)
+        })
+        .unwrap_or(0)
+    })
+    .unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_web_access_record_request_id(ctx: *const bn_ctx, handle: u64) -> *mut c_char {
+    access_record_field(ctx, handle, |r| &r.request_id)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_web_access_record_headers(ctx: *const bn_ctx, handle: u64) -> *mut c_char {
+    access_record_field(ctx, handle, |r| &r.headers)
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn bn_web_client_attach_logger_slot(
     ctx: *const bn_ctx,
     handle: u64,
@@ -564,8 +585,9 @@ pub(crate) fn log_client_access(
         protocol: "HTTP/1.1".to_owned(),
         status: access.status,
         bytes: access.bytes,
-        referrer: String::new(),
-        agent: String::new(),
+        duration_ms: access.duration_ms,
+        headers: crate::web::logged_headers(&access.headers),
+        ..crate::web::AccessLogRecord::default()
     };
     let _ = with_arc::<super::ClientEntry, _>(ctx, client_handle, CLIENT_ARC_CLASS, |entry| {
         entry.access_logs.push(record);

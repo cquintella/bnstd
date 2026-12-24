@@ -631,6 +631,23 @@ impl crate::web::static_files::StaticFileOpener for CtxStaticOpener<'_> {
     }
 }
 
+/// What a dispatch leaves for the access log.
+struct Served {
+    status: u16,
+    bytes: usize,
+    request_id: Option<String>,
+}
+
+impl Served {
+    const fn with(status: u16, bytes: usize) -> Self {
+        Self {
+            status,
+            bytes,
+            request_id: None,
+        }
+    }
+}
+
 fn dispatch_unmatched(
     ctx: *const bn_ctx,
     state_arc: &Arc<Mutex<crate::web::ServerState>>,
@@ -639,7 +656,7 @@ fn dispatch_unmatched(
     method: &str,
     target: &str,
     code: u16,
-) -> i32 {
+) -> Served {
     if code == 404 {
         let static_data = {
             let state = state_arc
@@ -689,25 +706,18 @@ fn dispatch_unmatched(
                     )
                 }
             });
-            let (status, body_bytes) = with_response(ctx, resp_handle, |resp| {
+            return with_response(ctx, resp_handle, |resp| {
                 apply_static_outcome(outcome, resp);
-                (resp.status, resp.body.len())
+                Served::with(resp.status, resp.body.len())
             })
-            .unwrap_or((500, 0));
-            if let Ok(mut state) = state_arc.lock() {
-                state.log_access("-", method, target, "HTTP/1.1", status, body_bytes);
-            }
-            return BN_WEB_OK;
+            .unwrap_or(Served::with(500, 0));
         }
     }
     let status = if matches!(code, 404 | 405) { code } else { 500 };
     let _ = with_response(ctx, resp_handle, |resp| {
         let _ = resp.set_status(status);
     });
-    if let Ok(mut state) = state_arc.lock() {
-        state.log_access("-", method, target, "HTTP/1.1", status, 0);
-    }
-    BN_WEB_OK
+    Served::with(status, 0)
 }
 
 #[expect(
@@ -722,10 +732,9 @@ fn dispatch_matched(
     req_handle: u64,
     resp_handle: u64,
     method: &str,
-    target: &str,
     pattern: &str,
     params: &std::collections::HashMap<String, String>,
-) -> i32 {
+) -> Served {
     let session_table = state_arc.lock().ok().and_then(|state| state.sessions());
     let _ = with_request(ctx, req_handle, |req| {
         req.params = crate::web::sorted_params(params);
@@ -774,17 +783,17 @@ fn dispatch_matched(
     }
 
     let req_session = with_request(ctx, req_handle, |req| req.session.clone()).flatten();
-    let (status, body_bytes) = with_response(ctx, resp_handle, |resp| {
+    let served = with_response(ctx, resp_handle, |resp| {
         if let Some(session) = req_session {
             let _ = session.apply(resp);
         }
-        (resp.status, resp.body.len())
+        Served::with(resp.status, resp.body.len())
     })
-    .unwrap_or((500, 0));
-    if let Ok(mut state) = state_arc.lock() {
-        state.log_access("-", method, target, "HTTP/1.1", status, body_bytes);
+    .unwrap_or(Served::with(500, 0));
+    Served {
+        request_id,
+        ..served
     }
-    BN_WEB_OK
 }
 
 #[unsafe(no_mangle)]
@@ -795,6 +804,7 @@ pub extern "C" fn bn_web_server_dispatch(
     resp_handle: u64,
 ) -> i32 {
     guarded(|| {
+        let started = std::time::Instant::now();
         let Some((filters, routes, state_arc)) =
             with_arc::<ServerEntry, _>(ctx, handle, SERVER_ARC_CLASS, |entry| {
                 (
@@ -843,7 +853,7 @@ pub extern "C" fn bn_web_server_dispatch(
             res.unwrap_or(Err(500))
         };
 
-        match matched {
+        let served = match matched {
             Ok((pattern, params)) => dispatch_matched(
                 ctx,
                 &state_arc,
@@ -852,7 +862,6 @@ pub extern "C" fn bn_web_server_dispatch(
                 req_handle,
                 resp_handle,
                 &method,
-                &target,
                 &pattern,
                 &params,
             ),
@@ -865,7 +874,21 @@ pub extern "C" fn bn_web_server_dispatch(
                 &target,
                 code,
             ),
+        };
+        if let Ok(mut state) = state_arc.lock() {
+            state.log_access(crate::web::AccessLogRecord {
+                remote: "-".to_owned(),
+                method,
+                path: target,
+                protocol: "HTTP/1.1".to_owned(),
+                status: i64::from(served.status),
+                bytes: i64::try_from(served.bytes).unwrap_or(i64::MAX),
+                duration_ms: crate::web::elapsed_ms(started),
+                request_id: served.request_id.unwrap_or_default(),
+                ..crate::web::AccessLogRecord::default()
+            });
         }
+        BN_WEB_OK
     })
 }
 

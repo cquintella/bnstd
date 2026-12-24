@@ -88,6 +88,7 @@ PRINT "logger-error"
 STOP 1
 END IF
 LET logger AS Log.Logger = made
+LET options AS VOID OR Error = logger.SetSyslogOptions(1, 32473, FALSE)
 LET clientResult AS Web.Client OR Error = Web.Client.New(logger)
 IF clientResult IS Error THEN
 PRINT "client-error"
@@ -137,15 +138,11 @@ END FUNCTION
         );
         let log_text = fs::read_to_string(&log_path).unwrap_or_default();
         assert!(
-            log_text.contains("\"http.method\":\"GET\""),
+            log_text.contains("\"GET /item HTTP/1.1\" "),
             "{backend} stdout {stdout} log {log_text}"
         );
         assert!(
-            log_text.contains("\"http.path\":\"/item\""),
-            "{backend} log {log_text}"
-        );
-        assert!(
-            log_text.contains("\"http.duration_ms\":"),
+            log_text.contains("[http@32473 duration_ms=\""),
             "{backend} log {log_text}"
         );
         assert!(!log_text.contains("token"), "{backend} log {log_text}");
@@ -156,16 +153,16 @@ END FUNCTION
         );
         if stdout.contains("ok") {
             assert!(
-                log_text.contains("\"http.status\":\"200\""),
+                log_text.contains("HTTP/1.1\" 200 2 "),
                 "{backend} log {log_text}"
             );
             assert!(
-                log_text.contains("\"http.header.content-type\":\"text/plain\""),
+                log_text.contains("header=\"content-type: text/plain\""),
                 "{backend} log {log_text}"
             );
         } else {
             assert!(
-                log_text.contains("\"http.status\":\"0\""),
+                log_text.contains("HTTP/1.1\" - - "),
                 "{backend} stdout {stdout} log {log_text}"
             );
         }

@@ -81,7 +81,7 @@ impl Transfer<'_> {
             maximum,
             self.options,
         );
-        let duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
+        let duration_ms = super::elapsed_ms(started);
         let access = match &outcome {
             Ok(reply) => ClientAccess {
                 status: i64::from(reply.status),
@@ -307,7 +307,7 @@ pub fn request(
         body,
         policy.unwrap_or(&default_policy),
     );
-    let duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
+    let duration_ms = super::elapsed_ms(started);
     let access = match &result {
         Ok(response) => ClientAccess {
             status: i64::from(response.status),

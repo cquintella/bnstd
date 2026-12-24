@@ -865,6 +865,9 @@ BNWeb	PUBLIC FUNCTION AddFile(name AS STRING, path AS STRING, contentType AS STR
 BNWeb	PUBLIC FUNCTION AddFilter(filter AS FUNCTION(request AS Request, response AS Response) AS VOID) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNWeb	PUBLIC FUNCTION AddPin(digest AS Crypto.Bytes) AS TLSClientConfig OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNWeb	PUBLIC FUNCTION Agent() AS STRING	bnstandardlibs	native-current	ABI 0 member of the native library
+BNWeb	PUBLIC FUNCTION DurationMs() AS INTEGER	bnstandardlibs	native-current	ABI 0 member of the native library
+BNWeb	PUBLIC FUNCTION Headers() AS STRING	bnstandardlibs	native-current	ABI 0 member of the native library
+BNWeb	PUBLIC FUNCTION RequestId() AS STRING	bnstandardlibs	native-current	ABI 0 member of the native library
 BNWeb	PUBLIC FUNCTION AverageRequestDurationMs() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNWeb	PUBLIC FUNCTION Body(maximum AS INTEGER) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNWeb	PUBLIC FUNCTION BodyBytes(maximum AS INTEGER) AS Crypto.Bytes OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration

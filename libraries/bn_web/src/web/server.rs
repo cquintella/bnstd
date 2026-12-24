@@ -381,26 +381,12 @@ impl ServerState {
     pub fn take_access_log(&mut self) -> Option<super::AccessLogRecord> {
         self.access_logs.pop()
     }
-    /// Enqueues an access record for a served request if a logger is configured.
-    pub fn log_access(
-        &mut self,
-        remote: &str,
-        method: &str,
-        path: &str,
-        protocol: &str,
-        status: u16,
-        bytes: usize,
-    ) {
-        self.access_logs.push(super::AccessLogRecord {
-            remote: remote.to_owned(),
-            method: method.to_owned(),
-            path: super::sanitized_path(path),
-            protocol: protocol.to_owned(),
-            status: i64::from(status),
-            bytes: i64::try_from(bytes).unwrap_or(i64::MAX),
-            referrer: String::new(),
-            agent: String::new(),
-        });
+    /// Enqueues the access record of a served request if a logger is
+    /// configured; the path is kept without its query.
+    pub fn log_access(&mut self, record: super::AccessLogRecord) {
+        let path = super::sanitized_path(&record.path);
+        self.access_logs
+            .push(super::AccessLogRecord { path, ..record });
     }
     /// Runs every handler as a task of `queue` (before `Start`).
     pub fn use_queue(

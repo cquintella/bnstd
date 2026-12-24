@@ -237,14 +237,25 @@ not part of this 0.3 grammar or support claim; it is described in the internal
 
 `Client.New(logger AS Log.Logger)` keeps that logger for the client
 (BDFL decision, 2026-10-17). Each `Client.Request` and high-level client
-transfer writes one access record through it, at level
-HTTP, in the logger's format ([bnlog.md](bnlog.md), "Formats"). The record
+transfer writes one access record through it with `Logger.Access`, in the
+logger's format ([bnlog.md](bnlog.md)). The record
 carries the method, the path of the URL the call names with the query
 removed, the protocol `HTTP/1.1`, the status, and the response body size.
-A transport failure records status `0`. The response time in milliseconds
-is the field `http.duration_ms`. Response headers are fields
-`http.header.<name>` with the name in lower case; a header whose key is
-sensitive is omitted. The query, the body, userinfo, and TLS private
+A transport failure records status `0`, which an Apache line shows as `-`.
+
+A record also carries the [access data](bnlog.md#access-data) a syslog logger
+writes when it has an enterprise number (BDFL decision, 2026-12-24):
+
+- the duration in milliseconds, rounded up, of the exchange for a client and
+  of the request for a server;
+- for a server, the `X-Request-ID` its response carries;
+- for a client, the first 32 response headers that are not sensitive, with the
+  name in lower case and each control character replaced by `?`.
+
+A header is sensitive when its name contains, in any case, `auth`, `cookie`,
+`credential`, `key`, `password`, `secret`, `session`, `signature` or `token`,
+or when it carries a URL: `Content-Location`, `Link`, `Location`, `Referer`
+and `Refresh`. The query, the body, userinfo, and TLS private
 material are not written. `NEW Client()` has no logger and writes nothing.
 
 The 0.3 client has bounded cleartext connect/read/write/total timeouts,
