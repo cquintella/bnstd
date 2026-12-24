@@ -52,6 +52,24 @@ fn server_stop_cancels_an_admitted_socket_without_sleep() {
 }
 
 #[test]
+fn a_listener_that_panics_leaves_the_server_failed() {
+    let state = std::sync::Arc::new(std::sync::Mutex::new(ServerState::new()));
+    state.lock().unwrap().start().unwrap();
+    let listener = |panics: bool| {
+        let guard = super::server::ListenerGuard(std::sync::Arc::clone(&state));
+        std::thread::spawn(move || {
+            let _guard = guard;
+            assert!(!panics, "controlled listener failure");
+        })
+        .join()
+    };
+    listener(false).expect("the listener ends");
+    assert_eq!(state.lock().unwrap().status(), ServerStatus::Accepting);
+    listener(true).expect_err("the listener panics");
+    assert_eq!(state.lock().unwrap().status(), ServerStatus::Failed);
+}
+
+#[test]
 fn server_stop_is_idempotent_after_drain() {
     let mut server = ServerState::new();
     server.start().unwrap();

@@ -817,6 +817,25 @@ impl ServerState {
     }
 }
 
+/// How long the listener rests after an accept that failed. The process had no
+/// socket left, or the client gave up: the next one may be served.
+const ACCEPT_RETRY: std::time::Duration = std::time::Duration::from_millis(25);
+
+/// Held by the listener thread: a panic there leaves the server failed, so its
+/// status does not say that it still accepts.
+pub(super) struct ListenerGuard(pub(super) std::sync::Arc<std::sync::Mutex<ServerState>>);
+
+impl Drop for ListenerGuard {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .mark_failed();
+        }
+    }
+}
+
 /// Spawns the background listener thread and attaches it to the server state.
 pub fn spawn_listener_thread(
     state: &std::sync::Arc<std::sync::Mutex<ServerState>>,
@@ -838,6 +857,7 @@ pub fn spawn_listener_thread(
         .name(thread_name.into())
         .spawn(move || {
             let _exit_notice = exit_notice;
+            let _guard = ListenerGuard(std::sync::Arc::clone(&accept_state));
             loop {
                 let stopped = accept_state
                     .lock()
@@ -902,7 +922,7 @@ pub fn spawn_listener_thread(
                         }
                     }
                     Ok(None) => {}
-                    Err(_) => break,
+                    Err(_) => std::thread::sleep(ACCEPT_RETRY),
                 }
             }
         })
