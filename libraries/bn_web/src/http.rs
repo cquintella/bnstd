@@ -15,7 +15,7 @@ use tokio_rustls::TlsAcceptor;
 
 use bn_core_net::TcpStream;
 
-use crate::web::{Heard, Overdue, OwnAnswer, Patience, RouteOutcome, Seat, ServerState, StopPhase};
+use crate::web::{Heard, Overdue, OwnAnswer, Patience, Seat, ServerState, StopPhase};
 use crate::web_error::WebFailure;
 
 pub type Handler = Arc<
@@ -134,7 +134,7 @@ async fn shake_hands(
     if !crate::tls::supports_http_alpn(&config.alpn_protocols) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "TLS configuration must advertise h2 or http/1.1",
+            crate::catalog::text("tls.alpn_unsupported"),
         ));
     }
     let mut handshake = std::pin::pin!(tokio::time::timeout(
@@ -150,7 +150,12 @@ async fn shake_hands(
     shaken
         .map(|shaken| {
             shaken
-                .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "TLS handshake timed out"))?
+                .map_err(|_| {
+                    io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        crate::catalog::text("tls.handshake_timeout"),
+                    )
+                })?
                 .map_err(io::Error::other)
         })
         .transpose()
@@ -266,12 +271,22 @@ where
         idle: std::time::Duration::from_millis(options.idle_keep_alive_ms),
     };
     seat.opened();
-    let waiting = Arc::clone(&seat);
-    let (serial_gate, active_handler_tasks, stop_notice) = {
+    let requests = {
         let server = crate::web::locked(&state);
-        let tasks = server.active_handler_tasks();
-        (server.serial_gate(), tasks, server.stop_notice())
+        Arc::new(requests::Requests {
+            peer,
+            is_secure: secure_transport,
+            state: Arc::clone(&state),
+            seat: Arc::clone(&seat),
+            handler,
+            options,
+            deadline,
+            serial_gate: server.serial_gate(),
+            running: server.active_handler_tasks(),
+            stop_notice: server.stop_notice(),
+        })
     };
+    let stop_notice = requests.stop_notice.clone();
     // `Seat::overdue` bounds the head: the timer of hyper runs from the answer
     // before, so it would take an idle connection for a slow request.
     builder
@@ -284,73 +299,31 @@ where
         .keep_alive_interval(patience.idle)
         .keep_alive_timeout(patience.idle);
     let service = service_fn(move |request: Request<hyper::body::Incoming>| {
-        let state = Arc::clone(&state);
-        let seat = Arc::clone(&seat);
-        let handler = handler.clone();
-        let request_options = options.clone();
-        let serial_gate = std::sync::Arc::clone(&serial_gate);
-        let active_handler_tasks = std::sync::Arc::clone(&active_handler_tasks);
-        let served = seat.asked(request.version() == hyper::Version::HTTP_2);
+        let requests = Arc::clone(&requests);
+        let served = requests
+            .seat
+            .asked(request.version() == hyper::Version::HTTP_2);
         async move {
             let _served = served;
-            let started = std::time::Instant::now();
-            let request_id =
-                crate::web_state::new_request_id(&crate::web_state::SystemEntropy).ok();
-            let method = request.method().as_str().to_string();
-            let path = request.uri().path().to_string();
-            let protocol = match request.version() {
-                hyper::Version::HTTP_2 => "HTTP/2",
-                _ => "HTTP/1.1",
-            };
-            let remote = peer.map_or_else(|| "-".to_owned(), |addr| addr.to_string());
-            let mut response = route_response(
-                request,
-                peer,
-                secure_transport,
-                &state,
-                &seat,
-                handler,
-                request_options,
-                deadline,
-                serial_gate,
-                active_handler_tasks,
-            )
-            .await;
-            if let Some(request_id) = &request_id {
-                response.headers_mut().insert(
-                    "x-request-id",
-                    hyper::header::HeaderValue::from_str(request_id)
-                        .expect("request IDs use only ASCII hex"),
-                );
-            }
-            apply_default_security_headers(&mut response, secure_transport);
-            let status = response.status().as_u16();
-            let body_bytes = body_length(&response);
-            crate::web::locked(&state).log_access(crate::web::AccessLogRecord {
-                remote,
-                method,
-                path,
-                protocol: protocol.to_owned(),
-                status: i64::from(status),
-                bytes: i64::try_from(body_bytes).unwrap_or(i64::MAX),
-                duration_ms: crate::web::elapsed_ms(started),
-                request_id: request_id.unwrap_or_default(),
-                ..crate::web::AccessLogRecord::default()
-            });
-            Ok::<_, Infallible>(response)
+            Ok::<_, Infallible>(requests.answer(request).await)
         }
     });
     let mut connection = std::pin::pin!(builder.serve_connection(io, service));
     let served = until_over(
         connection.as_mut(),
-        |connection| connection.graceful_shutdown(),
-        &waiting,
+        auto::Connection::graceful_shutdown,
+        &seat,
         patience,
         stop_notice,
     );
     tokio::time::timeout_at(deadline, served)
         .await
-        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "connection deadline exceeded"))?
+        .map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::TimedOut,
+                crate::catalog::text("connection.deadline"),
+            )
+        })?
         .map_err(connection_failure)
 }
 
@@ -369,7 +342,10 @@ fn apply_default_security_headers(response: &mut Response<Full<Bytes>>, secure_t
 
 /// Told to a request that `Stop` finds waiting for its turn or its body.
 fn server_stopping() -> Response<Full<Bytes>> {
-    response(StatusCode::SERVICE_UNAVAILABLE, "server is stopping")
+    response(
+        StatusCode::SERVICE_UNAVAILABLE,
+        crate::catalog::text("server.stopping"),
+    )
 }
 
 /// Why a request body was not read to its end.
@@ -408,206 +384,6 @@ async fn read_body(
         bytes.extend_from_slice(part);
     }
     Ok(bytes)
-}
-
-#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
-async fn route_response(
-    request: Request<hyper::body::Incoming>,
-    peer: Option<std::net::IpAddr>,
-    secure_transport: bool,
-    state: &Arc<Mutex<ServerState>>,
-    seat: &Arc<Seat>,
-    handler: Option<Handler>,
-    options: crate::web::ServerOptions,
-    deadline: tokio::time::Instant,
-    serial_gate: std::sync::Arc<tokio::sync::Semaphore>,
-    active_handler_tasks: std::sync::Arc<crate::web::HandlerTasks>,
-) -> Response<Full<Bytes>> {
-    let (parts, body) = request.into_parts();
-    let Some(peer) = peer else {
-        return response(StatusCode::BAD_REQUEST, "peer address unavailable");
-    };
-    // Counted before any other work, so nothing a client asks for is free.
-    let forwarded = parts
-        .headers
-        .get_all("x-forwarded-for")
-        .iter()
-        .next_back()
-        .and_then(|value| value.to_str().ok());
-    let client = crate::web::effective_client_address(peer, forwarded, options.trusted_proxy);
-    if !crate::web::locked(state).admit_client(client) {
-        return own_answer(OwnAnswer::RateLimited);
-    }
-    let header_bytes = parts
-        .headers
-        .iter()
-        .map(|(name, value)| name.as_str().len().saturating_add(value.as_bytes().len()))
-        .sum::<usize>();
-    if parts.headers.len() > options.max_header_fields
-        || header_bytes > options.max_header_bytes
-        || parts.uri.to_string().len() > options.max_target_bytes
-    {
-        return response(
-            StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE,
-            "request headers or target exceed configured bounds",
-        );
-    }
-    let (mut share, stop_notice) = {
-        let server = crate::web::locked(state);
-        (server.body_share(), server.stop_notice())
-    };
-    let body = {
-        let mut read = std::pin::pin!(tokio::time::timeout(
-            std::time::Duration::from_millis(options.body_read_ms),
-            read_body(body, options.max_body_bytes, &mut share),
-        ));
-        let mut stop_begins = std::pin::pin!(stop_notice.reached(StopPhase::Draining));
-        std::future::poll_fn(|context| match read.as_mut().poll(context) {
-            Poll::Ready(read) => Poll::Ready(Some(read)),
-            Poll::Pending => stop_begins.as_mut().poll(context).map(|()| None),
-        })
-        .await
-    };
-    let Some(body) = body else {
-        return server_stopping();
-    };
-    let body = match body {
-        Ok(Ok(body)) => body,
-        Ok(Err(BodyRefusal::Invalid)) => {
-            return response(StatusCode::BAD_REQUEST, "invalid request body");
-        }
-        Ok(Err(BodyRefusal::TooLarge(limit))) => {
-            let too_large = WebFailure::TooLarge {
-                what: crate::web_error::SizeLimit::RequestBody,
-                limit,
-            };
-            return response(StatusCode::PAYLOAD_TOO_LARGE, &too_large.message());
-        }
-        Ok(Err(BodyRefusal::ServerFull)) => {
-            crate::web::locked(state).record_request_failure(false);
-            return response(
-                StatusCode::SERVICE_UNAVAILABLE,
-                crate::catalog::text("server.bodies_in_flight"),
-            );
-        }
-        Err(_) => return response(StatusCode::REQUEST_TIMEOUT, "request body timed out"),
-    };
-    // The request is whole: from here to its answer the connection keeps its place.
-    let Some(_answering) = seat.answering() else {
-        return server_stopping();
-    };
-    let Ok(body) = String::from_utf8(body) else {
-        return response(StatusCode::BAD_REQUEST, "request body is not UTF-8");
-    };
-    let target = parts
-        .uri
-        .path_and_query()
-        .map_or_else(|| parts.uri.path().to_owned(), ToString::to_string);
-    let Ok(headers) = parts
-        .headers
-        .iter()
-        .map(|(name, value)| {
-            value
-                .to_str()
-                .map(|value| (name.as_str().to_owned(), value.to_owned()))
-                .map_err(|_| ())
-        })
-        .collect::<Result<Vec<_>, _>>()
-    else {
-        return response(StatusCode::BAD_REQUEST, "invalid request header");
-    };
-    let Ok(mut request) =
-        crate::web::Request::new(parts.method.as_str(), &target, headers, &body, peer)
-    else {
-        return response(StatusCode::BAD_REQUEST, "invalid request");
-    };
-    // The request has its own; the handler does not run with both.
-    drop(body);
-    request.secure = secure_transport;
-    request.trusted_proxy = options.trusted_proxy;
-    request.body_share = Some(Arc::new(share));
-    let mut params = Vec::new();
-    let unrouted = {
-        let mut state = crate::web::locked(state);
-        let mut unrouted = None;
-        let path = request.target.path.as_str();
-        let method = request.method.as_str();
-        let routed = state.dispatch_admitted(method, path, |outcome| {
-            unrouted = OwnAnswer::without_route(method, &outcome);
-            if let RouteOutcome::Matched(_, found) = &outcome {
-                params = crate::web::sorted_params(found);
-            }
-        });
-        if routed.is_err() {
-            state.record_request_failure(false);
-            return own_answer(OwnAnswer::Unavailable);
-        }
-        unrouted
-    };
-    request.params = params;
-    let (queue, sessions) = {
-        let server = crate::web::locked(state);
-        (server.queue(), server.sessions())
-    };
-    if let Some(table) = &sessions {
-        let Ok(cookie) = request.cookie(crate::web::sessions::SESSION_COOKIE) else {
-            return own_answer(OwnAnswer::TooManyCookies);
-        };
-        let cookie = cookie.map(str::to_owned);
-        request.session = Some(crate::web::sessions::RequestSession::begin(
-            table,
-            cookie.as_deref(),
-        ));
-    }
-    let Some(unrouted) = unrouted else {
-        let Some(handler) = handler else {
-            return response(StatusCode::OK, "");
-        };
-        if let Some(queue) = queue {
-            return run_on_queue(
-                &queue,
-                handler,
-                request,
-                state,
-                deadline,
-                &active_handler_tasks,
-            )
-            .await;
-        }
-        return run_serially(
-            handler,
-            request,
-            state,
-            deadline,
-            &serial_gate,
-            &active_handler_tasks,
-        )
-        .await;
-    };
-    let static_mount_data = {
-        let server = crate::web::locked(state);
-        server
-            .match_static_mount(request.target.path.as_str())
-            .map(|(mount, subpath, opener)| {
-                (
-                    mount.clone(),
-                    subpath.to_owned(),
-                    std::sync::Arc::clone(opener),
-                )
-            })
-    };
-    if let Some((mount, subpath, opener)) = static_mount_data {
-        return serve_mount(
-            mount,
-            target,
-            subpath,
-            request,
-            options.max_body_bytes,
-            opener,
-        )
-        .await;
-    }
-    own_answer(unrouted)
 }
 
 /// The file of `mount` that `request` asks for, read off the transport threads,
@@ -660,7 +436,10 @@ fn finish_handler_response(
         .finish_for_method(&request.method)
         .is_err()
     {
-        return response(StatusCode::INTERNAL_SERVER_ERROR, "response commit failed");
+        return response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            crate::catalog::text("response.commit_failed"),
+        );
     }
     response_from_web(application_response)
 }
@@ -683,7 +462,10 @@ async fn run_serially(
     let admitted = crate::web::locked(state).try_begin_handler();
     if admitted.is_err() {
         record(false);
-        return response(StatusCode::SERVICE_UNAVAILABLE, "handler queue is full");
+        return response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            crate::catalog::text("handler.queue_full"),
+        );
     }
     let _handler_admission = HandlerAdmissionGuard(std::sync::Arc::clone(state));
     let turn =
@@ -697,7 +479,10 @@ async fn run_serially(
             }
             Err(_) => {
                 record(true);
-                return response(StatusCode::REQUEST_TIMEOUT, "handler timed out");
+                return response(
+                    StatusCode::REQUEST_TIMEOUT,
+                    crate::catalog::text("handler.timeout"),
+                );
             }
         };
     active_handler_tasks.begin();
@@ -722,11 +507,17 @@ async fn run_serially(
         }
         Ok(Ok((Err(_), _)) | Err(_)) => {
             record(false);
-            response(StatusCode::INTERNAL_SERVER_ERROR, "handler failed")
+            response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                crate::catalog::text("handler.failed"),
+            )
         }
         Err(_) => {
             record(true);
-            response(StatusCode::REQUEST_TIMEOUT, "handler timed out")
+            response(
+                StatusCode::REQUEST_TIMEOUT,
+                crate::catalog::text("handler.timeout"),
+            )
         }
     }
 }
@@ -746,7 +537,7 @@ async fn run_on_queue(
     // Counted until the task ends or is dropped unrun, so `Stop` waits for it.
     active_handler_tasks.begin();
     let task_guard = HandlerTaskGuard(std::sync::Arc::clone(active_handler_tasks));
-    let submitted = queue.submit("BNWeb handler", move || {
+    let submitted = queue.submit(crate::catalog::text("handler.task_name"), move || {
         let _task_guard = task_guard;
         let mut application_response = crate::web::Response::new();
         application_response.secure = task_request.secure;
@@ -758,7 +549,10 @@ async fn run_on_queue(
     };
     if submitted.is_err() {
         record(false);
-        return response(StatusCode::SERVICE_UNAVAILABLE, "handler queue is full");
+        return response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            crate::catalog::text("handler.queue_full"),
+        );
     }
     match tokio::time::timeout_at(deadline, receiver).await {
         Ok(Ok((Ok(()), application_response))) => {
@@ -766,7 +560,10 @@ async fn run_on_queue(
         }
         Ok(Ok((Err(_), _))) => {
             record(false);
-            response(StatusCode::INTERNAL_SERVER_ERROR, "handler failed")
+            response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                crate::catalog::text("handler.failed"),
+            )
         }
         // The task was cancelled with the queue: it never ran.
         Ok(Err(_)) => {
@@ -778,7 +575,10 @@ async fn run_on_queue(
         }
         Err(_) => {
             record(true);
-            response(StatusCode::REQUEST_TIMEOUT, "handler timed out")
+            response(
+                StatusCode::REQUEST_TIMEOUT,
+                crate::catalog::text("handler.timeout"),
+            )
         }
     }
 }
@@ -802,7 +602,12 @@ fn response_from_web(web_response: crate::web::Response) -> Response<Full<Bytes>
     }
     builder
         .body(Full::new(Bytes::from(web_response.body)))
-        .unwrap_or_else(|_| response(StatusCode::INTERNAL_SERVER_ERROR, "invalid response"))
+        .unwrap_or_else(|_| {
+            response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                crate::catalog::text("response.invalid"),
+            )
+        })
 }
 
 fn response(status: StatusCode, body: &str) -> Response<Full<Bytes>> {
@@ -816,6 +621,7 @@ fn response(status: StatusCode, body: &str) -> Response<Full<Bytes>> {
 mod client;
 #[cfg(test)]
 mod deadline_tests;
+mod requests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

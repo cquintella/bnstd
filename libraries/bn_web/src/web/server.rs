@@ -4,9 +4,6 @@ use std::sync::Arc;
 use super::{Route, RouteOutcome, dispatch_route, valid_method, valid_route_pattern};
 use crate::web_error::WebFailure;
 
-/// What a request past the rate limit is told.
-pub(crate) const RATE_LIMIT_EXCEEDED: &str = "rate limit exceeded";
-
 #[derive(Debug)]
 struct Bucket {
     tokens: usize,
@@ -233,7 +230,7 @@ impl ServerOptions {
             || self.rate_limit_key_capacity > limits.rate_limit_key_capacity
         {
             return Err(WebFailure::InvalidArgument(
-                "server options are outside the configured bounds".into(),
+                crate::catalog::text("server.options_bounds").into(),
             ));
         }
         Ok(())
@@ -427,7 +424,9 @@ impl ServerState {
             return Err(WebFailure::ServerStoppingOrClosed);
         }
         if !valid_method(&method) || !valid_route_pattern(&pattern) {
-            return Err(WebFailure::InvalidRoute("invalid route".into()));
+            return Err(WebFailure::InvalidRoute(
+                crate::catalog::text("route.invalid").into(),
+            ));
         }
         self.routes.push(Route {
             method,
@@ -489,7 +488,7 @@ impl ServerState {
     }
     pub(crate) fn try_begin_handler(&mut self) -> Result<(), &'static str> {
         if self.pending >= self.options.pending_work {
-            return Err("server request queue is full");
+            return Err(crate::catalog::text("server.queue_full"));
         }
         self.pending += 1;
         Ok(())
@@ -504,7 +503,7 @@ impl ServerState {
     }
     pub(crate) fn accepts_requests(&self) -> Result<(), &'static str> {
         if !self.started || self.stopping || self.closed {
-            return Err("server is not accepting requests");
+            return Err(crate::catalog::text("server.not_accepting_requests"));
         }
         Ok(())
     }
@@ -512,7 +511,7 @@ impl ServerState {
         self.accepts_requests()?;
         if self.pending >= self.options.pending_work {
             ServerStats::increment(&mut self.stats.rejected);
-            return Err("server request queue is full");
+            return Err(crate::catalog::text("server.queue_full"));
         }
         self.pending += 1;
         ServerStats::increment(&mut self.stats.accepted);
@@ -543,10 +542,10 @@ impl ServerState {
     }
     pub fn admit_connection(&mut self) -> Result<(), &'static str> {
         if !self.started || self.stopping || self.closed {
-            return Err("server is not accepting connections");
+            return Err(crate::catalog::text("server.not_accepting"));
         }
         if self.active_connections >= self.options.active_connections {
-            return Err("server connection limit reached");
+            return Err(crate::catalog::text("server.connection_limit"));
         }
         self.active_connections += 1;
         Ok(())
@@ -720,7 +719,7 @@ impl ServerState {
     {
         self.accepts_requests()?;
         if !self.admit(key, now) {
-            return Err(RATE_LIMIT_EXCEEDED);
+            return Err(crate::catalog::text("server.rate_limited"));
         }
         self.dispatch_admitted(method, path, handler)
     }
@@ -769,7 +768,7 @@ impl StopPending {
     pub(crate) fn failure(self) -> WebFailure {
         match self {
             Self::Handlers => {
-                WebFailure::Timeout("server drain timed out with active handlers".into())
+                WebFailure::Timeout(crate::catalog::text("server.drain_timeout").into())
             }
             Self::Connections => WebFailure::WorkerDrainTimeout,
         }
@@ -788,5 +787,5 @@ pub(crate) fn locked(
 }
 
 pub(crate) fn stop_timeout_outside_bounds() -> WebFailure {
-    WebFailure::Timeout("stop timeout is outside 1..60000 ms".into())
+    WebFailure::Timeout(crate::catalog::text("server.stop_bounds").into())
 }

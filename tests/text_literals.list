@@ -129,62 +129,10 @@ libraries/bn_dispatch/src/dispatch_sync_abi.rs	identifier	BNDispatch.Mutex
 libraries/bn_dispatch/src/dispatch_sync_abi.rs	identifier	BNDispatch.Mutex.New
 libraries/bn_dispatch/src/dispatch_sync_abi.rs	identifier	BNDispatch.Semaphore
 libraries/bn_dispatch/src/dispatch_sync_abi.rs	identifier	BNDispatch.Semaphore.New
-libraries/bn_web/src/http.rs	prose	BNWeb handler
-libraries/bn_web/src/http.rs	prose	TLS configuration must advertise h2 or http/1.1
-libraries/bn_web/src/http.rs	prose	TLS handshake timed out
-libraries/bn_web/src/http.rs	prose	connection deadline exceeded
-libraries/bn_web/src/http.rs	prose	handler failed
-libraries/bn_web/src/http.rs	prose	handler failed
-libraries/bn_web/src/http.rs	prose	handler queue is full
-libraries/bn_web/src/http.rs	prose	handler queue is full
-libraries/bn_web/src/http.rs	prose	handler timed out
-libraries/bn_web/src/http.rs	prose	handler timed out
-libraries/bn_web/src/http.rs	prose	handler timed out
-libraries/bn_web/src/http.rs	prose	invalid request
-libraries/bn_web/src/http.rs	prose	invalid request body
-libraries/bn_web/src/http.rs	prose	invalid request header
-libraries/bn_web/src/http.rs	prose	invalid response
-libraries/bn_web/src/http.rs	prose	peer address unavailable
-libraries/bn_web/src/http.rs	prose	request body is not UTF-8
-libraries/bn_web/src/http.rs	prose	request body timed out
-libraries/bn_web/src/http.rs	prose	request headers or target exceed configured bounds
-libraries/bn_web/src/http.rs	prose	response commit failed
-libraries/bn_web/src/http.rs	prose	server is stopping
 libraries/bn_web/src/lib.rs	identifier	BNWeb
 libraries/bn_web/src/lib.rs	identifier	BNWeb.binding
 libraries/bn_web/src/tls.rs	prose	a non-ring Rustls crypto provider is already installed
 libraries/bn_web/src/tls_roots.rs	identifier	BN_CA_FILE
-libraries/bn_web/src/web.rs	prose	ambiguous path segment
-libraries/bn_web/src/web.rs	prose	destination is outside the egress policy
-libraries/bn_web/src/web.rs	prose	destination is outside the egress policy
-libraries/bn_web/src/web.rs	prose	egress policy contains an invalid port
-libraries/bn_web/src/web.rs	prose	egress policy contains an invalid port
-libraries/bn_web/src/web.rs	prose	egress policy contains an unsupported scheme
-libraries/bn_web/src/web.rs	prose	egress policy contains an unsupported scheme
-libraries/bn_web/src/web.rs	prose	egress policy list exceeds configured capacity
-libraries/bn_web/src/web.rs	prose	egress policy value is outside the configured bounds
-libraries/bn_web/src/web.rs	prose	invalid UTF-8 in target
-libraries/bn_web/src/web.rs	prose	invalid header name
-libraries/bn_web/src/web.rs	prose	invalid request header
-libraries/bn_web/src/web.rs	prose	invalid request method
-libraries/bn_web/src/web.rs	prose	invalid request target
-libraries/bn_web/src/web.rs	prose	invalid response header
-libraries/bn_web/src/web.rs	prose	malformed percent escape
-libraries/bn_web/src/web.rs	prose	malformed percent escape
-libraries/bn_web/src/web.rs	prose	malformed percent escape
-libraries/bn_web/src/web.rs	prose	request body exceeds declared limit
-libraries/bn_web/src/web.rs	prose	request headers exceed bounds
-libraries/bn_web/src/web.rs	prose	request target must be an origin-form path
-libraries/bn_web/src/web/server.rs	prose	invalid route
-libraries/bn_web/src/web/server.rs	prose	rate limit exceeded
-libraries/bn_web/src/web/server.rs	prose	server connection limit reached
-libraries/bn_web/src/web/server.rs	prose	server drain timed out with active handlers
-libraries/bn_web/src/web/server.rs	prose	server is not accepting connections
-libraries/bn_web/src/web/server.rs	prose	server is not accepting requests
-libraries/bn_web/src/web/server.rs	prose	server options are outside the configured bounds
-libraries/bn_web/src/web/server.rs	prose	server request queue is full
-libraries/bn_web/src/web/server.rs	prose	server request queue is full
-libraries/bn_web/src/web/server.rs	prose	stop timeout is outside 1..60000 ms
 libraries/bn_web/src/web/static_files.rs	prose	application/javascript; charset=utf-8
 libraries/bn_web/src/web/static_files.rs	prose	directory cannot be empty
 libraries/bn_web/src/web/static_files.rs	prose	encoded separator or NUL is rejected

@@ -4,10 +4,6 @@ use bn_provider_abi::budget::{Budget, Limits};
 
 use crate::web_error::WebFailure;
 
-/// Why `EgressPolicy::new` refused a redirect limit or deadline (both
-/// backends report it as `INVALID_ARGUMENT`).
-pub const EGRESS_POLICY_BOUNDS: &str = "egress policy value is outside the configured bounds";
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EgressPolicy {
     schemes: Option<Vec<String>>,
@@ -40,14 +36,14 @@ impl EgressPolicy {
     ) -> Result<Self, &'static str> {
         let schemes = Some(parse_csv(schemes, |value| match value {
             "http" | "https" => Ok(value.to_owned()),
-            _ => Err("egress policy contains an unsupported scheme"),
+            _ => Err(crate::catalog::text("egress.scheme")),
         })?);
         let limits = crate::web_limits();
         let cidrs = Some(parse_csv(cidrs, bn_core_net::Cidr::parse)?);
         let ports = Some(parse_csv(ports, |value| {
             value
                 .parse::<u16>()
-                .map_err(|_| "egress policy contains an invalid port")
+                .map_err(|_| crate::catalog::text("egress.port"))
         })?);
         if schemes
             .as_ref()
@@ -59,7 +55,7 @@ impl EgressPolicy {
                 .as_ref()
                 .is_some_and(|values| values.len() > limits.egress_list_max)
         {
-            return Err("egress policy list exceeds configured capacity");
+            return Err(crate::catalog::text("egress.capacity"));
         }
         Self::new(schemes, cidrs, ports, max_redirects, total_deadline_ms)
     }
@@ -75,7 +71,7 @@ impl EgressPolicy {
         if !(0..=limits.redirects_max).contains(&max_redirects)
             || !(1..=limits.connection_total_max_ms).contains(&total_deadline_ms)
         {
-            return Err(EGRESS_POLICY_BOUNDS);
+            return Err(crate::catalog::text("egress.bounds"));
         }
         if schemes.as_ref().is_some_and(|values| {
             values.is_empty()
@@ -83,10 +79,10 @@ impl EgressPolicy {
                     .iter()
                     .any(|scheme| !matches!(scheme.as_str(), "http" | "https"))
         }) {
-            return Err("egress policy contains an unsupported scheme");
+            return Err(crate::catalog::text("egress.scheme"));
         }
         if ports.as_ref().is_some_and(|values| values.contains(&0)) {
-            return Err("egress policy contains an invalid port");
+            return Err(crate::catalog::text("egress.port"));
         }
         Ok(Self {
             schemes,
@@ -113,7 +109,7 @@ impl EgressPolicy {
                 .is_some_and(|values| !values.contains(&port))
         {
             return Err(WebFailure::EgressDenied(
-                "destination is outside the egress policy".into(),
+                crate::catalog::text("egress.refused").into(),
             ));
         }
         if addresses.is_empty() {
@@ -127,7 +123,7 @@ impl EgressPolicy {
         }
         if allowed.is_empty() {
             return Err(WebFailure::EgressDenied(
-                "destination is outside the egress policy".into(),
+                crate::catalog::text("egress.refused").into(),
             ));
         }
         Ok(allowed)
@@ -213,7 +209,9 @@ impl Request {
                 !byte.is_ascii_uppercase() && !byte.is_ascii_digit() && !b"-".contains(&byte)
             })
         {
-            return Err(WebFailure::InvalidArgument("invalid request method".into()));
+            return Err(WebFailure::InvalidArgument(
+                crate::catalog::text("request.method_invalid").into(),
+            ));
         }
         let target = canonical_target(raw_target)
             .map_err(|reason| WebFailure::InvalidArgument(reason.into()))?;
@@ -403,7 +401,9 @@ impl Response {
                 .any(|byte| byte <= 0x20 || byte == 0x7f || byte == b':')
             || value.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
         {
-            return Err(WebFailure::InvalidHeader("invalid response header".into()));
+            return Err(WebFailure::InvalidHeader(
+                crate::catalog::text("response.header_invalid").into(),
+            ));
         }
         if SERVER_HEADERS
             .iter()
@@ -534,7 +534,7 @@ pub(crate) fn canonical_target(raw: &str) -> Result<Target, &'static str> {
             .bytes()
             .any(|byte| byte == b'\\' || byte < 0x20 || byte == 0x7f)
     {
-        return Err("invalid request target");
+        return Err(crate::catalog::text("target.invalid"));
     }
     let (raw_path, query) = raw.split_once('?').unwrap_or((raw, ""));
     let mut path = String::new();
@@ -549,12 +549,12 @@ pub(crate) fn canonical_target(raw: &str) -> Result<Target, &'static str> {
             || decoded.contains('/')
             || decoded.contains('\\')
         {
-            return Err("ambiguous path segment");
+            return Err(crate::catalog::text("target.ambiguous"));
         }
         path.push_str(&decoded);
     }
     if !path.starts_with('/') {
-        return Err("request target must be an origin-form path");
+        return Err(crate::catalog::text("target.not_origin_form"));
     }
     Ok(Target {
         path,
@@ -621,7 +621,9 @@ pub(crate) fn header_values(
             .bytes()
             .any(|byte| byte <= 0x20 || byte == 0x7f || byte == b':')
     {
-        return Err(WebFailure::InvalidHeader("invalid header name".into()));
+        return Err(WebFailure::InvalidHeader(
+            crate::catalog::text("header.name_invalid").into(),
+        ));
     }
     let wanted = name.to_ascii_lowercase();
     Ok(headers
@@ -640,7 +642,7 @@ fn validate_headers(headers: &[(String, String)]) -> Result<(), WebFailure> {
             > crate::web_limits().max_header_bytes
     {
         return Err(WebFailure::LimitExceeded(
-            "request headers exceed bounds".into(),
+            crate::catalog::text("request.headers_bounds").into(),
         ));
     }
     if headers.iter().any(|(name, value)| {
@@ -650,7 +652,9 @@ fn validate_headers(headers: &[(String, String)]) -> Result<(), WebFailure> {
                 .any(|byte| byte <= 0x20 || byte == 0x7f || byte == b':')
             || value.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
     }) {
-        return Err(WebFailure::InvalidHeader("invalid request header".into()));
+        return Err(WebFailure::InvalidHeader(
+            crate::catalog::text("request.header_invalid").into(),
+        ));
     }
     Ok(())
 }
@@ -690,7 +694,7 @@ pub fn bounded_body(body: &str, maximum: i128) -> Result<&str, WebFailure> {
     }
     if body.len() > maximum {
         return Err(WebFailure::BodyLimitExceeded(
-            "request body exceeds declared limit".into(),
+            crate::catalog::text("request.body_limit").into(),
         ));
     }
     Ok(body)
@@ -720,10 +724,11 @@ fn decode_component(input: &str) -> Result<String, &'static str> {
     while index < bytes.len() {
         if bytes[index] == b'%' {
             if index + 2 >= bytes.len() {
-                return Err("malformed percent escape");
+                return Err(crate::catalog::text("target.percent_escape"));
             }
-            let high = hex(bytes[index + 1]).ok_or("malformed percent escape")?;
-            let low = hex(bytes[index + 2]).ok_or("malformed percent escape")?;
+            let high =
+                hex(bytes[index + 1]).ok_or(crate::catalog::text("target.percent_escape"))?;
+            let low = hex(bytes[index + 2]).ok_or(crate::catalog::text("target.percent_escape"))?;
             output.push((high << 4) | low);
             index += 3;
         } else {
@@ -731,7 +736,7 @@ fn decode_component(input: &str) -> Result<String, &'static str> {
             index += 1;
         }
     }
-    String::from_utf8(output).map_err(|_| "invalid UTF-8 in target")
+    String::from_utf8(output).map_err(|_| crate::catalog::text("target.not_utf8"))
 }
 
 fn hex(byte: u8) -> Option<u8> {
@@ -762,7 +767,7 @@ pub use routing::{Route, RouteOutcome};
 #[cfg(test)]
 pub(crate) use routing::{allowed_methods, select_route};
 pub(crate) use routing::{dispatch_route, route_for_request, valid_method, valid_route_pattern};
-pub(crate) use server::{RATE_LIMIT_EXCEEDED, locked};
+pub(crate) use server::locked;
 mod access_log;
 pub use access_log::{AccessLogQueue, AccessLogRecord, elapsed_ms, logged_headers, sanitized_path};
 pub use url::sanitized_url_parts;
@@ -884,7 +889,7 @@ impl ClientReply {
             )));
         }
         String::from_utf8(self.body.clone())
-            .map_err(|_| WebFailure::InvalidArgument("invalid_utf8".into()))
+            .map_err(|_| WebFailure::InvalidArgument(crate::catalog::text("reply.not_utf8").into()))
     }
 
     pub fn body_bytes(&self, maximum: i64) -> Result<&[u8], WebFailure> {
@@ -913,10 +918,10 @@ impl ClientReply {
             self.body.clone()
         } else if encoding.eq_ignore_ascii_case("gzip") {
             bn_core_compress::gunzip_bounded(&self.body, maximum as u64)
-                .map_err(|err| map_compress(err, "gunzip_failed"))?
+                .map_err(|err| map_compress(err, crate::catalog::text("reply.gzip_invalid")))?
         } else if encoding.eq_ignore_ascii_case("deflate") {
             bn_core_compress::inflate_bounded(&self.body, maximum as u64)
-                .map_err(|err| map_compress(err, "inflate_failed"))?
+                .map_err(|err| map_compress(err, crate::catalog::text("reply.deflate_invalid")))?
         } else {
             return Err(WebFailure::UnsupportedEncoding(encoding.to_owned()));
         };
@@ -943,7 +948,8 @@ impl ClientReply {
 
     pub fn body_decoded_text(&self, maximum: i64) -> Result<String, WebFailure> {
         let bytes = self.body_decoded_bytes(maximum)?;
-        String::from_utf8(bytes).map_err(|_| WebFailure::InvalidArgument("invalid_utf8".into()))
+        String::from_utf8(bytes)
+            .map_err(|_| WebFailure::InvalidArgument(crate::catalog::text("reply.not_utf8").into()))
     }
 
     #[must_use]

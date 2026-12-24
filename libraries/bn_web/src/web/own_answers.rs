@@ -6,7 +6,7 @@
 //! What the server answers itself, when no filter or handler does. The network
 //! and `Server.Dispatch` both take it from here, so they answer alike.
 
-use super::{RATE_LIMIT_EXCEEDED, Response, RouteOutcome, StaticServeOutcome};
+use super::{Response, RouteOutcome, StaticServeOutcome};
 use crate::catalog::text;
 use crate::web_error::WebFailure;
 
@@ -61,7 +61,10 @@ impl OwnAnswer {
         };
         match self {
             Self::RateLimited => {
-                say(TOO_MANY_REQUESTS, RATE_LIMIT_EXCEEDED)?;
+                say(
+                    TOO_MANY_REQUESTS,
+                    crate::catalog::text("server.rate_limited"),
+                )?;
                 response.set_header("Retry-After", RETRY_AFTER)
             }
             Self::TooManyCookies => say(REQUEST_HEADERS_TOO_LARGE, text("server.too_many_cookies")),

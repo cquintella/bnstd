@@ -224,7 +224,6 @@ pub(crate) fn cookie_jar<R>(
     operation(&mut jar)
 }
 
-/// The options of an open `Client`.
 /// The options of a client that is open and may use the network.
 pub(crate) fn active_client(ctx: &bn_ctx, handle: u64) -> Result<ClientOptions, WebFailure> {
     let options = with(ctx, handle, |client: &mut ClientValue| {
