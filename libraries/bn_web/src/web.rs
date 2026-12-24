@@ -341,6 +341,16 @@ const FINAL_STATUSES: std::ops::RangeInclusive<u16> = 200..=599;
 const NO_CONTENT: u16 = 204;
 const NOT_MODIFIED: u16 = 304;
 const CONTENT_LENGTH: &str = "content-length";
+/// What the server writes itself: the length of a reply and the headers of its
+/// connection, which HTTP/2 does not have (RFC 9113, 8.2.2).
+const SERVER_HEADERS: [&str; 6] = [
+    CONTENT_LENGTH,
+    "transfer-encoding",
+    "connection",
+    "keep-alive",
+    "proxy-connection",
+    "upgrade",
+];
 
 impl Default for Response {
     fn default() -> Self {
@@ -394,6 +404,14 @@ impl Response {
             || value.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
         {
             return Err(WebFailure::InvalidHeader("invalid response header".into()));
+        }
+        if SERVER_HEADERS
+            .iter()
+            .any(|own| own.eq_ignore_ascii_case(name))
+        {
+            return Err(WebFailure::InvalidHeader(
+                crate::catalog::text("response.server_header").into(),
+            ));
         }
         if self
             .headers

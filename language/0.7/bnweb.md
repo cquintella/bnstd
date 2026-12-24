@@ -158,6 +158,20 @@ counts in its rate limit:
 replaces the header with the client it knows; otherwise every client is the
 proxy before it, and shares its rate limit.
 
+#### What the server writes in a reply
+
+Decided (BDFL decision, 2026-12-24). The server says where a reply ends and what
+becomes of its connection, so these are `INVALID_ARGUMENT` and change nothing:
+
+* `Response.SetHeader` of `Content-Length`, `Transfer-Encoding`, `Connection`,
+  `Keep-Alive`, `Proxy-Connection` or `Upgrade`, in any case. The server writes
+  the length of the body the program wrote. The others belong to the connection,
+  and HTTP/2 has none of them
+  ([RFC 9113](https://www.rfc-editor.org/rfc/rfc9113) §8.2.2);
+* `Response.SetStatus` outside 200..599. A 1xx status announces the reply still
+  to come ([RFC 9110](https://www.rfc-editor.org/rfc/rfc9110) §15.2), and a
+  handler gives the final one.
+
 Duplicate headers are preserved in arrival order and accessed via `Request.Header(name)`
 returning `HeaderValues OR Error` (`Count() AS INTEGER`, `Get(index AS INTEGER) AS STRING OR Error`).
 Request bodies are read with an explicit maximum via `Request.Body(maximum AS INTEGER) AS STRING OR Error`
@@ -511,7 +525,7 @@ reserved and unused). `Code` is one of:
 
 | Constant | Value | When |
 | --- | ---: | --- |
-| `Web.INVALID_ARGUMENT` | 1 | A status outside 100..599; an unsupported method; a negative cookie age; an invalid SameSite policy or `SameSite=None` without `Secure`; an invalid session idle timeout; invalid server or client options; a `Server.Stop`/`Close` timeout outside `1..60000` |
+| `Web.INVALID_ARGUMENT` | 1 | A response status outside 200..599; a header the server writes itself; an unsupported method; a negative cookie age; an invalid SameSite policy or `SameSite=None` without `Secure`; an invalid session idle timeout; invalid server or client options; a `Server.Stop`/`Close` timeout outside `1..60000` |
 | `Web.NOT_FOUND` | 2 | A cookie, session, session key, header, route parameter, or route that does not exist, or a scraper selector with no match |
 | `Web.OUT_OF_RANGE` | 3 | An index outside a collection (`HeaderValues.Get`, `QueryValues.Get`, `ClientReply.HeaderName`/`HeaderValue`) |
 | `Web.LIMIT` | 4 | Too many filters, headers, input items, nested HTML elements, session keys, or connections; socket quota exhausted on `Server.Start*`; blocked `<script>` in `Scraper.Parse` |
