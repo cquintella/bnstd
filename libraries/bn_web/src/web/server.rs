@@ -241,7 +241,9 @@ pub struct ServerState {
     failed: Option<()>,
     pending: usize,
     active_connections: usize,
-    active_sockets: Vec<bn_core_net::TcpStream>,
+    open_sockets: super::OpenSockets,
+    /// Tells each connection that `Stop` began.
+    stop_notice: tokio::sync::watch::Sender<bool>,
     listener: Option<std::thread::JoinHandle<()>>,
     connection_workers: Vec<std::thread::JoinHandle<()>>,
     work_sender: Option<std::sync::mpsc::SyncSender<ConnectionWork>>,
@@ -304,7 +306,8 @@ impl ServerState {
             failed: None,
             pending: 0,
             active_connections: 0,
-            active_sockets: Vec::new(),
+            open_sockets: super::OpenSockets::default(),
+            stop_notice: tokio::sync::watch::Sender::new(false),
             listener: None,
             connection_workers: Vec::new(),
             work_sender: None,
@@ -594,8 +597,21 @@ impl ServerState {
     }
     pub fn release_connection(&mut self) {
         self.active_connections = self.active_connections.saturating_sub(1);
-        let _ = self.active_sockets.pop();
         self.drain_signal.notify();
+    }
+    /// A request came from `client`, so `Stop` lets it be answered.
+    pub(crate) fn client_asked(&mut self, client: std::net::SocketAddr) {
+        self.open_sockets.asked(client);
+    }
+    /// The connection of `client` ended.
+    pub(crate) fn forget_client(&mut self, client: Option<std::net::SocketAddr>) {
+        if let Some(client) = client {
+            self.open_sockets.remove(client);
+        }
+    }
+    /// Becomes `true` when `Stop` begins.
+    pub(crate) fn stop_notice(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.stop_notice.subscribe()
     }
     #[must_use]
     pub fn active_connections(&self) -> usize {
@@ -651,18 +667,14 @@ impl ServerState {
         self.options.clone()
     }
     pub fn track_connection_socket(&mut self, stream: &bn_core_net::TcpStream) -> bool {
-        if let Ok(clone) = stream.try_clone() {
-            self.active_sockets.push(clone);
-            true
-        } else {
+        let kept = self.open_sockets.add(stream);
+        if !kept {
             self.release_connection();
-            false
         }
+        kept
     }
     pub(crate) fn cancel_connections(&self) {
-        for stream in &self.active_sockets {
-            let _ = stream.shutdown(std::net::Shutdown::Both);
-        }
+        self.open_sockets.cut_all();
     }
     pub fn install_listener(
         &mut self,
@@ -723,7 +735,8 @@ impl ServerState {
         self.http_runtime.take();
         // Requests still waiting for their turn answer 503.
         self.serial_gate.close();
-        self.cancel_connections();
+        self.open_sockets.cut_silent();
+        self.stop_notice.send_replace(true);
         self.started = false;
         Ok(())
     }
@@ -873,12 +886,14 @@ pub fn spawn_listener_thread(
                         if !admitted {
                             continue;
                         }
+                        let client = super::client_of(&stream);
                         let Some(http_runtime) = accept_state
                             .lock()
                             .ok()
                             .and_then(|server| server.http_runtime())
                         else {
                             if let Ok(mut server) = accept_state.lock() {
+                                server.forget_client(client);
                                 server.release_connection();
                             }
                             continue;
@@ -912,12 +927,16 @@ pub fn spawn_listener_thread(
                                     );
                                 }
                             });
+                            if let Ok(mut server) = connection_state.lock() {
+                                server.forget_client(client);
+                            }
                         });
                         if !accept_state
                             .lock()
                             .is_ok_and(|server| server.submit_connection_work(work).is_ok())
                             && let Ok(mut server) = accept_state.lock()
                         {
+                            server.forget_client(client);
                             server.release_connection();
                         }
                     }

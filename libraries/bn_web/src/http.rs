@@ -2,6 +2,7 @@ use std::{
     convert::Infallible,
     io,
     sync::{Arc, Mutex},
+    task::Poll,
 };
 
 use http_body_util::{BodyExt, Full};
@@ -74,16 +75,13 @@ pub fn serve_connection_with_runtime(
         .lock()
         .map_err(|_| io::Error::other("server state unavailable"))?
         .options();
-    let peer = stream
-        .remote_endpoint()
-        .ok()
-        .map(|endpoint| endpoint.address().as_std());
+    let client = crate::web::client_of(&stream);
     let (std_stream, permit) = stream.into_std();
     std_stream.set_nonblocking(true)?;
     runtime.block_on(async move {
         let _permit = permit;
         let io = TokioIo::new(tokio::net::TcpStream::from_std(std_stream)?);
-        serve_hyper_connection(io, peer, state, handler, false, options).await
+        serve_hyper_connection(io, client, state, handler, false, options).await
     })
 }
 
@@ -119,10 +117,7 @@ pub fn serve_tls_connection_with_runtime(
             "TLS configuration must advertise h2 or http/1.1",
         ));
     }
-    let peer = stream
-        .remote_endpoint()
-        .ok()
-        .map(|endpoint| endpoint.address().as_std());
+    let client = crate::web::client_of(&stream);
     let (std_stream, permit) = stream.into_std();
     std_stream.set_nonblocking(true)?;
     runtime.block_on(async move {
@@ -135,13 +130,35 @@ pub fn serve_tls_connection_with_runtime(
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "TLS handshake timed out"))?
         .map_err(io::Error::other)?;
-        serve_hyper_connection(TokioIo::new(stream), peer, state, handler, true, options).await
+        serve_hyper_connection(TokioIo::new(stream), client, state, handler, true, options).await
     })
+}
+
+fn body_length(response: &Response<Full<Bytes>>) -> usize {
+    let exact = hyper::body::Body::size_hint(response.body()).exact();
+    usize::try_from(exact.unwrap_or(0)).unwrap_or(0)
+}
+
+/// Whether `error` is the end a stop gives a connection that asked for nothing
+/// yet, which is no failure.
+fn ended_by_stop(error: &(dyn std::error::Error + 'static)) -> bool {
+    error
+        .downcast_ref::<io::Error>()
+        .is_some_and(|error| error.kind() == io::ErrorKind::Interrupted)
+}
+
+/// A request came on the connection of `client`, so `Stop` waits for its answer.
+fn note_request(state: &Mutex<ServerState>, client: Option<std::net::SocketAddr>) {
+    if let Some(client) = client
+        && let Ok(mut server) = state.lock()
+    {
+        server.client_asked(client);
+    }
 }
 
 async fn serve_hyper_connection<I>(
     io: I,
-    peer: Option<std::net::IpAddr>,
+    client: Option<std::net::SocketAddr>,
     state: Arc<Mutex<ServerState>>,
     handler: Option<Handler>,
     secure_transport: bool,
@@ -160,14 +177,14 @@ where
     let deadline = tokio::time::Instant::now() + connection_timeout;
     let header_timeout = std::time::Duration::from_millis(options.header_read_ms);
     let idle_timeout = std::time::Duration::from_millis(options.idle_keep_alive_ms);
-    let serial_gate = state
-        .lock()
-        .map_err(|_| io::Error::other("server state unavailable"))?
-        .serial_gate();
-    let active_handler_tasks = state
-        .lock()
-        .map_err(|_| io::Error::other("server state unavailable"))?
-        .active_handler_tasks();
+    let (serial_gate, active_handler_tasks, mut stop_notice) = {
+        let server = state
+            .lock()
+            .map_err(|_| io::Error::other("server state unavailable"))?;
+        let tasks = server.active_handler_tasks();
+        (server.serial_gate(), tasks, server.stop_notice())
+    };
+    let peer = client.map(|client| client.ip());
     builder
         .http1()
         .timer(TokioTimer::new())
@@ -183,6 +200,7 @@ where
         let request_options = options.clone();
         let serial_gate = std::sync::Arc::clone(&serial_gate);
         let active_handler_tasks = std::sync::Arc::clone(&active_handler_tasks);
+        note_request(&state, client);
         async move {
             let started = std::time::Instant::now();
             let request_id =
@@ -215,12 +233,7 @@ where
             }
             apply_default_security_headers(&mut response, secure_transport);
             let status = response.status().as_u16();
-            let body_bytes = usize::try_from(
-                hyper::body::Body::size_hint(response.body())
-                    .exact()
-                    .unwrap_or(0),
-            )
-            .unwrap_or(0);
+            let body_bytes = body_length(&response);
             if let Ok(mut server) = state.lock() {
                 server.log_access(crate::web::AccessLogRecord {
                     remote,
@@ -237,7 +250,24 @@ where
             Ok::<_, Infallible>(response)
         }
     });
-    tokio::time::timeout_at(deadline, builder.serve_connection(io, service))
+    let mut connection = std::pin::pin!(builder.serve_connection(io, service));
+    let mut stop_begins = std::pin::pin!(stop_notice.wait_for(|begun| *begun));
+    let mut stopping = false;
+    let served = std::future::poll_fn(|context| {
+        if !stopping && stop_begins.as_mut().poll(context).is_ready() {
+            stopping = true;
+            // Writes the answers of the requests it has, then ends.
+            connection.as_mut().graceful_shutdown();
+        }
+        connection
+            .as_mut()
+            .poll(context)
+            .map(|served| match served {
+                Err(error) if ended_by_stop(error.as_ref()) => Ok(()),
+                served => served,
+            })
+    });
+    tokio::time::timeout_at(deadline, served)
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "connection deadline exceeded"))?
         .map_err(io::Error::other)
@@ -254,6 +284,11 @@ fn apply_default_security_headers(response: &mut Response<Full<Bytes>>, secure_t
             hyper::header::HeaderValue::from_static("max-age=31536000"),
         );
     }
+}
+
+/// Told to a request that `Stop` finds waiting for its turn or its body.
+fn server_stopping() -> Response<Full<Bytes>> {
+    response(StatusCode::SERVICE_UNAVAILABLE, "server is stopping")
 }
 
 fn state_unavailable() -> Response<Full<Bytes>> {
@@ -351,12 +386,25 @@ async fn route_response(
     let Ok(mut share) = state.lock().map(|server| server.body_share()) else {
         return state_unavailable();
     };
-    let body = match tokio::time::timeout(
-        std::time::Duration::from_millis(options.body_read_ms),
-        read_body(body, options.max_body_bytes, &mut share),
-    )
-    .await
-    {
+    let Ok(mut stop_notice) = state.lock().map(|server| server.stop_notice()) else {
+        return state_unavailable();
+    };
+    let body = {
+        let mut read = std::pin::pin!(tokio::time::timeout(
+            std::time::Duration::from_millis(options.body_read_ms),
+            read_body(body, options.max_body_bytes, &mut share),
+        ));
+        let mut stop_begins = std::pin::pin!(stop_notice.wait_for(|begun| *begun));
+        std::future::poll_fn(|context| match read.as_mut().poll(context) {
+            Poll::Ready(read) => Poll::Ready(Some(read)),
+            Poll::Pending => stop_begins.as_mut().poll(context).map(|_| None),
+        })
+        .await
+    };
+    let Some(body) = body else {
+        return server_stopping();
+    };
+    let body = match body {
         Ok(Ok(body)) => body,
         Ok(Err(BodyRefusal::Invalid)) => {
             return response(StatusCode::BAD_REQUEST, "invalid request body");
@@ -629,7 +677,7 @@ async fn run_serially(
             Ok(Ok(turn)) => turn,
             Ok(Err(_)) => {
                 record(false);
-                return response(StatusCode::SERVICE_UNAVAILABLE, "server is stopping");
+                return server_stopping();
             }
             Err(_) => {
                 record(true);

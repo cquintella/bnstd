@@ -151,6 +151,13 @@ the approved Rust callback bridge at its verified boundary.
 Transport-to-BN callback projection waits for the `BNDispatch` integration. Start, dispatch, overload, graceful
 stop, cleanup, and idempotent close have explicit time and queue bounds.
 
+`Server.Stop` and `Server.Close` accept nothing more and let the handlers that
+run finish within the timeout: each client receives its whole answer before the
+call returns, and its connection then closes. A request still waiting for its
+turn or for its body answers `503`. A connection that asked for nothing yet
+closes at once. At the timeout the connections left are cut and the call is
+`Web.TIMEOUT`.
+
 ### Server options (0.6.15)
 
 Decided (BDFL decision, 2026-11-12): `Web.ServerOptions` carries the

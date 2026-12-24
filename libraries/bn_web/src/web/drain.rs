@@ -10,6 +10,8 @@
 use super::ServerState;
 use super::server::StopPending;
 use crate::web_error::WebFailure;
+use std::collections::HashMap;
+use std::net::{Shutdown, SocketAddr};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -108,6 +110,67 @@ impl HandlerTasks {
     }
 }
 
+/// A socket the server can cut from outside the thread that serves it.
+#[derive(Debug)]
+struct OpenSocket {
+    stream: bn_core_net::TcpStream,
+    /// A request came on it: its thread ends it once the answers are written.
+    asked: bool,
+}
+
+/// The sockets of the open connections, by the address of the client.
+#[derive(Debug, Default)]
+pub struct OpenSockets(HashMap<SocketAddr, OpenSocket>);
+
+/// The address that names the connection of `stream`; `None` when the client
+/// is gone.
+pub fn client_of(stream: &bn_core_net::TcpStream) -> Option<SocketAddr> {
+    let endpoint = stream.remote_endpoint().ok()?;
+    Some(SocketAddr::new(
+        endpoint.address().as_std(),
+        endpoint.port(),
+    ))
+}
+
+impl OpenSockets {
+    /// Keeps `stream`; `false` when its client is gone or no socket is left.
+    pub fn add(&mut self, stream: &bn_core_net::TcpStream) -> bool {
+        let (Some(client), Ok(stream)) = (client_of(stream), stream.try_clone()) else {
+            return false;
+        };
+        let asked = false;
+        self.0.insert(client, OpenSocket { stream, asked });
+        true
+    }
+
+    /// A request came from `client`.
+    pub fn asked(&mut self, client: SocketAddr) {
+        if let Some(socket) = self.0.get_mut(&client) {
+            socket.asked = true;
+        }
+    }
+
+    pub fn remove(&mut self, client: SocketAddr) {
+        self.0.remove(&client);
+    }
+
+    /// Cuts the connections no request came on.
+    pub fn cut_silent(&self) {
+        self.cut(|socket| !socket.asked);
+    }
+
+    pub fn cut_all(&self) {
+        self.cut(|_| true);
+    }
+
+    fn cut(&self, which: impl Fn(&OpenSocket) -> bool) {
+        for socket in self.0.values().filter(|socket| which(socket)) {
+            // One that is closed already needs no cut.
+            let _ = socket.stream.shutdown(Shutdown::Both);
+        }
+    }
+}
+
 /// Calls [`DrainSignal::notify`] when dropped.
 #[derive(Debug)]
 pub struct DrainNotice(Arc<DrainSignal>);
@@ -119,7 +182,8 @@ impl Drop for DrainNotice {
 }
 
 /// Stops `state` and waits at most `timeout_ms` for its listener and
-/// connections; `close` also releases the server.
+/// connections; `close` also releases the server. The connections left at the
+/// deadline are cut.
 ///
 /// # Errors
 ///
@@ -127,6 +191,21 @@ impl Drop for DrainNotice {
 /// that failed or did not join in time, or connections still active at the
 /// deadline.
 pub fn drain_server(
+    state: &std::sync::Arc<std::sync::Mutex<ServerState>>,
+    timeout_ms: i128,
+    close: bool,
+) -> Result<(), WebFailure> {
+    let drained = drain_within(state, timeout_ms, close);
+    if drained.is_err()
+        && let Ok(server) = state.lock()
+        && server.is_stopping()
+    {
+        server.cancel_connections();
+    }
+    drained
+}
+
+fn drain_within(
     state: &std::sync::Arc<std::sync::Mutex<ServerState>>,
     timeout_ms: i128,
     close: bool,

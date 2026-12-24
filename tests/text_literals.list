@@ -160,7 +160,6 @@ libraries/bn_web/src/http.rs	prose	server state unavailable
 libraries/bn_web/src/http.rs	prose	server state unavailable
 libraries/bn_web/src/http.rs	prose	server state unavailable
 libraries/bn_web/src/http.rs	prose	server state unavailable
-libraries/bn_web/src/http.rs	prose	server state unavailable
 libraries/bn_web/src/http.rs	prose	static file exceeds configured body limit
 libraries/bn_web/src/lib.rs	identifier	BNWeb
 libraries/bn_web/src/lib.rs	identifier	BNWeb.binding
