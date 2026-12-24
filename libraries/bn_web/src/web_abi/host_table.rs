@@ -2,8 +2,6 @@
 
 use bn_provider_abi::abi_types::{ABI_VERSION, bn_ctx, bn_host_v1};
 
-use super::with_ctx;
-
 /// Process-lifetime host table pointer saved when `ctx.host_context` is null
 /// (`bnc` static/dynamic mode), so HTTP worker threads can register `Request`
 /// and `Response` in `bnc`'s thread-local ARC core.
@@ -29,13 +27,6 @@ impl SendHostTable {
     }
 }
 
-pub(crate) fn capture_static_host_table(ctx: *const bn_ctx) -> Option<SendHostTable> {
-    with_ctx(ctx, |c| {
-        let c = c?;
-        if c.host_context.is_null() && !c.host.is_null() {
-            Some(SendHostTable(c.host))
-        } else {
-            None
-        }
-    })
+pub(crate) fn capture_static_host_table(ctx: &bn_ctx) -> Option<SendHostTable> {
+    (ctx.host_context.is_null() && !ctx.host.is_null()).then_some(SendHostTable(ctx.host))
 }

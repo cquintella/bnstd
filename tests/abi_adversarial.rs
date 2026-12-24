@@ -123,6 +123,11 @@ fn a_second_release_fails_for_every_library() {
         bn_sqlite::bn_sqlite_connection_new(ctx(), &raw mut connection),
         bn_abi::BN_OK
     );
+    let mut server = EMPTY;
+    assert_eq!(
+        bn_web::bn_web_server_create(ctx(), &raw mut server),
+        bn_abi::BN_OK
+    );
     let handles = [
         (
             "BNCrypto",
@@ -133,7 +138,7 @@ fn a_second_release_fails_for_every_library() {
             made_from_text(bn_compress::bn_compress_from_text),
         ),
         ("BNFfi", made_from_text(bn_ffi::bn_ffi_string_new)),
-        ("BNWeb", bn_web::bn_web_server_create(ctx())),
+        ("BNWeb", server),
         ("BNDispatch", queue),
         ("BNSqlite", connection),
     ];

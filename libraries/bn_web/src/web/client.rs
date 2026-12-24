@@ -131,6 +131,18 @@ pub fn body_maximum(maximum: i64) -> Result<usize, WebFailure> {
     Ok(maximum)
 }
 
+/// Checks the bytes of a file and a reply together against the `maximum`.
+///
+/// # Errors
+///
+/// `BODY_LIMIT_EXCEEDED` when `total` passes `maximum`.
+pub fn check_body_total(total: usize, maximum: usize) -> Result<(), WebFailure> {
+    if total > maximum {
+        return Err(WebFailure::BodyLimitExceeded(format!("{total}/{maximum}")));
+    }
+    Ok(())
+}
+
 /// `headers` with `content_type` added unless one of them already names the
 /// media type.
 #[must_use]

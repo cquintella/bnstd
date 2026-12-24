@@ -3,28 +3,28 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! C ABI exports for `TLSClientConfig`, `Proxy`, `RetryPolicy`, and
-//! `Client.NewUnverified` / `Client.Use*` options (WEB-OPTIONS-1).
+//! The members of `TLSClientConfig`, `Proxy` and `RetryPolicy`, and the
+//! `Client.NewUnverified` and `Client.Use*` options (WEB-OPTIONS-1).
 
-use crate::catalog::generated::web as txt;
-use std::ffi::{CStr, c_char, c_void};
+use std::ffi::c_char;
 use std::sync::{Arc, Mutex};
 
-use bn_provider_abi::host::destroy_arc_payload;
+use bn_provider_abi::abi_types::bn_ctx;
+use bn_provider_abi::shared_bytes::read_shared_bytes;
+use bn_provider_abi::{member, stop_member, void_member};
 
-use super::{
-    BN_WEB_OK, CLIENT_ARC_CLASS, COOKIE_JAR_ARC_CLASS, ClientEntry, WebFailure, arc_register,
-    bn_ctx, bn_web_client_destroy, guarded, read_crypto_bytes, record_failure, string_text,
-    with_arc, write_handle,
+use super::handles::{
+    ClientEntry, ClientValue, CookieJarValue, ProxyValue, RetryValue, TlsClientValue, publish, with,
 };
+use super::outcome::{Done, Fail, not_live, text};
+use crate::catalog::generated::web as txt;
+use crate::web_error::WebFailure;
 
-pub(crate) const TLS_CLIENT_CONFIG_ARC_CLASS: &CStr =
-    bn_provider_abi::c_text!(txt::CLASS_TLS_CLIENT_CONFIG);
-pub(crate) const PROXY_ARC_CLASS: &CStr = bn_provider_abi::c_text!(txt::CLASS_PROXY);
-pub(crate) const RETRY_POLICY_ARC_CLASS: &CStr = bn_provider_abi::c_text!(txt::CLASS_RETRY_POLICY);
-
-const MAX_RETRY_ATTEMPTS: i32 = 10;
-const MAX_RETRY_DELAY_MS: i32 = 60_000;
+/// The attempts and the delay a `RetryPolicy` accepts.
+const RETRY_ATTEMPTS: std::ops::RangeInclusive<i32> = 1..=10;
+const RETRY_DELAY_MS: std::ops::RangeInclusive<i32> = 0..=60_000;
+/// `ADDRESS_ANY`, `ADDRESS_IPV4` and `ADDRESS_IPV6`.
+const ADDRESS_FAMILIES: std::ops::RangeInclusive<i32> = 0..=2;
 const SHA256_BYTES: usize = 32;
 
 /// TLS client verification and protocol options.
@@ -147,499 +147,191 @@ fn base64_encode(input: &[u8]) -> String {
     out
 }
 
-// ---- Destructors ---------------------------------------------------------
+// ---- TLSClientConfig --------------------------------------------------------
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_tls_client_config_destroy(payload: *mut c_void) {
-    destroy_arc_payload::<Mutex<TlsClientOptions>>(payload);
+stop_member!(bn_web_tls_client_config_create() -> u64, |ctx| {
+    publish(ctx, TlsClientValue(TlsClientOptions::default()))
+});
+
+member!(
+    bn_web_tls_client_config_system_trust() -> u64,
+    "TLSClientConfig.SystemTrust",
+    |ctx| publish(ctx, TlsClientValue(TlsClientOptions::default()))
+);
+
+member!(
+    bn_web_tls_client_config_unverified() -> u64,
+    "TLSClientConfig.Unverified",
+    |ctx| publish(ctx, TlsClientValue(TlsClientOptions {
+        unverified: true,
+        ..TlsClientOptions::default()
+    }))
+);
+
+member!(
+    bn_web_tls_client_config_only_tls12() -> u64,
+    "TLSClientConfig.OnlyTls12",
+    |ctx| publish(ctx, TlsClientValue(TlsClientOptions {
+        only_tls12: true,
+        ..TlsClientOptions::default()
+    }))
+);
+
+/// A new configuration: the one of `handle` and the pin of `digest`.
+fn with_pin(ctx: &bn_ctx, handle: u64, digest: u64) -> Done<u64> {
+    let bytes = read_shared_bytes(ctx, digest).ok_or_else(|| {
+        WebFailure::InvalidArgument(txt::MSG_PIN_DIGEST_HANDLE_IS_NOT_LIVE.into())
+    })?;
+    let pin: [u8; SHA256_BYTES] = bytes.try_into().map_err(|_| {
+        WebFailure::InvalidArgument(txt::MSG_TLS_PIN_DIGEST_MUST_BE_32_BYTES_SHA.into())
+    })?;
+    let mut options = with(ctx, handle, |config: &mut TlsClientValue| {
+        Ok(config.0.clone())
+    })?;
+    options.pins.push(pin);
+    publish(ctx, TlsClientValue(options))
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_proxy_destroy(payload: *mut c_void) {
-    destroy_arc_payload::<Mutex<Option<ProxyConfig>>>(payload);
-}
+member!(
+    bn_web_tls_client_config_with_pin(handle: u64, digest: u64) -> u64,
+    "TLSClientConfig.WithPin",
+    |ctx| with_pin(ctx, handle, digest)
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_retry_policy_destroy(payload: *mut c_void) {
-    destroy_arc_payload::<Mutex<RetryConfig>>(payload);
-}
+member!(
+    bn_web_tls_client_config_add_pin(handle: u64, digest: u64) -> u64,
+    "TLSClientConfig.AddPin",
+    |ctx| with_pin(ctx, handle, digest)
+);
 
-// ---- TLSClientConfig -----------------------------------------------------
+// ---- Proxy ------------------------------------------------------------------
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_tls_client_config_create(ctx: *const bn_ctx) -> u64 {
-    std::panic::catch_unwind(|| {
-        arc_register(
-            ctx,
-            TLS_CLIENT_CONFIG_ARC_CLASS,
-            TlsClientOptions::default(),
-            bn_web_tls_client_config_destroy,
-        )
-    })
-    .unwrap_or(0)
-}
+stop_member!(bn_web_proxy_create(url: *const c_char) -> u64, |ctx| {
+    // The constructor has no `OR Error`: `Client.UseProxy` refuses the proxy
+    // of a URL it cannot use.
+    let proxy = text(ctx, url).and_then(|url| parse_proxy(url, ProxyKind::Http, None));
+    publish(ctx, ProxyValue(proxy))
+});
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_tls_client_config_system_trust(
-    ctx: *const bn_ctx,
-    out_handle: *mut u64,
-) -> i32 {
-    guarded(|| {
-        let handle = arc_register(
-            ctx,
-            TLS_CLIENT_CONFIG_ARC_CLASS,
-            TlsClientOptions::default(),
-            bn_web_tls_client_config_destroy,
-        );
-        write_handle(ctx, out_handle, handle)
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_tls_client_config_unverified(
-    ctx: *const bn_ctx,
-    out_handle: *mut u64,
-) -> i32 {
-    guarded(|| {
-        let handle = arc_register(
-            ctx,
-            TLS_CLIENT_CONFIG_ARC_CLASS,
-            TlsClientOptions {
-                unverified: true,
-                ..TlsClientOptions::default()
-            },
-            bn_web_tls_client_config_destroy,
-        );
-        write_handle(ctx, out_handle, handle)
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_tls_client_config_only_tls12(
-    ctx: *const bn_ctx,
-    out_handle: *mut u64,
-) -> i32 {
-    guarded(|| {
-        let handle = arc_register(
-            ctx,
-            TLS_CLIENT_CONFIG_ARC_CLASS,
-            TlsClientOptions {
-                only_tls12: true,
-                ..TlsClientOptions::default()
-            },
-            bn_web_tls_client_config_destroy,
-        );
-        write_handle(ctx, out_handle, handle)
-    })
-}
-
-fn tls_config_add_pin(
-    ctx: *const bn_ctx,
-    operation: &str,
-    handle: u64,
-    digest_handle: u64,
-    out_handle: *mut u64,
-) -> i32 {
-    let Some(bytes) = read_crypto_bytes(ctx, digest_handle) else {
-        return record_failure(
-            ctx,
-            operation,
-            &WebFailure::InvalidArgument(txt::MSG_PIN_DIGEST_HANDLE_IS_NOT_LIVE.into()),
-        );
-    };
-    let Ok(pin): Result<[u8; SHA256_BYTES], _> = bytes.try_into() else {
-        return record_failure(
-            ctx,
-            operation,
-            &WebFailure::InvalidArgument(txt::MSG_TLS_PIN_DIGEST_MUST_BE_32_BYTES_SHA.into()),
-        );
-    };
-    let Some(mut next) =
-        with_arc::<TlsClientOptions, _>(ctx, handle, TLS_CLIENT_CONFIG_ARC_CLASS, |c| c.clone())
-    else {
-        return record_failure(
-            ctx,
-            operation,
-            &WebFailure::Closed(txt::MSG_TLSCLIENTCONFIG_HANDLE_IS_NOT_LIVE.into()),
-        );
-    };
-    next.pins.push(pin);
-    let new_handle = arc_register(
-        ctx,
-        TLS_CLIENT_CONFIG_ARC_CLASS,
-        next,
-        bn_web_tls_client_config_destroy,
-    );
-    write_handle(ctx, out_handle, new_handle)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_tls_client_config_with_pin(
-    ctx: *const bn_ctx,
-    handle: u64,
-    digest_handle: u64,
-    out_handle: *mut u64,
-) -> i32 {
-    guarded(|| {
-        tls_config_add_pin(
-            ctx,
-            "TLSClientConfig.WithPin",
-            handle,
-            digest_handle,
-            out_handle,
-        )
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_tls_client_config_add_pin(
-    ctx: *const bn_ctx,
-    handle: u64,
-    digest_handle: u64,
-    out_handle: *mut u64,
-) -> i32 {
-    guarded(|| {
-        tls_config_add_pin(
-            ctx,
-            "TLSClientConfig.AddPin",
-            handle,
-            digest_handle,
-            out_handle,
-        )
-    })
-}
-
-// ---- Proxy ---------------------------------------------------------------
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_proxy_create(ctx: *const bn_ctx, url: *const c_char) -> u64 {
-    std::panic::catch_unwind(|| {
-        let parsed =
-            string_text(ctx, url).and_then(|u| parse_proxy(&u, ProxyKind::Http, None).ok());
-        arc_register(ctx, PROXY_ARC_CLASS, parsed, bn_web_proxy_destroy)
-    })
-    .unwrap_or(0)
-}
-
-fn create_proxy_checked(
-    ctx: *const bn_ctx,
-    operation: &str,
+fn proxy(
+    ctx: &bn_ctx,
     url: *const c_char,
     kind: ProxyKind,
     basic_auth: Option<String>,
-    out_handle: *mut u64,
-) -> i32 {
-    let Some(url_str) = string_text(ctx, url) else {
-        return record_failure(
-            ctx,
-            operation,
-            &WebFailure::InvalidUrl(txt::MSG_INVALID_PROXY_URL.into()),
-        );
-    };
-    let parsed = match parse_proxy(&url_str, kind, basic_auth) {
-        Ok(cfg) => cfg,
-        Err(err) => return record_failure(ctx, operation, &err),
-    };
-    let handle = arc_register(ctx, PROXY_ARC_CLASS, Some(parsed), bn_web_proxy_destroy);
-    write_handle(ctx, out_handle, handle)
+) -> Done<u64> {
+    let proxy = parse_proxy(text(ctx, url)?, kind, basic_auth)?;
+    publish(ctx, ProxyValue(Ok(proxy)))
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_proxy_http(
-    ctx: *const bn_ctx,
-    url: *const c_char,
-    out_handle: *mut u64,
-) -> i32 {
-    guarded(|| create_proxy_checked(ctx, "Proxy.Http", url, ProxyKind::Http, None, out_handle))
-}
+member!(bn_web_proxy_http(url: *const c_char) -> u64, "Proxy.Http", |ctx| {
+    proxy(ctx, url, ProxyKind::Http, None)
+});
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_proxy_http_basic(
-    ctx: *const bn_ctx,
-    url: *const c_char,
-    user: *const c_char,
-    password: *const c_char,
-    out_handle: *mut u64,
-) -> i32 {
-    guarded(|| {
-        let (Some(u), Some(p)) = (string_text(ctx, user), string_text(ctx, password)) else {
-            return record_failure(
-                ctx,
-                "Proxy.HttpBasic",
-                &WebFailure::InvalidArgument(txt::MSG_INVALID_PROXY_CREDENTIALS.into()),
-            );
-        };
-        let encoded = base64_encode(format!("{u}:{p}").as_bytes());
-        create_proxy_checked(
-            ctx,
-            "Proxy.HttpBasic",
-            url,
-            ProxyKind::Http,
-            Some(format!("Basic {encoded}")),
-            out_handle,
-        )
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_proxy_https(
-    ctx: *const bn_ctx,
-    url: *const c_char,
-    out_handle: *mut u64,
-) -> i32 {
-    guarded(|| create_proxy_checked(ctx, "Proxy.Https", url, ProxyKind::Https, None, out_handle))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_proxy_socks5(
-    ctx: *const bn_ctx,
-    url: *const c_char,
-    out_handle: *mut u64,
-) -> i32 {
-    guarded(|| {
-        create_proxy_checked(
-            ctx,
-            "Proxy.Socks5",
-            url,
-            ProxyKind::Socks5,
-            None,
-            out_handle,
-        )
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_proxy_socks5_hostname(
-    ctx: *const bn_ctx,
-    url: *const c_char,
-    out_handle: *mut u64,
-) -> i32 {
-    guarded(|| {
-        create_proxy_checked(
-            ctx,
-            "Proxy.Socks5Hostname",
-            url,
-            ProxyKind::Socks5Hostname,
-            None,
-            out_handle,
-        )
-    })
-}
-
-// ---- RetryPolicy ---------------------------------------------------------
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_retry_policy_create(ctx: *const bn_ctx) -> u64 {
-    std::panic::catch_unwind(|| {
-        arc_register(
-            ctx,
-            RETRY_POLICY_ARC_CLASS,
-            RetryConfig::default(),
-            bn_web_retry_policy_destroy,
-        )
-    })
-    .unwrap_or(0)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_retry_policy_none(ctx: *const bn_ctx, out_handle: *mut u64) -> i32 {
-    guarded(|| {
-        let handle = arc_register(
-            ctx,
-            RETRY_POLICY_ARC_CLASS,
-            RetryConfig::default(),
-            bn_web_retry_policy_destroy,
-        );
-        write_handle(ctx, out_handle, handle)
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_retry_policy_on_transport(
-    ctx: *const bn_ctx,
-    attempts: i32,
-    delay_ms: i32,
-    out_handle: *mut u64,
-) -> i32 {
-    guarded(|| {
-        if !(1..=MAX_RETRY_ATTEMPTS).contains(&attempts)
-            || !(0..=MAX_RETRY_DELAY_MS).contains(&delay_ms)
-        {
-            return record_failure(
-                ctx,
-                "RetryPolicy.OnTransport",
-                &WebFailure::InvalidArgument(
-                    txt::MSG_RETRY_ATTEMPTS_MUST_BE_1_10_AND_DELAYMS.into(),
-                ),
-            );
-        }
-        let cfg = RetryConfig {
-            attempts: u32::try_from(attempts).unwrap_or(1),
-            delay_ms: u64::try_from(delay_ms).unwrap_or(0),
-        };
-        let handle = arc_register(
-            ctx,
-            RETRY_POLICY_ARC_CLASS,
-            cfg,
-            bn_web_retry_policy_destroy,
-        );
-        write_handle(ctx, out_handle, handle)
-    })
-}
-
-// ---- Client.NewUnverified & Client.Use* ----------------------------------
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_native_new_unverified(
-    ctx: *const bn_ctx,
-    out_handle: *mut u64,
-) -> i32 {
-    guarded(|| {
-        let mut options = ClientOptions::default();
-        options.tls.unverified = true;
-        let entry = ClientEntry {
-            access_logs: crate::web::AccessLogQueue::default(),
-            closed: false,
-            options,
-        };
-        let handle = arc_register(ctx, CLIENT_ARC_CLASS, entry, bn_web_client_destroy);
-        write_handle(ctx, out_handle, handle)
-    })
-}
-
-fn mutate_open_client(
-    ctx: *const bn_ctx,
-    operation: &str,
-    client_handle: u64,
-    update: impl FnOnce(&mut ClientOptions),
-) -> i32 {
-    match with_arc::<ClientEntry, _>(ctx, client_handle, CLIENT_ARC_CLASS, |entry| {
-        if entry.closed {
-            return false;
-        }
-        update(&mut entry.options);
-        true
-    }) {
-        Some(true) => BN_WEB_OK,
-        _ => record_failure(
-            ctx,
-            operation,
-            &WebFailure::Closed(crate::catalog::text("client.closed").into()),
-        ),
+member!(
+    bn_web_proxy_http_basic(
+        url: *const c_char,
+        user: *const c_char,
+        password: *const c_char
+    ) -> u64,
+    "Proxy.HttpBasic",
+    |ctx| {
+        let (user, password) = (text(ctx, user)?, text(ctx, password)?);
+        let encoded = base64_encode(format!("{user}:{password}").as_bytes());
+        proxy(ctx, url, ProxyKind::Http, Some(format!("Basic {encoded}")))
     }
-}
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_use_proxy(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    proxy_handle: u64,
-) -> i32 {
-    guarded(|| {
-        let Some(Some(proxy_cfg)) =
-            with_arc::<Option<ProxyConfig>, _>(ctx, proxy_handle, PROXY_ARC_CLASS, |p| p.clone())
-        else {
-            return record_failure(
-                ctx,
-                "Client.UseProxy",
-                &WebFailure::InvalidArgument(txt::MSG_PROXY_HANDLE_IS_NOT_LIVE_OR_VALID.into()),
-            );
-        };
-        mutate_open_client(ctx, "Client.UseProxy", client_handle, |opts| {
-            opts.proxy = Some(proxy_cfg);
-        })
-    })
-}
+member!(bn_web_proxy_https(url: *const c_char) -> u64, "Proxy.Https", |ctx| {
+    proxy(ctx, url, ProxyKind::Https, None)
+});
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_use_cookies(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    jar_handle: u64,
-) -> i32 {
-    guarded(|| {
-        let Some(jar_arc) = with_arc::<Arc<Mutex<crate::web_state::CookieJar>>, _>(
-            ctx,
-            jar_handle,
-            COOKIE_JAR_ARC_CLASS,
-            |arc| Arc::clone(arc),
-        ) else {
-            return record_failure(
-                ctx,
-                "Client.UseCookies",
-                &WebFailure::Closed(txt::MSG_COOKIE_JAR_HANDLE_IS_NOT_LIVE.into()),
-            );
-        };
-        mutate_open_client(ctx, "Client.UseCookies", client_handle, |opts| {
-            opts.cookie_jar = Some(jar_arc);
-        })
-    })
-}
+member!(bn_web_proxy_socks5(url: *const c_char) -> u64, "Proxy.Socks5", |ctx| {
+    proxy(ctx, url, ProxyKind::Socks5, None)
+});
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_use_tls(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    tls_handle: u64,
-) -> i32 {
-    guarded(|| {
-        let Some(tls_cfg) =
-            with_arc::<TlsClientOptions, _>(ctx, tls_handle, TLS_CLIENT_CONFIG_ARC_CLASS, |c| {
-                c.clone()
-            })
-        else {
-            return record_failure(
-                ctx,
-                "Client.UseTLS",
-                &WebFailure::Closed(txt::MSG_TLSCLIENTCONFIG_HANDLE_IS_NOT_LIVE.into()),
-            );
-        };
-        mutate_open_client(ctx, "Client.UseTLS", client_handle, |opts| {
-            opts.tls = tls_cfg;
-        })
-    })
-}
+member!(
+    bn_web_proxy_socks5_hostname(url: *const c_char) -> u64,
+    "Proxy.Socks5Hostname",
+    |ctx| proxy(ctx, url, ProxyKind::Socks5Hostname, None)
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_use_retry(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    retry_handle: u64,
-) -> i32 {
-    guarded(|| {
-        let Some(retry_cfg) =
-            with_arc::<RetryConfig, _>(ctx, retry_handle, RETRY_POLICY_ARC_CLASS, |cfg| *cfg)
-        else {
-            return record_failure(
-                ctx,
-                "Client.UseRetry",
-                &WebFailure::Closed(txt::MSG_RETRYPOLICY_HANDLE_IS_NOT_LIVE.into()),
-            );
-        };
-        mutate_open_client(ctx, "Client.UseRetry", client_handle, |opts| {
-            opts.retry = retry_cfg;
-        })
-    })
-}
+// ---- RetryPolicy ------------------------------------------------------------
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_use_addresses(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    family: i32,
-) -> i32 {
-    guarded(|| {
-        if !(0..=2).contains(&family) {
-            return record_failure(
-                ctx,
-                "Client.UseAddresses",
-                &WebFailure::InvalidArgument(
-                    txt::MSG_ADDRESS_FAMILY_MUST_BE_ADDRESS_ANY_0_ADDRESS.into(),
-                ),
-            );
+stop_member!(bn_web_retry_policy_create() -> u64, |ctx| {
+    publish(ctx, RetryValue(RetryConfig::default()))
+});
+
+stop_member!(bn_web_retry_policy_none() -> u64, |ctx| {
+    publish(ctx, RetryValue(RetryConfig::default()))
+});
+
+member!(
+    bn_web_retry_policy_on_transport(attempts: i32, delay_ms: i32) -> u64,
+    "RetryPolicy.OnTransport",
+    |ctx| {
+        if !RETRY_ATTEMPTS.contains(&attempts) || !RETRY_DELAY_MS.contains(&delay_ms) {
+            return Err(WebFailure::InvalidArgument(
+                txt::MSG_RETRY_ATTEMPTS_MUST_BE_1_10_AND_DELAYMS.into(),
+            )
+            .into());
         }
-        mutate_open_client(ctx, "Client.UseAddresses", client_handle, |opts| {
-            opts.address_family = family;
-        })
-    })
+        publish(ctx, RetryValue(RetryConfig {
+            attempts: attempts.unsigned_abs(),
+            delay_ms: delay_ms.unsigned_abs().into(),
+        }))
+    }
+);
+
+// ---- Client options ---------------------------------------------------------
+
+member!(bn_web_client_native_new_unverified() -> u64, "Client.NewUnverified", |ctx| {
+    crate::host_facts::learn(ctx);
+    let mut client = ClientEntry::default();
+    client.options.tls.unverified = true;
+    publish(ctx, ClientValue(client))
+});
+
+/// Changes the options of an open `Client`.
+fn change(ctx: &bn_ctx, client: u64, change: impl FnOnce(&mut ClientOptions)) -> Done<()> {
+    Ok(with(ctx, client, |client: &mut ClientValue| {
+        if client.0.closed {
+            return Err(not_live("client.closed"));
+        }
+        change(&mut client.0.options);
+        Ok(())
+    })?)
 }
+
+void_member!(bn_web_client_use_proxy(client: u64, proxy: u64), "Client.UseProxy", |ctx| {
+    let proxy = with(ctx, proxy, |proxy: &mut ProxyValue| proxy.0.clone())?;
+    change(ctx, client, |options| options.proxy = Some(proxy))
+});
+
+void_member!(bn_web_client_use_cookies(client: u64, jar: u64), "Client.UseCookies", |ctx| {
+    let jar = with(ctx, jar, |jar: &mut CookieJarValue| Ok(Arc::clone(&jar.0)))?;
+    change(ctx, client, |options| options.cookie_jar = Some(jar))
+});
+
+void_member!(bn_web_client_use_tls(client: u64, config: u64), "Client.UseTLS", |ctx| {
+    let config = with(ctx, config, |config: &mut TlsClientValue| Ok(config.0.clone()))?;
+    change(ctx, client, |options| options.tls = config)
+});
+
+void_member!(bn_web_client_use_retry(client: u64, retry: u64), "Client.UseRetry", |ctx| {
+    let retry = with(ctx, retry, |retry: &mut RetryValue| Ok(retry.0))?;
+    change(ctx, client, |options| options.retry = retry)
+});
+
+void_member!(
+    bn_web_client_use_addresses(client: u64, family: i32),
+    "Client.UseAddresses",
+    |ctx| {
+        if !ADDRESS_FAMILIES.contains(&family) {
+            return Err(WebFailure::InvalidArgument(
+                txt::MSG_ADDRESS_FAMILY_MUST_BE_ADDRESS_ANY_0_ADDRESS.into(),
+            )
+            .into());
+        }
+        change(ctx, client, |options| options.address_family = family)
+    }
+);

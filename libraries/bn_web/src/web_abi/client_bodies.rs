@@ -3,693 +3,304 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! The C ABI of the `BNWeb.Client` verbs that send a body: `Post*`, `Put*` and `Patch*`.
+//! The members of `BNWeb.Client` that send a body: `Post*`, `Put*` and
+//! `Patch*`.
 
-use super::{
-    FIELDS_ARC_CLASS, FORM_ARC_CLASS, WebFailure, bn_ctx, c_char, guarded, read_crypto_bytes,
-    record_failure, string_text, with_arc,
-};
+use std::ffi::c_char;
+
+use bn_provider_abi::abi_types::bn_ctx;
+use bn_provider_abi::host::host_allows;
+use bn_provider_abi::member;
+use bn_provider_abi::shared_bytes::read_shared_bytes;
+
+use super::client_transfer::Sent;
+use super::handles::{FieldsValue, FormValue, with};
+use super::outcome::{Done, Fail, text};
+use super::static_reader::read_static_with_ctx;
 use crate::catalog::generated::web as txt;
+use crate::web_error::WebFailure;
 
-use super::client_transfer::do_client_transfer;
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "shared C ABI helper mirroring the verb export parameters"
-)]
-fn send_text(
-    ctx: *const bn_ctx,
-    operation: &str,
-    method: &str,
-    invalid_key: &str,
-    client_handle: u64,
+/// Where a body goes: the arguments the body members share.
+#[derive(Clone, Copy)]
+struct Target {
+    client: u64,
+    method: &'static str,
     url: *const c_char,
-    body: *const c_char,
-    content_type: *const c_char,
-    headers: u64,
+    headers: Option<u64>,
     maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    guarded(|| {
-        let (Some(url_str), Some(body_str)) = (string_text(ctx, url), string_text(ctx, body))
-        else {
-            return record_failure(
-                ctx,
-                operation,
-                &WebFailure::InvalidArgument(invalid_key.into()),
-            );
-        };
-        let ct = string_text(ctx, content_type);
-        do_client_transfer(
-            ctx,
-            operation,
-            client_handle,
-            method,
-            &url_str,
-            body_str.as_bytes(),
-            ct.as_deref(),
-            headers,
-            maximum,
-            out_reply,
-        )
-    })
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "shared C ABI helper mirroring the verb export parameters"
-)]
-fn send_bytes(
-    ctx: *const bn_ctx,
-    operation: &str,
-    method: &str,
-    client_handle: u64,
-    url: *const c_char,
-    body_handle: u64,
-    content_type: *const c_char,
-    headers: u64,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    guarded(|| {
-        let Some(url_str) = string_text(ctx, url) else {
-            return record_failure(
-                ctx,
-                operation,
-                &WebFailure::InvalidArgument("invalid_url".into()),
-            );
-        };
-        let Some(bytes) = read_crypto_bytes(ctx, body_handle) else {
-            return record_failure(
-                ctx,
-                operation,
-                &WebFailure::Closed(txt::MSG_BYTES_HANDLE_IS_NOT_LIVE.into()),
-            );
-        };
-        let ct = string_text(ctx, content_type);
-        do_client_transfer(
-            ctx,
-            operation,
-            client_handle,
-            method,
-            &url_str,
-            &bytes,
-            ct.as_deref(),
-            headers,
-            maximum,
-            out_reply,
-        )
-    })
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "shared C ABI helper mirroring the verb export parameters"
-)]
-fn send_fields(
-    ctx: *const bn_ctx,
-    operation: &str,
-    client_handle: u64,
-    url: *const c_char,
-    fields: u64,
-    headers: u64,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    guarded(|| {
-        let Some(url_str) = string_text(ctx, url) else {
-            return record_failure(
-                ctx,
-                operation,
-                &WebFailure::InvalidArgument("invalid_url".into()),
-            );
-        };
-        let Some(enc) =
-            with_arc::<crate::web::Fields, _>(ctx, fields, FIELDS_ARC_CLASS, |f| f.encode())
-        else {
-            return record_failure(
-                ctx,
-                operation,
-                &WebFailure::Closed(txt::MSG_FIELDS_HANDLE_IS_NOT_LIVE.into()),
-            );
-        };
-        do_client_transfer(
-            ctx,
-            operation,
-            client_handle,
-            "POST",
-            &url_str,
-            enc.as_bytes(),
-            Some("application/x-www-form-urlencoded"),
-            headers,
-            maximum,
-            out_reply,
-        )
-    })
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "shared C ABI helper mirroring the verb export parameters"
-)]
-fn send_json(
-    ctx: *const bn_ctx,
-    operation: &str,
-    client_handle: u64,
-    url: *const c_char,
-    json: *const c_char,
-    headers: u64,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    guarded(|| {
-        let (Some(url_str), Some(json_str)) = (string_text(ctx, url), string_text(ctx, json))
-        else {
-            return record_failure(
-                ctx,
-                operation,
-                &WebFailure::InvalidArgument("invalid_post".into()),
-            );
-        };
-        do_client_transfer(
-            ctx,
-            operation,
-            client_handle,
-            "POST",
-            &url_str,
-            json_str.as_bytes(),
-            Some("application/json"),
-            headers,
-            maximum,
-            out_reply,
-        )
-    })
-}
-
-/// `PostForm` and `PostFormWithHeaders`; `operation` names the member called.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "shared C ABI helper mirroring the form export parameters"
-)]
-fn client_post_form(
-    ctx: *const bn_ctx,
-    operation: &str,
-    client_handle: u64,
-    url: *const c_char,
-    form: u64,
-    headers: u64,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    let Some(url_str) = string_text(ctx, url) else {
-        return record_failure(
-            ctx,
-            operation,
-            &WebFailure::InvalidArgument("invalid_url".into()),
-        );
-    };
-    let Some(form_value) =
-        with_arc::<crate::web::Form, _>(ctx, form, FORM_ARC_CLASS, |f| f.clone())
-    else {
-        return record_failure(
-            ctx,
-            operation,
-            &WebFailure::Closed(txt::MSG_FORM_HANDLE_IS_NOT_LIVE.into()),
-        );
-    };
-    if !form_value.files.is_empty() && !super::allows_filesystem(ctx) {
-        let path = form_value
-            .files
-            .first()
-            .map_or("", |(_, path, _)| path.as_str());
-        return record_failure(
-            ctx,
-            operation,
-            &WebFailure::InvalidArgument(crate::catalog::fill(
-                "client.form_file_denied",
-                &[("path", &path)],
-            )),
-        );
+impl Target {
+    fn send(self, ctx: &bn_ctx, body: &[u8], content_type: &str) -> Done<u64> {
+        let url = text(ctx, self.url)?;
+        let sent = Sent::plain(self.client, self.method, url, self.headers, self.maximum);
+        Sent {
+            body,
+            content_type: Some(content_type),
+            ..sent
+        }
+        .send(ctx)
     }
-    let (body, content_type) = match form_value.multipart_with(|path, remaining| {
-        super::with_ctx(ctx, |c| {
-            let Some(c) = c else {
-                return Err(crate::web::client::map_form_file_error(
-                    path,
-                    crate::web::static_files::StaticFileError::Forbidden,
-                ));
-            };
-            super::read_static_with_ctx(c, std::path::Path::new(path), remaining)
+
+    fn send_text(
+        self,
+        ctx: &bn_ctx,
+        body: *const c_char,
+        content_type: *const c_char,
+    ) -> Done<u64> {
+        self.send(ctx, text(ctx, body)?.as_bytes(), text(ctx, content_type)?)
+    }
+
+    /// Sends the `Crypto.Bytes` of `body`.
+    fn send_bytes(self, ctx: &bn_ctx, body: u64, content_type: *const c_char) -> Done<u64> {
+        let bytes = read_shared_bytes(ctx, body)
+            .ok_or_else(|| WebFailure::Closed(txt::MSG_BYTES_HANDLE_IS_NOT_LIVE.into()))?;
+        self.send(ctx, &bytes, text(ctx, content_type)?)
+    }
+
+    fn send_fields(self, ctx: &bn_ctx, fields: u64) -> Done<u64> {
+        let body = with(ctx, fields, |fields: &mut FieldsValue| {
+            Ok(fields.0.encode())
+        })?;
+        self.send(ctx, body.as_bytes(), "application/x-www-form-urlencoded")
+    }
+
+    fn send_json(self, ctx: &bn_ctx, json: *const c_char) -> Done<u64> {
+        self.send(ctx, text(ctx, json)?.as_bytes(), "application/json")
+    }
+
+    fn send_form(self, ctx: &bn_ctx, form: u64) -> Done<u64> {
+        let form = with(ctx, form, |form: &mut FormValue| Ok(form.0.clone()))?;
+        if let Some((_, path, _)) = form.files.first()
+            && !host_allows(ctx, c"FileSystem")
+        {
+            let denied = crate::catalog::fill("client.form_file_denied", &[("path", path)]);
+            return Err(WebFailure::InvalidArgument(denied).into());
+        }
+        let (body, content_type) = form.multipart_with(|path, remaining| {
+            read_static_with_ctx(ctx, std::path::Path::new(path), remaining)
                 .map(|file| file.bytes)
-                .map_err(|err| crate::web::client::map_form_file_error(path, err))
-        })
-    }) {
-        Ok(encoded) => encoded,
-        Err(failure) => return record_failure(ctx, operation, &failure),
-    };
-    do_client_transfer(
-        ctx,
-        operation,
-        client_handle,
-        "POST",
-        &url_str,
-        &body,
-        Some(&content_type),
-        headers,
-        maximum,
-        out_reply,
-    )
+                .map_err(|error| crate::web::client::map_form_file_error(path, error))
+        })?;
+        self.send(ctx, &body, &content_type)
+    }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_post(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    body: *const c_char,
-    content_type: *const c_char,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    send_text(
-        ctx,
-        "Client.Post",
-        "POST",
-        "invalid_post",
-        client_handle,
-        url,
-        body,
-        content_type,
-        0,
-        maximum,
-        out_reply,
-    )
-}
+member!(
+    bn_web_client_post(
+        client: u64,
+        url: *const c_char,
+        body: *const c_char,
+        content_type: *const c_char,
+        maximum: i32
+    ) -> u64,
+    "Client.Post",
+    |ctx| Target { client, method: "POST", url, headers: None, maximum }.send_text(ctx, body, content_type)
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_post_with_headers(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    body: *const c_char,
-    content_type: *const c_char,
-    headers: u64,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    send_text(
-        ctx,
-        "Client.PostWithHeaders",
-        "POST",
-        "invalid_post",
-        client_handle,
-        url,
-        body,
-        content_type,
-        headers,
-        maximum,
-        out_reply,
-    )
-}
+member!(
+    bn_web_client_post_with_headers(
+        client: u64,
+        url: *const c_char,
+        body: *const c_char,
+        content_type: *const c_char,
+        headers: u64,
+        maximum: i32
+    ) -> u64,
+    "Client.PostWithHeaders",
+    |ctx| Target { client, method: "POST", url, headers: Some(headers), maximum }.send_text(ctx, body, content_type)
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_post_bytes(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    body_handle: u64,
-    content_type: *const c_char,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    send_bytes(
-        ctx,
-        "Client.PostBytes",
-        "POST",
-        client_handle,
-        url,
-        body_handle,
-        content_type,
-        0,
-        maximum,
-        out_reply,
-    )
-}
+member!(
+    bn_web_client_post_bytes(
+        client: u64,
+        url: *const c_char,
+        body: u64,
+        content_type: *const c_char,
+        maximum: i32
+    ) -> u64,
+    "Client.PostBytes",
+    |ctx| Target { client, method: "POST", url, headers: None, maximum }.send_bytes(ctx, body, content_type)
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_post_bytes_with_headers(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    body_handle: u64,
-    content_type: *const c_char,
-    headers: u64,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    send_bytes(
-        ctx,
-        "Client.PostBytesWithHeaders",
-        "POST",
-        client_handle,
-        url,
-        body_handle,
-        content_type,
-        headers,
-        maximum,
-        out_reply,
-    )
-}
+member!(
+    bn_web_client_post_bytes_with_headers(
+        client: u64,
+        url: *const c_char,
+        body: u64,
+        content_type: *const c_char,
+        headers: u64,
+        maximum: i32
+    ) -> u64,
+    "Client.PostBytesWithHeaders",
+    |ctx| Target { client, method: "POST", url, headers: Some(headers), maximum }.send_bytes(ctx, body, content_type)
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_post_fields(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    fields: u64,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    send_fields(
-        ctx,
-        "Client.PostFields",
-        client_handle,
-        url,
-        fields,
-        0,
-        maximum,
-        out_reply,
-    )
-}
+member!(
+    bn_web_client_post_fields(
+        client: u64,
+        url: *const c_char,
+        fields: u64,
+        maximum: i32
+    ) -> u64,
+    "Client.PostFields",
+    |ctx| Target { client, method: "POST", url, headers: None, maximum }.send_fields(ctx, fields)
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_post_fields_with_headers(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    fields: u64,
-    headers: u64,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    send_fields(
-        ctx,
-        "Client.PostFieldsWithHeaders",
-        client_handle,
-        url,
-        fields,
-        headers,
-        maximum,
-        out_reply,
-    )
-}
+member!(
+    bn_web_client_post_fields_with_headers(
+        client: u64,
+        url: *const c_char,
+        fields: u64,
+        headers: u64,
+        maximum: i32
+    ) -> u64,
+    "Client.PostFieldsWithHeaders",
+    |ctx| Target { client, method: "POST", url, headers: Some(headers), maximum }.send_fields(ctx, fields)
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_post_form(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    form: u64,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    guarded(|| {
-        client_post_form(
-            ctx,
-            "Client.PostForm",
-            client_handle,
-            url,
-            form,
-            0,
-            maximum,
-            out_reply,
-        )
-    })
-}
+member!(
+    bn_web_client_post_form(
+        client: u64,
+        url: *const c_char,
+        form: u64,
+        maximum: i32
+    ) -> u64,
+    "Client.PostForm",
+    |ctx| Target { client, method: "POST", url, headers: None, maximum }.send_form(ctx, form)
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_post_form_with_headers(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    form: u64,
-    headers: u64,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    guarded(|| {
-        client_post_form(
-            ctx,
-            "Client.PostFormWithHeaders",
-            client_handle,
-            url,
-            form,
-            headers,
-            maximum,
-            out_reply,
-        )
-    })
-}
+member!(
+    bn_web_client_post_form_with_headers(
+        client: u64,
+        url: *const c_char,
+        form: u64,
+        headers: u64,
+        maximum: i32
+    ) -> u64,
+    "Client.PostFormWithHeaders",
+    |ctx| Target { client, method: "POST", url, headers: Some(headers), maximum }.send_form(ctx, form)
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_post_json(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    json: *const c_char,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    send_json(
-        ctx,
-        "Client.PostJson",
-        client_handle,
-        url,
-        json,
-        0,
-        maximum,
-        out_reply,
-    )
-}
+member!(
+    bn_web_client_post_json(
+        client: u64,
+        url: *const c_char,
+        json: *const c_char,
+        maximum: i32
+    ) -> u64,
+    "Client.PostJson",
+    |ctx| Target { client, method: "POST", url, headers: None, maximum }.send_json(ctx, json)
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_post_json_with_headers(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    json: *const c_char,
-    headers: u64,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    send_json(
-        ctx,
-        "Client.PostJsonWithHeaders",
-        client_handle,
-        url,
-        json,
-        headers,
-        maximum,
-        out_reply,
-    )
-}
+member!(
+    bn_web_client_post_json_with_headers(
+        client: u64,
+        url: *const c_char,
+        json: *const c_char,
+        headers: u64,
+        maximum: i32
+    ) -> u64,
+    "Client.PostJsonWithHeaders",
+    |ctx| Target { client, method: "POST", url, headers: Some(headers), maximum }.send_json(ctx, json)
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_put(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    body: *const c_char,
-    content_type: *const c_char,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    send_text(
-        ctx,
-        "Client.Put",
-        "PUT",
-        "invalid_put",
-        client_handle,
-        url,
-        body,
-        content_type,
-        0,
-        maximum,
-        out_reply,
-    )
-}
+member!(
+    bn_web_client_put(
+        client: u64,
+        url: *const c_char,
+        body: *const c_char,
+        content_type: *const c_char,
+        maximum: i32
+    ) -> u64,
+    "Client.Put",
+    |ctx| Target { client, method: "PUT", url, headers: None, maximum }.send_text(ctx, body, content_type)
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_put_with_headers(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    body: *const c_char,
-    content_type: *const c_char,
-    headers: u64,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    send_text(
-        ctx,
-        "Client.PutWithHeaders",
-        "PUT",
-        "invalid_put",
-        client_handle,
-        url,
-        body,
-        content_type,
-        headers,
-        maximum,
-        out_reply,
-    )
-}
+member!(
+    bn_web_client_put_with_headers(
+        client: u64,
+        url: *const c_char,
+        body: *const c_char,
+        content_type: *const c_char,
+        headers: u64,
+        maximum: i32
+    ) -> u64,
+    "Client.PutWithHeaders",
+    |ctx| Target { client, method: "PUT", url, headers: Some(headers), maximum }.send_text(ctx, body, content_type)
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_put_bytes(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    body_handle: u64,
-    content_type: *const c_char,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    send_bytes(
-        ctx,
-        "Client.PutBytes",
-        "PUT",
-        client_handle,
-        url,
-        body_handle,
-        content_type,
-        0,
-        maximum,
-        out_reply,
-    )
-}
+member!(
+    bn_web_client_put_bytes(
+        client: u64,
+        url: *const c_char,
+        body: u64,
+        content_type: *const c_char,
+        maximum: i32
+    ) -> u64,
+    "Client.PutBytes",
+    |ctx| Target { client, method: "PUT", url, headers: None, maximum }.send_bytes(ctx, body, content_type)
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_put_bytes_with_headers(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    body_handle: u64,
-    content_type: *const c_char,
-    headers: u64,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    send_bytes(
-        ctx,
-        "Client.PutBytesWithHeaders",
-        "PUT",
-        client_handle,
-        url,
-        body_handle,
-        content_type,
-        headers,
-        maximum,
-        out_reply,
-    )
-}
+member!(
+    bn_web_client_put_bytes_with_headers(
+        client: u64,
+        url: *const c_char,
+        body: u64,
+        content_type: *const c_char,
+        headers: u64,
+        maximum: i32
+    ) -> u64,
+    "Client.PutBytesWithHeaders",
+    |ctx| Target { client, method: "PUT", url, headers: Some(headers), maximum }.send_bytes(ctx, body, content_type)
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_patch(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    body: *const c_char,
-    content_type: *const c_char,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    send_text(
-        ctx,
-        "Client.Patch",
-        "PATCH",
-        "invalid_patch",
-        client_handle,
-        url,
-        body,
-        content_type,
-        0,
-        maximum,
-        out_reply,
-    )
-}
+member!(
+    bn_web_client_patch(
+        client: u64,
+        url: *const c_char,
+        body: *const c_char,
+        content_type: *const c_char,
+        maximum: i32
+    ) -> u64,
+    "Client.Patch",
+    |ctx| Target { client, method: "PATCH", url, headers: None, maximum }.send_text(ctx, body, content_type)
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_patch_with_headers(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    body: *const c_char,
-    content_type: *const c_char,
-    headers: u64,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    send_text(
-        ctx,
-        "Client.PatchWithHeaders",
-        "PATCH",
-        "invalid_patch",
-        client_handle,
-        url,
-        body,
-        content_type,
-        headers,
-        maximum,
-        out_reply,
-    )
-}
+member!(
+    bn_web_client_patch_with_headers(
+        client: u64,
+        url: *const c_char,
+        body: *const c_char,
+        content_type: *const c_char,
+        headers: u64,
+        maximum: i32
+    ) -> u64,
+    "Client.PatchWithHeaders",
+    |ctx| Target { client, method: "PATCH", url, headers: Some(headers), maximum }.send_text(ctx, body, content_type)
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_patch_bytes(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    body_handle: u64,
-    content_type: *const c_char,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    send_bytes(
-        ctx,
-        "Client.PatchBytes",
-        "PATCH",
-        client_handle,
-        url,
-        body_handle,
-        content_type,
-        0,
-        maximum,
-        out_reply,
-    )
-}
+member!(
+    bn_web_client_patch_bytes(
+        client: u64,
+        url: *const c_char,
+        body: u64,
+        content_type: *const c_char,
+        maximum: i32
+    ) -> u64,
+    "Client.PatchBytes",
+    |ctx| Target { client, method: "PATCH", url, headers: None, maximum }.send_bytes(ctx, body, content_type)
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_patch_bytes_with_headers(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    body_handle: u64,
-    content_type: *const c_char,
-    headers: u64,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    send_bytes(
-        ctx,
-        "Client.PatchBytesWithHeaders",
-        "PATCH",
-        client_handle,
-        url,
-        body_handle,
-        content_type,
-        headers,
-        maximum,
-        out_reply,
-    )
-}
+member!(
+    bn_web_client_patch_bytes_with_headers(
+        client: u64,
+        url: *const c_char,
+        body: u64,
+        content_type: *const c_char,
+        headers: u64,
+        maximum: i32
+    ) -> u64,
+    "Client.PatchBytesWithHeaders",
+    |ctx| Target { client, method: "PATCH", url, headers: Some(headers), maximum }.send_bytes(ctx, body, content_type)
+);

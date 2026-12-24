@@ -3,23 +3,33 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! C ABI exports for `Client.PutFile*` and `Client.Download*` (WEB-FILES-1).
+//! The members of `BNWeb.Client` that read or write a file: `PutFile*` and
+//! `Download*` (WEB-FILES-1).
 //!
 //! Every file read and atomic staged write goes strictly through
 //! `bn_provider_abi::host_file` so `HOST.FileSystem` governs all paths and
 //! failed transfers leave no partial file behind.
 
-use crate::catalog::generated::web as txt;
 use std::ffi::c_char;
 use std::io::Write as _;
+use std::path::Path;
 
+use bn_provider_abi::abi_types::bn_ctx;
 use bn_provider_abi::host_file::{HostFileError, HostHandle, with_host_io};
+use bn_provider_abi::member;
 
-use super::client_transfer::{do_client_transfer, run_client_transfer_reply};
-use super::{
-    CLIENT_REPLY_ARC_CLASS, WebFailure, arc_register, bn_ctx, bn_web_client_reply_destroy, guarded,
-    read_static_with_ctx, record_failure, string_text, with_ctx, write_handle,
-};
+use super::client_transfer::Sent;
+use super::handles::{ReplyValue, active_client, publish};
+use super::outcome::{Done, Fail, text};
+use super::static_reader::read_static_with_ctx;
+use crate::catalog::generated::web as txt;
+use crate::web::static_files::StaticFileError;
+use crate::web_error::WebFailure;
+
+/// The statuses of a reply whose body is the file asked for.
+const SUCCESS: std::ops::RangeInclusive<u16> = 200..=299;
+/// The status of a reply that carries the range asked for.
+const PARTIAL_CONTENT: u16 = 206;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum DownloadMode {
@@ -60,418 +70,198 @@ fn write_staged_file(
     handle.commit(ctx).map_err(map_host_file_error)
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "shared C ABI helper mirroring PutFile export parameters"
-)]
-fn client_put_file(
-    ctx: *const bn_ctx,
-    operation: &str,
-    client_handle: u64,
-    url: *const c_char,
-    path: *const c_char,
-    content_type: *const c_char,
-    headers: u64,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    let (Some(url_str), Some(path_str)) = (string_text(ctx, url), string_text(ctx, path)) else {
-        return record_failure(
-            ctx,
-            operation,
-            &WebFailure::InvalidArgument(txt::MSG_INVALID_URL_OR_PATH.into()),
-        );
-    };
-    if let Err(err) = super::active_client(ctx, client_handle) {
-        return record_failure(ctx, operation, &err);
-    }
-    let body_limit = crate::web_limits().max_body_bytes;
-    let file_bytes = match with_ctx(ctx, |c| {
-        let Some(c) = c else {
-            return Err(WebFailure::FileFailed(txt::MSG_MISSING_HOST_CONTEXT.into()));
-        };
-        read_static_with_ctx(c, std::path::Path::new(&path_str), body_limit)
-            .map(|file| file.bytes)
-            .map_err(|err| match err {
-                crate::web::static_files::StaticFileError::NotFound => WebFailure::NotFound(
-                    crate::catalog::fill("msg.file_missing", &[("path", &path_str)]),
-                ),
-                crate::web::static_files::StaticFileError::TooLarge => WebFailure::TooLarge {
-                    what: crate::web_error::SizeLimit::RequestBody,
-                    limit: body_limit,
-                },
-                crate::web::static_files::StaticFileError::Forbidden => WebFailure::FileFailed(
-                    crate::catalog::fill("msg.file_denied", &[("path", &path_str)]),
-                ),
-                crate::web::static_files::StaticFileError::Io(msg) => WebFailure::FileFailed(msg),
-            })
-    }) {
-        Ok(bytes) => bytes,
-        Err(err) => return record_failure(ctx, operation, &err),
-    };
-    let ct = string_text(ctx, content_type);
-    do_client_transfer(
-        ctx,
-        operation,
-        client_handle,
-        "PUT",
-        &url_str,
-        &file_bytes,
-        ct.as_deref(),
-        headers,
-        maximum,
-        out_reply,
-    )
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "shared C ABI helper mirroring Download* export parameters"
-)]
-fn client_download(
-    ctx: *const bn_ctx,
-    operation: &str,
-    client_handle: u64,
-    url: *const c_char,
-    path: *const c_char,
-    headers: u64,
-    maximum: i32,
-    mode: DownloadMode,
-    out_reply: *mut u64,
-) -> i32 {
-    let (Some(url_str), Some(path_str)) = (string_text(ctx, url), string_text(ctx, path)) else {
-        return record_failure(
-            ctx,
-            operation,
-            &WebFailure::InvalidArgument(txt::MSG_INVALID_URL_OR_PATH.into()),
-        );
-    };
-    let max_bytes = match crate::web::client::body_maximum(i64::from(maximum)) {
-        Ok(m) => m,
-        Err(err) => return record_failure(ctx, operation, &err),
-    };
-    let existing = if mode == DownloadMode::Resume {
-        with_ctx(ctx, |c| {
-            let c = c?;
-            read_static_with_ctx(c, std::path::Path::new(&path_str), max_bytes)
-                .ok()
-                .map(|file| file.bytes)
-        })
-        .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-    let range_header = if mode == DownloadMode::Resume && !existing.is_empty() {
-        Some(format!("bytes={}-", existing.len()))
-    } else {
-        None
-    };
-    let extra: Vec<(&str, &str)> = range_header
-        .as_deref()
-        .map(|val| vec![("range", val)])
-        .unwrap_or_default();
-    let reply = match run_client_transfer_reply(
-        ctx,
-        client_handle,
-        "GET",
-        &url_str,
-        &[],
-        None,
-        headers,
-        &extra,
-        maximum,
-        mode == DownloadMode::Decoded,
-    ) {
-        Ok(reply) => reply,
-        Err(err) => return record_failure(ctx, operation, &err),
-    };
-    if !(200..=299).contains(&reply.status) {
-        return record_failure(
-            ctx,
-            operation,
-            &WebFailure::HttpStatus(i128::from(reply.status)),
-        );
-    }
-    let replace = matches!(mode, DownloadMode::Replace | DownloadMode::Resume);
-    let append_existing =
-        mode == DownloadMode::Resume && reply.status == 206 && !existing.is_empty();
-    let total_len = if append_existing {
-        existing.len().saturating_add(reply.body.len())
-    } else {
-        reply.body.len()
-    };
-    if total_len > max_bytes {
-        return record_failure(
-            ctx,
-            operation,
-            &WebFailure::BodyLimitExceeded(format!("{total_len}/{max_bytes}")),
-        );
-    }
-    let write_res = with_ctx(ctx, |c| {
-        let Some(c) = c else {
-            return Err(WebFailure::FileFailed(txt::MSG_MISSING_HOST_CONTEXT.into()));
-        };
-        if append_existing {
-            write_staged_file(c, &path_str, true, &[&existing, &reply.body])
-        } else {
-            write_staged_file(c, &path_str, replace, &[&reply.body])
+/// The failure of the file a `PutFile*` sends.
+fn sent_file_failure(path: &str, limit: usize, error: StaticFileError) -> WebFailure {
+    match error {
+        StaticFileError::NotFound => {
+            WebFailure::NotFound(crate::catalog::fill("msg.file_missing", &[("path", &path)]))
         }
-    });
-    if let Err(err) = write_res {
-        return record_failure(ctx, operation, &err);
+        StaticFileError::TooLarge => WebFailure::TooLarge {
+            what: crate::web_error::SizeLimit::RequestBody,
+            limit,
+        },
+        StaticFileError::Forbidden => {
+            WebFailure::FileFailed(crate::catalog::fill("msg.file_denied", &[("path", &path)]))
+        }
+        StaticFileError::Io(message) => WebFailure::FileFailed(message),
     }
-    let reply_handle = arc_register(
-        ctx,
-        CLIENT_REPLY_ARC_CLASS,
-        reply,
-        bn_web_client_reply_destroy,
-    );
-    write_handle(ctx, out_reply, reply_handle)
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_put_file(
-    ctx: *const bn_ctx,
-    client_handle: u64,
+/// The arguments the file members share.
+#[derive(Clone, Copy)]
+struct FileTransfer {
+    client: u64,
     url: *const c_char,
     path: *const c_char,
-    content_type: *const c_char,
+    headers: Option<u64>,
     maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    guarded(|| {
-        client_put_file(
-            ctx,
-            "Client.PutFile",
-            client_handle,
-            url,
-            path,
-            content_type,
-            0,
-            maximum,
-            out_reply,
-        )
-    })
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_put_file_with_headers(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    path: *const c_char,
-    content_type: *const c_char,
-    headers: u64,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    guarded(|| {
-        client_put_file(
-            ctx,
-            "Client.PutFileWithHeaders",
-            client_handle,
-            url,
-            path,
-            content_type,
-            headers,
-            maximum,
-            out_reply,
-        )
-    })
+impl FileTransfer {
+    fn put(self, ctx: &bn_ctx, content_type: *const c_char) -> Done<u64> {
+        let (url, path) = (text(ctx, self.url)?, text(ctx, self.path)?);
+        let content_type = text(ctx, content_type)?;
+        active_client(ctx, self.client)?;
+        let limit = crate::web_limits().max_body_bytes;
+        let file = read_static_with_ctx(ctx, Path::new(path), limit)
+            .map_err(|error| sent_file_failure(path, limit, error))?;
+        let sent = Sent::plain(self.client, "PUT", url, self.headers, self.maximum);
+        Sent {
+            body: &file.bytes,
+            content_type: Some(content_type),
+            ..sent
+        }
+        .send(ctx)
+    }
+
+    fn download(self, ctx: &bn_ctx, mode: DownloadMode) -> Done<u64> {
+        let (url, path) = (text(ctx, self.url)?, text(ctx, self.path)?);
+        let maximum = crate::web::client::body_maximum(i64::from(self.maximum))?;
+        let existing = if mode == DownloadMode::Resume {
+            read_static_with_ctx(ctx, Path::new(path), maximum)
+                .map(|file| file.bytes)
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let range = format!("bytes={}-", existing.len());
+        let range = [("range", range.as_str())];
+        let sent = Sent::plain(self.client, "GET", url, self.headers, self.maximum);
+        let reply = Sent {
+            defaults: if existing.is_empty() { &[] } else { &range },
+            decoded: mode == DownloadMode::Decoded,
+            ..sent
+        }
+        .reply(ctx)?;
+        if !SUCCESS.contains(&reply.status) {
+            return Err(WebFailure::HttpStatus(i128::from(reply.status)).into());
+        }
+        let kept: &[u8] = if reply.status == PARTIAL_CONTENT {
+            &existing
+        } else {
+            &[]
+        };
+        let total = kept.len().saturating_add(reply.body.len());
+        crate::web::client::check_body_total(total, maximum)?;
+        let replace = matches!(mode, DownloadMode::Replace | DownloadMode::Resume);
+        write_staged_file(ctx, path, replace, &[kept, &reply.body])?;
+        publish(ctx, ReplyValue(reply))
+    }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_download(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    path: *const c_char,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    guarded(|| {
-        client_download(
-            ctx,
-            "Client.Download",
-            client_handle,
-            url,
-            path,
-            0,
-            maximum,
-            DownloadMode::CreateNew,
-            out_reply,
-        )
-    })
-}
+member!(
+    bn_web_client_put_file(
+        client: u64,
+        url: *const c_char,
+        path: *const c_char,
+        content_type: *const c_char,
+        maximum: i32
+    ) -> u64,
+    "Client.PutFile",
+    |ctx| FileTransfer { client, url, path, headers: None, maximum }.put(ctx, content_type)
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_download_with_headers(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    path: *const c_char,
-    headers: u64,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    guarded(|| {
-        client_download(
-            ctx,
-            "Client.DownloadWithHeaders",
-            client_handle,
-            url,
-            path,
-            headers,
-            maximum,
-            DownloadMode::CreateNew,
-            out_reply,
-        )
-    })
-}
+member!(
+    bn_web_client_put_file_with_headers(
+        client: u64,
+        url: *const c_char,
+        path: *const c_char,
+        content_type: *const c_char,
+        headers: u64,
+        maximum: i32
+    ) -> u64,
+    "Client.PutFileWithHeaders",
+    |ctx| FileTransfer { client, url, path, headers: Some(headers), maximum }.put(ctx, content_type)
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_download_replace(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    path: *const c_char,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    guarded(|| {
-        client_download(
-            ctx,
-            "Client.DownloadReplace",
-            client_handle,
-            url,
-            path,
-            0,
-            maximum,
-            DownloadMode::Replace,
-            out_reply,
-        )
-    })
-}
+member!(
+    bn_web_client_download(
+        client: u64,
+        url: *const c_char,
+        path: *const c_char,
+        maximum: i32
+    ) -> u64,
+    "Client.Download",
+    |ctx| FileTransfer { client, url, path, headers: None, maximum }.download(ctx, DownloadMode::CreateNew)
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_download_replace_with_headers(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    path: *const c_char,
-    headers: u64,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    guarded(|| {
-        client_download(
-            ctx,
-            "Client.DownloadReplaceWithHeaders",
-            client_handle,
-            url,
-            path,
-            headers,
-            maximum,
-            DownloadMode::Replace,
-            out_reply,
-        )
-    })
-}
+member!(
+    bn_web_client_download_with_headers(
+        client: u64,
+        url: *const c_char,
+        path: *const c_char,
+        headers: u64,
+        maximum: i32
+    ) -> u64,
+    "Client.DownloadWithHeaders",
+    |ctx| FileTransfer { client, url, path, headers: Some(headers), maximum }.download(ctx, DownloadMode::CreateNew)
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_download_resume(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    path: *const c_char,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    guarded(|| {
-        client_download(
-            ctx,
-            "Client.DownloadResume",
-            client_handle,
-            url,
-            path,
-            0,
-            maximum,
-            DownloadMode::Resume,
-            out_reply,
-        )
-    })
-}
+member!(
+    bn_web_client_download_replace(
+        client: u64,
+        url: *const c_char,
+        path: *const c_char,
+        maximum: i32
+    ) -> u64,
+    "Client.DownloadReplace",
+    |ctx| FileTransfer { client, url, path, headers: None, maximum }.download(ctx, DownloadMode::Replace)
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_download_resume_with_headers(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    path: *const c_char,
-    headers: u64,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    guarded(|| {
-        client_download(
-            ctx,
-            "Client.DownloadResumeWithHeaders",
-            client_handle,
-            url,
-            path,
-            headers,
-            maximum,
-            DownloadMode::Resume,
-            out_reply,
-        )
-    })
-}
+member!(
+    bn_web_client_download_replace_with_headers(
+        client: u64,
+        url: *const c_char,
+        path: *const c_char,
+        headers: u64,
+        maximum: i32
+    ) -> u64,
+    "Client.DownloadReplaceWithHeaders",
+    |ctx| FileTransfer { client, url, path, headers: Some(headers), maximum }.download(ctx, DownloadMode::Replace)
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_download_decoded(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    path: *const c_char,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    guarded(|| {
-        client_download(
-            ctx,
-            "Client.DownloadDecoded",
-            client_handle,
-            url,
-            path,
-            0,
-            maximum,
-            DownloadMode::Decoded,
-            out_reply,
-        )
-    })
-}
+member!(
+    bn_web_client_download_resume(
+        client: u64,
+        url: *const c_char,
+        path: *const c_char,
+        maximum: i32
+    ) -> u64,
+    "Client.DownloadResume",
+    |ctx| FileTransfer { client, url, path, headers: None, maximum }.download(ctx, DownloadMode::Resume)
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_download_decoded_with_headers(
-    ctx: *const bn_ctx,
-    client_handle: u64,
-    url: *const c_char,
-    path: *const c_char,
-    headers: u64,
-    maximum: i32,
-    out_reply: *mut u64,
-) -> i32 {
-    guarded(|| {
-        client_download(
-            ctx,
-            "Client.DownloadDecodedWithHeaders",
-            client_handle,
-            url,
-            path,
-            headers,
-            maximum,
-            DownloadMode::Decoded,
-            out_reply,
-        )
-    })
-}
+member!(
+    bn_web_client_download_resume_with_headers(
+        client: u64,
+        url: *const c_char,
+        path: *const c_char,
+        headers: u64,
+        maximum: i32
+    ) -> u64,
+    "Client.DownloadResumeWithHeaders",
+    |ctx| FileTransfer { client, url, path, headers: Some(headers), maximum }.download(ctx, DownloadMode::Resume)
+);
+
+member!(
+    bn_web_client_download_decoded(
+        client: u64,
+        url: *const c_char,
+        path: *const c_char,
+        maximum: i32
+    ) -> u64,
+    "Client.DownloadDecoded",
+    |ctx| FileTransfer { client, url, path, headers: None, maximum }.download(ctx, DownloadMode::Decoded)
+);
+
+member!(
+    bn_web_client_download_decoded_with_headers(
+        client: u64,
+        url: *const c_char,
+        path: *const c_char,
+        headers: u64,
+        maximum: i32
+    ) -> u64,
+    "Client.DownloadDecodedWithHeaders",
+    |ctx| FileTransfer { client, url, path, headers: Some(headers), maximum }.download(ctx, DownloadMode::Decoded)
+);

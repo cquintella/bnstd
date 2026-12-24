@@ -3,666 +3,277 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! The C ABI of the values the `BNWeb` client exchanges: `ClientReply`,
+//! The members of the values the `BNWeb` client exchanges: `ClientReply`,
 //! `Headers`, `Query`, `Fields` and `Form`.
 
-use super::{
-    BN_WEB_FAILED, BN_WEB_OK, CLIENT_REPLY_ARC_CLASS, FIELDS_ARC_CLASS, FORM_ARC_CLASS,
-    HEADERS_ARC_CLASS, QUERY_ARC_CLASS, WebFailure, arc_register, bn_ctx,
-    bn_web_client_reply_destroy, bn_web_fields_destroy, bn_web_form_destroy,
-    bn_web_headers_destroy, bn_web_query_destroy, c_char, c_string, guarded, record_failure,
-    register_crypto_bytes, string_text, with_arc, write_handle, write_string,
-};
+use std::ffi::c_char;
 
-// ---- ClientReply C ABI ---------------------------------------------------
+use bn_provider_abi::abi_types::bn_ctx;
+use bn_provider_abi::shared_bytes::publish_shared_bytes;
+use bn_provider_abi::{member, stop_member, void_member};
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_reply_create(ctx: *const bn_ctx) -> u64 {
-    std::panic::catch_unwind(|| {
-        arc_register(
-            ctx,
-            CLIENT_REPLY_ARC_CLASS,
-            crate::web::ClientReply::default(),
-            bn_web_client_reply_destroy,
-        )
-    })
-    .unwrap_or(0)
-}
+use super::handles::{FieldsValue, FormValue, HeadersValue, QueryValue, ReplyValue, publish, with};
+use super::outcome::{Done, Fail, host_text, indexed, integer, text};
+use crate::catalog::generated::web as txt;
+use crate::web::{ClientReply, Fields, Form, Headers, Query};
+use crate::web_error::WebFailure;
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_reply_status(ctx: *const bn_ctx, handle: u64) -> i32 {
-    std::panic::catch_unwind(|| {
-        with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |r| {
-            i32::from(r.status)
-        })
-        .unwrap_or(0)
-    })
-    .unwrap_or(0)
-}
+// ---- ClientReply ------------------------------------------------------------
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_reply_http_version(ctx: *const bn_ctx, handle: u64) -> *mut c_char {
-    std::panic::catch_unwind(|| {
-        with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |r| {
-            c_string(ctx, r.http_version())
-        })
-        .unwrap_or_else(|| c_string(ctx, "HTTP/1.1"))
-    })
-    .unwrap_or(std::ptr::null_mut())
-}
+stop_member!(bn_web_client_reply_create() -> u64, |ctx| {
+    publish(ctx, ReplyValue(ClientReply::default()))
+});
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_reply_body_size(ctx: *const bn_ctx, handle: u64) -> i32 {
-    std::panic::catch_unwind(|| {
-        with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |r| {
-            i32::try_from(r.body_size).unwrap_or(i32::MAX)
-        })
-        .unwrap_or(0)
-    })
-    .unwrap_or(0)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_reply_total_ms(ctx: *const bn_ctx, handle: u64) -> i32 {
-    std::panic::catch_unwind(|| {
-        with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |r| {
-            i32::try_from(r.total_ms).unwrap_or(i32::MAX)
-        })
-        .unwrap_or(0)
-    })
-    .unwrap_or(0)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_reply_connect_ms(ctx: *const bn_ctx, handle: u64) -> i32 {
-    std::panic::catch_unwind(|| {
-        with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |r| {
-            i32::try_from(r.connect_ms).unwrap_or(i32::MAX)
-        })
-        .unwrap_or(0)
-    })
-    .unwrap_or(0)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_reply_header(
-    ctx: *const bn_ctx,
+/// What `read` finds in the `ClientReply` of `handle`.
+fn reply<R>(
+    ctx: &bn_ctx,
     handle: u64,
-    name: *const c_char,
-    out: *mut *mut c_char,
-) -> i32 {
-    guarded(|| {
-        let Some(name_str) = string_text(ctx, name) else {
-            return record_failure(
-                ctx,
-                "ClientReply.Header",
-                &WebFailure::InvalidArgument("invalid_name".into()),
-            );
-        };
-        let Some(val) =
-            with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |reply| {
-                reply.header(&name_str).map(str::to_owned)
+    read: impl FnOnce(&ClientReply) -> Result<R, WebFailure>,
+) -> Result<R, WebFailure> {
+    with(ctx, handle, |reply: &mut ReplyValue| read(&reply.0))
+}
+
+/// `bytes` as a `Crypto.Bytes` result.
+fn crypto_bytes(ctx: &bn_ctx, bytes: Vec<u8>) -> Done<u64> {
+    publish_shared_bytes(ctx, bytes).ok_or_else(|| {
+        WebFailure::Unavailable(txt::MSG_HOST_HANDLE_REGISTRATION_FAILED.into()).into()
+    })
+}
+
+stop_member!(bn_web_client_reply_status(handle: u64) -> i64, |ctx| {
+    Ok(reply(ctx, handle, |reply| Ok(i64::from(reply.status)))?)
+});
+
+stop_member!(bn_web_client_reply_http_version(handle: u64) -> *mut c_char, |ctx| {
+    host_text(ctx, &reply(ctx, handle, |reply| Ok(reply.http_version().to_owned()))?)
+});
+
+stop_member!(bn_web_client_reply_body_size(handle: u64) -> i64, |ctx| {
+    Ok(reply(ctx, handle, |reply| Ok(integer(reply.body_size)))?)
+});
+
+stop_member!(bn_web_client_reply_total_ms(handle: u64) -> i64, |ctx| {
+    Ok(reply(ctx, handle, |reply| Ok(integer(reply.total_ms)))?)
+});
+
+stop_member!(bn_web_client_reply_connect_ms(handle: u64) -> i64, |ctx| {
+    Ok(reply(ctx, handle, |reply| Ok(integer(reply.connect_ms)))?)
+});
+
+stop_member!(bn_web_client_reply_header_count(handle: u64) -> i64, |ctx| {
+    Ok(reply(ctx, handle, |reply| Ok(integer(reply.header_count())))?)
+});
+
+member!(
+    bn_web_client_reply_header(handle: u64, name: *const c_char) -> *mut c_char,
+    "ClientReply.Header",
+    |ctx| {
+        let name = text(ctx, name)?;
+        let value = reply(ctx, handle, |reply| {
+            let value = reply.header(name);
+            value.map(str::to_owned).ok_or_else(|| WebFailure::HeaderNotFound(name.to_owned()))
+        })?;
+        host_text(ctx, &value)
+    }
+);
+
+member!(
+    bn_web_client_reply_header_name(handle: u64, index: i32) -> *mut c_char,
+    "ClientReply.HeaderName",
+    |ctx| {
+        let name = reply(ctx, handle, |reply| {
+            indexed(index, reply.header_count(), |at| reply.header_name(at))
+        })?;
+        host_text(ctx, &name)
+    }
+);
+
+member!(
+    bn_web_client_reply_header_value(handle: u64, index: i32) -> *mut c_char,
+    "ClientReply.HeaderValue",
+    |ctx| {
+        let value = reply(ctx, handle, |reply| {
+            indexed(index, reply.header_count(), |at| reply.header_value(at))
+        })?;
+        host_text(ctx, &value)
+    }
+);
+
+member!(
+    bn_web_client_reply_body_text(handle: u64, maximum: i32) -> *mut c_char,
+    "ClientReply.BodyText",
+    |ctx| host_text(ctx, &reply(ctx, handle, |reply| reply.body_text(maximum.into()))?)
+);
+
+member!(
+    bn_web_client_reply_body_bytes(handle: u64, maximum: i32) -> u64,
+    "ClientReply.BodyBytes",
+    |ctx| {
+        let bytes = reply(ctx, handle, |reply| {
+            reply.body_bytes(maximum.into()).map(<[u8]>::to_vec)
+        })?;
+        crypto_bytes(ctx, bytes)
+    }
+);
+
+member!(
+    bn_web_client_reply_body_decoded_text(handle: u64, maximum: i32) -> *mut c_char,
+    "ClientReply.BodyDecodedText",
+    |ctx| host_text(ctx, &reply(ctx, handle, |reply| reply.body_decoded_text(maximum.into()))?)
+);
+
+member!(
+    bn_web_client_reply_body_decoded_bytes(handle: u64, maximum: i32) -> u64,
+    "ClientReply.BodyDecodedBytes",
+    |ctx| {
+        crypto_bytes(ctx, reply(ctx, handle, |reply| reply.body_decoded_bytes(maximum.into()))?)
+    }
+);
+
+member!(
+    bn_web_client_reply_peer_address(handle: u64) -> *mut c_char,
+    "ClientReply.PeerAddress",
+    |ctx| {
+        let address = reply(ctx, handle, |reply| {
+            reply.peer_address().ok_or_else(|| {
+                WebFailure::NotFound(crate::catalog::text("reply.peer_missing").into())
             })
-        else {
-            return record_failure(
-                ctx,
-                "ClientReply.Header",
-                &WebFailure::InvalidArgument("invalid_reply".into()),
-            );
-        };
-        if let Some(val) = val {
-            write_string(ctx, out, &val)
-        } else {
-            record_failure(
-                ctx,
-                "ClientReply.Header",
-                &WebFailure::HeaderNotFound(name_str),
-            )
-        }
-    })
-}
+        })?;
+        host_text(ctx, &address.to_string())
+    }
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_reply_header_count(ctx: *const bn_ctx, handle: u64) -> i32 {
-    std::panic::catch_unwind(|| {
-        with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |r| {
-            i32::try_from(r.header_count()).unwrap_or(0)
-        })
-        .unwrap_or(0)
-    })
-    .unwrap_or(0)
-}
+// ---- Headers ----------------------------------------------------------------
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_reply_header_name(
-    ctx: *const bn_ctx,
-    handle: u64,
-    index: i32,
-    out: *mut *mut c_char,
-) -> i32 {
-    guarded(|| {
-        let idx = usize::try_from(index).unwrap_or(usize::MAX);
-        let Some(res) =
-            with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |reply| {
-                reply.header_name(idx).map(str::to_owned).ok_or_else(|| {
-                    WebFailure::IndexOutOfRange {
-                        index: i128::from(index),
-                        count: reply.header_count(),
-                    }
-                })
-            })
-        else {
-            return BN_WEB_FAILED;
-        };
-        match res {
-            Ok(name) => write_string(ctx, out, &name),
-            Err(err) => record_failure(ctx, "ClientReply.HeaderName", &err),
-        }
-    })
-}
+stop_member!(bn_web_headers_create() -> u64, |ctx| {
+    publish(ctx, HeadersValue(Headers::default()))
+});
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_reply_header_value(
-    ctx: *const bn_ctx,
-    handle: u64,
-    index: i32,
-    out: *mut *mut c_char,
-) -> i32 {
-    guarded(|| {
-        let idx = usize::try_from(index).unwrap_or(usize::MAX);
-        let Some(res) =
-            with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |reply| {
-                reply.header_value(idx).map(str::to_owned).ok_or_else(|| {
-                    WebFailure::IndexOutOfRange {
-                        index: i128::from(index),
-                        count: reply.header_count(),
-                    }
-                })
-            })
-        else {
-            return BN_WEB_FAILED;
-        };
-        match res {
-            Ok(val) => write_string(ctx, out, &val),
-            Err(err) => record_failure(ctx, "ClientReply.HeaderValue", &err),
-        }
-    })
-}
+member!(bn_web_headers_new() -> u64, "Headers.New", |ctx| {
+    publish(ctx, HeadersValue(Headers::default()))
+});
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_reply_body_text(
-    ctx: *const bn_ctx,
-    handle: u64,
-    maximum: i32,
-    out: *mut *mut c_char,
-) -> i32 {
-    guarded(|| {
-        let Some(res) =
-            with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |reply| {
-                reply.body_text(i64::from(maximum))
-            })
-        else {
-            return BN_WEB_FAILED;
-        };
-        match res {
-            Ok(text) => write_string(ctx, out, &text),
-            Err(err) => record_failure(ctx, "ClientReply.BodyText", &err),
-        }
-    })
-}
+void_member!(
+    bn_web_headers_add(handle: u64, name: *const c_char, value: *const c_char),
+    "Headers.Add",
+    |ctx| {
+        let (name, value) = (text(ctx, name)?.to_owned(), text(ctx, value)?.to_owned());
+        Ok(with(ctx, handle, |headers: &mut HeadersValue| {
+            headers.0.add(name, value);
+            Ok(())
+        })?)
+    }
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_reply_body_bytes(
-    ctx: *const bn_ctx,
-    handle: u64,
-    maximum: i32,
-    out_handle: *mut u64,
-) -> i32 {
-    guarded(|| {
-        let Some(res) =
-            with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |reply| {
-                reply.body_bytes(i64::from(maximum)).map(<[u8]>::to_vec)
-            })
-        else {
-            return record_failure(
-                ctx,
-                "ClientReply.BodyBytes",
-                &WebFailure::InvalidArgument("invalid_reply".into()),
-            );
-        };
-        match res {
-            Ok(bytes) => {
-                let byte_handle = register_crypto_bytes(ctx, bytes);
-                write_handle(ctx, out_handle, byte_handle)
-            }
-            Err(err) => record_failure(ctx, "ClientReply.BodyBytes", &err),
-        }
-    })
-}
+void_member!(
+    bn_web_headers_set(handle: u64, name: *const c_char, value: *const c_char),
+    "Headers.Set",
+    |ctx| {
+        let (name, value) = (text(ctx, name)?.to_owned(), text(ctx, value)?.to_owned());
+        Ok(with(ctx, handle, |headers: &mut HeadersValue| {
+            headers.0.set(name, value);
+            Ok(())
+        })?)
+    }
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_reply_body_decoded_text(
-    ctx: *const bn_ctx,
-    handle: u64,
-    maximum: i32,
-    out: *mut *mut c_char,
-) -> i32 {
-    guarded(|| {
-        let Some(res) =
-            with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |reply| {
-                reply.body_decoded_text(i64::from(maximum))
-            })
-        else {
-            return BN_WEB_FAILED;
-        };
-        match res {
-            Ok(text) => write_string(ctx, out, &text),
-            Err(err) => record_failure(ctx, "ClientReply.BodyDecodedText", &err),
-        }
-    })
-}
+stop_member!(bn_web_headers_count(handle: u64) -> i64, |ctx| {
+    Ok(with(ctx, handle, |headers: &mut HeadersValue| Ok(integer(headers.0.count())))?)
+});
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_reply_body_decoded_bytes(
-    ctx: *const bn_ctx,
-    handle: u64,
-    maximum: i32,
-    out_handle: *mut u64,
-) -> i32 {
-    guarded(|| {
-        let Some(res) =
-            with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |reply| {
-                reply.body_decoded_bytes(i64::from(maximum))
-            })
-        else {
-            return record_failure(
-                ctx,
-                "ClientReply.BodyDecodedBytes",
-                &WebFailure::InvalidArgument("invalid_reply".into()),
-            );
-        };
-        match res {
-            Ok(bytes) => {
-                let byte_handle = register_crypto_bytes(ctx, bytes);
-                write_handle(ctx, out_handle, byte_handle)
-            }
-            Err(err) => record_failure(ctx, "ClientReply.BodyDecodedBytes", &err),
-        }
-    })
-}
+member!(
+    bn_web_headers_get(handle: u64, name: *const c_char) -> *mut c_char,
+    "Headers.Get",
+    |ctx| {
+        let name = text(ctx, name)?;
+        let value = with(ctx, handle, |headers: &mut HeadersValue| {
+            let value = headers.0.get(name);
+            value.map(str::to_owned).ok_or_else(|| WebFailure::HeaderNotFound(name.to_owned()))
+        })?;
+        host_text(ctx, &value)
+    }
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_client_reply_peer_address(
-    ctx: *const bn_ctx,
-    handle: u64,
-    out: *mut *mut c_char,
-) -> i32 {
-    guarded(|| {
-        let Some(addr) =
-            with_arc::<crate::web::ClientReply, _>(ctx, handle, CLIENT_REPLY_ARC_CLASS, |reply| {
-                reply.peer_address()
-            })
-        else {
-            return BN_WEB_FAILED;
-        };
-        if let Some(addr) = addr {
-            write_string(ctx, out, &addr.to_string())
-        } else {
-            record_failure(
-                ctx,
-                "ClientReply.PeerAddress",
-                &WebFailure::NotFound("peer_address_not_found".into()),
-            )
-        }
-    })
-}
+// ---- Query ------------------------------------------------------------------
 
-// ---- Headers C ABI -------------------------------------------------------
+stop_member!(bn_web_query_create() -> u64, |ctx| publish(ctx, QueryValue(Query::default())));
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_headers_create(ctx: *const bn_ctx) -> u64 {
-    std::panic::catch_unwind(|| {
-        arc_register(
-            ctx,
-            HEADERS_ARC_CLASS,
-            crate::web::Headers::default(),
-            bn_web_headers_destroy,
-        )
-    })
-    .unwrap_or(0)
-}
+member!(bn_web_query_new() -> u64, "Query.New", |ctx| {
+    publish(ctx, QueryValue(Query::default()))
+});
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_headers_new(ctx: *const bn_ctx, out_handle: *mut u64) -> i32 {
-    guarded(|| {
-        let handle = bn_web_headers_create(ctx);
-        write_handle(ctx, out_handle, handle)
-    })
-}
+void_member!(
+    bn_web_query_add(handle: u64, name: *const c_char, value: *const c_char),
+    "Query.Add",
+    |ctx| {
+        let (name, value) = (text(ctx, name)?.to_owned(), text(ctx, value)?.to_owned());
+        Ok(with(ctx, handle, |query: &mut QueryValue| {
+            query.0.add(name, value);
+            Ok(())
+        })?)
+    }
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_headers_add(
-    ctx: *const bn_ctx,
-    handle: u64,
-    name: *const c_char,
-    val: *const c_char,
-) -> i32 {
-    guarded(|| {
-        let (Some(name_str), Some(val_str)) = (string_text(ctx, name), string_text(ctx, val))
-        else {
-            return record_failure(
-                ctx,
-                "Headers.Add",
-                &WebFailure::InvalidArgument("invalid_header".into()),
-            );
-        };
-        if with_arc::<crate::web::Headers, _>(ctx, handle, HEADERS_ARC_CLASS, |headers| {
-            headers.add(name_str, val_str);
-        })
-        .is_none()
-        {
-            return record_failure(
-                ctx,
-                "Headers.Add",
-                &WebFailure::InvalidArgument("invalid_headers_handle".into()),
-            );
-        }
-        BN_WEB_OK
-    })
-}
+member!(bn_web_query_encode(handle: u64) -> *mut c_char, "Query.Encode", |ctx| {
+    host_text(ctx, &with(ctx, handle, |query: &mut QueryValue| Ok(query.0.encode()))?)
+});
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_headers_set(
-    ctx: *const bn_ctx,
-    handle: u64,
-    name: *const c_char,
-    val: *const c_char,
-) -> i32 {
-    guarded(|| {
-        let (Some(name_str), Some(val_str)) = (string_text(ctx, name), string_text(ctx, val))
-        else {
-            return record_failure(
-                ctx,
-                "Headers.Set",
-                &WebFailure::InvalidArgument("invalid_header".into()),
-            );
-        };
-        if with_arc::<crate::web::Headers, _>(ctx, handle, HEADERS_ARC_CLASS, |headers| {
-            headers.set(name_str, val_str);
-        })
-        .is_none()
-        {
-            return record_failure(
-                ctx,
-                "Headers.Set",
-                &WebFailure::InvalidArgument("invalid_headers_handle".into()),
-            );
-        }
-        BN_WEB_OK
-    })
-}
+// ---- Fields -----------------------------------------------------------------
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_headers_count(ctx: *const bn_ctx, handle: u64) -> i32 {
-    std::panic::catch_unwind(|| {
-        with_arc::<crate::web::Headers, _>(ctx, handle, HEADERS_ARC_CLASS, |h| {
-            i32::try_from(h.count()).unwrap_or(0)
-        })
-        .unwrap_or(0)
-    })
-    .unwrap_or(0)
-}
+stop_member!(bn_web_fields_create() -> u64, |ctx| publish(ctx, FieldsValue(Fields::default())));
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_headers_get(
-    ctx: *const bn_ctx,
-    handle: u64,
-    name: *const c_char,
-    out: *mut *mut c_char,
-) -> i32 {
-    guarded(|| {
-        let Some(name_str) = string_text(ctx, name) else {
-            return BN_WEB_FAILED;
-        };
-        let Some(val) =
-            with_arc::<crate::web::Headers, _>(ctx, handle, HEADERS_ARC_CLASS, |headers| {
-                headers.get(&name_str).map(str::to_owned)
-            })
-        else {
-            return BN_WEB_FAILED;
-        };
-        if let Some(val) = val {
-            write_string(ctx, out, &val)
-        } else {
-            record_failure(ctx, "Headers.Get", &WebFailure::HeaderNotFound(name_str))
-        }
-    })
-}
+member!(bn_web_fields_new() -> u64, "Fields.New", |ctx| {
+    publish(ctx, FieldsValue(Fields::default()))
+});
 
-// ---- Query C ABI ---------------------------------------------------------
+void_member!(
+    bn_web_fields_add(handle: u64, name: *const c_char, value: *const c_char),
+    "Fields.Add",
+    |ctx| {
+        let (name, value) = (text(ctx, name)?.to_owned(), text(ctx, value)?.to_owned());
+        Ok(with(ctx, handle, |fields: &mut FieldsValue| {
+            fields.0.add(name, value);
+            Ok(())
+        })?)
+    }
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_query_create(ctx: *const bn_ctx) -> u64 {
-    std::panic::catch_unwind(|| {
-        arc_register(
-            ctx,
-            QUERY_ARC_CLASS,
-            crate::web::Query::default(),
-            bn_web_query_destroy,
-        )
-    })
-    .unwrap_or(0)
-}
+member!(bn_web_fields_encode(handle: u64) -> *mut c_char, "Fields.Encode", |ctx| {
+    host_text(ctx, &with(ctx, handle, |fields: &mut FieldsValue| Ok(fields.0.encode()))?)
+});
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_query_new(ctx: *const bn_ctx, out_handle: *mut u64) -> i32 {
-    guarded(|| {
-        let handle = bn_web_query_create(ctx);
-        write_handle(ctx, out_handle, handle)
-    })
-}
+// ---- Form -------------------------------------------------------------------
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_query_add(
-    ctx: *const bn_ctx,
-    handle: u64,
-    name: *const c_char,
-    val: *const c_char,
-) -> i32 {
-    guarded(|| {
-        let (Some(name_str), Some(val_str)) = (string_text(ctx, name), string_text(ctx, val))
-        else {
-            return record_failure(
-                ctx,
-                "Query.Add",
-                &WebFailure::InvalidArgument("invalid_query".into()),
-            );
-        };
-        if with_arc::<crate::web::Query, _>(ctx, handle, QUERY_ARC_CLASS, |query| {
-            query.add(name_str, val_str);
-        })
-        .is_none()
-        {
-            return record_failure(
-                ctx,
-                "Query.Add",
-                &WebFailure::InvalidArgument("invalid_query_handle".into()),
-            );
-        }
-        BN_WEB_OK
-    })
-}
+stop_member!(bn_web_form_create() -> u64, |ctx| publish(ctx, FormValue(Form::default())));
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_query_encode(
-    ctx: *const bn_ctx,
-    handle: u64,
-    out: *mut *mut c_char,
-) -> i32 {
-    guarded(|| {
-        let Some(enc) =
-            with_arc::<crate::web::Query, _>(ctx, handle, QUERY_ARC_CLASS, |q| q.encode())
-        else {
-            return BN_WEB_FAILED;
-        };
-        write_string(ctx, out, &enc)
-    })
-}
+member!(bn_web_form_new() -> u64, "Form.New", |ctx| publish(ctx, FormValue(Form::default())));
 
-// ---- Fields C ABI --------------------------------------------------------
+void_member!(
+    bn_web_form_add_field(handle: u64, name: *const c_char, value: *const c_char),
+    "Form.AddField",
+    |ctx| {
+        let (name, value) = (text(ctx, name)?.to_owned(), text(ctx, value)?.to_owned());
+        Ok(with(ctx, handle, |form: &mut FormValue| {
+            form.0.add_field(name, value);
+            Ok(())
+        })?)
+    }
+);
 
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_fields_create(ctx: *const bn_ctx) -> u64 {
-    std::panic::catch_unwind(|| {
-        arc_register(
-            ctx,
-            FIELDS_ARC_CLASS,
-            crate::web::Fields::default(),
-            bn_web_fields_destroy,
-        )
-    })
-    .unwrap_or(0)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_fields_new(ctx: *const bn_ctx, out_handle: *mut u64) -> i32 {
-    guarded(|| {
-        let handle = bn_web_fields_create(ctx);
-        write_handle(ctx, out_handle, handle)
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_fields_add(
-    ctx: *const bn_ctx,
-    handle: u64,
-    name: *const c_char,
-    val: *const c_char,
-) -> i32 {
-    guarded(|| {
-        let (Some(name_str), Some(val_str)) = (string_text(ctx, name), string_text(ctx, val))
-        else {
-            return record_failure(
-                ctx,
-                "Fields.Add",
-                &WebFailure::InvalidArgument("invalid_field".into()),
-            );
-        };
-        if with_arc::<crate::web::Fields, _>(ctx, handle, FIELDS_ARC_CLASS, |fields| {
-            fields.add(name_str, val_str);
-        })
-        .is_none()
-        {
-            return record_failure(
-                ctx,
-                "Fields.Add",
-                &WebFailure::InvalidArgument("invalid_fields_handle".into()),
-            );
-        }
-        BN_WEB_OK
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_fields_encode(
-    ctx: *const bn_ctx,
-    handle: u64,
-    out: *mut *mut c_char,
-) -> i32 {
-    guarded(|| {
-        let Some(enc) =
-            with_arc::<crate::web::Fields, _>(ctx, handle, FIELDS_ARC_CLASS, |f| f.encode())
-        else {
-            return BN_WEB_FAILED;
-        };
-        write_string(ctx, out, &enc)
-    })
-}
-
-// ---- Form C ABI ----------------------------------------------------------
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_form_create(ctx: *const bn_ctx) -> u64 {
-    std::panic::catch_unwind(|| {
-        arc_register(
-            ctx,
-            FORM_ARC_CLASS,
-            crate::web::Form::default(),
-            bn_web_form_destroy,
-        )
-    })
-    .unwrap_or(0)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_form_new(ctx: *const bn_ctx, out_handle: *mut u64) -> i32 {
-    guarded(|| {
-        let handle = bn_web_form_create(ctx);
-        write_handle(ctx, out_handle, handle)
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_form_add_field(
-    ctx: *const bn_ctx,
-    handle: u64,
-    name: *const c_char,
-    val: *const c_char,
-) -> i32 {
-    guarded(|| {
-        let (Some(name_str), Some(val_str)) = (string_text(ctx, name), string_text(ctx, val))
-        else {
-            return record_failure(
-                ctx,
-                "Form.AddField",
-                &WebFailure::InvalidArgument("invalid_field".into()),
-            );
-        };
-        if with_arc::<crate::web::Form, _>(ctx, handle, FORM_ARC_CLASS, |form| {
-            form.add_field(name_str, val_str);
-        })
-        .is_none()
-        {
-            return record_failure(
-                ctx,
-                "Form.AddField",
-                &WebFailure::InvalidArgument("invalid_form_handle".into()),
-            );
-        }
-        BN_WEB_OK
-    })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_web_form_add_file(
-    ctx: *const bn_ctx,
-    handle: u64,
-    name: *const c_char,
-    path: *const c_char,
-    content_type: *const c_char,
-) -> i32 {
-    guarded(|| {
-        let (Some(name_str), Some(path_str)) = (string_text(ctx, name), string_text(ctx, path))
-        else {
-            return record_failure(
-                ctx,
-                "Form.AddFile",
-                &WebFailure::InvalidArgument("invalid_file_params".into()),
-            );
-        };
-        let ct_str =
-            string_text(ctx, content_type).unwrap_or_else(|| "application/octet-stream".into());
-        if with_arc::<crate::web::Form, _>(ctx, handle, FORM_ARC_CLASS, |form| {
-            form.add_file(name_str, path_str, ct_str);
-        })
-        .is_none()
-        {
-            return record_failure(
-                ctx,
-                "Form.AddFile",
-                &WebFailure::InvalidArgument("invalid_form_handle".into()),
-            );
-        }
-        BN_WEB_OK
-    })
-}
+void_member!(
+    bn_web_form_add_file(
+        handle: u64,
+        name: *const c_char,
+        path: *const c_char,
+        content_type: *const c_char
+    ),
+    "Form.AddFile",
+    |ctx| {
+        let (name, path) = (text(ctx, name)?.to_owned(), text(ctx, path)?.to_owned());
+        let content_type = text(ctx, content_type)?.to_owned();
+        Ok(with(ctx, handle, |form: &mut FormValue| {
+            form.0.add_file(name, path, content_type);
+            Ok(())
+        })?)
+    }
+);

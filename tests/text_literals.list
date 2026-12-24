@@ -227,65 +227,6 @@ libraries/bn_web/src/web/static_files.rs	prose	static path is not a directory
 libraries/bn_web/src/web/static_files.rs	prose	text/css; charset=utf-8
 libraries/bn_web/src/web/static_files.rs	prose	text/html; charset=utf-8
 libraries/bn_web/src/web/static_files.rs	prose	text/plain; charset=utf-8
-libraries/bn_web/src/web_abi.rs	identifier	BNWeb
-libraries/bn_web/src/web_abi.rs	identifier	BNWeb.Client
-libraries/bn_web/src/web_abi.rs	identifier	BNWeb.ClientReply
-libraries/bn_web/src/web_abi.rs	identifier	BNWeb.CookieJar
-libraries/bn_web/src/web_abi.rs	identifier	BNWeb.Fields
-libraries/bn_web/src/web_abi.rs	identifier	BNWeb.Form
-libraries/bn_web/src/web_abi.rs	identifier	BNWeb.HeaderValues
-libraries/bn_web/src/web_abi.rs	identifier	BNWeb.Headers
-libraries/bn_web/src/web_abi.rs	identifier	BNWeb.Query
-libraries/bn_web/src/web_abi.rs	identifier	BNWeb.QueryValues
-libraries/bn_web/src/web_abi.rs	identifier	BNWeb.Request
-libraries/bn_web/src/web_abi.rs	identifier	BNWeb.Response
-libraries/bn_web/src/web_abi.rs	identifier	BNWeb.Scraper
-libraries/bn_web/src/web_abi.rs	identifier	BNWeb.Server
-libraries/bn_web/src/web_abi.rs	identifier	BNWeb.ServerOptions
-libraries/bn_web/src/web_abi.rs	identifier	BNWeb.Session
-libraries/bn_web/src/web_abi.rs	identifier	BNWeb.SessionStore
-libraries/bn_web/src/web_abi.rs	identifier	BNWeb.TLSConfig
-libraries/bn_web/src/web_abi.rs	prose	invalid cookie name
-libraries/bn_web/src/web_abi.rs	prose	invalid cookie name
-libraries/bn_web/src/web_abi.rs	prose	invalid cookie name or value
-libraries/bn_web/src/web_abi.rs	prose	invalid header name
-libraries/bn_web/src/web_abi.rs	prose	invalid param name
-libraries/bn_web/src/web_abi.rs	prose	invalid string
-libraries/bn_web/src/web_abi.rs	prose	request closed
-libraries/bn_web/src/web_abi.rs	prose	request closed
-libraries/bn_web/src/web_abi.rs	prose	request closed
-libraries/bn_web/src/web_abi.rs	prose	response closed
-libraries/bn_web/src/web_abi.rs	prose	response closed
-libraries/bn_web/src/web_abi.rs	prose	response closed
-libraries/bn_web/src/web_abi.rs	prose	response closed
-libraries/bn_web/src/web_abi.rs	prose	response closed
-libraries/bn_web/src/web_abi.rs	prose	response handle closed
-libraries/bn_web/src/web_abi.rs	prose	response handle closed
-libraries/bn_web/src/web_abi.rs	prose	response header is not present
-libraries/bn_web/src/web_abi.rs	prose	status code out of range
-libraries/bn_web/src/web_abi/server.rs	prose	GET, HEAD
-libraries/bn_web/src/web_abi/server.rs	prose	invalid method or pattern
-libraries/bn_web/src/web_abi/server.rs	prose	invalid prefix or directory
-libraries/bn_web/src/web_abi/server.rs	prose	request closed
-libraries/bn_web/src/web_abi/server.rs	prose	server closed
-libraries/bn_web/src/web_abi/server.rs	prose	server closed
-libraries/bn_web/src/web_abi/server.rs	prose	server closed
-libraries/bn_web/src/web_abi/server.rs	prose	server closed
-libraries/bn_web/src/web_abi/server.rs	prose	server closed
-libraries/bn_web/src/web_abi/server.rs	prose	server closed
-libraries/bn_web/src/web_abi/server.rs	prose	server closed
-libraries/bn_web/src/web_abi/server.rs	prose	server closed
-libraries/bn_web/src/web_abi/services.rs	prose	cookie jar closed
-libraries/bn_web/src/web_abi/services.rs	prose	cookie jar closed
-libraries/bn_web/src/web_abi/services.rs	prose	invalid argument
-libraries/bn_web/src/web_abi/services.rs	prose	invalid cookie name or val
-libraries/bn_web/src/web_abi/services.rs	prose	invalid id
-libraries/bn_web/src/web_abi/services.rs	prose	invalid method or url
-libraries/bn_web/src/web_abi/services.rs	prose	invalid selector
-libraries/bn_web/src/web_abi/services.rs	prose	invalid val
-libraries/bn_web/src/web_abi/services.rs	prose	scraper closed
-libraries/bn_web/src/web_abi/services.rs	prose	session store closed
-libraries/bn_web/src/web_abi/services.rs	prose	session store closed
 libraries/bn_web/src/web_error.rs	prose	DNS resolution yielded no IP addresses for the target
 libraries/bn_web/src/web_error.rs	prose	HTML markup could not be parsed
 libraries/bn_web/src/web_error.rs	prose	HTTP handshake timed out

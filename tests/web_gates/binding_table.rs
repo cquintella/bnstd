@@ -391,7 +391,7 @@ fn violations(directory: &str) -> (Vec<String>, usize) {
     let mut scanned = 0;
     for file in files {
         let text = fs::read_to_string(&file).expect("read a source");
-        for export in exports(&text) {
+        for export in exports(&text).into_iter().chain(macro_exports(&text)) {
             scanned += 1;
             if let Some(rule) = broken_rule(&export) {
                 found.push(format!(

@@ -224,10 +224,10 @@ fn counted_hooks(sources: &[String]) -> BTreeSet<String> {
                 hooks.extend(names.iter().skip(1).map(|name| (*name).to_owned()));
             }
         }
-        // The handle macros name the destructor they export as their last word.
+        // The handle macros name the destructor they export on a line of its own.
         hooks.extend(
             text.lines()
-                .map(str::trim)
+                .map(|line| line.trim().trim_end_matches(','))
                 .filter(|line| {
                     line.ends_with("_destroy")
                         && line.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
