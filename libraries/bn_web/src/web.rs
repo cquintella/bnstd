@@ -192,6 +192,8 @@ pub struct Request {
     pub session: Option<sessions::RequestSession>,
     /// What the body holds of the bytes its server may keep, until the last
     /// copy of the request ends.
+    /// Whether the server trusts the proxy in front of it (`trustedProxy`).
+    pub(crate) trusted_proxy: bool,
     pub(crate) body_share: Option<std::sync::Arc<bn_provider_abi::budget::Share>>,
 }
 
@@ -226,6 +228,7 @@ impl Request {
             params: Vec::new(),
             secure: false,
             session: None,
+            trusted_proxy: false,
             body_share: None,
         })
     }
@@ -325,6 +328,7 @@ impl Default for Request {
             params: Vec::new(),
             secure: false,
             session: None,
+            trusted_proxy: false,
             body_share: None,
         }
     }

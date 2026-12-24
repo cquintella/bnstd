@@ -496,6 +496,7 @@ async fn route_response(
         return response(StatusCode::BAD_REQUEST, "invalid request");
     };
     request.secure = secure_transport;
+    request.trusted_proxy = options.trusted_proxy;
     request.body_share = Some(Arc::new(share));
     let mut params = Vec::new();
     let (status, allow, matched) = {

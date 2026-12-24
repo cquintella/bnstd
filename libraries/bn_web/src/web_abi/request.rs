@@ -53,7 +53,7 @@ member!(
     bn_web_request_effective_client_address(handle: u64) -> *mut c_char,
     "Request.EffectiveClientAddress",
     |ctx| request_text(ctx, handle, |request| {
-        Ok(request.effective_client_address(false).to_string())
+        Ok(request.effective_client_address(request.trusted_proxy).to_string())
     })
 );
 
