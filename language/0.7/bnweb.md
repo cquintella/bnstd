@@ -460,7 +460,8 @@ is ignored; the request goes on.
 | `Domain` a parent of the reply's host | The cookie goes to that domain and its subdomains. Refused when the parent has a single label (`com`) or the host is an IP address |
 | `Domain` anything else | Refused |
 | `Path` absent or not starting with `/` | The directory of the request: `/shop/cart` gives `/shop`, `/login` gives `/` |
-| `Max-Age` | Seconds; zero or negative removes the cookie; more than 400 days counts as 400 days. Without it the cookie lasts one hour |
+| `Max-Age` | Seconds; zero or negative removes the cookie; more than 400 days counts as 400 days. Without it `Expires` decides |
+| `Expires` | The date the cookie ends, read as RFC 6265 §5.1.1 says; one that passed removes the cookie, one more than 400 days ahead counts as 400 days, and a text that is no date is ignored. With neither attribute the cookie lasts one hour |
 
 A public suffix with more than one label (`co.uk`) is not recognised, so a host
 under it can set a cookie for its siblings.

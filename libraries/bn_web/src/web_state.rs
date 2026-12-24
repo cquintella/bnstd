@@ -319,6 +319,7 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
+mod cookie_date;
 mod cookie_jar;
 
 pub use cookie_jar::CookieJar;

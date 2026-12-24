@@ -212,3 +212,47 @@ END FUNCTION
         "FALSE\nTRUE\nTRUE\nlong=1\n",
     );
 }
+
+#[test]
+fn expires_decides_when_max_age_does_not() {
+    const PAST: &str = "Thu, 01 Jan 1970 00:00:00 GMT";
+    const FUTURE: &str = "Fri, 31 Dec 9999 23:59:59 GMT";
+    for (attributes, is_kept) in [
+        (format!("; Expires={PAST}"), false),
+        (format!("; Expires={FUTURE}"), true),
+        ("; expires=Thu, 01-Jan-70 00:00:01 GMT".into(), false),
+        ("; Expires=Thursday, 01-Jan-1970 00:00:00 GMT".into(), false),
+        ("; Expires=Thu Jan  1 00:00:00 1970".into(), false),
+        ("; Expires=Mon, 1 Feb 2016 1:02:03 GMT".into(), false),
+        ("; Expires=Thu, 01 Jan 69 00:00:00 GMT".into(), true),
+        // `Max-Age` wins, whatever the order.
+        (format!("; Max-Age=60; Expires={PAST}"), true),
+        (format!("; Expires={PAST}; Max-Age=60"), true),
+        (format!("; Max-Age=0; Expires={FUTURE}"), false),
+        (format!("; Max-Age=soon; Expires={PAST}"), false),
+        // What is no date is ignored, and the last one counts.
+        ("; Expires=0".into(), true),
+        ("; Expires=".into(), true),
+        ("; Expires=Mon, 00 Mar 2016 00:00:00 GMT".into(), true),
+        ("; Expires=Tue, 30 Feb 2016 00:00:00 GMT".into(), true),
+        ("; Expires=Tue, 01 Mar 2016 24:00:00 GMT".into(), true),
+        (
+            "; Expires=Tue, 01 Mar 99999999999 00:00:00 GMT".into(),
+            true,
+        ),
+        ("; Expires=Fri, 01 Jan 1600 00:00:00 GMT".into(), true),
+        (format!("; Expires={FUTURE}; Expires={PAST}"), false),
+    ] {
+        let mut jar = CookieJar::new();
+        let target = "/shop/cart";
+        jar.ingest_set_cookie("sid=old; Path=/", "shop.example", target);
+        let header = format!("sid=new; Path=/{attributes}");
+        jar.ingest_set_cookie(&header, "shop.example", target);
+        let expected = is_kept.then(|| "sid=new".to_owned());
+        assert_eq!(
+            jar.header_for("shop.example", "/", true),
+            expected,
+            "{attributes}"
+        );
+    }
+}

@@ -8,16 +8,16 @@
 
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use super::{CookieOptions, SameSite};
+use super::{CookieOptions, SameSite, cookie_date};
 use crate::web_error::WebFailure;
 use crate::web_limits::web_limits;
 
 /// Name, domain, path.
 type CookieKey = (String, String, String);
 
-/// How long a received cookie without `Max-Age` lasts.
+/// How long a received cookie without `Max-Age` and `Expires` lasts.
 const DEFAULT_AGE: Duration = Duration::from_hours(1);
 
 #[derive(Debug)]
@@ -83,6 +83,18 @@ fn age(text: &str) -> Option<Duration> {
         return Some(Duration::ZERO);
     }
     Some(digits.parse().map_or(Duration::MAX, Duration::from_secs))
+}
+
+/// How long a cookie lasts from now until the date `Expires` names; none for a
+/// date that passed. `None` for a text that is not a date.
+fn time_until(text: &str) -> Option<Duration> {
+    let date = cookie_date::parse(text)?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    // A date before 1970 passed too.
+    let date = Duration::from_millis(u64::try_from(date).unwrap_or_default());
+    Some(date.saturating_sub(now))
 }
 
 impl StoredCookie {
@@ -276,7 +288,7 @@ impl CookieJar {
         let host = host.to_ascii_lowercase();
         let mut domain = host.clone();
         let mut path = default_path(target).to_owned();
-        let mut max_age = DEFAULT_AGE;
+        let (mut max_age, mut until_date) = (None, None);
         let mut options = CookieOptions {
             secure: false,
             http_only: false,
@@ -304,7 +316,8 @@ impl CookieJar {
                     };
                     named.clone_into(&mut path);
                 }
-                "max-age" => max_age = age(text).unwrap_or(max_age),
+                "max-age" => max_age = age(text).or(max_age),
+                "expires" => until_date = time_until(text).or(until_date),
                 "samesite" => {
                     options.same_site = match text.to_ascii_lowercase().as_str() {
                         "strict" => SameSite::Strict,
@@ -324,7 +337,7 @@ impl CookieJar {
         let _ = self.store(
             (name.trim(), &domain, &path),
             value.trim(),
-            max_age,
+            max_age.or(until_date).unwrap_or(DEFAULT_AGE),
             options,
             is_host_only,
         );
