@@ -205,10 +205,11 @@ LET started AS VOID OR Error = server.Start(endpoint)
 started server they are `INVALID_ARGUMENT`. A handler task runs in an
 isolated copy of the program, as an `ASYNC` worker does (0.7.md, "Isolation
 and conformance"): handlers share no BN variable or object, and the
-sessions are the state they share. Without `UseQueue`, handlers run as
-before. A queue with 1024 pending tasks answers `503`; `Stop` stops
-accepting, then waits within its timeout for the running tasks. Closing
-the queue while the server runs fails the waiting requests with `503`.
+sessions are the state they share. Without `UseQueue`, handlers run
+one at a time, each in such a copy as well. A queue with 1024 pending
+tasks answers `503`; `Stop` stops accepting, then waits within its timeout
+for the running tasks. Closing the queue while the server runs fails the
+waiting requests with `503`.
 
 Sessions are kept by the server and shared by every task. `Session()`
 without `UseSessions` is `UNAVAILABLE`. The server writes the session
