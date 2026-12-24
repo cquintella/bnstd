@@ -244,6 +244,25 @@ pub(super) fn client_transfer_with_resolver_and_policy_bounded(
     )
 }
 
+/// The headers that describe a body, dropped with it (RFC 9110, section 15.4).
+const BODY_HEADERS: [&str; 5] = [
+    "content-type",
+    "content-length",
+    "content-encoding",
+    "content-language",
+    "content-location",
+];
+
+/// Whether a redirect with `status` turns a request of `method` into a `GET`
+/// without a body (RFC 9110, sections 15.4.2 to 15.4.4).
+fn becomes_get(status: u16, method: &str) -> bool {
+    match status {
+        301 | 302 => method == "POST",
+        303 => !matches!(method, "GET" | "HEAD"),
+        _ => false,
+    }
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "internal transfer driver carrying resolver, policy, limit, and client options"
@@ -339,12 +358,13 @@ fn client_transfer_with_resolver_and_options(
                     && !name.eq_ignore_ascii_case("cookie")
             });
         }
-        if matches!(reply.status, 301..=303) && matches!(current_method, "POST" | "PUT" | "PATCH") {
+        if becomes_get(reply.status, current_method) {
             current_method = "GET";
             current_body = &[];
             current_headers.retain(|(name, _)| {
-                !name.eq_ignore_ascii_case("content-type")
-                    && !name.eq_ignore_ascii_case("content-length")
+                !BODY_HEADERS
+                    .iter()
+                    .any(|header| header.eq_ignore_ascii_case(name))
             });
         }
         current = next;

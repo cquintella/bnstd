@@ -463,7 +463,7 @@ fn authority_parser_handles_default_and_ipv6_ports() {
 }
 
 #[test]
-fn redirects_resolve_relative_paths_and_reject_fragments() {
+fn redirects_resolve_relative_paths_and_drop_fragments() {
     assert_eq!(
         super::resolve_redirect("http://example.test/a", "/next").unwrap(),
         "http://example.test/next"
@@ -476,7 +476,90 @@ fn redirects_resolve_relative_paths_and_reject_fragments() {
         super::resolve_redirect("http://example.test/dir/a", "next").unwrap(),
         "http://example.test/dir/next"
     );
-    assert!(super::resolve_redirect("http://example.test/a", "/next#x").is_err());
+    assert_eq!(
+        super::resolve_redirect("http://example.test/a", "/next#x").unwrap(),
+        "http://example.test/next"
+    );
+}
+
+/// The examples of RFC 3986, section 5.4, with the fragment left out.
+#[test]
+fn a_redirect_resolves_as_the_examples_of_rfc_3986() {
+    for (reference, expected) in [
+        ("g", "http://a/b/c/g"),
+        ("./g", "http://a/b/c/g"),
+        ("g/", "http://a/b/c/g/"),
+        ("/g", "http://a/g"),
+        ("//g", "http://g/"),
+        ("?y", "http://a/b/c/d;p?y"),
+        ("g?y", "http://a/b/c/g?y"),
+        ("#s", "http://a/b/c/d;p?q"),
+        ("g#s", "http://a/b/c/g"),
+        ("g?y#s", "http://a/b/c/g?y"),
+        (";x", "http://a/b/c/;x"),
+        ("g;x", "http://a/b/c/g;x"),
+        ("g;x?y#s", "http://a/b/c/g;x?y"),
+        ("", "http://a/b/c/d;p?q"),
+        (".", "http://a/b/c/"),
+        ("./", "http://a/b/c/"),
+        ("..", "http://a/b/"),
+        ("../", "http://a/b/"),
+        ("../g", "http://a/b/g"),
+        ("../..", "http://a/"),
+        ("../../", "http://a/"),
+        ("../../g", "http://a/g"),
+        ("../../../g", "http://a/g"),
+        ("../../../../g", "http://a/g"),
+        ("/./g", "http://a/g"),
+        ("/../g", "http://a/g"),
+        ("g.", "http://a/b/c/g."),
+        (".g", "http://a/b/c/.g"),
+        ("g..", "http://a/b/c/g.."),
+        ("..g", "http://a/b/c/..g"),
+        ("./../g", "http://a/b/g"),
+        ("./g/.", "http://a/b/c/g/"),
+        ("g/./h", "http://a/b/c/g/h"),
+        ("g/../h", "http://a/b/c/h"),
+        ("g;x=1/./y", "http://a/b/c/g;x=1/y"),
+        ("g;x=1/../y", "http://a/b/c/y"),
+    ] {
+        assert_eq!(
+            super::resolve_redirect("http://a/b/c/d;p?q", reference).unwrap(),
+            expected,
+            "{reference:?}"
+        );
+    }
+}
+
+#[test]
+fn a_redirect_goes_to_http_and_https_only() {
+    let base = "http://a.test/b";
+    for reference in [
+        "g:h",
+        "mailto:x",
+        "ftp://a.test/",
+        "http:g",
+        "http://u@a.test/",
+        "//",
+        "/a\nb",
+    ] {
+        assert!(
+            super::resolve_redirect(base, reference).is_err(),
+            "{reference:?}"
+        );
+    }
+    for (reference, expected) in [
+        ("HTTPS://a.test/x", "https://a.test/x"),
+        ("//c.test:81/x", "http://c.test:81/x"),
+        ("/a//b/../c", "http://a.test/a//c"),
+        ("/%2e%2e/x", "http://a.test/%2e%2e/x"),
+        (
+            "/x?u=http://c.test/../y",
+            "http://a.test/x?u=http://c.test/../y",
+        ),
+    ] {
+        assert_eq!(super::resolve_redirect(base, reference).unwrap(), expected);
+    }
 }
 
 #[test]

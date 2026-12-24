@@ -369,6 +369,27 @@ at most 10 redirects, a 120000 ms total deadline, no silent HTTPS-to-HTTP
 downgrade, and no automatic cross-host `Authorization` forwarding. Exceeding
 the redirect limit returns `Web.TOO_MANY_REDIRECTS`.
 
+#### Redirects a client follows
+
+Decided (BDFL decision, 2026-12-24): a client follows 301, 302, 303, 307 and 308
+as [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110) §10.2.2 and §15.4 say.
+
+* `Location` is a URL reference, resolved against the address that answered
+  ([RFC 3986](https://www.rfc-editor.org/rfc/rfc3986) §5): `//host/path` names
+  another host, `.` and `..` segments are resolved, and the scheme is read in any
+  case. A fragment is left out. A scheme other than `http` and `https`, or user
+  information, is an `Error`, and nothing more is sent.
+* The next request has the method and the body of the first one, except:
+
+| Status | Method of the request | Next request |
+| --- | --- | --- |
+| 301, 302 | `POST` | `GET` without a body |
+| 303 | any but `GET` and `HEAD` | `GET` without a body |
+
+A request that loses its body loses the headers that describe it too:
+`Content-Type`, `Content-Length`, `Content-Encoding`, `Content-Language` and
+`Content-Location`.
+
 **HTTPS client trust roots** (BDFL decision, 2026-11-06). An HTTPS request
 verifies the server's certificate chain against these roots, and against
 nothing else:
