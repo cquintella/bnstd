@@ -9,10 +9,12 @@
 
 use std::io;
 use std::sync::{Arc, Mutex};
+use std::task::Poll;
 use std::time::Duration;
 
 use tokio::runtime::{Handle, Runtime};
 
+use super::seats::Seat;
 use super::{ServerState, locked};
 use crate::web_error::WebFailure;
 
@@ -53,19 +55,25 @@ impl Drop for ServerRuntime {
 
 /// The place of one connection in the limit of its server, given back when the
 /// connection ends, also by a panic.
-pub(super) struct ConnectionPlace(Arc<Mutex<ServerState>>);
+pub(super) struct ConnectionPlace {
+    server: Arc<Mutex<ServerState>>,
+    seat: Arc<Seat>,
+}
 
 impl ConnectionPlace {
     /// `None` when the server has no place left or takes no more connections.
     pub(super) fn take(server: &Arc<Mutex<ServerState>>) -> Option<Self> {
-        locked(server).admit_connection().ok()?;
-        Some(Self(Arc::clone(server)))
+        let seat = locked(server).take_seat()?;
+        Some(Self {
+            server: Arc::clone(server),
+            seat,
+        })
     }
 }
 
 impl Drop for ConnectionPlace {
     fn drop(&mut self) {
-        locked(&self.0).release_connection();
+        locked(&self.server).leave_seat(&self.seat);
     }
 }
 
@@ -98,16 +106,35 @@ impl Drop for StartAttempt {
     }
 }
 
-/// Serves `stream` to its end; the socket closes before its place is given back.
+/// Serves `stream` to its end, or until its place goes to another connection,
+/// which counts as a client that was too slow; the socket closes before its place is given back.
 async fn serve(
     stream: bn_core_net::TcpStream,
     place: ConnectionPlace,
     tls: Option<Arc<rustls::ServerConfig>>,
     handler: crate::http::Handler,
 ) {
-    let served = crate::http::serve_stream(stream, Arc::clone(&place.0), tls, Some(handler)).await;
+    let served = {
+        let mut serving = std::pin::pin!(crate::http::serve_stream(
+            stream,
+            Arc::clone(&place.server),
+            Arc::clone(&place.seat),
+            tls,
+            Some(handler),
+        ));
+        let mut closed = std::pin::pin!(place.seat.closed());
+        std::future::poll_fn(|context| match serving.as_mut().poll(context) {
+            Poll::Ready(served) => Poll::Ready(served),
+            // Looked at after the connection, which may have an answer to write.
+            Poll::Pending => closed
+                .as_mut()
+                .poll(context)
+                .map(|()| Err(io::ErrorKind::TimedOut.into())),
+        })
+        .await
+    };
     if let Err(error) = served {
-        locked(&place.0).record_connection_error(error.kind() == io::ErrorKind::TimedOut);
+        locked(&place.server).record_connection_error(error.kind() == io::ErrorKind::TimedOut);
     }
 }
 

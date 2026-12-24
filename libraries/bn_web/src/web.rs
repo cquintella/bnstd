@@ -775,6 +775,9 @@ mod listener;
 pub use listener::spawn_listener_thread;
 #[cfg(test)]
 pub(crate) mod policy_opener;
+mod seats;
+pub(crate) use seats::Heard;
+pub use seats::Seat;
 mod server;
 pub mod sessions;
 pub(crate) mod static_files;
@@ -787,6 +790,8 @@ pub use static_files::{
     StaticServeOutcome, serve_static_file,
 };
 
+#[cfg(test)]
+mod full_server_tests;
 #[cfg(test)]
 mod request_tests;
 #[cfg(test)]

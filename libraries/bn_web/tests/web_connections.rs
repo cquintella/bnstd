@@ -182,3 +182,92 @@ fn silent_connections_do_not_keep_the_others_waiting() {
         &format!("true {WORKERS}"),
     );
 }
+
+/// The connections a server with default options holds.
+const PLACES: usize = 128;
+
+/// What a test does to the server at a port, and what it tells about it.
+type Attack = fn(u16) -> String;
+
+/// The answer to a request on `stream`, which stays open.
+fn ask_on(stream: &mut TcpStream) -> bool {
+    stream
+        .write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .expect("write the request");
+    let mut reply = Vec::new();
+    let mut part = [0_u8; 1024];
+    while !reply.ends_with(b"served") {
+        match stream.read(&mut part) {
+            Ok(count) if count > 0 => reply.extend_from_slice(&part[..count]),
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn is_ended(stream: &mut TcpStream) -> bool {
+    stream.set_nonblocking(true).expect("do not wait");
+    let read = stream.read(&mut [0_u8; 1]);
+    !read.is_err_and(|error| error.kind() == std::io::ErrorKind::WouldBlock)
+}
+
+/// One client holds every place of the server with connections `held` prepared;
+/// tells whether each of three others is answered, and how many held
+/// connections ended for them, in the older half and in the newer.
+fn beside_a_full_server(port: u16, held: fn(&mut TcpStream)) -> String {
+    let mut connections: Vec<TcpStream> = (0..PLACES)
+        .map(|_| {
+            let mut stream = connect(port);
+            held(&mut stream);
+            stream
+        })
+        .collect();
+    let mut others: Vec<TcpStream> = (0..3).map(|_| connect(port)).collect();
+    let answered = others
+        .iter_mut()
+        .filter_map(|other| ask_on(other).then_some(()))
+        .count();
+    let ended: Vec<bool> = connections.iter_mut().map(is_ended).collect();
+    let old = ended[..PLACES / 2]
+        .iter()
+        .filter(|is_ended| **is_ended)
+        .count();
+    let new = ended[PLACES / 2..]
+        .iter()
+        .filter(|is_ended| **is_ended)
+        .count();
+    format!("{answered} answered, {old} old and {new} new ended")
+}
+
+fn beside_silent_places(port: u16) -> String {
+    beside_a_full_server(port, |_| {})
+}
+
+fn beside_idle_places(port: u16) -> String {
+    beside_a_full_server(port, |stream| assert!(ask_on(stream), "the first answer"))
+}
+
+fn beside_unfinished_bodies(port: u16) -> String {
+    beside_a_full_server(port, |stream| {
+        stream
+            .write_all(b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 9\r\n\r\npart")
+            .expect("write a part");
+    })
+}
+
+#[test]
+fn a_full_server_closes_the_connection_that_waits_longest_for_its_client() {
+    let attacks: [(&str, Attack); 3] = [
+        ("silent", beside_silent_places),
+        ("idle", beside_idle_places),
+        ("bodies", beside_unfinished_bodies),
+    ];
+    for (label, attack) in attacks {
+        assert_served(
+            &format!("web-connections-full-{label}"),
+            attack,
+            "    Fill(other, 0)\n",
+            "3 answered, 3 old and 0 new ended",
+        );
+    }
+}

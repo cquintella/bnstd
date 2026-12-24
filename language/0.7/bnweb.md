@@ -201,6 +201,13 @@ from the others. One whose first request is not complete `headerReadMs` after it
 opened, or after its TLS handshake, is closed without an answer, whatever it sent
 until then.
 
+A server with `activeConnections` connections open takes the next one and closes
+the one that waits longest for its client: the client last sent or took a byte
+before those of the others (BDFL decision, 2026-12-24). A connection with a
+request that arrived whole and is not answered yet is never closed for this; when
+every one has such a request, the new connection is refused. There is no limit
+per client: that is for the firewall.
+
 ### Static directories
 
 `Server.Static(prefix, directory)` serves the files of `directory` under

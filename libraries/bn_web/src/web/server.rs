@@ -241,6 +241,8 @@ pub struct ServerState {
     failed: Option<()>,
     pending: usize,
     active_connections: usize,
+    /// The place of each connection the listener took.
+    seats: super::seats::Seats,
     /// Tells each connection how far `Stop` has gone.
     stop_phase: tokio::sync::watch::Sender<super::StopPhase>,
     listener: Option<std::thread::JoinHandle<()>>,
@@ -301,6 +303,7 @@ impl ServerState {
             failed: None,
             pending: 0,
             active_connections: 0,
+            seats: super::seats::Seats::default(),
             stop_phase: tokio::sync::watch::Sender::default(),
             listener: None,
             runtime: None,
@@ -513,6 +516,23 @@ impl ServerState {
         self.pending = self.pending.saturating_sub(1);
         self.stats.active = self.stats.active.saturating_sub(1);
         ServerStats::increment(&mut self.stats.completed);
+    }
+    /// A place for the next connection. A full server takes that of the
+    /// connection that waits longest for its client; `None` when there is none,
+    /// or when the server takes no more connections.
+    pub(super) fn take_seat(&mut self) -> Option<std::sync::Arc<super::seats::Seat>> {
+        let is_full = self.active_connections >= self.options.active_connections;
+        if is_full && self.is_ready() && self.seats.close_longest_waiting() {
+            self.release_connection();
+        }
+        self.admit_connection().ok()?;
+        Some(self.seats.add())
+    }
+    /// Gives a place back, unless another connection already has it.
+    pub(super) fn leave_seat(&mut self, seat: &std::sync::Arc<super::seats::Seat>) {
+        if self.seats.remove(seat) {
+            self.release_connection();
+        }
     }
     pub fn admit_connection(&mut self) -> Result<(), &'static str> {
         if !self.started || self.stopping || self.closed {

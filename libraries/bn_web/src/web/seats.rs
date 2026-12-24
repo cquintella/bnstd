@@ -1,0 +1,241 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! The places a server has for connections. A full server gives the place of
+//! the connection that waits longest for its client to the next one
+//! (`bnweb.md`, "Server lifecycle"), so no client holds them all.
+
+use std::io;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll};
+use std::time::Instant;
+
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+
+#[derive(Debug)]
+struct SeatState {
+    /// The requests of the connection that the server is answering.
+    answering: usize,
+    /// When the client last sent or took a byte, or got its last answer.
+    heard_at: Instant,
+    /// The place went to another connection.
+    is_closed: bool,
+}
+
+/// The place of one connection: whom it waits for, and since when.
+#[derive(Debug)]
+pub struct Seat {
+    state: Mutex<SeatState>,
+    closed: tokio::sync::Notify,
+}
+
+impl Default for Seat {
+    fn default() -> Self {
+        Self {
+            state: Mutex::new(SeatState {
+                answering: 0,
+                heard_at: Instant::now(),
+                is_closed: false,
+            }),
+            closed: tokio::sync::Notify::new(),
+        }
+    }
+}
+
+impl Seat {
+    fn state(&self) -> MutexGuard<'_, SeatState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn heard(&self) {
+        self.state().heard_at = Instant::now();
+    }
+
+    /// Since when the connection waits for its client; `None` while the server
+    /// owes it an answer.
+    fn waits_since(&self) -> Option<Instant> {
+        let state = self.state();
+        (state.answering == 0).then_some(state.heard_at)
+    }
+
+    /// Ends the connection; `false` when a request came in the meantime.
+    fn close(&self) -> bool {
+        let mut state = self.state();
+        if state.answering > 0 {
+            return false;
+        }
+        state.is_closed = true;
+        self.closed.notify_one();
+        true
+    }
+
+    /// Ends when the place goes to another connection.
+    pub(super) async fn closed(&self) {
+        self.closed.notified().await;
+    }
+
+    /// Keeps the connection while a request that arrived whole is answered;
+    /// `None` when its place is already gone.
+    pub(crate) fn answering(self: &Arc<Self>) -> Option<Answering> {
+        let mut state = self.state();
+        if state.is_closed {
+            return None;
+        }
+        state.answering += 1;
+        Some(Answering(Arc::clone(self)))
+    }
+}
+
+/// One request being answered; the connection waits for its client again after
+/// the last one.
+pub(crate) struct Answering(Arc<Seat>);
+
+impl Drop for Answering {
+    fn drop(&mut self) {
+        let mut state = self.0.state();
+        state.answering -= 1;
+        state.heard_at = Instant::now();
+    }
+}
+
+/// The places in use of one server.
+#[derive(Debug, Default)]
+pub(super) struct Seats(Vec<Arc<Seat>>);
+
+impl Seats {
+    pub(super) fn add(&mut self) -> Arc<Seat> {
+        let seat = Arc::new(Seat::default());
+        self.0.push(Arc::clone(&seat));
+        seat
+    }
+
+    /// Whether `seat` still had its place.
+    pub(super) fn remove(&mut self, seat: &Arc<Seat>) -> bool {
+        let place = self.0.iter().position(|used| Arc::ptr_eq(used, seat));
+        place.map(|place| self.0.swap_remove(place)).is_some()
+    }
+
+    /// Ends the connection that waits longest for its client; `false` when the
+    /// server owes an answer to every one.
+    pub(super) fn close_longest_waiting(&mut self) -> bool {
+        loop {
+            let longest = self
+                .0
+                .iter()
+                .enumerate()
+                .filter_map(|(place, seat)| Some((seat.waits_since()?, place)))
+                .min();
+            let Some((_, place)) = longest else {
+                return false;
+            };
+            if self.0[place].close() {
+                self.0.swap_remove(place);
+                return true;
+            }
+        }
+    }
+}
+
+/// A socket that tells the seat of its connection each time the client sends or
+/// takes a byte. It is below TLS, so a handshake counts too.
+pub(crate) struct Heard<S> {
+    stream: S,
+    seat: Arc<Seat>,
+}
+
+impl<S> Heard<S> {
+    pub(crate) const fn new(stream: S, seat: Arc<Seat>) -> Self {
+        Self { stream, seat }
+    }
+
+    fn wrote(&self, written: Poll<io::Result<usize>>) -> Poll<io::Result<usize>> {
+        if matches!(written, Poll::Ready(Ok(count)) if count > 0) {
+            self.seat.heard();
+        }
+        written
+    }
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for Heard<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let before = buffer.filled().len();
+        let read = Pin::new(&mut self.stream).poll_read(context, buffer);
+        if buffer.filled().len() > before {
+            self.seat.heard();
+        }
+        read
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Heard<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let written = Pin::new(&mut self.stream).poll_write(context, bytes);
+        self.wrote(written)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        parts: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        let written = Pin::new(&mut self.stream).poll_write_vectored(context, parts);
+        self.wrote(written)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.stream.is_write_vectored()
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(context)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(context)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::Seats;
+
+    #[test]
+    fn the_place_goes_from_the_connection_that_waits_longest() {
+        let mut seats = Seats::default();
+        let [first, second, third] = std::array::from_fn(|_| seats.add());
+        first.heard();
+        assert!(seats.close_longest_waiting());
+        assert!(!seats.remove(&second), "the second waited longest");
+        assert!(seats.close_longest_waiting());
+        assert!(!seats.remove(&third));
+        assert!(seats.remove(&first));
+        assert!(!seats.close_longest_waiting(), "no place is in use");
+    }
+
+    #[test]
+    fn a_connection_owed_an_answer_keeps_its_place() {
+        let mut seats = Seats::default();
+        let seat = seats.add();
+        let (one, other) = (seat.answering(), seat.answering());
+        assert!(one.is_some() && other.is_some());
+        drop(one);
+        assert!(!seats.close_longest_waiting(), "one answer is still owed");
+        drop(other);
+        assert!(seats.close_longest_waiting());
+        assert!(seat.answering().is_none(), "the place is gone");
+        assert!(!seats.remove(&Arc::clone(&seat)));
+    }
+}

@@ -18,7 +18,7 @@ use tokio_rustls::TlsAcceptor;
 
 use bn_core_net::TcpStream;
 
-use crate::web::{RouteOutcome, ServerState, StopPhase};
+use crate::web::{Heard, RouteOutcome, Seat, ServerState, StopPhase};
 use crate::web_error::WebFailure;
 
 pub type Handler = Arc<
@@ -58,7 +58,7 @@ pub(crate) fn serve_connection_with_handler(
     state: Arc<Mutex<ServerState>>,
     handler: Option<Handler>,
 ) -> io::Result<()> {
-    on_this_thread(serve_stream(stream, state, None, handler))
+    on_this_thread(serve_stream(stream, state, Arc::default(), None, handler))
 }
 
 #[cfg(test)]
@@ -68,7 +68,13 @@ pub(crate) fn serve_tls_connection_with_handler(
     config: Arc<rustls::ServerConfig>,
     handler: Option<Handler>,
 ) -> io::Result<()> {
-    on_this_thread(serve_stream(stream, state, Some(config), handler))
+    on_this_thread(serve_stream(
+        stream,
+        state,
+        Arc::default(),
+        Some(config),
+        handler,
+    ))
 }
 
 #[cfg(test)]
@@ -84,6 +90,7 @@ fn on_this_thread(served: impl Future<Output = io::Result<()>>) -> io::Result<()
 pub(crate) async fn serve_stream(
     stream: TcpStream,
     state: Arc<Mutex<ServerState>>,
+    seat: Arc<Seat>,
     tls: Option<Arc<rustls::ServerConfig>>,
     handler: Option<Handler>,
 ) -> io::Result<()> {
@@ -95,26 +102,38 @@ pub(crate) async fn serve_stream(
     // The permit is given back after the socket closes.
     let (stream, _permit) = stream.into_std();
     stream.set_nonblocking(true)?;
-    let stream = tokio::net::TcpStream::from_std(stream)?;
+    let stream = Heard::new(tokio::net::TcpStream::from_std(stream)?, Arc::clone(&seat));
     let Some(config) = tls else {
         let io = TokioIo::new(stream);
-        return serve_hyper_connection(io, peer, state, handler, false, options).await;
+        return serve_hyper_connection(io, peer, state, seat, handler, false, options).await;
     };
     let timeout = std::time::Duration::from_millis(options.tls_handshake_ms);
     let Some(stream) = shake_hands(stream, config, timeout, stop_notice).await? else {
         return Ok(());
     };
-    serve_hyper_connection(TokioIo::new(stream), peer, state, handler, true, options).await
+    serve_hyper_connection(
+        TokioIo::new(stream),
+        peer,
+        state,
+        seat,
+        handler,
+        true,
+        options,
+    )
+    .await
 }
+
+/// The socket of a client, which tells when it was last heard.
+type ClientStream = Heard<tokio::net::TcpStream>;
 
 /// The TLS session of a client; `None` when `Stop` began first, because it
 /// asked for nothing yet.
 async fn shake_hands(
-    stream: tokio::net::TcpStream,
+    stream: ClientStream,
     config: Arc<rustls::ServerConfig>,
     timeout: std::time::Duration,
     stop_notice: crate::web::StopNotice,
-) -> io::Result<Option<tokio_rustls::server::TlsStream<tokio::net::TcpStream>>> {
+) -> io::Result<Option<tokio_rustls::server::TlsStream<ClientStream>>> {
     if !crate::tls::supports_http_alpn(&config.alpn_protocols) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -226,6 +245,7 @@ async fn serve_hyper_connection<I>(
     io: I,
     peer: Option<std::net::IpAddr>,
     state: Arc<Mutex<ServerState>>,
+    seat: Arc<Seat>,
     handler: Option<Handler>,
     secure_transport: bool,
     options: crate::web::ServerOptions,
@@ -263,6 +283,7 @@ where
         .keep_alive_timeout(idle_timeout);
     let service = service_fn(move |request: Request<hyper::body::Incoming>| {
         let state = Arc::clone(&state);
+        let seat = Arc::clone(&seat);
         let handler = handler.clone();
         let request_options = options.clone();
         let serial_gate = std::sync::Arc::clone(&serial_gate);
@@ -284,6 +305,7 @@ where
                 peer,
                 secure_transport,
                 &state,
+                &seat,
                 handler,
                 request_options,
                 deadline,
@@ -391,6 +413,7 @@ async fn route_response(
     peer: Option<std::net::IpAddr>,
     secure_transport: bool,
     state: &Arc<Mutex<ServerState>>,
+    seat: &Arc<Seat>,
     handler: Option<Handler>,
     options: crate::web::ServerOptions,
     deadline: tokio::time::Instant,
@@ -469,6 +492,10 @@ async fn route_response(
             );
         }
         Err(_) => return response(StatusCode::REQUEST_TIMEOUT, "request body timed out"),
+    };
+    // The request is whole: from here to its answer the connection keeps its place.
+    let Some(_answering) = seat.answering() else {
+        return server_stopping();
     };
     let Ok(body) = String::from_utf8(body) else {
         return response(StatusCode::BAD_REQUEST, "request body is not UTF-8");
