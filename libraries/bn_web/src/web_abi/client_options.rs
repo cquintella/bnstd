@@ -21,7 +21,7 @@ use crate::catalog::generated::web as txt;
 use crate::web_error::WebFailure;
 
 /// The attempts and the delay a `RetryPolicy` accepts.
-const RETRY_ATTEMPTS: std::ops::RangeInclusive<i32> = 1..=10;
+const RETRY_ATTEMPTS: std::ops::RangeInclusive<i32> = 1..=8;
 const RETRY_DELAY_MS: std::ops::RangeInclusive<i32> = 0..=60_000;
 /// `ADDRESS_ANY`, `ADDRESS_IPV4` and `ADDRESS_IPV6`.
 const ADDRESS_FAMILIES: std::ops::RangeInclusive<i32> = 0..=2;
@@ -270,9 +270,10 @@ member!(
     "RetryPolicy.OnTransport",
     |ctx| {
         if !RETRY_ATTEMPTS.contains(&attempts) || !RETRY_DELAY_MS.contains(&delay_ms) {
-            return Err(WebFailure::InvalidArgument(
-                txt::MSG_RETRY_ATTEMPTS_MUST_BE_1_10_AND_DELAYMS.into(),
-            )
+            return Err(WebFailure::InvalidArgument(crate::catalog::fill(
+                "client.retry_bounds",
+                &[("attempts", RETRY_ATTEMPTS.end()), ("delay", RETRY_DELAY_MS.end())],
+            ))
             .into());
         }
         publish(ctx, RetryValue(RetryConfig {

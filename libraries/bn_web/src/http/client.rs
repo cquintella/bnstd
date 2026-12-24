@@ -87,6 +87,10 @@ pub fn client_transfer_with_policy(
     )
 }
 
+/// The methods a second send of which changes nothing more at the server (RFC
+/// 9110 §9.2.2): a transport failure does not say whether the first one arrived.
+const IDEMPOTENT_METHODS: [&str; 6] = ["GET", "HEAD", "OPTIONS", "TRACE", "PUT", "DELETE"];
+
 pub fn client_transfer_with_options(
     method: &str,
     url: &str,
@@ -97,7 +101,10 @@ pub fn client_transfer_with_options(
     options: Option<&crate::web_abi::client_options::ClientOptions>,
 ) -> Result<crate::web::ClientReply, WebFailure> {
     let resolver = SystemAddressResolver;
-    let attempts = options.map_or(1, |o| o.retry.attempts.max(1));
+    let attempts = match options {
+        Some(options) if IDEMPOTENT_METHODS.contains(&method) => options.retry.attempts.max(1),
+        _ => 1,
+    };
     let delay_ms = options.map_or(0, |o| o.retry.delay_ms);
     let mut last_err = None;
     for attempt in 0..attempts {

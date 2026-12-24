@@ -396,7 +396,7 @@ Configuration:
 - `Proxy.Socks5(url AS STRING) AS Proxy OR Error`: SOCKS5 proxy with local name resolution.
 - `Proxy.Socks5Hostname(url AS STRING) AS Proxy OR Error`: SOCKS5 proxy with remote name resolution.
 - `RetryPolicy.None() AS RetryPolicy`: default no retry.
-- `RetryPolicy.OnTransport(attempts AS INTEGER, delayMs AS INTEGER) AS RetryPolicy OR Error`: retries transport failures (`TIMEOUT`, `HTTP_FAILED`) for idempotent requests up to 8 attempts.
+- `RetryPolicy.OnTransport(attempts AS INTEGER, delayMs AS INTEGER) AS RetryPolicy OR Error`: sends an idempotent request (`GET`, `HEAD`, `OPTIONS`, `TRACE`, `PUT`, `DELETE`) again after a transport failure (`TIMEOUT`, `CONNECTION_FAILED`, `HTTP_FAILED`), `attempts` sends in all. Any other method is sent once. `attempts` is 1 to 8 and `delayMs` 0 to 60,000; outside them the call is `Web.INVALID_ARGUMENT`.
 - Address families: `Web.ADDRESS_ANY` (0), `Web.ADDRESS_IPV4` (1), `Web.ADDRESS_IPV6` (2).
 
 Every client member that sends a request, `Client.Request` included, goes by the

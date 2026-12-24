@@ -37,3 +37,4 @@ server.bodies_in_flight = the server holds too many request bodies
 server.too_many_cookies = the request holds too many cookies
 html.unnested = area base br col embed hr img input link meta param source track wbr html head body p li dt dd rt rp option optgroup colgroup caption thead tbody tfoot tr td th
 html.raw_text = script style textarea title
+client.retry_bounds = retry attempts must be 1..={attempts} and delayMs 0..={delay}
