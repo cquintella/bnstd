@@ -113,6 +113,11 @@ pub type BnFileCreateStaged = extern "C" fn(*mut c_void, *const c_char, i32, *mu
 /// `ffi_path`: one search directory for C libraries, empty past the last one.
 pub type BnFfiPath = extern "C" fn(*mut c_void, u32, *mut *mut c_char) -> i32;
 
+/// An action for the end of a module copy, with the word given for it.
+pub type BnCopyEndAction = extern "C" fn(u64);
+/// `copy_at_end`: runs an action when the module copy of the call ends.
+pub type BnCopyAtEnd = extern "C" fn(*mut c_void, Option<BnCopyEndAction>, u64) -> i32;
+
 #[allow(non_camel_case_types, reason = "C ABI struct name")]
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -143,6 +148,7 @@ pub struct bn_host_v1 {
     pub dir_create_all: BnDirCreateAll,
     pub file_create_staged: BnFileCreateStaged,
     pub ffi_path: BnFfiPath,
+    pub copy_at_end: BnCopyAtEnd,
 }
 
 #[allow(non_camel_case_types, reason = "C ABI struct name")]

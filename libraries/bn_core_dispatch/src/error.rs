@@ -25,6 +25,8 @@ pub enum DispatchFailure {
     Closed(&'static str),
     /// The queue already holds `pending` pending tickets.
     Saturated { pending: usize },
+    /// The handle names no live object of this program or task.
+    NoObject,
     /// The ticket was cancelled before it ran.
     Cancelled,
     /// The worker returned `Error` `code` with `message`.
@@ -37,6 +39,8 @@ pub enum DispatchFailure {
     NotOwner,
     /// A queue joined or closed from one of its own workers.
     SelfWait,
+    /// The live queues of the program would have more than `max` threads.
+    ThreadLimit { max: usize },
     /// The system cannot provide what the operation needs (`reason`).
     Unavailable(&'static str),
     /// The worker executed `STOP` (0.7.md, "`STOP`"); `message` names the stop code.
@@ -44,13 +48,21 @@ pub enum DispatchFailure {
 }
 
 impl DispatchFailure {
+    /// The job of the task panicked instead of returning.
+    pub(crate) fn panicked() -> Self {
+        Self::TaskFailed {
+            code: 1,
+            message: "the task panicked".into(),
+        }
+    }
+
     #[must_use]
     pub const fn code(&self) -> i32 {
         use crate::codes as dispatch;
         match self {
             Self::OutOfRange { .. } => dispatch::INVALID_ARGUMENT,
             Self::Timeout { .. } => dispatch::TIMEOUT,
-            Self::Closed(_) => dispatch::CLOSED,
+            Self::Closed(_) | Self::NoObject => dispatch::CLOSED,
             Self::Saturated { .. } => dispatch::SATURATED,
             Self::Cancelled => dispatch::CANCELLED,
             Self::TaskFailed { .. } => dispatch::TASK_FAILED,
@@ -58,7 +70,7 @@ impl DispatchFailure {
             | Self::ReleaseWithEveryPermit { .. }
             | Self::NotOwner
             | Self::SelfWait => dispatch::INVALID_STATE,
-            Self::Unavailable(_) => dispatch::UNAVAILABLE,
+            Self::ThreadLimit { .. } | Self::Unavailable(_) => dispatch::UNAVAILABLE,
             Self::Stopped { .. } => dispatch::STOPPED,
         }
     }
@@ -69,6 +81,7 @@ impl DispatchFailure {
             Self::OutOfRange { what, value, .. } => format!("cannot use {value} as the {what}"),
             Self::Timeout { ms } => format!("timed out after {ms} ms"),
             Self::Closed(what) => format!("the {what} is closed"),
+            Self::NoObject => "the object is closed".into(),
             Self::Saturated { .. } => "cannot submit the task".into(),
             Self::Cancelled => "the task was cancelled".into(),
             Self::TaskFailed { .. } => "the task failed".into(),
@@ -76,7 +89,9 @@ impl DispatchFailure {
             Self::ReleaseWithEveryPermit { .. } => "cannot release the semaphore".into(),
             Self::NotOwner => "cannot unlock the mutex".into(),
             Self::SelfWait => "cannot wait for the queue from its own worker".into(),
-            Self::Unavailable(_) => "the operation is not available".into(),
+            Self::ThreadLimit { .. } | Self::Unavailable(_) => {
+                "the operation is not available".into()
+            }
             Self::Stopped { message } => {
                 if message.is_empty() {
                     "the task stopped".into()
@@ -96,6 +111,7 @@ impl DispatchFailure {
             Self::Timeout { .. } => "the operation did not complete within its timeout".into(),
             Self::Closed("queue") => "a closed queue accepts no more work".into(),
             Self::Closed(what) => format!("the {what} was closed by Close"),
+            Self::NoObject => "the handle names no live object here".into(),
             Self::Saturated { pending } => {
                 format!("the queue already holds {pending} pending tickets")
             }
@@ -114,6 +130,9 @@ impl DispatchFailure {
             }
             Self::NotOwner => "only the task that locked the mutex can unlock it".into(),
             Self::SelfWait => "the worker would wait for itself".into(),
+            Self::ThreadLimit { max } => {
+                format!("the queues of a program have at most {max} threads together")
+            }
             Self::Unavailable(reason) => (*reason).into(),
             Self::Stopped { .. } => "the worker executed STOP".into(),
         }

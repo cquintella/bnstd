@@ -14,8 +14,9 @@ use std::ptr;
 
 use crate::abi_types::{
     ABI_VERSION, BN_NULL_ARGUMENT, BN_OK, BN_PANICKED, BN_STOP, BnAllows, BnArcRegister,
-    BnArcRelease, BnArcResolve, BnArcRetain, BnFfiPath, BnLibraryDestructor, BnStringBytes,
-    BnStringNew, BnStringRelease, HOST_STRING_MAX_BYTES, bn_ctx, bn_host_v1, host_table_has_slot,
+    BnArcRelease, BnArcResolve, BnArcRetain, BnCopyAtEnd, BnCopyEndAction, BnFfiPath,
+    BnLibraryDestructor, BnStringBytes, BnStringNew, BnStringRelease, HOST_STRING_MAX_BYTES,
+    bn_ctx, bn_host_v1, host_table_has_slot,
 };
 
 pub const DIAG_ALLOCATION_TOO_LARGE: &CStr = c"ALLOCATION_TOO_LARGE";
@@ -74,6 +75,7 @@ const SLOT_STRING_NEW: usize = offset_of!(bn_host_v1, string_new) + size_of::<Bn
 const SLOT_STRING_RELEASE: usize =
     offset_of!(bn_host_v1, string_release) + size_of::<BnStringRelease>();
 
+const SLOT_COPY_AT_END: usize = offset_of!(bn_host_v1, copy_at_end) + size_of::<BnCopyAtEnd>();
 const SLOT_FFI_PATH: usize = offset_of!(bn_host_v1, ffi_path) + size_of::<BnFfiPath>();
 
 /// Validated non-null raw host table pointer and opaque host context for one
@@ -643,6 +645,32 @@ impl StringRelease {
             let _ = (self.0)(ptr::null_mut(), value);
         }
     }
+}
+
+/// The id of the module copy that makes this call: the same for every call of
+/// one task, handler or program, and of no other. `None` from a host that
+/// gives none.
+#[must_use]
+pub fn module_copy(ctx: &bn_ctx) -> Option<u64> {
+    let id = u64::try_from(ctx.copy.addr()).ok()?;
+    (id != 0).then_some(id)
+}
+
+/// Runs `action(data)` when the module copy of this call ends; `false` when
+/// the host cannot promise it.
+#[allow(
+    unsafe_code,
+    reason = "C ABI: invokes a validated host copy_at_end slot"
+)]
+#[must_use]
+pub fn at_copy_end(ctx: &bn_ctx, action: BnCopyEndAction, data: u64) -> bool {
+    let Some(view) = host_view(ctx, SLOT_COPY_AT_END) else {
+        return false;
+    };
+    // SAFETY: `host_view` verified `host` is aligned and covers `SLOT_COPY_AT_END`.
+    let slot: Option<BnCopyAtEnd> =
+        unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, copy_at_end)) };
+    slot.is_some_and(|slot| slot(view.host_context, Some(action), data) == BN_OK)
 }
 
 /// The directories in which a library that loads C shared objects by name

@@ -5,7 +5,6 @@ binding	2
 abi	0
 archive	bn_dispatch
 
-stop	Ticket.Id
 stop	Ticket.Status
 stop	Ticket.IsDone
 stop	Ticket.Close

@@ -5,13 +5,12 @@
 
 #![allow(clippy::missing_errors_doc)] // Every failure is a `DispatchFailure` (dispatch_error.rs).
 
-//! `BNDispatch` synchronization (`language/0.6/bndispatch.md`
+//! `BNDispatch` synchronization (`language/0.7/bndispatch.md`
 //! "Synchronization"): the one implementation of `Group`, `Barrier`,
 //! `Semaphore`, and `Mutex`, used by the interpreter provider and the C ABI.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::thread::ThreadId;
 use std::time::Instant;
 
 pub use bn_core_dispatch::{
@@ -227,9 +226,11 @@ impl DispatchSemaphore {
     }
 }
 
+/// A mutual-exclusion lock whose holder is a module copy, named by its id: a
+/// task is one copy whatever thread runs it.
 #[derive(Default)]
 pub struct DispatchMutex {
-    state: Mutex<Option<ThreadId>>,
+    state: Mutex<Option<u64>>,
     wake: Condvar,
 }
 
@@ -244,7 +245,7 @@ impl DispatchMutex {
     pub fn new() -> Self {
         Self::default()
     }
-    pub fn lock(&self, timeout_ms: i128) -> Result<(), DispatchFailure> {
+    pub fn lock(&self, copy: u64, timeout_ms: i128) -> Result<(), DispatchFailure> {
         let deadline = deadline(timeout_ms)?;
         let mut locked = self
             .state
@@ -260,30 +261,20 @@ impl DispatchMutex {
                 .wait_timeout(locked, remaining)
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
-        *locked = Some(std::thread::current().id());
+        *locked = Some(copy);
         Ok(())
     }
-    pub fn unlock(&self) -> Result<(), DispatchFailure> {
+    pub fn unlock(&self, copy: u64) -> Result<(), DispatchFailure> {
         let mut locked = self
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if *locked != Some(std::thread::current().id()) {
+        if *locked != Some(copy) {
             return Err(DispatchFailure::NotOwner);
         }
         *locked = None;
         self.wake.notify_one();
         Ok(())
-    }
-    pub fn unlock_if_held_by(&self, thread_id: ThreadId) {
-        let mut locked = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if *locked == Some(thread_id) {
-            *locked = None;
-            self.wake.notify_one();
-        }
     }
 }
 
@@ -310,9 +301,10 @@ mod tests {
         );
         semaphore.release().expect("release first permit");
         let mutex = DispatchMutex::new();
-        mutex.lock(1).expect("first lock");
-        assert_eq!(mutex.lock(1), Err(DispatchFailure::Timeout { ms: 1 }));
-        mutex.unlock().expect("owner unlock");
+        mutex.lock(1, 1).expect("first lock");
+        assert_eq!(mutex.lock(1, 1), Err(DispatchFailure::Timeout { ms: 1 }));
+        assert_eq!(mutex.unlock(2), Err(DispatchFailure::NotOwner));
+        mutex.unlock(1).expect("owner unlock");
     }
 
     #[test]
@@ -360,16 +352,14 @@ mod tests {
     }
 
     #[test]
-    fn mutex_rejects_unlock_by_a_different_thread() {
+    fn the_copy_that_locked_a_mutex_unlocks_it_on_any_thread() {
         let mutex = std::sync::Arc::new(DispatchMutex::new());
-        mutex.lock(100).expect("owner lock");
-        let foreign_mutex = std::sync::Arc::clone(&mutex);
-        let foreign = std::thread::spawn(move || foreign_mutex.unlock());
-        assert_eq!(
-            foreign.join().expect("foreign unlock thread"),
-            Err(DispatchFailure::NotOwner)
-        );
-        mutex.unlock().expect("owner unlock");
+        mutex.lock(7, 100).expect("the lock of copy 7");
+        assert_eq!(mutex.unlock(8), Err(DispatchFailure::NotOwner));
+        let elsewhere = std::sync::Arc::clone(&mutex);
+        let unlocked = std::thread::spawn(move || elsewhere.unlock(7));
+        assert_eq!(unlocked.join().expect("the unlocking thread"), Ok(()));
+        assert_eq!(mutex.unlock(7), Err(DispatchFailure::NotOwner));
     }
 
     #[test]

@@ -290,22 +290,32 @@ fn log_error_over_udp_tcp_options_rollback_and_timestamp_edges() {
         assert_eq!(lines[1], "TRUE", "{mode} facility -1 rejected");
         let expected_sd_with_cause =
             r#"[error@32473 domain="D\"\\\]?" code="5" operation="op" cause="secret\"\\\]?"] msg"#;
-        let expected_sd_no_cause =
-            r#"[error@32473 domain="D\"\\\]?" code="5" operation="op"] msg"#;
+        let expected_sd_no_cause = r#"[error@32473 domain="D\"\\\]?" code="5" operation="op"] msg"#;
         assert!(
             lines[2].starts_with("<3>1 ") && lines[2].ends_with(expected_sd_with_cause),
             "{mode} pipe: {}",
             lines[2]
         );
         assert_eq!(
-            lines[3],
-            "<14>1 2024-02-29T12:00:00.123456+00:00 h a - - - m",
+            lines[3], "<14>1 2024-02-29T12:00:00.123456+00:00 h a - - - m",
             "{mode} valid 32-byte leap timestamp"
         );
-        assert_eq!(lines[4], "<14>1 - h a - - - m", "{mode} 7 frac digits rejected");
-        assert_eq!(lines[5], "<14>1 - h a - - - m", "{mode} non-leap Feb 29 rejected");
-        assert_eq!(lines[6], "<14>1 - h a - - - m", "{mode} lowercase t rejected");
-        assert_eq!(lines[7], "<14>1 - h a - - - m", "{mode} lowercase z rejected");
+        assert_eq!(
+            lines[4], "<14>1 - h a - - - m",
+            "{mode} 7 frac digits rejected"
+        );
+        assert_eq!(
+            lines[5], "<14>1 - h a - - - m",
+            "{mode} non-leap Feb 29 rejected"
+        );
+        assert_eq!(
+            lines[6], "<14>1 - h a - - - m",
+            "{mode} lowercase t rejected"
+        );
+        assert_eq!(
+            lines[7], "<14>1 - h a - - - m",
+            "{mode} lowercase z rejected"
+        );
         assert!(
             udp_line.starts_with("<3>1 ") && udp_line.ends_with(expected_sd_with_cause),
             "{mode} udp: {udp_line}"

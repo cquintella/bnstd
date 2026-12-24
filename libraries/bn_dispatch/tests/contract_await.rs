@@ -508,3 +508,42 @@ END FUNCTION",
         "TRUE\nTRUE\n",
     );
 }
+
+/// Contract: `INVALID_ARGUMENT`
+///
+/// "Primary surface", "Result type `T`": an `AWAIT` into another type fails,
+/// and the result stays for an `AWAIT` into the right one.
+#[test]
+fn an_await_into_another_type_fails_and_keeps_the_result() {
+    holds(
+        "contract-await-mismatch",
+        "FUNCTION Text() AS STRING OR Error
+    RETURN \"kept\"
+END FUNCTION
+
+FUNCTION Nothing() AS VOID OR Error
+END FUNCTION
+
+FUNCTION Tell(error AS Error) AS VOID
+    PRINT error.Domain, error.Code, error.Operation, error.Message
+    PRINT error.Cause
+END FUNCTION",
+        "    LET queue AS Dispatch.Queue = Made(Dispatch.Queue.Serial())
+    LET text AS Dispatch.Ticket = Sent(queue.Async(Text))
+    LET number AS Dispatch.Ticket = Sent(queue.Async(Number, 5))
+    LET nothing AS Dispatch.Ticket = Sent(queue.Async(Nothing))
+    LET a AS INTEGER OR Error = AWAIT text(20000)
+    IF a IS Error THEN
+        Tell(a)
+    END IF
+    LET b AS STRING OR Error = AWAIT number(20000)
+    LET c AS FLOAT OR Error = AWAIT number(20000)
+    LET d AS BOOLEAN OR Error = AWAIT nothing(20000)
+    LET e AS VOID OR Error = AWAIT number(20000)
+    PRINT b IS Error, c IS Error, d IS Error, Code(e)
+    LET right AS STRING OR Error = AWAIT text(20000)
+    LET five AS INTEGER OR Error = AWAIT number(20000)
+    PRINT right, five, text.Status()",
+        "CORE.Task 1 AWAIT the task result does not match the expected AWAIT type\nthe task returned a value of another type, and it stays for an AWAIT of that type\nTRUE TRUE TRUE 1\nkept 5 2\n",
+    );
+}

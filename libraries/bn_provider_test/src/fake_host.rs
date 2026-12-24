@@ -9,7 +9,9 @@
 
 use std::ffi::{c_char, c_void};
 
-use bn_provider_abi::abi_types::{BN_OK, HOST_ERR_INVALID_INPUT, bn_ctx, bn_host_v1, bn_report};
+use bn_provider_abi::abi_types::{
+    BN_OK, BnCopyEndAction, HOST_ERR_INVALID_INPUT, bn_ctx, bn_host_v1, bn_report,
+};
 
 pub const ABI_VERSION: u32 = 0;
 
@@ -101,6 +103,10 @@ extern "C" fn ffi_path(_: *mut c_void, _: u32, _: *mut *mut c_char) -> i32 {
     HOST_ERR_INVALID_INPUT
 }
 
+extern "C" fn copy_at_end(_: *mut c_void, _: Option<BnCopyEndAction>, _: u64) -> i32 {
+    HOST_ERR_INVALID_INPUT
+}
+
 /// A complete host table whose slots refuse.
 #[must_use]
 pub fn table() -> bn_host_v1 {
@@ -131,6 +137,7 @@ pub fn table() -> bn_host_v1 {
         dir_create_all,
         file_create_staged,
         ffi_path,
+        copy_at_end,
     }
 }
 

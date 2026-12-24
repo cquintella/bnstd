@@ -98,7 +98,24 @@ enum End {
 
 /// How a task ended; empty until it does.
 #[derive(Debug, Default)]
-pub(crate) struct Outcome(Mutex<Option<End>>);
+pub(crate) struct Outcome(Mutex<Record>);
+
+#[derive(Debug, Default)]
+struct Record {
+    end: Option<End>,
+    /// The ticket was closed: nobody can `AWAIT` a result any more.
+    closed: bool,
+}
+
+impl Record {
+    /// Takes out a result nobody can `AWAIT`; a failure stays for
+    /// `ticket.Error()` and `ticket.Status()`. The caller drops it after the
+    /// lock, for a release runs host code.
+    fn unreachable_value(&mut self) -> Option<End> {
+        self.end
+            .take_if(|end| self.closed && matches!(end, End::Value(_)))
+    }
+}
 
 impl Outcome {
     /// Stores what the worker wrote, taking over the references it gave.
@@ -125,17 +142,21 @@ impl Outcome {
         } else {
             End::Value(take_value(result, strings))
         };
-        *self.lock() = Some(end);
+        let mut record = self.lock();
+        record.end = Some(end);
+        let unreachable = record.unreachable_value();
+        drop(record);
+        drop(unreachable);
     }
 
     /// Whether a task that ended gave a result, or why it did not.
     pub(crate) fn completion(&self) -> Result<(), DispatchFailure> {
-        completed(self.lock().as_ref()).map(|_| ())
+        completed(self.lock().end.as_ref()).map(|_| ())
     }
 
     /// The result for one `AWAIT`, which owns the `STRING` it receives.
     pub(crate) fn value_for(&self, ctx: &bn_ctx) -> Result<BnCallbackValue, DispatchFailure> {
-        match completed(self.lock().as_ref())? {
+        match completed(self.lock().end.as_ref())? {
             TaskValue::Scalar(kind, integer) => Ok(BnCallbackValue {
                 kind: *kind,
                 flags: 0,
@@ -149,26 +170,26 @@ impl Outcome {
 
     /// The `Error` the worker returned, if it returned one.
     pub(crate) fn worker_error(&self) -> Option<WorkerError> {
-        match &*self.lock() {
+        match &self.lock().end {
             Some(End::Failed(error)) => Some(error.clone()),
             _ => None,
         }
     }
 
     pub(crate) fn has_failed(&self) -> bool {
-        matches!(&*self.lock(), Some(End::Failed(_) | End::Stopped(_)))
+        matches!(self.lock().end, Some(End::Failed(_) | End::Stopped(_)))
     }
 
-    /// Releases a result nobody can `AWAIT` any more; a failure stays for
-    /// `ticket.Error()` and `ticket.Status()`.
-    pub(crate) fn release_value(&self) {
-        let mut end = self.lock();
-        if matches!(&*end, Some(End::Value(_))) {
-            *end = None;
-        }
+    /// Releases the result, now or when the task ends.
+    pub(crate) fn close(&self) {
+        let mut record = self.lock();
+        record.closed = true;
+        let unreachable = record.unreachable_value();
+        drop(record);
+        drop(unreachable);
     }
 
-    fn lock(&self) -> MutexGuard<'_, Option<End>> {
+    fn lock(&self) -> MutexGuard<'_, Record> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

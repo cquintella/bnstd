@@ -21,8 +21,7 @@ END FUNCTION";
 /// Contract: `Code` of a BNDispatch `Error`
 /// Contract: `UNAVAILABLE`
 ///
-/// No test provokes `UNAVAILABLE`: a program cannot take away the processor
-/// count or the entropy of the system, so only its value is checked.
+/// `contract_queue.rs` provokes `UNAVAILABLE` with the limit of threads.
 #[test]
 fn the_constants_have_their_values() {
     holds(

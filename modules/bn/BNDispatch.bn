@@ -24,7 +24,6 @@ EXPORT CONST UNAVAILABLE AS INTEGER = 8
 EXPORT CONST STOPPED AS INTEGER = 9
 
 EXPORT CLASS Ticket EXTENDS HOST.NativeHandle
-    PUBLIC FUNCTION Id() AS INTEGER
     PUBLIC FUNCTION Status() AS INTEGER
     // Completion-only compatibility method; typed AWAIT is the primary result API.
     PUBLIC FUNCTION Wait(timeoutMs AS INTEGER) AS VOID OR Error

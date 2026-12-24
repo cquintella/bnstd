@@ -36,9 +36,9 @@ fn count_panics() {
 
 #[test]
 fn join_wakes_when_the_last_ticket_ends() {
-    let queue = Queue::new(2, 1).expect("queue");
+    let queue = Queue::new(2).expect("queue");
     for round in 0..ROUNDS {
-        queue.submit("Work".into()).expect("ticket");
+        queue.submit(|| {}).expect("ticket");
         let started = Instant::now();
         assert_eq!(queue.join(TIMEOUT_MS), Ok(()), "round {round}");
         assert!(started.elapsed() < LOST_WAKEUP, "round {round}");
@@ -48,9 +48,9 @@ fn join_wakes_when_the_last_ticket_ends() {
 #[test]
 fn close_wakes_when_the_running_ticket_ends() {
     for round in 0..ROUNDS / 50 {
-        let queue = Queue::new(2, 1).expect("queue");
+        let queue = Queue::new(2).expect("queue");
         for _ in 0..4 {
-            queue.submit("Work".into()).expect("ticket");
+            queue.submit(|| {}).expect("ticket");
         }
         let started = Instant::now();
         assert_eq!(queue.close(TIMEOUT_MS), Ok(()), "round {round}");
@@ -62,11 +62,9 @@ fn close_wakes_when_the_running_ticket_ends() {
 fn the_last_queue_reference_may_end_on_any_thread() {
     count_panics();
     for _ in 0..ROUNDS / 50 {
-        let queue = Queue::new(2, 1).expect("queue");
+        let queue = Queue::new(2).expect("queue");
         let kept = queue.clone();
-        queue
-            .submit_with("Holder".into(), move |_ticket| drop(kept))
-            .expect("ticket");
+        queue.submit(move || drop(kept)).expect("ticket");
         drop(queue);
     }
     assert_eq!(PANICS.load(Ordering::SeqCst), 0, "a worker panicked");
@@ -74,16 +72,16 @@ fn the_last_queue_reference_may_end_on_any_thread() {
 
 #[test]
 fn a_queue_that_ends_on_its_own_worker_cancels_what_is_pending() {
-    let queue = Queue::new(1, 1).expect("queue");
+    let queue = Queue::new(1).expect("queue");
     let gate = Arc::new(Barrier::new(2));
     let (held, worker_gate) = (queue.clone(), Arc::clone(&gate));
     let first = queue
-        .submit_with("Holder".into(), move |_ticket| {
+        .submit(move || {
             worker_gate.wait();
             drop(held);
         })
         .expect("holder");
-    let pending = queue.submit("Pending".into()).expect("pending");
+    let pending = queue.submit(|| {}).expect("pending");
     drop(queue);
     gate.wait();
     assert_eq!(first.wait(TIMEOUT_MS), Ok(()));
@@ -96,11 +94,11 @@ fn a_queue_that_ends_on_its_own_worker_cancels_what_is_pending() {
 
 #[test]
 fn a_closed_pending_ticket_still_runs_and_join_waits_for_it() {
-    let queue = Queue::new(1, 1).expect("queue");
+    let queue = Queue::new(1).expect("queue");
     let gate = Arc::new(Barrier::new(2));
     let worker_gate = Arc::clone(&gate);
     queue
-        .submit_with("Blocker".into(), move |_ticket| {
+        .submit(move || {
             worker_gate.wait();
         })
         .expect("blocker");
@@ -109,7 +107,7 @@ fn a_closed_pending_ticket_still_runs_and_join_waits_for_it() {
         .map(|_| {
             let ran = Arc::clone(&ran);
             queue
-                .submit_with("Mark".into(), move |_ticket| {
+                .submit(move || {
                     ran.fetch_add(1, Ordering::SeqCst);
                 })
                 .expect("ticket")
