@@ -6,6 +6,7 @@
 //! Isolated C ABI of `BNDispatch.Queue` and `BNDispatch.Ticket` on Basic Next
 //! ABI 0 (`binding 2`), using `bn_provider_abi::arc` and `bn_provider_abi::host`.
 
+use bn_core_dispatch::catalog::generated::dispatch as txt;
 use std::ffi::c_void;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
@@ -338,7 +339,7 @@ pub(crate) fn create(
         Ok(None) => failed(
             ctx,
             operation,
-            &DispatchFailure::Unavailable("the host cannot hold another object"),
+            &DispatchFailure::Unavailable(txt::MSG_THE_HOST_CANNOT_HOLD_ANOTHER_OBJECT),
         ),
         Err(failure) => failed(ctx, operation, &failure),
     })
@@ -388,7 +389,7 @@ pub extern "C" fn bn_dispatch_queue_serial(
     ctx: *const bn_ctx,
     out_queue: *mut BNDispatchHandle,
 ) -> BNDispatchStatus {
-    new_queue(ctx, "BNDispatch.Queue.Serial", Ok(1), out_queue)
+    new_queue(ctx, txt::OP_QUEUE_SERIAL, Ok(1), out_queue)
 }
 
 /// `Queue.Auto()`: one worker per available processor.
@@ -462,7 +463,7 @@ pub extern "C" fn bn_dispatch_queue_async(
         };
         create(ctx, OPERATION, out_ticket, |ctx| {
             let arguments = Arguments::copy_of(ctx, given).ok_or(DispatchFailure::Unavailable(
-                "a STRING argument cannot be copied",
+                txt::MSG_A_STRING_ARGUMENT_CANNOT_BE_COPIED,
             ))?;
             let strings = StringRelease::of(ctx);
             let outcome = Arc::new(Outcome::default());
@@ -550,7 +551,7 @@ pub extern "C" fn bn_dispatch_ticket_close(
     ctx: *const bn_ctx,
     ticket: BNDispatchHandle,
 ) -> BNDispatchStatus {
-    with_ticket(ctx, "BNDispatch.Ticket.Close", ticket, |_ctx, ticket| {
+    with_ticket(ctx, txt::OP_TICKET_CLOSE, ticket, |_ctx, ticket| {
         ticket.close();
         BN_DISPATCH_OK
     })
@@ -592,7 +593,7 @@ pub extern "C" fn bn_dispatch_ticket_status(
     if unsafe { write_out_slot(out_status, 0) } != BN_OK {
         return BN_DISPATCH_ERROR;
     }
-    with_ticket(ctx, "BNDispatch.Ticket.Status", ticket, |_ctx, ticket| {
+    with_ticket(ctx, txt::OP_TICKET_STATUS, ticket, |_ctx, ticket| {
         let status = match ticket.core.status() {
             bn_core_dispatch::COMPLETED if ticket.outcome.has_failed() => bn_core_dispatch::FAILED,
             status => status,
@@ -614,7 +615,7 @@ pub extern "C" fn bn_dispatch_ticket_is_done(
     if unsafe { write_out_slot(out_done, 0) } != BN_OK {
         return BN_DISPATCH_ERROR;
     }
-    with_ticket(ctx, "BNDispatch.Ticket.IsDone", ticket, |_ctx, ticket| {
+    with_ticket(ctx, txt::OP_TICKET_IS_DONE, ticket, |_ctx, ticket| {
         // SAFETY: `out_done` was validated above and remains writable.
         unsafe { write_out_slot(out_done, i32::from(ticket.core.is_done())) }
     })

@@ -8,6 +8,7 @@
 //! `AWAIT` replays a copy of it. A `STRING` may hold `CHAR(0)`, so its length
 //! always comes from the host.
 
+use bn_core_dispatch::catalog::generated::dispatch as txt;
 use std::ffi::{CStr, c_char};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -170,7 +171,9 @@ impl Outcome {
             }),
             TaskValue::Text(text) => HostText::copy_of(ctx, text.text)
                 .map(HostText::into_value)
-                .ok_or(DispatchFailure::Unavailable("the result cannot be copied")),
+                .ok_or(DispatchFailure::Unavailable(
+                    txt::MSG_THE_RESULT_CANNOT_BE_COPIED,
+                )),
         }
     }
 

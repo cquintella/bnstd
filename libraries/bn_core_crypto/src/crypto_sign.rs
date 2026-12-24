@@ -5,6 +5,7 @@
 
 //! Detached signatures and PKCS#8 PEM for `BNCrypto` asymmetric keys.
 
+use crate::catalog::generated::crypto as txt;
 use std::io::Read;
 
 use pkcs8::DecodePrivateKey;
@@ -22,15 +23,15 @@ use crate::crypto_error::CryptoFailure;
 /// `PemFormat.PKCS8` in `modules/bn/BNCrypto.bn`. Any other value is rejected.
 pub const PEM_FORMAT_PKCS8: i32 = 1;
 
-const LABEL_PRIVATE: &str = "PRIVATE KEY";
-const LABEL_ENCRYPTED: &str = "ENCRYPTED PRIVATE KEY";
-const LABEL_PUBLIC: &str = "PUBLIC KEY";
-const SIGN: &str = "BNCrypto.Sign";
-pub const SIGN_FILE: &str = "BNCrypto.SignFile";
-pub const EXPORT: &str = "BNCrypto.ExportPem";
-pub const EXPORT_PLAIN: &str = "BNCrypto.ExportPemUnencrypted";
-const LOAD_PRIVATE: &str = "BNCrypto.LoadPrivateKey";
-const LOAD_PUBLIC: &str = "BNCrypto.LoadPublicKey";
+const LABEL_PRIVATE: &str = txt::MSG_PRIVATE_KEY;
+const LABEL_ENCRYPTED: &str = txt::MSG_ENCRYPTED_PRIVATE_KEY;
+const LABEL_PUBLIC: &str = txt::MSG_PUBLIC_KEY;
+const SIGN: &str = txt::OP_SIGN;
+pub const SIGN_FILE: &str = txt::OP_SIGN_FILE;
+pub const EXPORT: &str = txt::OP_EXPORT_PEM;
+pub const EXPORT_PLAIN: &str = txt::OP_EXPORT_PEM_UNENCRYPTED;
+const LOAD_PRIVATE: &str = txt::OP_LOAD_PRIVATE_KEY;
+const LOAD_PUBLIC: &str = txt::OP_LOAD_PUBLIC_KEY;
 
 fn parse(operation: &'static str) -> CryptoFailure {
     CryptoFailure::Parse { operation }

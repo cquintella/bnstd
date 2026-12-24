@@ -7,6 +7,7 @@
 //! exchange per attempt, redirects, and the failure of each step as a
 //! `WebFailure`.
 
+use crate::catalog::generated::web as txt;
 use std::sync::Arc;
 
 use http_body_util::{BodyExt, Full};
@@ -138,7 +139,7 @@ pub fn client_transfer_with_options(
             }
         }
     }
-    Err(last_err.unwrap_or_else(|| WebFailure::HttpFailed("transfer failed".into())))
+    Err(last_err.unwrap_or_else(|| WebFailure::HttpFailed(txt::MSG_TRANSFER_FAILED.into())))
 }
 
 pub fn client_transfer_with_policy_bounded(
@@ -307,7 +308,7 @@ fn client_transfer_with_resolver_and_options(
             301..=303 | 307 | 308 => {}
             305 => {
                 return Err(WebFailure::RedirectFailed(
-                    "305 Use Proxy redirect is not followed".into(),
+                    txt::MSG_305_USE_PROXY_REDIRECT_IS_NOT_FOLLOWED.into(),
                 ));
             }
             _ => return Ok(reply),
@@ -323,7 +324,7 @@ fn client_transfer_with_resolver_and_options(
             && next.scheme() == crate::web::url::Scheme::Http
         {
             return Err(WebFailure::RedirectFailed(
-                "HTTPS to HTTP redirect downgrade is refused".into(),
+                txt::MSG_HTTPS_TO_HTTP_REDIRECT_DOWNGRADE_IS_REFUSED.into(),
             ));
         }
         let same_origin = next.scheme() == current.scheme()
@@ -409,7 +410,7 @@ pub(super) fn client_transfer_once_bounded(
         }
         Some(_) => {
             return Err(WebFailure::Unavailable(
-                "configured proxy mode is not supported for this request".into(),
+                txt::MSG_CONFIGURED_PROXY_MODE_IS_NOT_SUPPORTED_FOR_THIS.into(),
             ));
         }
         None => None,

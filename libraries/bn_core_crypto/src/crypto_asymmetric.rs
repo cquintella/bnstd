@@ -5,6 +5,7 @@
 
 //! Asymmetric key operations (`PublicKey`, `PrivateKey`, `KeyPair`) for `BNCrypto`.
 
+use crate::catalog::generated::crypto as txt;
 use sha2::{Digest, Sha256};
 
 use crate::crypto_error::CryptoFailure;
@@ -86,13 +87,13 @@ pub const KEY_ALG_ECDSA_P256: i32 = 32;
 /// A new `PrivateKey` of `algorithm` from OS entropy (`NewKeyPairWith`). A
 /// P-256 seed is drawn again until it is a valid scalar.
 pub fn generate_private_entry(algorithm: i32) -> Result<PrivateKeyEntry, CryptoFailure> {
-    const NEW_KEY_PAIR: &str = "BNCrypto.NewKeyPair";
+    const NEW_KEY_PAIR: &str = txt::OP_NEW_KEY_PAIR;
     if !matches!(
         algorithm,
         KEY_ALG_ED25519 | KEY_ALG_X25519 | KEY_ALG_ECDSA_P256
     ) {
         return Err(CryptoFailure::UnsupportedAlgorithm {
-            operation: "BNCrypto.NewKeyPairFor",
+            operation: txt::OP_NEW_KEY_PAIR_FOR,
         });
     }
     let mut seed = zeroize::Zeroizing::new(vec![0_u8; 32]);
@@ -136,19 +137,19 @@ pub fn public_entry_from_spki(spki: &[u8]) -> Result<PublicKeyEntry, CryptoFailu
         (KEY_ALG_ECDSA_P256, P256_SPKI_HEADER.len(), 65)
     } else {
         return Err(CryptoFailure::Parse {
-            operation: "BNCrypto.LoadPublicKey",
+            operation: txt::OP_LOAD_PUBLIC_KEY,
         });
     };
     if spki.len() != header_len + raw_len {
         return Err(CryptoFailure::Parse {
-            operation: "BNCrypto.LoadPublicKey",
+            operation: txt::OP_LOAD_PUBLIC_KEY,
         });
     }
     if algorithm == KEY_ALG_ED25519
         && !crate::crypto::ed25519_public_key_is_strong(&spki[header_len..])
     {
         return Err(CryptoFailure::Parse {
-            operation: "BNCrypto.LoadPublicKey",
+            operation: txt::OP_LOAD_PUBLIC_KEY,
         });
     }
     Ok(PublicKeyEntry {
@@ -163,13 +164,13 @@ fn spki_from_seed(seed: &[u8], algorithm: i32) -> Result<(Vec<u8>, Vec<u8>), Cry
     let (header, raw): (&[u8], Vec<u8>) = match algorithm {
         KEY_ALG_ED25519 => {
             let raw = crate::crypto::ed25519_public_key(seed).ok_or(CryptoFailure::Parse {
-                operation: "BNCrypto.LoadPrivateKey",
+                operation: txt::OP_LOAD_PRIVATE_KEY,
             })?;
             (&ED25519_SPKI_HEADER, raw)
         }
         KEY_ALG_X25519 => {
             let seed: [u8; 32] = seed.try_into().map_err(|_| CryptoFailure::Parse {
-                operation: "BNCrypto.LoadPrivateKey",
+                operation: txt::OP_LOAD_PRIVATE_KEY,
             })?;
             let raw = curve25519_dalek::montgomery::MontgomeryPoint::mul_base_clamped(seed)
                 .to_bytes()
@@ -178,7 +179,7 @@ fn spki_from_seed(seed: &[u8], algorithm: i32) -> Result<(Vec<u8>, Vec<u8>), Cry
         }
         KEY_ALG_ECDSA_P256 => {
             let secret = p256::SecretKey::from_slice(seed).map_err(|_| CryptoFailure::Parse {
-                operation: "BNCrypto.LoadPrivateKey",
+                operation: txt::OP_LOAD_PRIVATE_KEY,
             })?;
             let raw = p256::ecdsa::SigningKey::from(&secret)
                 .verifying_key()
@@ -189,7 +190,7 @@ fn spki_from_seed(seed: &[u8], algorithm: i32) -> Result<(Vec<u8>, Vec<u8>), Cry
         }
         _ => {
             return Err(CryptoFailure::UnsupportedAlgorithm {
-                operation: "BNCrypto.LoadPrivateKey",
+                operation: txt::OP_LOAD_PRIVATE_KEY,
             });
         }
     };

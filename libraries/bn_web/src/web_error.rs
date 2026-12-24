@@ -7,6 +7,7 @@
 //! backends: the interpreter turns a [`WebFailure`] into an `Error` value,
 //! and native tooling uses the same code and message definitions.
 
+use crate::catalog::generated::web as txt;
 use crate::codes as web;
 
 /// Why a `BNWeb` operation failed.
@@ -521,10 +522,10 @@ impl WebFailure {
             Self::UnsupportedEncoding(_) => {
                 crate::catalog::text("transfer.unsupported_encoding.cause").into()
             }
-            Self::DnsFailed(_) => "DNS resolution failed for the target host".into(),
-            Self::RedirectFailed(_) => "the HTTP redirect could not be followed".into(),
-            Self::BindFailed(_) => "the server could not bind the requested endpoint".into(),
-            Self::FileFailed(_) => "a file operation failed under HOST.FileSystem".into(),
+            Self::DnsFailed(_) => txt::MSG_DNS_RESOLUTION_FAILED_FOR_THE_TARGET_HOST.into(),
+            Self::RedirectFailed(_) => txt::MSG_THE_HTTP_REDIRECT_COULD_NOT_BE_FOLLOWED.into(),
+            Self::BindFailed(_) => txt::MSG_THE_SERVER_COULD_NOT_BIND_THE_REQUESTED_ENDPOINT.into(),
+            Self::FileFailed(_) => txt::MSG_A_FILE_OPERATION_FAILED_UNDER_HOST_FILESYSTEM.into(),
         }
     }
 }

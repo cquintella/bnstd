@@ -11,6 +11,7 @@
     reason = "C ABI callers own the argument and out-slot pointers"
 )]
 
+use bn_core_sqlite::catalog::generated::sqlite as txt;
 use std::ffi::c_char;
 use std::path::Path;
 use std::sync::Arc;
@@ -29,7 +30,7 @@ use crate::outcome::{Done, Fail, context, count, host_text, index, text};
 
 /// One `T OR Error` export of `$operation` whose value travels through `out`.
 macro_rules! member {
-    ($export:ident($($arg:ident: $ty:ty),*) -> $out:ty, $operation:literal, |$ctx:ident| $body:expr) => {
+    ($export:ident($($arg:ident: $ty:ty),*) -> $out:ty, $operation:expr, |$ctx:ident| $body:expr) => {
         #[allow(unsafe_code, reason = "C ABI exported symbol")]
         #[unsafe(no_mangle)]
         pub extern "C" fn $export(ctx: *const bn_ctx, $($arg: $ty,)* out: *mut $out) -> i32 {
@@ -69,7 +70,7 @@ macro_rules! stop_member {
 
 /// One `VOID OR Error` export of `$operation`.
 macro_rules! void_member {
-    ($export:ident($($arg:ident: $ty:ty),*), $operation:literal, |$ctx:ident| $body:expr) => {
+    ($export:ident($($arg:ident: $ty:ty),*), $operation:expr, |$ctx:ident| $body:expr) => {
         #[allow(unsafe_code, reason = "C ABI exported symbol")]
         #[unsafe(no_mangle)]
         pub extern "C" fn $export(ctx: *const bn_ctx, $($arg: $ty),*) -> i32 {
@@ -111,15 +112,15 @@ fn open(ctx: &bn_ctx, path: *const c_char, mode: OpenMode) -> Done<u64> {
     publish(ctx, ConnectionValue(Arc::new(state)))
 }
 
-member!(bn_sqlite_open(path: *const c_char) -> u64, "BNSqlite.Open", |ctx| {
+member!(bn_sqlite_open(path: *const c_char) -> u64, txt::OP_OPEN, |ctx| {
     open(ctx, path, OpenMode::CreateOrReadWrite)
 });
 
-member!(bn_sqlite_open_read_only(path: *const c_char) -> u64, "BNSqlite.OpenReadOnly", |ctx| {
+member!(bn_sqlite_open_read_only(path: *const c_char) -> u64, txt::OP_OPEN_READ_ONLY, |ctx| {
     open(ctx, path, OpenMode::ReadOnly)
 });
 
-member!(bn_sqlite_open_existing(path: *const c_char) -> u64, "BNSqlite.OpenExisting", |ctx| {
+member!(bn_sqlite_open_existing(path: *const c_char) -> u64, txt::OP_OPEN_EXISTING, |ctx| {
     open(ctx, path, OpenMode::ExistingReadWrite)
 });
 
@@ -131,13 +132,13 @@ stop_member!(bn_sqlite_connection_new() -> u64, |ctx| {
 
 void_member!(
     bn_sqlite_connection_exec(handle: u64, sql: *const c_char),
-    "BNSqlite.Connection.Exec",
+    txt::OP_CONNECTION_EXEC,
     |ctx| Ok(exec(&*connection(ctx, handle)?, text(ctx, sql)?)?)
 );
 
 member!(
     bn_sqlite_native_query(handle: u64, sql: *const c_char) -> u64,
-    "BNSqlite.Connection.Query",
+    txt::OP_CONNECTION_QUERY,
     |ctx| {
         let rows = query(&*connection(ctx, handle)?, text(ctx, sql)?)?;
         publish(ctx, RowsValue(rows))
@@ -146,24 +147,24 @@ member!(
 
 member!(
     bn_sqlite_connection_prepare(handle: u64, sql: *const c_char) -> u64,
-    "BNSqlite.Connection.Prepare",
+    txt::OP_CONNECTION_PREPARE,
     |ctx| {
         let statement = PreparedStatement::prepare(&connection(ctx, handle)?, text(ctx, sql)?)?;
         publish(ctx, StatementValue(statement))
     }
 );
 
-void_member!(bn_sqlite_connection_begin(handle: u64), "BNSqlite.Connection.Begin", |ctx| {
+void_member!(bn_sqlite_connection_begin(handle: u64), txt::OP_CONNECTION_BEGIN, |ctx| {
     Ok(begin(&*connection(ctx, handle)?)?)
 });
 
-void_member!(bn_sqlite_connection_commit(handle: u64), "BNSqlite.Connection.Commit", |ctx| {
+void_member!(bn_sqlite_connection_commit(handle: u64), txt::OP_CONNECTION_COMMIT, |ctx| {
     Ok(commit(&*connection(ctx, handle)?)?)
 });
 
 void_member!(
     bn_sqlite_connection_rollback(handle: u64),
-    "BNSqlite.Connection.Rollback",
+    txt::OP_CONNECTION_ROLLBACK,
     |ctx| Ok(rollback(&*connection(ctx, handle)?)?)
 );
 
@@ -175,7 +176,7 @@ stop_member!(bn_sqlite_connection_last_insert_row_id(handle: u64) -> i64, |ctx| 
     Ok(last_insert_rowid(&*connection(ctx, handle)?)?)
 });
 
-void_member!(bn_sqlite_connection_close(handle: u64), "BNSqlite.Connection.Close", |ctx| {
+void_member!(bn_sqlite_connection_close(handle: u64), txt::OP_CONNECTION_CLOSE, |ctx| {
     Ok(close(&*connection(ctx, handle)?)?)
 });
 
@@ -194,47 +195,47 @@ fn bind(ctx: &bn_ctx, handle: u64, position: i32, value: Value) -> Done<()> {
 
 void_member!(
     bn_sqlite_statement_bind_integer(handle: u64, position: i32, value: i32),
-    "BNSqlite.Statement.BindInteger",
+    txt::OP_STATEMENT_BIND_INTEGER,
     |ctx| bind(ctx, handle, position, Value::Integer(i64::from(value)))
 );
 
 void_member!(
     bn_sqlite_statement_bind_int64(handle: u64, position: i32, value: i64),
-    "BNSqlite.Statement.BindInt64",
+    txt::OP_STATEMENT_BIND_INT64,
     |ctx| bind(ctx, handle, position, Value::Integer(value))
 );
 
 void_member!(
     bn_sqlite_statement_bind_float(handle: u64, position: i32, value: f64),
-    "BNSqlite.Statement.BindFloat",
+    txt::OP_STATEMENT_BIND_FLOAT,
     |ctx| bind(ctx, handle, position, Value::Real(value))
 );
 
 void_member!(
     bn_sqlite_statement_bind_string(handle: u64, position: i32, value: *const c_char),
-    "BNSqlite.Statement.BindString",
+    txt::OP_STATEMENT_BIND_STRING,
     |ctx| bind(ctx, handle, position, Value::Text(text(ctx, value)?.to_owned()))
 );
 
 void_member!(
     bn_sqlite_statement_bind_boolean(handle: u64, position: i32, value: i32),
-    "BNSqlite.Statement.BindBoolean",
+    txt::OP_STATEMENT_BIND_BOOLEAN,
     |ctx| bind(ctx, handle, position, Value::Integer(i64::from(value != 0)))
 );
 
 void_member!(
     bn_sqlite_statement_bind_null(handle: u64, position: i32),
-    "BNSqlite.Statement.BindNull",
+    txt::OP_STATEMENT_BIND_NULL,
     |ctx| bind(ctx, handle, position, Value::Null)
 );
 
-void_member!(bn_sqlite_statement_exec(handle: u64), "BNSqlite.Statement.Exec", |ctx| {
+void_member!(bn_sqlite_statement_exec(handle: u64), txt::OP_STATEMENT_EXEC, |ctx| {
     with(ctx, handle, |statement: &mut StatementValue| Ok(statement.0.exec()?))
 });
 
 member!(
     bn_sqlite_native_statement_query(handle: u64) -> u64,
-    "BNSqlite.Statement.Query",
+    txt::OP_STATEMENT_QUERY,
     |ctx| {
         let rows = with(ctx, handle, |statement: &mut StatementValue| {
             Ok(statement.0.query()?)
@@ -243,7 +244,7 @@ member!(
     }
 );
 
-void_member!(bn_sqlite_statement_reset(handle: u64), "BNSqlite.Statement.Reset", |ctx| {
+void_member!(bn_sqlite_statement_reset(handle: u64), txt::OP_STATEMENT_RESET, |ctx| {
     with(ctx, handle, |statement: &mut StatementValue| Ok(statement.0.reset()?))
 });
 

@@ -264,7 +264,7 @@ pub extern "C" fn bn_web_scraper_create(ctx: *const bn_ctx, html: *const c_char)
     std::panic::catch_unwind(|| {
         let parsed = match string_text(ctx, html) {
             Some(html_str) => crate::web_state::Scraper::parse(&html_str),
-            None => Err(WebFailure::InvalidArgument("invalid html".into())),
+            None => Err(WebFailure::InvalidArgument(txt::MSG_INVALID_HTML.into())),
         };
         arc_register(ctx, SCRAPER_ARC_CLASS, parsed, bn_web_scraper_destroy)
     })
@@ -481,7 +481,7 @@ pub extern "C" fn bn_web_client_take_access_log(
             return record_failure(
                 ctx,
                 "Client.TakeAccessLog",
-                &WebFailure::NotFound("no access record".into()),
+                &WebFailure::NotFound(txt::MSG_NO_ACCESS_RECORD.into()),
             );
         };
         let rec_handle = arc_register(
@@ -557,7 +557,7 @@ pub extern "C" fn bn_web_server_take_access_log(
             return record_failure(
                 ctx,
                 "Server.TakeAccessLog",
-                &WebFailure::NotFound("no access record".into()),
+                &WebFailure::NotFound(txt::MSG_NO_ACCESS_RECORD.into()),
             );
         };
         let rec_handle = arc_register(

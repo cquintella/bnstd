@@ -6,6 +6,7 @@
 //! Cryptographic hash functions and streaming (`language/0.7/bncrypto.md`).
 //! Provides SHA-2, SHA-3, `BLAKE2b`, and `BLAKE3`, streaming `Hasher`, and file hashing.
 
+use crate::catalog::generated::crypto as txt;
 use std::io::Read;
 
 use blake2::Blake2b512;
@@ -27,7 +28,7 @@ pub const HASH_MD5: i32 = 9;
 pub const HASH_SHA1: i32 = 10;
 
 /// Operation named in a hash algorithm failure.
-const HASH: &str = "BNCrypto.Hash";
+const HASH: &str = txt::OP_HASH;
 
 /// Standard algorithm IDs catalogued for `BNCrypto.Alg`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

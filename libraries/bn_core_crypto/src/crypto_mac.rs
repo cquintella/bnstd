@@ -7,6 +7,7 @@
 //! Provides HMAC-SHA-256, HMAC-SHA-384, HMAC-SHA-512, and `BLAKE3_KEYED`,
 //! constant-time verification, and streaming `MacStream`.
 
+use crate::catalog::generated::crypto as txt;
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Sha256, Sha384, Sha512};
 use subtle::ConstantTimeEq;
@@ -56,23 +57,23 @@ impl MacStream {
         let state = match alg {
             MAC_HMAC_SHA256 => {
                 let mac = MacHmacSha256::new_from_slice(key)
-                    .map_err(|_| CryptoFailure::Key("invalid key for HMAC-SHA256"))?;
+                    .map_err(|_| CryptoFailure::Key(txt::MSG_INVALID_KEY_FOR_HMAC_SHA256))?;
                 MacState::HmacSha256(mac)
             }
             MAC_HMAC_SHA384 => {
                 let mac = MacHmacSha384::new_from_slice(key)
-                    .map_err(|_| CryptoFailure::Key("invalid key for HMAC-SHA384"))?;
+                    .map_err(|_| CryptoFailure::Key(txt::MSG_INVALID_KEY_FOR_HMAC_SHA384))?;
                 MacState::HmacSha384(mac)
             }
             MAC_HMAC_SHA512 => {
                 let mac = MacHmacSha512::new_from_slice(key)
-                    .map_err(|_| CryptoFailure::Key("invalid key for HMAC-SHA512"))?;
+                    .map_err(|_| CryptoFailure::Key(txt::MSG_INVALID_KEY_FOR_HMAC_SHA512))?;
                 MacState::HmacSha512(mac)
             }
             MAC_BLAKE3_KEYED => {
-                let key_array: &[u8; 32] = key
-                    .try_into()
-                    .map_err(|_| CryptoFailure::Key("BLAKE3 keyed MAC requires a 32-byte key"))?;
+                let key_array: &[u8; 32] = key.try_into().map_err(|_| {
+                    CryptoFailure::Key(txt::MSG_BLAKE3_KEYED_MAC_REQUIRES_A_32_BYTE_KEY)
+                })?;
                 MacState::Blake3(Box::new(Zeroizing::new(blake3::Hasher::new_keyed(
                     key_array,
                 ))))

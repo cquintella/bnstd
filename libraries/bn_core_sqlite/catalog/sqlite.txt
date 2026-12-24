@@ -72,3 +72,27 @@ sql.rollback = ROLLBACK;
 error.policy_refused_read = the host file policy does not allow reading {path}
 error.policy_refused_write = the host file policy does not allow writing {path}
 error.symbolic_link = the database path is a symbolic link, which is not followed
+
+# Names and messages of the library boundary.
+class.connection = BNSqlite.Connection
+class.rows = BNSqlite.Rows
+class.statement = BNSqlite.Statement
+op.connection.begin = BNSqlite.Connection.Begin
+op.connection.close = BNSqlite.Connection.Close
+op.connection.commit = BNSqlite.Connection.Commit
+op.connection.exec = BNSqlite.Connection.Exec
+op.connection.prepare = BNSqlite.Connection.Prepare
+op.connection.query = BNSqlite.Connection.Query
+op.connection.rollback = BNSqlite.Connection.Rollback
+op.open = BNSqlite.Open
+op.open_existing = BNSqlite.OpenExisting
+op.open_read_only = BNSqlite.OpenReadOnly
+op.statement.bind_boolean = BNSqlite.Statement.BindBoolean
+op.statement.bind_float = BNSqlite.Statement.BindFloat
+op.statement.bind_int64 = BNSqlite.Statement.BindInt64
+op.statement.bind_integer = BNSqlite.Statement.BindInteger
+op.statement.bind_null = BNSqlite.Statement.BindNull
+op.statement.bind_string = BNSqlite.Statement.BindString
+op.statement.exec = BNSqlite.Statement.Exec
+op.statement.query = BNSqlite.Statement.Query
+op.statement.reset = BNSqlite.Statement.Reset

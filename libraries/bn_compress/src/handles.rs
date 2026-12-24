@@ -5,6 +5,7 @@
 
 //! Host ARC handle classes and host-table `FileAccess` adapter for `BNCompress`.
 
+use bn_core_compress::catalog::generated::compress as txt;
 use std::io;
 use std::path::Path;
 
@@ -18,13 +19,13 @@ use crate::outcome::{Done, Fail};
 
 define_immutable_arc_class!(
     pub(crate) BytesValue(Box<[u8]>),
-    c"BNCompress.Bytes",
+    bn_provider_abi::c_text!(txt::CLASS_BYTES),
     bn_compress_bytes_destroy
 );
 
 define_arc_class!(
     pub(crate) RawZipValue(ZipArchiveHandle<HostHandle>),
-    c"BNCompress.RawZip",
+    bn_provider_abi::c_text!(txt::CLASS_RAW_ZIP),
     bn_compress_raw_zip_destroy
 );
 

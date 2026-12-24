@@ -10,6 +10,7 @@
 //! new owner-only file ([`NewFile`]); decryption verifies each chunk, and an
 //! uncommitted target is removed.
 
+use crate::catalog::generated::crypto as txt;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use std::io::{Read, Write};
@@ -162,7 +163,7 @@ fn decrypt_stream(
         };
 
         if output.write_all(&plaintext).is_err() {
-            return Err(CryptoFailure::FileIo("write failed".into()));
+            return Err(CryptoFailure::FileIo(txt::MSG_WRITE_FAILED.into()));
         }
 
         chunk_idx += 1;

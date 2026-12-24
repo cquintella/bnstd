@@ -7,6 +7,7 @@
 //! (`language/0.7/bncrypto.md`, "Per-Call Cryptographic Policy"): one decision
 //! per algorithm family.
 
+use crate::catalog::generated::crypto as txt;
 use crate::crypto_asymmetric::KEY_ALG_X25519;
 use crate::crypto_error::CryptoFailure;
 use crate::crypto_hash::{HASH_BLAKE2B, HASH_BLAKE3};
@@ -47,7 +48,7 @@ impl CryptoPolicy {
     /// # Errors
     /// `UNSUPPORTED_ALGORITHM` when the policy refuses `alg`.
     pub fn admits_hash(self, alg: i32) -> Result<(), CryptoFailure> {
-        self.admits(alg, &NON_FIPS_HASHES, "BNCrypto.HashWith")
+        self.admits(alg, &NON_FIPS_HASHES, txt::OP_HASH_WITH)
     }
 
     /// `MacWith`, `MacStream.NewWith`: `fipsOnly` refuses keyed `BLAKE3`.
@@ -55,7 +56,7 @@ impl CryptoPolicy {
     /// # Errors
     /// `UNSUPPORTED_ALGORITHM` when the policy refuses `alg`.
     pub fn admits_mac(self, alg: i32) -> Result<(), CryptoFailure> {
-        self.admits(alg, &NON_FIPS_MACS, "BNCrypto.MacWith")
+        self.admits(alg, &NON_FIPS_MACS, txt::OP_MAC_WITH)
     }
 
     /// `NewKeyPairWith`: `fipsOnly` refuses X25519.
@@ -63,6 +64,6 @@ impl CryptoPolicy {
     /// # Errors
     /// `UNSUPPORTED_ALGORITHM` when the policy refuses `alg`.
     pub fn admits_key_pair(self, alg: i32) -> Result<(), CryptoFailure> {
-        self.admits(alg, &NON_FIPS_KEY_PAIRS, "BNCrypto.NewKeyPairWith")
+        self.admits(alg, &NON_FIPS_KEY_PAIRS, txt::OP_NEW_KEY_PAIR_WITH)
     }
 }

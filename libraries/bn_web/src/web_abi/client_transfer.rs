@@ -11,6 +11,7 @@ use super::{
     bn_web_client_reply_destroy, c_char, guarded, log_client_access, record_failure, string_text,
     with_arc, write_handle,
 };
+use crate::catalog::generated::web as txt;
 
 // ---- Client Transfer C ABI -----------------------------------------------
 
@@ -67,7 +68,9 @@ pub(crate) fn run_client_transfer_reply(
     {
         entries
     } else {
-        return Err(WebFailure::Closed("headers handle is not live".into()));
+        return Err(WebFailure::Closed(
+            txt::MSG_HEADERS_HANDLE_IS_NOT_LIVE.into(),
+        ));
     };
     for &(name, value) in extra_headers {
         if !headers
@@ -82,7 +85,7 @@ pub(crate) fn run_client_transfer_reply(
             .iter()
             .any(|(name, _)| name.eq_ignore_ascii_case("accept-encoding"))
     {
-        headers.push(("accept-encoding".into(), "gzip, deflate".into()));
+        headers.push(("accept-encoding".into(), txt::MSG_GZIP_DEFLATE.into()));
     }
     let outcome = crate::web::Transfer {
         method,
@@ -313,7 +316,7 @@ fn client_get_query(
         return record_failure(
             ctx,
             operation,
-            &WebFailure::Closed("query handle is not live".into()),
+            &WebFailure::Closed(txt::MSG_QUERY_HANDLE_IS_NOT_LIVE.into()),
         );
     };
     let full_url = append_query(&url_str, &q_enc);

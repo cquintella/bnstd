@@ -7,6 +7,7 @@
 //! (`HOST.NativeHandle`). Each payload sits behind a `Mutex`; key material
 //! is `Zeroizing`, so it is erased when the last reference goes.
 
+use bn_core_crypto::catalog::generated::crypto as txt;
 use std::ffi::c_void;
 
 use bn_core_crypto::KeyEntry;
@@ -44,37 +45,37 @@ pub extern "C" fn bn_crypto_bytes_destroy(payload: *mut c_void) {
 }
 define_arc_class!(
     pub(crate) SecretValue(Buffer),
-    c"BNCrypto.Secret",
+    bn_provider_abi::c_text!(txt::CLASS_SECRET),
     bn_crypto_secret_destroy
 );
 define_arc_class!(
     pub(crate) KeyValue(KeyEntry),
-    c"BNCrypto.Key",
+    bn_provider_abi::c_text!(txt::CLASS_KEY),
     bn_crypto_key_destroy
 );
 define_arc_class!(
     pub(crate) SecretKeyValue(SecretKeyEntry),
-    c"BNCrypto.SecretKey",
+    bn_provider_abi::c_text!(txt::CLASS_SECRET_KEY),
     bn_crypto_secret_key_destroy
 );
 define_arc_class!(
     pub(crate) PublicKeyValue(PublicKeyEntry),
-    c"BNCrypto.PublicKey",
+    bn_provider_abi::c_text!(txt::CLASS_PUBLIC_KEY),
     bn_crypto_public_key_destroy
 );
 define_arc_class!(
     pub(crate) PrivateKeyValue(PrivateKeyEntry),
-    c"BNCrypto.PrivateKey",
+    bn_provider_abi::c_text!(txt::CLASS_PRIVATE_KEY),
     bn_crypto_private_key_destroy
 );
 define_arc_class!(
     pub(crate) HasherValue(HasherSlot),
-    c"BNCrypto.Hasher",
+    bn_provider_abi::c_text!(txt::CLASS_HASHER),
     bn_crypto_hasher_destroy
 );
 define_arc_class!(
     pub(crate) MacStreamValue(MacSlot),
-    c"BNCrypto.MacStream",
+    bn_provider_abi::c_text!(txt::CLASS_MAC_STREAM),
     bn_crypto_mac_stream_destroy
 );
 

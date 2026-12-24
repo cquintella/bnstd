@@ -15,6 +15,7 @@
 //! and policy-checked files) crosses through `bn_provider_abi` and the host
 //! table `bn_host_v1`; this crate carries zero `bn_rt_*` imports.
 
+use crate::catalog::generated::web as txt;
 use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -62,8 +63,8 @@ pub(crate) fn write_string(ctx: *const bn_ctx, out: *mut *mut c_char, text: &str
     let Some(s) = with_ctx(ctx, |c| c.and_then(|c| alloc_host_string(c, text))) else {
         return record_failure(
             ctx,
-            "BNWeb.String",
-            &WebFailure::Unavailable("host string allocation failed".into()),
+            txt::OP_STRING,
+            &WebFailure::Unavailable(txt::MSG_HOST_STRING_ALLOCATION_FAILED.into()),
         );
     };
     // SAFETY: `out` is validated non-null and aligned for `*mut c_char`.
@@ -76,8 +77,8 @@ pub(crate) fn write_handle(ctx: *const bn_ctx, out: *mut u64, handle: u64) -> i3
     if handle == 0 {
         return record_failure(
             ctx,
-            "BNWeb.Handle",
-            &WebFailure::Unavailable("host handle registration failed".into()),
+            txt::OP_HANDLE,
+            &WebFailure::Unavailable(txt::MSG_HOST_HANDLE_REGISTRATION_FAILED.into()),
         );
     }
     if !is_valid_out_ptr(out) {
@@ -317,7 +318,8 @@ pub(crate) const SERVER_OPTIONS_ARC_CLASS: &CStr = c"BNWeb.ServerOptions";
 pub(crate) const SESSION_ARC_CLASS: &CStr = c"BNWeb.Session";
 pub(crate) const SESSION_STORE_ARC_CLASS: &CStr = c"BNWeb.SessionStore";
 pub(crate) const TLS_CONFIG_ARC_CLASS: &CStr = c"BNWeb.TLSConfig";
-pub(crate) const ACCESS_RECORD_ARC_CLASS: &CStr = c"BNWeb.AccessRecord";
+pub(crate) const ACCESS_RECORD_ARC_CLASS: &CStr =
+    bn_provider_abi::c_text!(txt::CLASS_ACCESS_RECORD);
 
 pub(crate) fn arc_register<T: 'static>(
     ctx: *const bn_ctx,

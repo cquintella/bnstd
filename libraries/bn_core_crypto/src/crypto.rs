@@ -6,6 +6,7 @@
 //! Digests, hex codecs, AEAD, key derivation and signatures: the one
 //! implementation every backend reaches through the `bn_crypto` provider.
 
+use crate::catalog::generated::crypto as txt;
 use sha2::{Digest, Sha256, Sha512};
 
 use crate::crypto_error::CryptoFailure;
@@ -45,7 +46,7 @@ pub fn generate_nonce(algorithm: i32) -> Result<Vec<u8>, CryptoFailure> {
         ALG_AES_GCM_256 | ALG_CHACHA20_POLY1305 => {
             let mut nonce = vec![0u8; 12];
             getrandom::fill(&mut nonce)
-                .map_err(|_| CryptoFailure::Random("BNCrypto.GenerateNonce"))?;
+                .map_err(|_| CryptoFailure::Random(txt::OP_GENERATE_NONCE))?;
             Ok(nonce)
         }
         _ => Err(CryptoFailure::Algorithm(algorithm)),
@@ -76,12 +77,12 @@ pub fn generate_key_material(algorithm: i32) -> Result<zeroize::Zeroizing<Vec<u8
         1
     };
     for _ in 0..draws {
-        getrandom::fill(&mut buf).map_err(|_| CryptoFailure::Random("BNCrypto.GenerateKey"))?;
+        getrandom::fill(&mut buf).map_err(|_| CryptoFailure::Random(txt::OP_GENERATE_KEY))?;
         if algorithm != ALG_ECDSA_P256 || is_p256_scalar(&buf) {
             return Ok(buf);
         }
     }
-    Err(CryptoFailure::Random("BNCrypto.GenerateKey"))
+    Err(CryptoFailure::Random(txt::OP_GENERATE_KEY))
 }
 
 /// Whether `bytes` is a big-endian P-256 private scalar in 1 through n - 1.

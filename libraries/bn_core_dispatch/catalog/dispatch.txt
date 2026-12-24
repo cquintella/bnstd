@@ -1,0 +1,29 @@
+# BNDispatch texts and contract names (bn_catalog: no message is hard-coded).
+# One `key = value` per line; `{name}` is filled by the code.
+
+# Names and messages of the library boundary.
+msg.a_string_argument_cannot_be_copied = a STRING argument cannot be copied
+msg.number_of_barrier_parties = number of barrier parties
+msg.number_of_semaphore_permits = number of semaphore permits
+msg.the_handle_names_no_live_object_here = the handle names no live object here
+msg.the_host_cannot_hold_another_object = the host cannot hold another object
+msg.the_host_names_no_holder_of_the_lock = the host names no holder of the lock
+msg.the_object_is_closed = the object is closed
+msg.the_result_cannot_be_copied = the result cannot be copied
+msg.the_system_refuses_another_thread = the system refuses another thread
+msg.the_task_panicked = the task panicked
+msg.the_task_stopped = the task stopped
+msg.the_worker_executed_stop = the worker executed STOP
+op.barrier.wait = BNDispatch.Barrier.Wait
+op.group.enter = BNDispatch.Group.Enter
+op.group.leave = BNDispatch.Group.Leave
+op.group.wait = BNDispatch.Group.Wait
+op.mutex.lock = BNDispatch.Mutex.Lock
+op.mutex.unlock = BNDispatch.Mutex.Unlock
+op.queue.serial = BNDispatch.Queue.Serial
+op.semaphore.acquire = BNDispatch.Semaphore.Acquire
+op.semaphore.release = BNDispatch.Semaphore.Release
+op.ticket.close = BNDispatch.Ticket.Close
+op.ticket.is_done = BNDispatch.Ticket.IsDone
+op.ticket.status = BNDispatch.Ticket.Status
+msg.thread_limit = the queues of a program have at most {max} threads together

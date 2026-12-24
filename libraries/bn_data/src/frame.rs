@@ -6,6 +6,7 @@
 //! A `BNData.DataFrame` as a host ARC handle (`HOST.NativeHandle`), and the
 //! report of a `DataFailure` as the call's `Error`.
 
+use bn_core_data::catalog::generated::data as txt;
 use std::ffi::c_char;
 
 use bn_core_data::{DataFailure, DataFrameResource, StoredValue};
@@ -19,7 +20,7 @@ pub(crate) type Frame = DataFrameResource<StoredValue>;
 
 define_arc_class!(
     pub(crate) FrameValue(Frame),
-    c"BNData.DataFrame",
+    bn_provider_abi::c_text!(txt::CLASS_DATA_FRAME),
     bn_data_data_frame_destroy
 );
 

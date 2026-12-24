@@ -13,6 +13,7 @@
     reason = "C ABI callers own the argument and out-slot pointers"
 )]
 
+use bn_core_data::catalog::generated::data as txt;
 use std::ffi::c_char;
 use std::ptr;
 
@@ -133,7 +134,10 @@ const fn operation(member: &'static str) -> Operation {
 
 macro_rules! op {
     ($member:literal) => {
-        operation(concat!("BNData.DataFrame.", $member))
+        operation(bn_provider_abi::joined_text!(
+            txt::CLASS_PREFIX_DATA_FRAME,
+            $member
+        ))
     };
 }
 
@@ -835,8 +839,8 @@ member!(
 
 // --- CSV (the I/O itself runs in BN, over FS.File) -----------------------------
 
-const READ_CSV: Operation = "BNData.ReadCSV";
-const WRITE_CSV: Operation = "BNData.WriteCSV";
+const READ_CSV: Operation = txt::OP_READ_CSV;
+const WRITE_CSV: Operation = txt::OP_WRITE_CSV;
 
 void_member!(
     bn_data_native_check_separator(separator: *const c_char),

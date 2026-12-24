@@ -7,6 +7,7 @@
 //! (`HOST.NativeHandle`), each behind a `Mutex`. A `Statement` shares its
 //! `Connection`'s state, so closing the connection closes the statement.
 
+use bn_core_sqlite::catalog::generated::sqlite as txt;
 use std::sync::Arc;
 
 use bn_core_sqlite::{ConnectionState, PreparedStatement, QueryRows};
@@ -18,17 +19,17 @@ use crate::outcome::{Done, Fail};
 
 define_arc_class!(
     pub(crate) ConnectionValue(Arc<ConnectionState>),
-    c"BNSqlite.Connection",
+    bn_provider_abi::c_text!(txt::CLASS_CONNECTION),
     bn_sqlite_connection_destroy
 );
 define_arc_class!(
     pub(crate) StatementValue(PreparedStatement),
-    c"BNSqlite.Statement",
+    bn_provider_abi::c_text!(txt::CLASS_STATEMENT),
     bn_sqlite_statement_destroy
 );
 define_arc_class!(
     pub(crate) RowsValue(QueryRows),
-    c"BNSqlite.Rows",
+    bn_provider_abi::c_text!(txt::CLASS_ROWS),
     bn_sqlite_rows_destroy
 );
 

@@ -282,6 +282,7 @@ dependencies = [
 name = "bn_core_dispatch"
 version = "0.6.14"
 dependencies = [
+ "bn_catalog",
  "bn_catalog_build",
  "bn_limits",
  "bn_types",
@@ -291,6 +292,7 @@ dependencies = [
 name = "bn_core_ffi"
 version = "0.6.14"
 dependencies = [
+ "bn_catalog_build",
  "libc",
  "libffi",
  "libloading",
@@ -705,6 +707,7 @@ name = "bn_string"
 version = "0.6.14"
 dependencies = [
  "bn_abi",
+ "bn_catalog_build",
  "bn_core_string",
  "bn_provider_abi",
  "bn_thunk_build",

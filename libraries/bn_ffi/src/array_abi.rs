@@ -7,6 +7,7 @@
 //! `POINTER TO T[]` region past the constructor, so every later use of the
 //! pointer asks the host whether the region is still alive.
 
+use bn_core_ffi::catalog::generated::ffi as txt;
 use bn_core_ffi::ffi::{
     CValuePayload, FfiError, Record, RegionLiveness, TYPE_BYTE_ARRAY, TYPE_DOUBLE_ARRAY,
     TYPE_FLOAT_ARRAY, TYPE_INT8_ARRAY, TYPE_INT16_ARRAY, TYPE_INT32_ARRAY, TYPE_INT64_ARRAY,
@@ -97,9 +98,9 @@ fn copy_region<T: RecordClass>(
 ) -> Outcome<()> {
     let ctx = ctx.ok_or(BN_NULL_ARGUMENT)?;
     let pointer = resolve::<HandleClass>(ctx, handle)
-        .ok_or_else(|| invalid(ctx, operation, "invalid handle record"))?;
-    let array =
-        resolve::<T>(ctx, array).ok_or_else(|| invalid(ctx, operation, "invalid array handle"))?;
+        .ok_or_else(|| invalid(ctx, operation, txt::MSG_INVALID_HANDLE_RECORD))?;
+    let array = resolve::<T>(ctx, array)
+        .ok_or_else(|| invalid(ctx, operation, txt::MSG_INVALID_ARRAY_HANDLE))?;
     let address = {
         let held = pointer
             .lock()

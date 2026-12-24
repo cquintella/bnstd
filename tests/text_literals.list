@@ -1,6 +1,3 @@
-libraries/bn_compress/src/compress_abi.rs	identifier	BNCompress.Bytes
-libraries/bn_compress/src/compress_abi.rs	identifier	BNCompress.ZipArchive
-libraries/bn_compress/src/lib.rs	identifier	BNCompress
 libraries/bn_core_data/src/abi.rs	identifier	BNValuePayload
 libraries/bn_core_data/src/data_error.rs	prose	AppendColumns requires frames with equal row counts
 libraries/bn_core_data/src/data_error.rs	prose	AppendRows requires frames with identical column names and ordering
@@ -68,10 +65,6 @@ libraries/bn_core_dispatch/src/error.rs	prose	the {what} was closed by Close
 libraries/bn_core_dispatch/src/error.rs	prose	timed out after {ms} ms
 libraries/bn_core_dispatch/src/error.rs	prose	timeout in milliseconds
 libraries/bn_core_dispatch/src/error.rs	prose	worker count
-libraries/bn_core_dispatch/src/lib.rs	prose	dispatch task panicked
-libraries/bn_core_dispatch/src/lib.rs	prose	output length in bytes
-libraries/bn_core_dispatch/src/lib.rs	prose	the system provides no entropy for ticket identifiers
-libraries/bn_core_dispatch/src/lib.rs	prose	the task failed
 libraries/bn_core_ffi/src/ffi.rs	prose	C string is not valid UTF-8
 libraries/bn_core_ffi/src/ffi.rs	prose	C.String contains embedded NUL
 libraries/bn_core_ffi/src/ffi.rs	prose	Long value {v} out of range for target C long
@@ -81,10 +74,8 @@ libraries/bn_core_ffi/src/ffi.rs	prose	array buffer pointer is null
 libraries/bn_core_ffi/src/ffi.rs	prose	array buffer pointer is null
 libraries/bn_core_ffi/src/ffi.rs	prose	array byte size overflow
 libraries/bn_core_ffi/src/ffi.rs	prose	cannot read from null handle pointer
-libraries/bn_core_ffi/src/ffi.rs	prose	cannot read from null pointer
 libraries/bn_core_ffi/src/ffi.rs	prose	cannot read string from null pointer
 libraries/bn_core_ffi/src/ffi.rs	prose	cannot write to null handle pointer
-libraries/bn_core_ffi/src/ffi.rs	prose	cannot write to null pointer
 libraries/bn_core_ffi/src/ffi.rs	prose	expected Array payload
 libraries/bn_core_ffi/src/ffi.rs	prose	expected Bool payload
 libraries/bn_core_ffi/src/ffi.rs	prose	expected Double payload
@@ -112,7 +103,6 @@ libraries/bn_core_ffi/src/ffi.rs	prose	type code {} cannot be passed as an argum
 libraries/bn_core_ffi/src/ffi.rs	prose	unknown type code: {code}
 libraries/bn_core_ffi/src/ffi.rs	prose	unsupported argument type
 libraries/bn_core_ffi/src/ffi.rs	prose	unsupported result type
-libraries/bn_core_ffi/src/ffi_loader.rs	identifier	BN_LIBRARY_PATH
 libraries/bn_core_ffi/src/ffi_loader.rs	prose	failed to load library at {}: {e}
 libraries/bn_core_ffi/src/ffi_loader.rs	prose	invalid symbol name CString
 libraries/bn_core_ffi/src/ffi_loader.rs	prose	library '{}' not found; tried: {}
@@ -122,329 +112,23 @@ libraries/bn_core_ffi/src/ffi_loader.rs	prose	symbol '{symbol_name}' not found i
 libraries/bn_core_ffi/src/ffi_loader.rs	prose	symbol name cannot be empty or contain NUL
 libraries/bn_core_ffi/src/ffi_loader.rs	prose	system loader failed to load '{filename}': {e}
 libraries/bn_core_ffi/src/ffi_loader.rs	prose	system loader: {filename}
-libraries/bn_core_log/src/error.rs	prose	a closed logger accepts no further operations
-libraries/bn_core_log/src/error.rs	prose	cannot serialize log record: {reason}
-libraries/bn_core_log/src/error.rs	prose	cannot use {value} as the {what}
-libraries/bn_core_log/src/error.rs	prose	log transport failed: {reason}
-libraries/bn_core_log/src/error.rs	prose	logger is closed
-libraries/bn_core_log/src/error.rs	prose	the handle was released or was not created by BNLog
-libraries/bn_core_log/src/error.rs	prose	the logger or fields handle is invalid
-libraries/bn_core_log/src/error.rs	prose	the operation is not available
-libraries/bn_core_log/src/error.rs	prose	the {what} must be from {min} through {max}
-libraries/bn_core_log/src/error.rs	prose	the {what} must have at least 1 byte
-libraries/bn_core_log/src/error.rs	prose	the {what} must not be empty
-libraries/bn_core_log/src/error.rs	prose	the {what} must not exceed {max} bytes
-libraries/bn_core_log/src/error.rs	prose	the {what} of {len} bytes exceeds the maximum of {max} bytes
-libraries/bn_core_log/src/error.rs	prose	{cap} capability is required
-libraries/bn_core_log/src/lib.rs	prose	serialized log record exceeds 64 KiB
-libraries/bn_crypto/src/crypto.rs	identifier	BNCrypto.GenerateKey
-libraries/bn_crypto/src/crypto.rs	identifier	BNCrypto.GenerateKey
-libraries/bn_crypto/src/crypto.rs	identifier	BNCrypto.GenerateNonce
-libraries/bn_crypto/src/crypto_abi.rs	identifier	BNCrypto.EcdsaP256PublicKey
-libraries/bn_crypto/src/crypto_abi.rs	identifier	BNCrypto.EcdsaP256Sign
-libraries/bn_crypto/src/crypto_abi.rs	identifier	BNCrypto.Ed25519PublicKey
-libraries/bn_crypto/src/crypto_abi.rs	identifier	BNCrypto.Ed25519Sign
-libraries/bn_crypto/src/crypto_abi.rs	identifier	BNCrypto.Key
-libraries/bn_crypto/src/crypto_abi.rs	identifier	BNCrypto.MlDsaKeypair
-libraries/bn_crypto/src/crypto_abi.rs	identifier	BNCrypto.MlKemKeypair
-libraries/bn_crypto/src/crypto_asymmetric.rs	identifier	BNCrypto.LoadPrivateKey
-libraries/bn_crypto/src/crypto_asymmetric.rs	identifier	BNCrypto.LoadPrivateKey
-libraries/bn_crypto/src/crypto_asymmetric.rs	identifier	BNCrypto.LoadPrivateKey
-libraries/bn_crypto/src/crypto_asymmetric.rs	identifier	BNCrypto.LoadPrivateKey
-libraries/bn_crypto/src/crypto_asymmetric.rs	identifier	BNCrypto.LoadPublicKey
-libraries/bn_crypto/src/crypto_asymmetric.rs	identifier	BNCrypto.LoadPublicKey
-libraries/bn_crypto/src/crypto_asymmetric.rs	identifier	BNCrypto.LoadPublicKey
-libraries/bn_crypto/src/crypto_asymmetric.rs	identifier	BNCrypto.NewKeyPair
-libraries/bn_crypto/src/crypto_asymmetric.rs	identifier	BNCrypto.NewKeyPair
-libraries/bn_crypto/src/crypto_asymmetric.rs	identifier	BNCrypto.NewKeyPair
-libraries/bn_crypto/src/crypto_asymmetric.rs	identifier	BNCrypto.NewKeyPairFor
-libraries/bn_crypto/src/crypto_asymmetric.rs	identifier	BNCrypto.NewKeyPairWith
-libraries/bn_crypto/src/crypto_asymmetric.rs	identifier	BNCrypto.PrivateKey
-libraries/bn_crypto/src/crypto_asymmetric.rs	identifier	BNCrypto.PublicKey
-libraries/bn_crypto/src/crypto_bytes.rs	identifier	BNCrypto.Bytes
-libraries/bn_crypto/src/crypto_csprng.rs	identifier	BNCrypto.RandomBytes
-libraries/bn_crypto/src/crypto_csprng.rs	identifier	BNCrypto.RandomInt
-libraries/bn_crypto/src/crypto_csprng.rs	identifier	BNCrypto.RandomInt
-libraries/bn_crypto/src/crypto_csprng.rs	identifier	BNCrypto.RandomPassword
-libraries/bn_crypto/src/crypto_csprng.rs	identifier	BNCrypto.RandomToken
-libraries/bn_crypto/src/crypto_envelope.rs	identifier	BNCrypto.DecryptWith
-libraries/bn_crypto/src/crypto_envelope.rs	identifier	BNCrypto.EncryptWith
-libraries/bn_crypto/src/crypto_file.rs	identifier	BNCrypto.DecryptFile
-libraries/bn_crypto/src/crypto_file.rs	identifier	BNCrypto.EncryptFile
-libraries/bn_crypto/src/crypto_file.rs	prose	invalid inPath
-libraries/bn_crypto/src/crypto_file.rs	prose	invalid inPath
-libraries/bn_crypto/src/crypto_file.rs	prose	invalid outPath
-libraries/bn_crypto/src/crypto_file.rs	prose	invalid outPath
-libraries/bn_crypto/src/crypto_file.rs	prose	sync failed
-libraries/bn_crypto/src/crypto_file.rs	prose	write failed
-libraries/bn_crypto/src/crypto_hash.rs	identifier	BNCrypto.Hash
-libraries/bn_crypto/src/crypto_hash.rs	identifier	BNCrypto.HashWith
-libraries/bn_crypto/src/crypto_hash.rs	identifier	BNCrypto.Hasher
-libraries/bn_crypto/src/crypto_hash.rs	identifier	BNCrypto.Hasher.New
-libraries/bn_crypto/src/crypto_hash.rs	identifier	BNCrypto.Hasher.NewWith
-libraries/bn_crypto/src/crypto_mac.rs	identifier	BNCrypto.MacStream
-libraries/bn_crypto/src/crypto_mac.rs	identifier	BNCrypto.MacStream.NewWith
-libraries/bn_crypto/src/crypto_mac.rs	identifier	BNCrypto.MacWith
-libraries/bn_crypto/src/crypto_mac.rs	prose	BLAKE3 keyed MAC requires a 32-byte key
-libraries/bn_crypto/src/crypto_mac.rs	prose	invalid key for HMAC-SHA256
-libraries/bn_crypto/src/crypto_mac.rs	prose	invalid key for HMAC-SHA384
-libraries/bn_crypto/src/crypto_mac.rs	prose	invalid key for HMAC-SHA512
-libraries/bn_crypto/src/crypto_policy.rs	identifier	BNCrypto.HashWith
-libraries/bn_crypto/src/crypto_policy.rs	identifier	BNCrypto.MacWith
-libraries/bn_crypto/src/crypto_policy.rs	identifier	BNCrypto.NewKeyPairWith
-libraries/bn_crypto/src/crypto_secret_abi.rs	identifier	BNCrypto.Secret
-libraries/bn_crypto/src/crypto_secret_abi.rs	identifier	BNCrypto.SecretKey
-libraries/bn_crypto/src/crypto_sign.rs	identifier	BNCrypto.ExportPem
-libraries/bn_crypto/src/crypto_sign.rs	identifier	BNCrypto.ExportPemUnencrypted
-libraries/bn_crypto/src/crypto_sign.rs	identifier	BNCrypto.LoadPrivateKey
-libraries/bn_crypto/src/crypto_sign.rs	identifier	BNCrypto.LoadPublicKey
-libraries/bn_crypto/src/crypto_sign.rs	identifier	BNCrypto.PublicKey.ExportPem
-libraries/bn_crypto/src/crypto_sign.rs	identifier	BNCrypto.Sign
-libraries/bn_crypto/src/crypto_sign.rs	identifier	BNCrypto.SignFile
-libraries/bn_crypto/src/crypto_sign.rs	identifier	BNCrypto.VerifyFile
-libraries/bn_crypto/src/crypto_sign.rs	prose	ENCRYPTED PRIVATE KEY
-libraries/bn_crypto/src/crypto_sign.rs	prose	PRIVATE KEY
-libraries/bn_crypto/src/crypto_sign.rs	prose	PUBLIC KEY
-libraries/bn_crypto/src/lib.rs	identifier	BNCrypto
-libraries/bn_crypto/src/lib.rs	identifier	BNCrypto.binding
-libraries/bn_data/src/dataframe_abi.rs	identifier	BNData.DataFrame.
-libraries/bn_data/src/dataframe_abi.rs	identifier	BNData.DataFrame.
-libraries/bn_data/src/dataframe_abi.rs	identifier	BNData.DataFrame.
-libraries/bn_data/src/dataframe_abi.rs	identifier	BNData.DataFrame.AddBooleanColumn
-libraries/bn_data/src/dataframe_abi.rs	identifier	BNData.DataFrame.AddBooleanColumn
-libraries/bn_data/src/dataframe_abi.rs	identifier	BNData.DataFrame.AddFloatColumn
-libraries/bn_data/src/dataframe_abi.rs	identifier	BNData.DataFrame.AddFloatColumn
-libraries/bn_data/src/dataframe_abi.rs	identifier	BNData.DataFrame.AddIntegerColumn
-libraries/bn_data/src/dataframe_abi.rs	identifier	BNData.DataFrame.AddIntegerColumn
-libraries/bn_data/src/dataframe_abi.rs	identifier	BNData.DataFrame.AddStringColumn
-libraries/bn_data/src/dataframe_abi.rs	identifier	BNData.DataFrame.AddStringColumn
-libraries/bn_data/src/dataframe_abi.rs	identifier	BNData.DataFrame.ColumnName
-libraries/bn_data/src/dataframe_abi.rs	identifier	BNData.DataFrame.ColumnName
-libraries/bn_data/src/dataframe_abi.rs	identifier	BNData.DataFrame.ColumnName
-libraries/bn_data/src/dataframe_abi.rs	identifier	BNData.DataFrame.ColumnName
-libraries/bn_data/src/dataframe_abi.rs	identifier	BNData.DataFrame.GetBoolean
-libraries/bn_data/src/dataframe_abi.rs	identifier	BNData.DataFrame.GetBoolean
-libraries/bn_data/src/dataframe_abi.rs	identifier	BNData.DataFrame.GetBoolean
-libraries/bn_data/src/dataframe_abi.rs	identifier	BNData.DataFrame.GetString
-libraries/bn_data/src/dataframe_abi.rs	identifier	BNData.DataFrame.GetString
-libraries/bn_data/src/dataframe_abi.rs	identifier	BNData.DataFrame.GetString
-libraries/bn_data/src/dataframe_abi.rs	identifier	BNData.DataFrame.GetString
-libraries/bn_data/src/dataframe_abi.rs	identifier	BNData.DataFrame.Reduce
-libraries/bn_data/src/dataframe_abi.rs	identifier	BNData.DataFrame.SetLabel
-libraries/bn_data/src/dataframe_abi.rs	identifier	BNData.DataFrame.SetLabel
-libraries/bn_data/src/dataframe_abi.rs	identifier	BNData.DataFrame.SetLabel
-libraries/bn_data/src/dataframe_abi.rs	prose	out of memory
-libraries/bn_data/src/dataframe_abi.rs	prose	out of memory
-libraries/bn_data/src/dataframe_csv.rs	identifier	BNData.ReadCSV
-libraries/bn_data/src/dataframe_csv.rs	identifier	BNData.ReadCSV
-libraries/bn_data/src/dataframe_csv.rs	identifier	BNData.ReadCSV
-libraries/bn_data/src/dataframe_csv.rs	identifier	BNData.ReadCSV
-libraries/bn_data/src/dataframe_csv.rs	identifier	BNData.ReadCSV
-libraries/bn_data/src/dataframe_csv.rs	identifier	BNData.ReadCSV
-libraries/bn_data/src/dataframe_csv.rs	identifier	BNData.ReadCSV
-libraries/bn_data/src/dataframe_csv.rs	identifier	BNData.ReadCSV
-libraries/bn_data/src/dataframe_csv.rs	identifier	BNData.WriteCSV
-libraries/bn_data/src/dataframe_csv.rs	identifier	BNData.WriteCSV
-libraries/bn_data/src/dataframe_csv.rs	identifier	BNData.WriteCSV
-libraries/bn_data/src/dataframe_csv.rs	identifier	BNData.WriteCSV
-libraries/bn_data/src/dataframe_csv.rs	identifier	BNData.WriteCSV
-libraries/bn_data/src/dataframe_csv.rs	prose	file error status {status}
-libraries/bn_data/src/dataframe_csv.rs	prose	file error status {status}
-libraries/bn_data/src/dataframe_na_abi.rs	identifier	BNData.DataFrame.CountNA
-libraries/bn_data/src/dataframe_na_abi.rs	identifier	BNData.DataFrame.DropNA
-libraries/bn_data/src/dataframe_na_abi.rs	identifier	BNData.DataFrame.FillNA
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.AppendColumns
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.AppendColumns
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.AppendColumns
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.AppendColumns
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.AppendRows
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.AppendRows
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.AppendRows
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.AppendRows
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.ConvertToFloat
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.ConvertToInteger
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.CopyFloat
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.CopyFloat
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.CopyFloat
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.CopyFloat
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.CopyInteger
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.Join
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.Join
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.Join
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.Join
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.Join
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.Select
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.Select
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.Select
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.Select
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.Slice
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.Slice
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.Slice
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.Transpose
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.Transpose
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.Transpose
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.ZScore
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.ZScore
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.ZScore
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.ZScore
-libraries/bn_data/src/dataframe_ops.rs	identifier	BNData.DataFrame.ZScore
-libraries/bn_data/src/lib.rs	identifier	BNData
-libraries/bn_dispatch/src/dispatch_abi.rs	identifier	BNDispatch.Queue
-libraries/bn_dispatch/src/dispatch_abi.rs	identifier	BNDispatch.Queue.Async
 libraries/bn_dispatch/src/dispatch_abi.rs	identifier	BNDispatch.Queue.Async
 libraries/bn_dispatch/src/dispatch_abi.rs	identifier	BNDispatch.Queue.Auto
 libraries/bn_dispatch/src/dispatch_abi.rs	identifier	BNDispatch.Queue.Close
 libraries/bn_dispatch/src/dispatch_abi.rs	identifier	BNDispatch.Queue.Concurrent
-libraries/bn_dispatch/src/dispatch_abi.rs	identifier	BNDispatch.Queue.Create
 libraries/bn_dispatch/src/dispatch_abi.rs	identifier	BNDispatch.Queue.Join
 libraries/bn_dispatch/src/dispatch_abi.rs	identifier	BNDispatch.Ticket
 libraries/bn_dispatch/src/dispatch_abi.rs	identifier	BNDispatch.Ticket.Cancel
-libraries/bn_dispatch/src/dispatch_abi.rs	identifier	BNDispatch.Ticket.Cancel
-libraries/bn_dispatch/src/dispatch_abi.rs	identifier	BNDispatch.Ticket.Error
 libraries/bn_dispatch/src/dispatch_abi.rs	identifier	BNDispatch.Ticket.Error
 libraries/bn_dispatch/src/dispatch_abi.rs	identifier	BNDispatch.Ticket.Wait
-libraries/bn_dispatch/src/dispatch_sync.rs	prose	number of barrier parties
-libraries/bn_dispatch/src/dispatch_sync.rs	prose	number of semaphore permits
-libraries/bn_dispatch/src/dispatch_sync.rs	prose	the system reports no processor count
-libraries/bn_dispatch/src/dispatch_sync.rs	prose	timeout in milliseconds
-libraries/bn_dispatch/src/dispatch_sync.rs	prose	worker count
 libraries/bn_dispatch/src/dispatch_sync_abi.rs	identifier	BNDispatch.Barrier
 libraries/bn_dispatch/src/dispatch_sync_abi.rs	identifier	BNDispatch.Barrier.New
-libraries/bn_dispatch/src/dispatch_sync_abi.rs	identifier	BNDispatch.Barrier.Wait
 libraries/bn_dispatch/src/dispatch_sync_abi.rs	identifier	BNDispatch.Group
-libraries/bn_dispatch/src/dispatch_sync_abi.rs	identifier	BNDispatch.Group.Leave
 libraries/bn_dispatch/src/dispatch_sync_abi.rs	identifier	BNDispatch.Group.New
-libraries/bn_dispatch/src/dispatch_sync_abi.rs	identifier	BNDispatch.Group.Wait
 libraries/bn_dispatch/src/dispatch_sync_abi.rs	identifier	BNDispatch.Mutex
-libraries/bn_dispatch/src/dispatch_sync_abi.rs	identifier	BNDispatch.Mutex.Lock
 libraries/bn_dispatch/src/dispatch_sync_abi.rs	identifier	BNDispatch.Mutex.New
-libraries/bn_dispatch/src/dispatch_sync_abi.rs	identifier	BNDispatch.Mutex.Unlock
 libraries/bn_dispatch/src/dispatch_sync_abi.rs	identifier	BNDispatch.Semaphore
-libraries/bn_dispatch/src/dispatch_sync_abi.rs	identifier	BNDispatch.Semaphore.Acquire
 libraries/bn_dispatch/src/dispatch_sync_abi.rs	identifier	BNDispatch.Semaphore.New
-libraries/bn_dispatch/src/dispatch_sync_abi.rs	identifier	BNDispatch.Semaphore.Release
-libraries/bn_dispatch/src/lib.rs	identifier	BNDispatch
-libraries/bn_dispatch/src/lib.rs	identifier	BNDispatch.binding
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Args
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Args
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Args
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Args
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Args
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Bool
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Bool
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Bool
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.ByteArray
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.ByteArray
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Double
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Double
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Double
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.DoubleArray
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.DoubleArray
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Float
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Float
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Float
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.FloatArray
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.FloatArray
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Handle
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Handle
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Handle
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Handle
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Handle
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.HandleResult
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.HandleResult
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.HandleResult
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.HandleResult
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.HandleResult
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Int
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Int
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Int
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Int16
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Int16
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Int16
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Int16Array
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Int16Array
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Int32
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Int32
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Int32
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Int32Array
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Int32Array
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Int64
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Int64
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Int64
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Int64Array
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Int64Array
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Int8
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Int8
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Int8
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Int8Array
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Int8Array
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Long
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Long
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Long
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.SizeT
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.SizeT
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.SizeT
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.String
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.String
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.UInt
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.UInt
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.UInt
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.UInt16
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.UInt16
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.UInt16
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.UInt16Array
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.UInt16Array
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.UInt32
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.UInt32
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.UInt32
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.UInt32Array
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.UInt32Array
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.UInt64
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.UInt64
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.UInt64
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.UInt64Array
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.UInt64Array
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.UInt8
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.UInt8
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.UInt8
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.ULong
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.ULong
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.ULong
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Void
-libraries/bn_ffi/src/ffi_abi.rs	identifier	BNFfi.Void
-libraries/bn_ffi/src/ffi_abi.rs	prose	invalid args handle
-libraries/bn_ffi/src/ffi_abi.rs	prose	invalid array handle
-libraries/bn_ffi/src/ffi_abi.rs	prose	invalid array handle
-libraries/bn_ffi/src/ffi_abi.rs	prose	invalid handle record
-libraries/bn_ffi/src/ffi_abi.rs	prose	invalid handle record
-libraries/bn_ffi/src/ffi_abi.rs	prose	invalid null or non-UTF8 library name
-libraries/bn_ffi/src/ffi_abi.rs	prose	invalid null or non-UTF8 symbol name
-libraries/bn_ffi/src/ffi_abi.rs	prose	invalid result handle
-libraries/bn_ffi/src/ffi_abi.rs	prose	out of memory
-libraries/bn_ffi/src/lib.rs	identifier	BNFfi
-libraries/bn_ffi/src/lib.rs	identifier	BNFfi.binding
-libraries/bn_math/src/lib.rs	identifier	BNMath
-libraries/bn_sqlite/src/lib.rs	identifier	BNSqlite
-libraries/bn_sqlite/src/sqlite_abi.rs	identifier	BNSqlite.Connection
-libraries/bn_sqlite/src/sqlite_abi.rs	identifier	BNSqlite.Connection.Begin
-libraries/bn_sqlite/src/sqlite_abi.rs	identifier	BNSqlite.Connection.Close
-libraries/bn_sqlite/src/sqlite_abi.rs	identifier	BNSqlite.Connection.Commit
-libraries/bn_sqlite/src/sqlite_abi.rs	identifier	BNSqlite.Connection.Exec
-libraries/bn_sqlite/src/sqlite_abi.rs	identifier	BNSqlite.Connection.Exec
-libraries/bn_sqlite/src/sqlite_abi.rs	identifier	BNSqlite.Connection.Query
-libraries/bn_sqlite/src/sqlite_abi.rs	identifier	BNSqlite.Connection.Rollback
-libraries/bn_sqlite/src/sqlite_abi.rs	identifier	BNSqlite.Open
-libraries/bn_sqlite/src/sqlite_abi.rs	identifier	BNSqlite.OpenExisting
-libraries/bn_sqlite/src/sqlite_abi.rs	identifier	BNSqlite.OpenReadOnly
-libraries/bn_sqlite/src/sqlite_abi.rs	prose	failed to register DataFrame handle
-libraries/bn_sqlite/src/sqlite_abi.rs	prose	failed to register connection handle
-libraries/bn_sqlite/src/sqlite_abi.rs	prose	invalid null or non-UTF8 SQL string
-libraries/bn_sqlite/src/sqlite_abi.rs	prose	invalid null or non-UTF8 SQL string
-libraries/bn_sqlite/src/sqlite_abi.rs	prose	invalid null or non-UTF8 path string
-libraries/bn_sqlite/src/sqlite_abi.rs	prose	null call context
-libraries/bn_sqlite/src/sqlite_abi.rs	prose	null host table
-libraries/bn_sqlite/src/sqlite_abi.rs	prose	null out_frame pointer
-libraries/bn_sqlite/src/sqlite_abi.rs	prose	null out_handle pointer
 libraries/bn_web/src/http.rs	prose	BNWeb handler
 libraries/bn_web/src/http.rs	prose	GET, HEAD
 libraries/bn_web/src/http.rs	prose	TLS configuration must advertise h2 or http/1.1
@@ -543,15 +227,10 @@ libraries/bn_web/src/web/static_files.rs	prose	static path is not a directory
 libraries/bn_web/src/web/static_files.rs	prose	text/css; charset=utf-8
 libraries/bn_web/src/web/static_files.rs	prose	text/html; charset=utf-8
 libraries/bn_web/src/web/static_files.rs	prose	text/plain; charset=utf-8
-libraries/bn_web/src/web_abi.rs	identifier	BNCrypto.Bytes
-libraries/bn_web/src/web_abi.rs	identifier	BNDispatch.Queue
-libraries/bn_web/src/web_abi.rs	identifier	BNLog.Logger
 libraries/bn_web/src/web_abi.rs	identifier	BNWeb
-libraries/bn_web/src/web_abi.rs	identifier	BNWeb.ACL
 libraries/bn_web/src/web_abi.rs	identifier	BNWeb.Client
 libraries/bn_web/src/web_abi.rs	identifier	BNWeb.ClientReply
 libraries/bn_web/src/web_abi.rs	identifier	BNWeb.CookieJar
-libraries/bn_web/src/web_abi.rs	identifier	BNWeb.EgressPolicy
 libraries/bn_web/src/web_abi.rs	identifier	BNWeb.Fields
 libraries/bn_web/src/web_abi.rs	identifier	BNWeb.Form
 libraries/bn_web/src/web_abi.rs	identifier	BNWeb.HeaderValues
@@ -570,10 +249,8 @@ libraries/bn_web/src/web_abi.rs	prose	invalid cookie name
 libraries/bn_web/src/web_abi.rs	prose	invalid cookie name
 libraries/bn_web/src/web_abi.rs	prose	invalid cookie name or value
 libraries/bn_web/src/web_abi.rs	prose	invalid header name
-libraries/bn_web/src/web_abi.rs	prose	invalid header name
 libraries/bn_web/src/web_abi.rs	prose	invalid param name
 libraries/bn_web/src/web_abi.rs	prose	invalid string
-libraries/bn_web/src/web_abi.rs	prose	request closed
 libraries/bn_web/src/web_abi.rs	prose	request closed
 libraries/bn_web/src/web_abi.rs	prose	request closed
 libraries/bn_web/src/web_abi.rs	prose	request closed
@@ -598,13 +275,8 @@ libraries/bn_web/src/web_abi/server.rs	prose	server closed
 libraries/bn_web/src/web_abi/server.rs	prose	server closed
 libraries/bn_web/src/web_abi/server.rs	prose	server closed
 libraries/bn_web/src/web_abi/server.rs	prose	server closed
-libraries/bn_web/src/web_abi/services.rs	identifier	BNLog.Logger
-libraries/bn_web/src/web_abi/services.rs	prose	ACL closed
-libraries/bn_web/src/web_abi/services.rs	prose	ACL closed
 libraries/bn_web/src/web_abi/services.rs	prose	cookie jar closed
 libraries/bn_web/src/web_abi/services.rs	prose	cookie jar closed
-libraries/bn_web/src/web_abi/services.rs	prose	invalid CIDR network
-libraries/bn_web/src/web_abi/services.rs	prose	invalid CIDR network
 libraries/bn_web/src/web_abi/services.rs	prose	invalid argument
 libraries/bn_web/src/web_abi/services.rs	prose	invalid cookie name or val
 libraries/bn_web/src/web_abi/services.rs	prose	invalid id

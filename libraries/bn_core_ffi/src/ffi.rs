@@ -23,6 +23,7 @@
 //! invocation using libffi and libloading. The `bn_ffi` provider serves the
 //! interpreter and compiled programs with this one implementation.
 
+use crate::catalog::generated::ffi as txt;
 use std::{
     ffi::{CStr, CString, c_char, c_void},
     path::PathBuf,
@@ -46,7 +47,7 @@ pub const ERROR_VALUE_OUT_OF_RANGE: i32 = 6;
 pub const ERROR_INVALID_STRING: i32 = 7;
 pub const ERROR_INVALID_UTF8: i32 = 8;
 pub const MSG_ARRAY_BYTE_SIZE_OVERFLOW: &str = "array byte size overflow";
-pub const MSG_REGION_RELEASED: &str = "the array region was released";
+pub const MSG_REGION_RELEASED: &str = txt::MSG_THE_ARRAY_REGION_WAS_RELEASED;
 
 // Type codes for C.* classes.
 pub const TYPE_INT8: u32 = 1;

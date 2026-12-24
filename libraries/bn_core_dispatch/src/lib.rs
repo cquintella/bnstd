@@ -17,6 +17,7 @@
     reason = "DEC-55 tier 3"
 )]
 
+use crate::catalog::generated::dispatch as txt;
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -33,6 +34,7 @@ pub const CANCELLED: i32 = 4;
 pub mod codes {
     include!(concat!(env!("OUT_DIR"), "/module_constants.rs"));
 }
+pub mod catalog;
 pub mod error;
 mod thread_budget;
 pub use error::{
@@ -207,7 +209,9 @@ impl Queue {
             let started = std::thread::Builder::new()
                 .name("bn-dispatch".into())
                 .spawn(move || worker.shared.work())
-                .map_err(|_| DispatchFailure::Unavailable("the system refuses another thread"))?;
+                .map_err(|_| {
+                    DispatchFailure::Unavailable(txt::MSG_THE_SYSTEM_REFUSES_ANOTHER_THREAD)
+                })?;
             locked(&queue.inner.workers).push(started);
         }
         Ok(queue)

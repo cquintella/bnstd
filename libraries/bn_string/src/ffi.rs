@@ -13,6 +13,7 @@
     reason = "C ABI callers own output slots"
 )]
 
+use crate::catalog::generated::string as txt;
 use std::ffi::{CStr, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
@@ -30,9 +31,9 @@ use crate::host::{
 };
 
 /// Qualified ARC class name for `BNString.String`.
-const STRING_CLASS: &CStr = c"BNString.String";
+const STRING_CLASS: &CStr = bn_provider_abi::c_text!(txt::CLASS_STRING);
 /// Qualified ARC class name for `BNString.Tokenizer`.
-const TOKENIZER_CLASS: &CStr = c"BNString.Tokenizer";
+const TOKENIZER_CLASS: &CStr = bn_provider_abi::c_text!(txt::CLASS_TOKENIZER);
 
 /// Tag constants shared with `BNString.bn` for `ToNumber`.
 const NUMBER_KIND_NA: i32 = 0;

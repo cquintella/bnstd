@@ -9,6 +9,7 @@
 //! `bn_provider_abi::host_file` so `HOST.FileSystem` governs all paths and
 //! failed transfers leave no partial file behind.
 
+use crate::catalog::generated::web as txt;
 use std::ffi::c_char;
 use std::io::Write as _;
 
@@ -32,7 +33,7 @@ fn map_host_file_error(err: HostFileError) -> WebFailure {
     let io_err = err.into_io_error();
     match io_err.kind() {
         std::io::ErrorKind::AlreadyExists => {
-            WebFailure::AlreadyExists("destination file already exists".into())
+            WebFailure::AlreadyExists(txt::MSG_DESTINATION_FILE_ALREADY_EXISTS.into())
         }
         std::io::ErrorKind::NotFound => WebFailure::NotFound(io_err.to_string()),
         _ => WebFailure::FileFailed(io_err.to_string()),
@@ -78,7 +79,7 @@ fn client_put_file(
         return record_failure(
             ctx,
             operation,
-            &WebFailure::InvalidArgument("invalid url or path".into()),
+            &WebFailure::InvalidArgument(txt::MSG_INVALID_URL_OR_PATH.into()),
         );
     };
     if let Err(err) = super::active_client(ctx, client_handle) {
@@ -87,21 +88,21 @@ fn client_put_file(
     let body_limit = crate::web_limits().max_body_bytes;
     let file_bytes = match with_ctx(ctx, |c| {
         let Some(c) = c else {
-            return Err(WebFailure::FileFailed("missing host context".into()));
+            return Err(WebFailure::FileFailed(txt::MSG_MISSING_HOST_CONTEXT.into()));
         };
         read_static_with_ctx(c, std::path::Path::new(&path_str), body_limit)
             .map(|file| file.bytes)
             .map_err(|err| match err {
-                crate::web::static_files::StaticFileError::NotFound => {
-                    WebFailure::NotFound(format!("file not found: {path_str}"))
-                }
+                crate::web::static_files::StaticFileError::NotFound => WebFailure::NotFound(
+                    crate::catalog::fill("msg.file_missing", &[("path", &path_str)]),
+                ),
                 crate::web::static_files::StaticFileError::TooLarge => WebFailure::TooLarge {
                     what: crate::web_error::SizeLimit::RequestBody,
                     limit: body_limit,
                 },
-                crate::web::static_files::StaticFileError::Forbidden => {
-                    WebFailure::FileFailed(format!("file denied by policy: {path_str}"))
-                }
+                crate::web::static_files::StaticFileError::Forbidden => WebFailure::FileFailed(
+                    crate::catalog::fill("msg.file_denied", &[("path", &path_str)]),
+                ),
                 crate::web::static_files::StaticFileError::Io(msg) => WebFailure::FileFailed(msg),
             })
     }) {
@@ -142,7 +143,7 @@ fn client_download(
         return record_failure(
             ctx,
             operation,
-            &WebFailure::InvalidArgument("invalid url or path".into()),
+            &WebFailure::InvalidArgument(txt::MSG_INVALID_URL_OR_PATH.into()),
         );
     };
     let max_bytes = match crate::web::client::body_maximum(i64::from(maximum)) {
@@ -208,7 +209,7 @@ fn client_download(
     }
     let write_res = with_ctx(ctx, |c| {
         let Some(c) = c else {
-            return Err(WebFailure::FileFailed("missing host context".into()));
+            return Err(WebFailure::FileFailed(txt::MSG_MISSING_HOST_CONTEXT.into()));
         };
         if append_existing {
             write_staged_file(c, &path_str, true, &[&existing, &reply.body])

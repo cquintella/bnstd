@@ -1,3 +1,4 @@
+use crate::catalog::generated::web as txt;
 use std::sync::{Arc, OnceLock};
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -40,7 +41,7 @@ impl ServerCertVerifier for OptionsCertVerifier {
                     rustls::CertificateError::Other(rustls::OtherError(Arc::new(
                         std::io::Error::new(
                             std::io::ErrorKind::PermissionDenied,
-                            "TLS certificate does not match any configured SHA-256 pin",
+                            txt::MSG_TLS_CERTIFICATE_DOES_NOT_MATCH_ANY_CONFIGURED_SHA,
                         ),
                     ))),
                 ));
@@ -115,7 +116,7 @@ pub(crate) fn client_config_for(
 
     if only_tls12 {
         return Err(crate::web_error::WebFailure::Unavailable(
-            "TLS 1.2 is not enabled in this TLS 1.3-only build".into(),
+            txt::MSG_TLS_1_2_IS_NOT_ENABLED_IN_THIS.into(),
         ));
     }
 
@@ -133,8 +134,9 @@ pub(crate) fn client_config_for(
         let verifier = rustls::client::WebPkiServerVerifier::builder(roots)
             .build()
             .map_err(|error| {
-                crate::web_error::WebFailure::TlsHandshakeFailed(format!(
-                    "failed to build TLS verifier: {error}"
+                crate::web_error::WebFailure::TlsHandshakeFailed(crate::catalog::fill(
+                    "msg.tls_verifier_failed",
+                    &[("error", &error)],
                 ))
             })?;
         Some(verifier)

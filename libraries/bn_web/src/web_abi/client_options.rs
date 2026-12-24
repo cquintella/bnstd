@@ -6,6 +6,7 @@
 //! C ABI exports for `TLSClientConfig`, `Proxy`, `RetryPolicy`, and
 //! `Client.NewUnverified` / `Client.Use*` options (WEB-OPTIONS-1).
 
+use crate::catalog::generated::web as txt;
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::{Arc, Mutex};
 
@@ -17,9 +18,10 @@ use super::{
     with_arc, write_handle,
 };
 
-pub(crate) const TLS_CLIENT_CONFIG_ARC_CLASS: &CStr = c"BNWeb.TLSClientConfig";
-pub(crate) const PROXY_ARC_CLASS: &CStr = c"BNWeb.Proxy";
-pub(crate) const RETRY_POLICY_ARC_CLASS: &CStr = c"BNWeb.RetryPolicy";
+pub(crate) const TLS_CLIENT_CONFIG_ARC_CLASS: &CStr =
+    bn_provider_abi::c_text!(txt::CLASS_TLS_CLIENT_CONFIG);
+pub(crate) const PROXY_ARC_CLASS: &CStr = bn_provider_abi::c_text!(txt::CLASS_PROXY);
+pub(crate) const RETRY_POLICY_ARC_CLASS: &CStr = bn_provider_abi::c_text!(txt::CLASS_RETRY_POLICY);
 
 const MAX_RETRY_ATTEMPTS: i32 = 10;
 const MAX_RETRY_DELAY_MS: i32 = 60_000;
@@ -105,7 +107,7 @@ fn parse_proxy(
             .strip_prefix("socks5h://")
             .or_else(|| trimmed.strip_prefix("socks5://")),
     }
-    .ok_or_else(|| WebFailure::InvalidUrl("unsupported proxy URL scheme".into()))?;
+    .ok_or_else(|| WebFailure::InvalidUrl(txt::MSG_UNSUPPORTED_PROXY_URL_SCHEME.into()))?;
     let authority = rest.split(['/', '?']).next().unwrap_or("");
     let default_port = match kind {
         ProxyKind::Http => 8080,
@@ -242,14 +244,14 @@ fn tls_config_add_pin(
         return record_failure(
             ctx,
             operation,
-            &WebFailure::InvalidArgument("pin digest handle is not live".into()),
+            &WebFailure::InvalidArgument(txt::MSG_PIN_DIGEST_HANDLE_IS_NOT_LIVE.into()),
         );
     };
     let Ok(pin): Result<[u8; SHA256_BYTES], _> = bytes.try_into() else {
         return record_failure(
             ctx,
             operation,
-            &WebFailure::InvalidArgument("TLS pin digest must be 32 bytes (SHA-256)".into()),
+            &WebFailure::InvalidArgument(txt::MSG_TLS_PIN_DIGEST_MUST_BE_32_BYTES_SHA.into()),
         );
     };
     let Some(mut next) =
@@ -258,7 +260,7 @@ fn tls_config_add_pin(
         return record_failure(
             ctx,
             operation,
-            &WebFailure::Closed("TLSClientConfig handle is not live".into()),
+            &WebFailure::Closed(txt::MSG_TLSCLIENTCONFIG_HANDLE_IS_NOT_LIVE.into()),
         );
     };
     next.pins.push(pin);
@@ -331,7 +333,7 @@ fn create_proxy_checked(
         return record_failure(
             ctx,
             operation,
-            &WebFailure::InvalidUrl("invalid proxy URL".into()),
+            &WebFailure::InvalidUrl(txt::MSG_INVALID_PROXY_URL.into()),
         );
     };
     let parsed = match parse_proxy(&url_str, kind, basic_auth) {
@@ -364,7 +366,7 @@ pub extern "C" fn bn_web_proxy_http_basic(
             return record_failure(
                 ctx,
                 "Proxy.HttpBasic",
-                &WebFailure::InvalidArgument("invalid proxy credentials".into()),
+                &WebFailure::InvalidArgument(txt::MSG_INVALID_PROXY_CREDENTIALS.into()),
             );
         };
         let encoded = base64_encode(format!("{u}:{p}").as_bytes());
@@ -467,7 +469,7 @@ pub extern "C" fn bn_web_retry_policy_on_transport(
                 ctx,
                 "RetryPolicy.OnTransport",
                 &WebFailure::InvalidArgument(
-                    "retry attempts must be 1..=10 and delayMs 0..=60000".into(),
+                    txt::MSG_RETRY_ATTEMPTS_MUST_BE_1_10_AND_DELAYMS.into(),
                 ),
             );
         }
@@ -540,7 +542,7 @@ pub extern "C" fn bn_web_client_use_proxy(
             return record_failure(
                 ctx,
                 "Client.UseProxy",
-                &WebFailure::InvalidArgument("proxy handle is not live or valid".into()),
+                &WebFailure::InvalidArgument(txt::MSG_PROXY_HANDLE_IS_NOT_LIVE_OR_VALID.into()),
             );
         };
         mutate_open_client(ctx, "Client.UseProxy", client_handle, |opts| {
@@ -565,7 +567,7 @@ pub extern "C" fn bn_web_client_use_cookies(
             return record_failure(
                 ctx,
                 "Client.UseCookies",
-                &WebFailure::Closed("cookie jar handle is not live".into()),
+                &WebFailure::Closed(txt::MSG_COOKIE_JAR_HANDLE_IS_NOT_LIVE.into()),
             );
         };
         mutate_open_client(ctx, "Client.UseCookies", client_handle, |opts| {
@@ -589,7 +591,7 @@ pub extern "C" fn bn_web_client_use_tls(
             return record_failure(
                 ctx,
                 "Client.UseTLS",
-                &WebFailure::Closed("TLSClientConfig handle is not live".into()),
+                &WebFailure::Closed(txt::MSG_TLSCLIENTCONFIG_HANDLE_IS_NOT_LIVE.into()),
             );
         };
         mutate_open_client(ctx, "Client.UseTLS", client_handle, |opts| {
@@ -611,7 +613,7 @@ pub extern "C" fn bn_web_client_use_retry(
             return record_failure(
                 ctx,
                 "Client.UseRetry",
-                &WebFailure::Closed("RetryPolicy handle is not live".into()),
+                &WebFailure::Closed(txt::MSG_RETRYPOLICY_HANDLE_IS_NOT_LIVE.into()),
             );
         };
         mutate_open_client(ctx, "Client.UseRetry", client_handle, |opts| {
@@ -632,8 +634,7 @@ pub extern "C" fn bn_web_client_use_addresses(
                 ctx,
                 "Client.UseAddresses",
                 &WebFailure::InvalidArgument(
-                    "address family must be ADDRESS_ANY (0), ADDRESS_IPV4 (1), or ADDRESS_IPV6 (2)"
-                        .into(),
+                    txt::MSG_ADDRESS_FAMILY_MUST_BE_ADDRESS_ANY_0_ADDRESS.into(),
                 ),
             );
         }

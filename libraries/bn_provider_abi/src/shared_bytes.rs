@@ -10,6 +10,7 @@
 //! header + vtable ensures Rust-repr types (`Mutex`, `Vec`) and CRT allocators
 //! never cross a dynamic library boundary.
 
+use crate::catalog::generated::provider as txt;
 use std::ffi::{CStr, c_void};
 use std::sync::Mutex;
 use std::sync::atomic::{Ordering, compiler_fence};
@@ -18,7 +19,7 @@ use crate::abi_types::bn_ctx;
 use crate::host::{destroy_arc_payload, register_arc_payload, resolve_arc_ref};
 
 /// Host ARC class name for `BNCrypto.Bytes`.
-pub const CRYPTO_BYTES_ARC_CLASS: &CStr = c"BNCrypto.Bytes";
+pub const CRYPTO_BYTES_ARC_CLASS: &CStr = crate::c_text!(txt::CLASS_BYTES);
 
 /// Magic tag identifying a valid [`SharedBytesHeader`] (`"BNBYTES1"`).
 const SHARED_BYTES_MAGIC: u64 = 0x424E_4259_5445_5331;

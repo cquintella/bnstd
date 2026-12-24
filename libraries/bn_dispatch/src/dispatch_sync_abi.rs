@@ -7,6 +7,7 @@
 //! `Barrier`, `Semaphore`, `Mutex`) using `bn_provider_abi::arc` for
 //! panic-safe, alignment-checked host ARC lifecycle.
 
+use bn_core_dispatch::catalog::generated::dispatch as txt;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
@@ -104,7 +105,7 @@ pub extern "C" fn bn_dispatch_group_enter(
 ) -> BNDispatchStatus {
     with_handle::<GroupHandle, _>(
         ctx,
-        "BNDispatch.Group.Enter",
+        txt::OP_GROUP_ENTER,
         group,
         |held| &held.0,
         |_ctx, group| {
@@ -123,10 +124,10 @@ pub extern "C" fn bn_dispatch_group_leave(
 ) -> BNDispatchStatus {
     with_handle::<GroupHandle, _>(
         ctx,
-        "BNDispatch.Group.Leave",
+        txt::OP_GROUP_LEAVE,
         group,
         |held| &held.0,
-        |ctx, group| status(ctx, "BNDispatch.Group.Leave", group.leave()),
+        |ctx, group| status(ctx, txt::OP_GROUP_LEAVE, group.leave()),
     )
 }
 
@@ -140,16 +141,10 @@ pub extern "C" fn bn_dispatch_group_wait(
 ) -> BNDispatchStatus {
     with_handle::<GroupHandle, _>(
         ctx,
-        "BNDispatch.Group.Wait",
+        txt::OP_GROUP_WAIT,
         group,
         |held| &held.0,
-        |ctx, group| {
-            status(
-                ctx,
-                "BNDispatch.Group.Wait",
-                group.wait(i128::from(timeout_ms)),
-            )
-        },
+        |ctx, group| status(ctx, txt::OP_GROUP_WAIT, group.wait(i128::from(timeout_ms))),
     )
 }
 
@@ -183,7 +178,7 @@ pub extern "C" fn bn_dispatch_barrier_wait(
     }
     with_handle::<BarrierHandle, _>(
         ctx,
-        "BNDispatch.Barrier.Wait",
+        txt::OP_BARRIER_WAIT,
         barrier,
         |held| &held.0,
         |ctx, barrier| {
@@ -192,7 +187,7 @@ pub extern "C" fn bn_dispatch_barrier_wait(
                     // SAFETY: `out_last` was validated above and remains writable.
                     unsafe { write_out_slot(out_last, i32::from(last)) }
                 }
-                Err(failure) => failed(ctx, "BNDispatch.Barrier.Wait", &failure),
+                Err(failure) => failed(ctx, txt::OP_BARRIER_WAIT, &failure),
             }
         },
     )
@@ -222,13 +217,13 @@ pub extern "C" fn bn_dispatch_semaphore_acquire(
 ) -> BNDispatchStatus {
     with_handle::<SemaphoreHandle, _>(
         ctx,
-        "BNDispatch.Semaphore.Acquire",
+        txt::OP_SEMAPHORE_ACQUIRE,
         semaphore,
         |held| &held.0,
         |ctx, semaphore| {
             status(
                 ctx,
-                "BNDispatch.Semaphore.Acquire",
+                txt::OP_SEMAPHORE_ACQUIRE,
                 semaphore.acquire(i128::from(timeout_ms)),
             )
         },
@@ -244,10 +239,10 @@ pub extern "C" fn bn_dispatch_semaphore_release(
 ) -> BNDispatchStatus {
     with_handle::<SemaphoreHandle, _>(
         ctx,
-        "BNDispatch.Semaphore.Release",
+        txt::OP_SEMAPHORE_RELEASE,
         semaphore,
         |held| &held.0,
-        |ctx, semaphore| status(ctx, "BNDispatch.Semaphore.Release", semaphore.release()),
+        |ctx, semaphore| status(ctx, txt::OP_SEMAPHORE_RELEASE, semaphore.release()),
     )
 }
 
@@ -276,13 +271,14 @@ pub extern "C" fn bn_dispatch_mutex_lock(
 ) -> BNDispatchStatus {
     with_handle::<MutexHandle, _>(
         ctx,
-        "BNDispatch.Mutex.Lock",
+        txt::OP_MUTEX_LOCK,
         mutex,
         |held| &held.0,
         |ctx, mutex| {
-            const OPERATION: &str = "BNDispatch.Mutex.Lock";
+            const OPERATION: &str = txt::OP_MUTEX_LOCK;
             let Some(copy) = holder(ctx) else {
-                let failure = DispatchFailure::Unavailable("the host names no holder of the lock");
+                let failure =
+                    DispatchFailure::Unavailable(txt::MSG_THE_HOST_NAMES_NO_HOLDER_OF_THE_LOCK);
                 return failed(ctx, OPERATION, &failure);
             };
             let outcome = mutex.lock(copy, i128::from(timeout_ms));
@@ -306,7 +302,7 @@ pub extern "C" fn bn_dispatch_mutex_unlock(
 ) -> BNDispatchStatus {
     with_handle::<MutexHandle, _>(
         ctx,
-        "BNDispatch.Mutex.Unlock",
+        txt::OP_MUTEX_UNLOCK,
         mutex,
         |held| &held.0,
         |ctx, mutex| {
@@ -318,7 +314,7 @@ pub extern "C" fn bn_dispatch_mutex_unlock(
             {
                 held.retain(|other| !std::ptr::eq(other.as_ptr(), Arc::as_ptr(mutex)));
             }
-            status(ctx, "BNDispatch.Mutex.Unlock", outcome)
+            status(ctx, txt::OP_MUTEX_UNLOCK, outcome)
         },
     )
 }

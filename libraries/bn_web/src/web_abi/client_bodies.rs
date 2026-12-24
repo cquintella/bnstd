@@ -9,6 +9,7 @@ use super::{
     FIELDS_ARC_CLASS, FORM_ARC_CLASS, WebFailure, bn_ctx, c_char, guarded, read_crypto_bytes,
     record_failure, string_text, with_arc,
 };
+use crate::catalog::generated::web as txt;
 
 use super::client_transfer::do_client_transfer;
 
@@ -82,7 +83,7 @@ fn send_bytes(
             return record_failure(
                 ctx,
                 operation,
-                &WebFailure::Closed("bytes handle is not live".into()),
+                &WebFailure::Closed(txt::MSG_BYTES_HANDLE_IS_NOT_LIVE.into()),
             );
         };
         let ct = string_text(ctx, content_type);
@@ -129,7 +130,7 @@ fn send_fields(
             return record_failure(
                 ctx,
                 operation,
-                &WebFailure::Closed("fields handle is not live".into()),
+                &WebFailure::Closed(txt::MSG_FIELDS_HANDLE_IS_NOT_LIVE.into()),
             );
         };
         do_client_transfer(
@@ -213,7 +214,7 @@ fn client_post_form(
         return record_failure(
             ctx,
             operation,
-            &WebFailure::Closed("form handle is not live".into()),
+            &WebFailure::Closed(txt::MSG_FORM_HANDLE_IS_NOT_LIVE.into()),
         );
     };
     if !form_value.files.is_empty() && !super::allows_filesystem(ctx) {

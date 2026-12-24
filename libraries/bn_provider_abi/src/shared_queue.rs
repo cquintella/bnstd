@@ -9,6 +9,7 @@
 //! (`Server.UseQueue`) retains and submits work to it across `cdylib`
 //! boundaries through a `#[repr(C)]` header + vtable.
 
+use crate::catalog::generated::provider as txt;
 use std::ffi::{CStr, c_void};
 use std::sync::Arc;
 
@@ -16,7 +17,7 @@ use crate::abi_types::bn_ctx;
 use crate::host::resolve_arc_ref;
 
 /// Host ARC class name for `BNDispatch.Queue`.
-pub const DISPATCH_QUEUE_ARC_CLASS: &CStr = c"BNDispatch.Queue";
+pub const DISPATCH_QUEUE_ARC_CLASS: &CStr = crate::c_text!(txt::CLASS_QUEUE);
 
 /// Magic tag identifying a valid [`SharedQueueHeader`] (`"BNQUEUE1"`).
 const SHARED_QUEUE_MAGIC: u64 = 0x424E_5155_4555_4531;

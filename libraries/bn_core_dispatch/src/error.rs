@@ -7,6 +7,7 @@
 
 #![allow(clippy::missing_errors_doc)]
 
+use crate::catalog::generated::dispatch as txt;
 use std::time::{Duration, Instant};
 
 /// Why a `BNDispatch` operation failed.
@@ -55,7 +56,7 @@ impl DispatchFailure {
     #[must_use]
     pub fn panicked() -> Self {
         Self::Interrupted {
-            cause: "the task panicked".into(),
+            cause: txt::MSG_THE_TASK_PANICKED.into(),
         }
     }
 
@@ -84,7 +85,7 @@ impl DispatchFailure {
             Self::OutOfRange { what, value, .. } => format!("cannot use {value} as the {what}"),
             Self::Timeout { ms } => format!("timed out after {ms} ms"),
             Self::Closed(what) => format!("the {what} is closed"),
-            Self::NoObject => "the object is closed".into(),
+            Self::NoObject => txt::MSG_THE_OBJECT_IS_CLOSED.into(),
             Self::Saturated { .. } => "cannot submit the task".into(),
             Self::Cancelled => "the task was cancelled".into(),
             Self::TaskFailed { .. } | Self::Interrupted { .. } => "the task failed".into(),
@@ -97,7 +98,7 @@ impl DispatchFailure {
             }
             Self::Stopped { message } => {
                 if message.is_empty() {
-                    "the task stopped".into()
+                    txt::MSG_THE_TASK_STOPPED.into()
                 } else {
                     message.clone()
                 }
@@ -114,7 +115,7 @@ impl DispatchFailure {
             Self::Timeout { .. } => "the operation did not complete within its timeout".into(),
             Self::Closed("queue") => "a closed queue accepts no more work".into(),
             Self::Closed(what) => format!("the {what} was closed by Close"),
-            Self::NoObject => "the handle names no live object here".into(),
+            Self::NoObject => txt::MSG_THE_HANDLE_NAMES_NO_LIVE_OBJECT_HERE.into(),
             Self::Saturated { pending } => {
                 format!("the queue already holds {pending} pending tickets")
             }
@@ -134,11 +135,9 @@ impl DispatchFailure {
             }
             Self::NotOwner => "only the task that locked the mutex can unlock it".into(),
             Self::SelfWait => "the worker would wait for itself".into(),
-            Self::ThreadLimit { max } => {
-                format!("the queues of a program have at most {max} threads together")
-            }
+            Self::ThreadLimit { max } => bn_catalog::format(txt::MSG_THREAD_LIMIT, &[("max", max)]),
             Self::Unavailable(reason) => (*reason).into(),
-            Self::Stopped { .. } => "the worker executed STOP".into(),
+            Self::Stopped { .. } => txt::MSG_THE_WORKER_EXECUTED_STOP.into(),
         }
     }
 }
@@ -180,7 +179,7 @@ pub fn worker_count(value: i128) -> Result<usize, DispatchFailure> {
 
 pub fn barrier_parties(value: i128) -> Result<usize, DispatchFailure> {
     count(
-        "number of barrier parties",
+        txt::MSG_NUMBER_OF_BARRIER_PARTIES,
         value,
         bn_limits::dispatch_limits().worker_count_max,
     )
@@ -188,7 +187,7 @@ pub fn barrier_parties(value: i128) -> Result<usize, DispatchFailure> {
 
 pub fn semaphore_permits(value: i128) -> Result<usize, DispatchFailure> {
     count(
-        "number of semaphore permits",
+        txt::MSG_NUMBER_OF_SEMAPHORE_PERMITS,
         value,
         bn_limits::dispatch_limits().pending_tickets_max,
     )

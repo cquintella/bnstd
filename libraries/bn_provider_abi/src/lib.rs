@@ -7,6 +7,8 @@
 
 pub mod abi_types;
 pub mod arc;
+pub mod catalog;
+pub mod const_text;
 pub mod host;
 pub mod host_file;
 mod host_slots;

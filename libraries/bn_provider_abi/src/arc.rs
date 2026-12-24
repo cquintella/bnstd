@@ -154,7 +154,7 @@ pub fn with_immutable_arc<T: ImmutableArcClass, R, E>(
 /// `extern "C"` destructor symbol.
 #[macro_export]
 macro_rules! define_arc_class {
-    ($vis:vis $wrapper:ident($payload:ty), $name:literal, $destroy:ident) => {
+    ($vis:vis $wrapper:ident($payload:ty), $name:expr, $destroy:ident) => {
         /// Host ARC payload wrapper for a mutable native handle class.
         $vis struct $wrapper($vis $payload);
 
@@ -183,7 +183,7 @@ macro_rules! define_arc_class {
 /// panic-safe exported `extern "C"` destructor symbol.
 #[macro_export]
 macro_rules! define_immutable_arc_class {
-    ($vis:vis $wrapper:ident($payload:ty), $name:literal, $destroy:ident) => {
+    ($vis:vis $wrapper:ident($payload:ty), $name:expr, $destroy:ident) => {
         /// Host ARC payload wrapper for an immutable, lock-free native handle class.
         $vis struct $wrapper($vis $payload);
 

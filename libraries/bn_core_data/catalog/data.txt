@@ -21,3 +21,9 @@ msg.host_string_failed = the host could not allocate the result STRING
 io.failed.cause = FS error {code}: {message}
 statistic.allocation.message = {statistic} of column "{column}" cannot allocate its working copy
 statistic.allocation.cause = the copy of the column values that the statistic works on could not be allocated
+
+# Names and messages of the library boundary.
+class.data_frame = BNData.DataFrame
+op.read_csv = BNData.ReadCSV
+op.write_csv = BNData.WriteCSV
+class_prefix.data_frame = BNData.DataFrame.

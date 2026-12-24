@@ -11,6 +11,7 @@
 //! [`abi_types::bn_ctx`].
 
 use bn_provider_abi::abi_types;
+pub mod catalog;
 mod ffi;
 use bn_provider_abi::host;
 

@@ -6,6 +6,7 @@
 //! `C.Handle`, `C.HandleResult`, `C.Args` and `C.Call` (`bnffi.md`,
 //! sections 1.4 and 1.6).
 
+use bn_core_ffi::catalog::generated::ffi as txt;
 use std::ffi::c_char;
 
 use bn_core_ffi::ffi::{
@@ -37,7 +38,7 @@ pub extern "C" fn bn_ffi_handle_read_string(
     let body = move |ctx: Option<&bn_ctx>| {
         let ctx = ctx.ok_or(BN_NULL_ARGUMENT)?;
         let record = resolve::<HandleClass>(ctx, handle)
-            .ok_or_else(|| invalid(ctx, READ_STRING, "invalid handle record"))?;
+            .ok_or_else(|| invalid(ctx, READ_STRING, txt::MSG_INVALID_HANDLE_RECORD))?;
         let address = {
             let held = record
                 .lock()
@@ -46,7 +47,7 @@ pub extern "C" fn bn_ffi_handle_read_string(
         };
         let text = read_c_string(address).map_err(|error| failed(ctx, READ_STRING, &error))?;
         alloc_host_string(ctx, &text)
-            .ok_or_else(|| invalid(ctx, READ_STRING, "the C string is too long for a STRING"))
+            .ok_or_else(|| invalid(ctx, READ_STRING, txt::MSG_THE_C_STRING_IS_TOO_LONG_FOR_A))
     };
     // SAFETY: the host passes a readable context and an out-slot for this call.
     unsafe { export_with(ctx, out, std::ptr::null_mut(), body) }
@@ -152,15 +153,15 @@ pub extern "C" fn bn_ffi_call(
     let body = move |ctx: Option<&bn_ctx>| -> Outcome<()> {
         let ctx = ctx.ok_or(BN_NULL_ARGUMENT)?;
         let library = read_host_string(ctx, library)
-            .ok_or_else(|| invalid(ctx, CALL, "invalid library name"))?;
+            .ok_or_else(|| invalid(ctx, CALL, txt::MSG_INVALID_LIBRARY_NAME))?;
         let symbol = read_host_string(ctx, symbol)
-            .ok_or_else(|| invalid(ctx, CALL, "invalid symbol name"))?;
+            .ok_or_else(|| invalid(ctx, CALL, txt::MSG_INVALID_SYMBOL_NAME))?;
         let args = resolve::<ArgsClass>(ctx, args)
-            .ok_or_else(|| invalid(ctx, CALL, "invalid args handle"))?;
+            .ok_or_else(|| invalid(ctx, CALL, txt::MSG_INVALID_ARGS_HANDLE))?;
         let paths = ffi_search_paths(ctx)
-            .ok_or_else(|| invalid(ctx, CALL, "invalid library search directory"))?;
-        let result =
-            resolve_any(ctx, result).ok_or_else(|| invalid(ctx, CALL, "invalid result handle"))?;
+            .ok_or_else(|| invalid(ctx, CALL, txt::MSG_INVALID_LIBRARY_SEARCH_DIRECTORY))?;
+        let result = resolve_any(ctx, result)
+            .ok_or_else(|| invalid(ctx, CALL, txt::MSG_INVALID_RESULT_HANDLE))?;
         call_c_function_with_args_record(library, symbol, &paths, &args, &result, &|id| {
             region_alive(ctx, id)
         })

@@ -7,6 +7,7 @@
 //! thread-local `bn_report` error reporting, and [`HostSink`] implementation
 //! for `BNLog` (both `staticlib` and `cdylib`).
 
+use crate::catalog::generated::provider as txt;
 use std::cell::RefCell;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::mem::{offset_of, size_of};
@@ -24,12 +25,12 @@ use crate::host_slots::{
     SLOT_STRING_BYTES, SLOT_STRING_NEW, SLOT_STRING_RELEASE,
 };
 
-pub const DIAG_ALLOCATION_TOO_LARGE: &CStr = c"ALLOCATION_TOO_LARGE";
-pub const DIAG_FORMAT_OUT_OF_RANGE: &CStr = c"FORMAT_OUT_OF_RANGE";
-pub const DIAG_INDEX_OUT_OF_BOUNDS: &CStr = c"INDEX_OUT_OF_BOUNDS";
-pub const DIAG_LIBRARY_CONTRACT_BROKEN: &CStr = c"LIBRARY_CONTRACT_BROKEN";
-pub const DIAG_NUMERIC_OVERFLOW: &CStr = c"NUMERIC_OVERFLOW";
-pub const DIAG_VECTOR_LENGTH_MISMATCH: &CStr = c"VECTOR_LENGTH_MISMATCH";
+pub const DIAG_ALLOCATION_TOO_LARGE: &CStr = crate::c_text!(txt::DIAG_ALLOCATION_TOO_LARGE);
+pub const DIAG_FORMAT_OUT_OF_RANGE: &CStr = crate::c_text!(txt::DIAG_FORMAT_OUT_OF_RANGE);
+pub const DIAG_INDEX_OUT_OF_BOUNDS: &CStr = crate::c_text!(txt::DIAG_INDEX_OUT_OF_BOUNDS);
+pub const DIAG_LIBRARY_CONTRACT_BROKEN: &CStr = crate::c_text!(txt::DIAG_LIBRARY_CONTRACT_BROKEN);
+pub const DIAG_NUMERIC_OVERFLOW: &CStr = crate::c_text!(txt::DIAG_NUMERIC_OVERFLOW);
+pub const DIAG_VECTOR_LENGTH_MISMATCH: &CStr = crate::c_text!(txt::DIAG_VECTOR_LENGTH_MISMATCH);
 const EMPTY_CSTR: &CStr = c"";
 
 /// Runs the body of an `extern "C"` export and returns its status; a panic
@@ -182,7 +183,8 @@ pub unsafe fn read_host_slot<F: Copy>(host: *const bn_host_v1, byte_offset: usiz
     const {
         assert!(
             size_of::<F>() == size_of::<*const c_void>(),
-            "host slot must be pointer-sized"
+            "{}",
+            txt::CHECK_SLOT_SIZE
         );
     }
     // SAFETY: caller verified `byte_offset + size_of::<F>()` is within `host`.

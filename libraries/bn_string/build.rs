@@ -18,6 +18,7 @@ use std::path::PathBuf;
 
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    bn_catalog_build::generate(&manifest.join("catalog"));
     let modules = manifest.join("../../modules/bn");
     let binding = modules.join("BNString.binding");
     let source = modules.join("BNString.bn");

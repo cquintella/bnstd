@@ -1,0 +1,44 @@
+# BNFfi texts and contract names (bn_catalog: no message is hard-coded).
+# One `key = value` per line; `{name}` is filled by the code.
+
+# Names and messages of the library boundary.
+class.args = BNFfi.Args
+class.bool = BNFfi.Bool
+class.byte_array = BNFfi.ByteArray
+class.double = BNFfi.Double
+class.double_array = BNFfi.DoubleArray
+class.float = BNFfi.Float
+class.float_array = BNFfi.FloatArray
+class.handle = BNFfi.Handle
+class.handle_result = BNFfi.HandleResult
+class.int = BNFfi.Int
+class.int16 = BNFfi.Int16
+class.int16_array = BNFfi.Int16Array
+class.int32 = BNFfi.Int32
+class.int32_array = BNFfi.Int32Array
+class.int64 = BNFfi.Int64
+class.int64_array = BNFfi.Int64Array
+class.int8 = BNFfi.Int8
+class.int8_array = BNFfi.Int8Array
+class.long = BNFfi.Long
+class.size_t = BNFfi.SizeT
+class.string = BNFfi.String
+class.u_int = BNFfi.UInt
+class.u_int16 = BNFfi.UInt16
+class.u_int16_array = BNFfi.UInt16Array
+class.u_int32 = BNFfi.UInt32
+class.u_int32_array = BNFfi.UInt32Array
+class.u_int64 = BNFfi.UInt64
+class.u_int64_array = BNFfi.UInt64Array
+class.u_int8 = BNFfi.UInt8
+class.u_long = BNFfi.ULong
+class.void = BNFfi.Void
+msg.invalid_args_handle = invalid args handle
+msg.invalid_array_handle = invalid array handle
+msg.invalid_handle_record = invalid handle record
+msg.invalid_library_name = invalid library name
+msg.invalid_library_search_directory = invalid library search directory
+msg.invalid_result_handle = invalid result handle
+msg.invalid_symbol_name = invalid symbol name
+msg.the_array_region_was_released = the array region was released
+msg.the_c_string_is_too_long_for_a = the C string is too long for a STRING

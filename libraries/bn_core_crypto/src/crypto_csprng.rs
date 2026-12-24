@@ -7,6 +7,7 @@
 //! unbiased random integers via rejection sampling, URL-safe base64 tokens,
 //! RFC 4122 `UUIDv4`, RFC 9562 `UUIDv7`, and structured password generation.
 
+use crate::catalog::generated::crypto as txt;
 use crate::crypto_error::CryptoFailure;
 
 /// The most bytes one `RandomBytes` call returns (`bncrypto.md`): keys,
@@ -26,7 +27,7 @@ pub fn random_bytes(length: i128) -> Result<Vec<u8>, CryptoFailure> {
         .filter(|length| *length <= MAX_RANDOM_BYTES)
         .ok_or(CryptoFailure::RandomLength(length))?;
     let mut buf = vec![0u8; length];
-    getrandom::fill(&mut buf).map_err(|_| CryptoFailure::Random("BNCrypto.RandomBytes"))?;
+    getrandom::fill(&mut buf).map_err(|_| CryptoFailure::Random(txt::OP_RANDOM_BYTES))?;
     Ok(buf)
 }
 
@@ -46,14 +47,14 @@ pub fn random_int(min: i64, max: i64) -> Result<i64, CryptoFailure> {
     let diff = u64::try_from(diff_i128).unwrap_or(u64::MAX);
     if diff == u64::MAX {
         let mut buf = [0u8; 8];
-        getrandom::fill(&mut buf).map_err(|_| CryptoFailure::Random("BNCrypto.RandomInt"))?;
+        getrandom::fill(&mut buf).map_err(|_| CryptoFailure::Random(txt::OP_RANDOM_INT))?;
         return Ok(i64::from_le_bytes(buf));
     }
     let n = diff + 1;
     let zone = u64::MAX - (u64::MAX % n);
     let mut buf = [0u8; 8];
     loop {
-        getrandom::fill(&mut buf).map_err(|_| CryptoFailure::Random("BNCrypto.RandomInt"))?;
+        getrandom::fill(&mut buf).map_err(|_| CryptoFailure::Random(txt::OP_RANDOM_INT))?;
         let x = u64::from_le_bytes(buf);
         if x < zone {
             return Ok(min.wrapping_add((x % n).cast_signed()));
@@ -135,7 +136,7 @@ pub fn random_token(n_bytes: i64) -> Result<String, CryptoFailure> {
         .filter(|&len| len > 0 && len <= MAX_RANDOM_BYTES)
         .ok_or(CryptoFailure::RandomTokenLength(n_bytes))?;
     let mut buf = vec![0u8; length];
-    getrandom::fill(&mut buf).map_err(|_| CryptoFailure::Random("BNCrypto.RandomToken"))?;
+    getrandom::fill(&mut buf).map_err(|_| CryptoFailure::Random(txt::OP_RANDOM_TOKEN))?;
     Ok(encode_base64url_unpadded(&buf))
 }
 
@@ -167,7 +168,7 @@ fn format_uuid(b: &[u8; 16]) -> String {
 /// `Random` when the system entropy source fails.
 pub fn random_uuid_v4() -> Result<String, CryptoFailure> {
     let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes).map_err(|_| CryptoFailure::Random("BNCrypto.RandomUuidV4"))?;
+    getrandom::fill(&mut bytes).map_err(|_| CryptoFailure::Random(txt::OP_RANDOM_UUID_V4))?;
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     Ok(format_uuid(&bytes))
@@ -184,7 +185,7 @@ static UUID_V7_STATE: std::sync::Mutex<(u64, u16)> = std::sync::Mutex::new((0, 0
 /// `Random` when the system entropy source fails.
 pub fn uuid_v7() -> Result<String, CryptoFailure> {
     let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes).map_err(|_| CryptoFailure::Random("BNCrypto.UuidV7"))?;
+    getrandom::fill(&mut bytes).map_err(|_| CryptoFailure::Random(txt::OP_UUID_V7))?;
     let millis = u64::try_from(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -310,5 +311,5 @@ pub fn random_password(opts: PasswordGenOptions) -> Result<String, CryptoFailure
         result.swap(i, j);
     }
 
-    String::from_utf8(result).map_err(|_| CryptoFailure::Random("BNCrypto.RandomPassword"))
+    String::from_utf8(result).map_err(|_| CryptoFailure::Random(txt::OP_RANDOM_PASSWORD))
 }
