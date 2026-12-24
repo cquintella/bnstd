@@ -743,6 +743,7 @@ dependencies = [
  "bn_catalog_build",
  "bn_core_compress",
  "bn_core_net",
+ "bn_core_text",
  "bn_provider_abi",
  "bn_provider_test",
  "bn_thunk_build",
