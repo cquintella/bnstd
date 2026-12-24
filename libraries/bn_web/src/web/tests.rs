@@ -282,7 +282,7 @@ fn response_cannot_change_after_commit() {
     assert!(response.is_committed());
     assert!(response.write("!").is_err());
     assert!(response.set_status(500).is_err());
-    assert_eq!(response.body, "ok");
+    assert_eq!(response.body, b"ok");
     response.close();
     response.close();
     assert!(response.set_header("X-After", "close").is_err());

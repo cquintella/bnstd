@@ -306,7 +306,7 @@ pub(crate) const INTERNAL_ERROR: u16 = 500;
 pub struct Response {
     pub status: u16,
     pub headers: Vec<(String, String)>,
-    pub body: String,
+    pub body: Vec<u8>,
     pub committed: bool,
     /// Whether the response travels over TLS (copied from the request); a
     /// `Secure` cookie needs it.
@@ -357,7 +357,7 @@ impl Default for Response {
         Self {
             status: OK,
             headers: Vec::new(),
-            body: String::new(),
+            body: Vec::new(),
             committed: false,
             secure: false,
             closed: false,
@@ -478,7 +478,7 @@ impl Response {
                 limit,
             });
         }
-        self.body.push_str(body);
+        self.body.extend_from_slice(body.as_bytes());
         Ok(())
     }
     pub fn commit(&mut self) -> Result<(), WebFailure> {
@@ -771,6 +771,8 @@ pub use drain::{DrainNotice, DrainSignal, HandlerTasks, StopNotice, StopPhase, d
 pub mod client;
 mod client_forms;
 pub(crate) mod html_nesting;
+mod own_answers;
+pub(crate) use own_answers::OwnAnswer;
 mod listener;
 pub use listener::spawn_listener_thread;
 #[cfg(test)]

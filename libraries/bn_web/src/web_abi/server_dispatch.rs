@@ -23,59 +23,9 @@ use super::host_table::capture_static_host_table;
 use super::outcome::{Done, Fail};
 use super::static_opener::CtxStaticOpener;
 use crate::web::sessions::{RequestSession, SESSION_COOKIE};
-use crate::web::{
-    AccessLogRecord, INTERNAL_ERROR, Request, Response, RouteOutcome, ServerState,
-    StaticServeOutcome,
-};
+use crate::web::{AccessLogRecord, OwnAnswer, Request, Response, RouteOutcome, ServerState};
 use crate::web_error::WebFailure;
 
-const NOT_MODIFIED: u16 = 304;
-const BAD_REQUEST: u16 = 400;
-const FORBIDDEN: u16 = 403;
-const NOT_FOUND: u16 = 404;
-const METHOD_NOT_ALLOWED: u16 = 405;
-const PAYLOAD_TOO_LARGE: u16 = 413;
-
-/// Writes what a static mount answered.
-fn apply_static(outcome: StaticServeOutcome, response: &mut Response) -> Result<(), WebFailure> {
-    match outcome {
-        StaticServeOutcome::Ok {
-            status,
-            content_type,
-            content_length,
-            etag,
-            last_modified,
-            body,
-        } => {
-            response.set_status(status)?;
-            response.set_header("Content-Type", content_type)?;
-            response.ensure_open()?;
-            response.announce_length(content_length);
-            response.set_header("ETag", &etag)?;
-            response.set_header("Last-Modified", &last_modified)?;
-            response.write(&String::from_utf8_lossy(&body))
-        }
-        StaticServeOutcome::NotModified {
-            etag,
-            last_modified,
-        } => {
-            response.set_status(NOT_MODIFIED)?;
-            response.set_header("ETag", &etag)?;
-            response.set_header("Last-Modified", &last_modified)
-        }
-        StaticServeOutcome::MethodNotAllowed => {
-            response.set_status(METHOD_NOT_ALLOWED)?;
-            response.set_header("Allow", crate::catalog::text("header.static_methods"))
-        }
-        StaticServeOutcome::BadRequest(_) => response.set_status(BAD_REQUEST),
-        StaticServeOutcome::PayloadTooLarge => response.set_status(PAYLOAD_TOO_LARGE),
-        StaticServeOutcome::NotFound => response.set_status(NOT_FOUND),
-        StaticServeOutcome::Forbidden => response.set_status(FORBIDDEN),
-        StaticServeOutcome::InternalError(_) => response.set_status(INTERNAL_ERROR),
-    }
-}
-
-/// A matched route: its pattern and its parameters.
 /// The method and the pattern of a route, and the values of its parameters.
 type Matched = (String, String, HashMap<String, String>);
 
@@ -110,28 +60,41 @@ impl Dispatch<'_> {
         with_response(Some(self.ctx), self.response, change)
     }
 
-    /// Answers `status`; a response the program committed keeps its own.
-    fn answer(&self, status: u16) {
-        let _ = self.with_response(|response| response.set_status(status));
+    /// Answers as the server does; a response the program committed keeps its own.
+    fn answer(&self, answer: OwnAnswer) {
+        let _ = self.with_response(|response| answer.write_to(response));
     }
 
-    /// The route that serves the request, or the status of a request no
-    /// route serves.
-    fn route(&self) -> Result<Result<Matched, u16>, WebFailure> {
-        let mut found = Err(INTERNAL_ERROR);
+    /// Counts the request against the rate limit of its client.
+    fn is_admitted(&self) -> Result<bool, WebFailure> {
+        let trusted_proxy = self.with_state(|state| state.options().trusted_proxy);
+        let client =
+            self.with_request(|request| Ok(request.effective_client_address(trusted_proxy)))?;
         self.with_state(|state| {
-            state.dispatch(&self.method, &self.target, |outcome| {
-                found = match outcome {
-                    RouteOutcome::Matched(route, found) => {
+            state
+                .accepts_requests()
+                .map_err(|_| WebFailure::ServerNotAccepting)?;
+            Ok(state.admit_client(client))
+        })
+    }
+
+    /// The route that serves the request, or the answer to one no route serves.
+    fn route(&self) -> Result<Matched, OwnAnswer> {
+        let mut found = Err(OwnAnswer::Unavailable);
+        self.with_state(|state| {
+            let routed = state.dispatch_admitted(&self.method, &self.target, |outcome| {
+                found = match (OwnAnswer::without_route(&self.method, &outcome), outcome) {
+                    (None, RouteOutcome::Matched(route, found)) => {
                         Ok((route.method.clone(), route.pattern().to_owned(), found))
                     }
-                    RouteOutcome::MethodNotAllowed(_) => Err(METHOD_NOT_ALLOWED),
-                    RouteOutcome::NotFound => Err(NOT_FOUND),
+                    (answer, _) => Err(answer.unwrap_or(OwnAnswer::NotFound)),
                 };
-            })
-        })
-        .map_err(|_| WebFailure::ServerNotAccepting)?;
-        Ok(found)
+            });
+            if routed.is_err() {
+                state.record_request_failure(false);
+            }
+        });
+        found
     }
 
     /// Calls `function` with the program's values; `false` when it stopped.
@@ -182,7 +145,7 @@ impl Dispatch<'_> {
         if let Some((_, _, handler)) = handler {
             self.call(handler)
         } else {
-            self.answer(NOT_FOUND);
+            self.answer(OwnAnswer::NotFound);
             true
         }
     }
@@ -195,14 +158,21 @@ impl Dispatch<'_> {
         params: &HashMap<String, String>,
     ) -> Result<Option<String>, WebFailure> {
         let sessions = self.with_state(|state| state.sessions());
-        self.with_request(|request| {
+        let is_whole = self.with_request(|request| {
             request.params = crate::web::sorted_params(params);
             if let Some(table) = &sessions {
-                let cookie = request.cookie(SESSION_COOKIE)?.map(str::to_owned);
+                let Ok(cookie) = request.cookie(SESSION_COOKIE) else {
+                    return Ok(false);
+                };
+                let cookie = cookie.map(str::to_owned);
                 request.session = Some(RequestSession::begin(table, cookie.as_deref()));
             }
-            Ok(())
+            Ok(true)
         })?;
+        if !is_whole {
+            self.answer(OwnAnswer::TooManyCookies);
+            return Ok(None);
+        }
         // Without entropy the request goes on, with no `X-Request-ID` and an empty
         // id in the log: the id only names it.
         let id = crate::web_state::new_request_id(&crate::web_state::SystemEntropy).ok();
@@ -225,14 +195,14 @@ impl Dispatch<'_> {
         Ok(id)
     }
 
-    /// Serves a request no route matches: a static mount, or `status`.
-    fn unmatched(&self, status: u16) -> Result<(), WebFailure> {
+    /// Serves a request no route matches: a static mount, or `answer`.
+    fn unmatched(&self, answer: OwnAnswer) -> Result<(), WebFailure> {
         let mount = self.with_state(|state| {
             let found = state.match_static_mount(&self.target);
             found.map(|(mount, subpath, _)| (mount.clone(), subpath.to_owned()))
         });
-        let Some((mount, subpath)) = mount.filter(|_| status == NOT_FOUND) else {
-            self.answer(status);
+        let Some((mount, subpath)) = mount else {
+            self.answer(answer);
             return Ok(());
         };
         let (none_match, modified_since) = self.with_request(|request| {
@@ -243,6 +213,7 @@ impl Dispatch<'_> {
             };
             Ok((first("If-None-Match"), first("If-Modified-Since")))
         })?;
+        let max_body_bytes = self.with_state(|state| state.options().max_body_bytes);
         let outcome = crate::web::serve_static_file(
             &mount,
             &self.target,
@@ -250,22 +221,30 @@ impl Dispatch<'_> {
             &self.method,
             none_match.as_deref(),
             modified_since.as_deref(),
-            crate::web_limits().max_body_bytes,
+            max_body_bytes,
             &CtxStaticOpener(self.ctx),
         );
-        // A response the program committed keeps what it holds.
-        let _ = self.with_response(|response| apply_static(outcome, response));
+        self.answer(OwnAnswer::Static(outcome));
         Ok(())
     }
 
     fn run(&self) -> Result<(), WebFailure> {
         let started = Instant::now();
-        let id = match self.route()? {
-            Ok((method, pattern, params)) => self.matched(&method, &pattern, &params)?,
-            Err(status) => {
-                self.unmatched(status)?;
-                None
+        let id = if self.is_admitted()? {
+            match self.route() {
+                Ok((method, pattern, params)) => self.matched(&method, &pattern, &params)?,
+                Err(OwnAnswer::Unavailable) => {
+                    self.answer(OwnAnswer::Unavailable);
+                    None
+                }
+                Err(answer) => {
+                    self.unmatched(answer)?;
+                    None
+                }
             }
+        } else {
+            self.answer(OwnAnswer::RateLimited);
+            None
         };
         let (status, bytes) =
             self.with_response(|response| Ok((response.status, response.body.len())))?;

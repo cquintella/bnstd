@@ -340,7 +340,7 @@ pub(crate) fn text_response(reply: ClientReply) -> Result<super::Response, WebFa
     let mut response = super::Response::new();
     response.status = reply.status;
     response.headers = reply.headers;
-    response.body = body;
+    response.body = body.into_bytes();
     response.commit()?;
     Ok(response)
 }

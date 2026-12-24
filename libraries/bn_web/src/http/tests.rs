@@ -436,8 +436,7 @@ fn serves_local_http2_route_over_host_net_stream() {
 
 #[test]
 fn method_not_allowed_response_carries_allow_header() {
-    let response =
-        super::response_with_allow(hyper::StatusCode::METHOD_NOT_ALLOWED, "", Some("GET, HEAD"));
+    let response = super::own_answer(super::OwnAnswer::OtherMethods("GET, HEAD".into()));
     assert_eq!(response.status(), hyper::StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(response.headers()["allow"], "GET, HEAD");
 }
@@ -445,9 +444,10 @@ fn method_not_allowed_response_carries_allow_header() {
 #[test]
 fn options_uses_no_content_and_allow() {
     let outcome = RouteOutcome::MethodNotAllowed(vec!["GET".into(), "HEAD".into()]);
-    let (status, allow) = super::route_status("OPTIONS", &outcome);
-    assert_eq!(status, hyper::StatusCode::NO_CONTENT);
-    assert_eq!(allow.as_deref(), Some("GET, HEAD"));
+    let answer = super::OwnAnswer::without_route("OPTIONS", &outcome).expect("no route takes it");
+    let response = super::own_answer(answer);
+    assert_eq!(response.status(), hyper::StatusCode::NO_CONTENT);
+    assert_eq!(response.headers()["allow"], "GET, HEAD");
 }
 
 #[test]

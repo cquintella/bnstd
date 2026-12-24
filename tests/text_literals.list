@@ -130,7 +130,6 @@ libraries/bn_dispatch/src/dispatch_sync_abi.rs	identifier	BNDispatch.Mutex.New
 libraries/bn_dispatch/src/dispatch_sync_abi.rs	identifier	BNDispatch.Semaphore
 libraries/bn_dispatch/src/dispatch_sync_abi.rs	identifier	BNDispatch.Semaphore.New
 libraries/bn_web/src/http.rs	prose	BNWeb handler
-libraries/bn_web/src/http.rs	prose	GET, HEAD
 libraries/bn_web/src/http.rs	prose	TLS configuration must advertise h2 or http/1.1
 libraries/bn_web/src/http.rs	prose	TLS handshake timed out
 libraries/bn_web/src/http.rs	prose	connection deadline exceeded
@@ -141,22 +140,16 @@ libraries/bn_web/src/http.rs	prose	handler queue is full
 libraries/bn_web/src/http.rs	prose	handler timed out
 libraries/bn_web/src/http.rs	prose	handler timed out
 libraries/bn_web/src/http.rs	prose	handler timed out
-libraries/bn_web/src/http.rs	prose	internal server error
 libraries/bn_web/src/http.rs	prose	invalid request
 libraries/bn_web/src/http.rs	prose	invalid request body
 libraries/bn_web/src/http.rs	prose	invalid request header
 libraries/bn_web/src/http.rs	prose	invalid response
-libraries/bn_web/src/http.rs	prose	method not allowed
-libraries/bn_web/src/http.rs	prose	method not allowed
-libraries/bn_web/src/http.rs	prose	not found
-libraries/bn_web/src/http.rs	prose	not found
 libraries/bn_web/src/http.rs	prose	peer address unavailable
 libraries/bn_web/src/http.rs	prose	request body is not UTF-8
 libraries/bn_web/src/http.rs	prose	request body timed out
 libraries/bn_web/src/http.rs	prose	request headers or target exceed configured bounds
 libraries/bn_web/src/http.rs	prose	response commit failed
 libraries/bn_web/src/http.rs	prose	server is stopping
-libraries/bn_web/src/http.rs	prose	static file exceeds configured body limit
 libraries/bn_web/src/lib.rs	identifier	BNWeb
 libraries/bn_web/src/lib.rs	identifier	BNWeb.binding
 libraries/bn_web/src/tls.rs	prose	a non-ring Rustls crypto provider is already installed

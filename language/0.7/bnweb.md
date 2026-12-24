@@ -261,6 +261,11 @@ END FUNCTION
   once. A body of unknown length answers `413` at the part that passes the
   limit; the rest is not read.
 
+`Server.Dispatch` answers a request as the network does: the same rate limit, by
+the client of the request, the same static directories, `404`, `405` and
+`OPTIONS`, and the same limits. It is an `Error`, and nothing is answered, only
+when the server is not running.
+
 ### Input limits (0.7.7)
 
 Decided (BDFL decision, 2026-12-24): besides the size limits above, three

@@ -495,7 +495,7 @@ impl ServerState {
     pub(crate) fn finish_handler_task(&self) {
         self.active_handler_tasks.end();
     }
-    fn accepts_requests(&self) -> Result<(), &'static str> {
+    pub(crate) fn accepts_requests(&self) -> Result<(), &'static str> {
         if !self.started || self.stopping || self.closed {
             return Err("server is not accepting requests");
         }
@@ -674,12 +674,19 @@ impl ServerState {
     pub fn is_closed(&self) -> bool {
         self.closed
     }
-    pub fn dispatch<F>(&mut self, method: &str, path: &str, handler: F) -> Result<(), &'static str>
+    #[cfg(test)]
+    pub(crate) fn dispatch<F>(
+        &mut self,
+        method: &str,
+        path: &str,
+        handler: F,
+    ) -> Result<(), &'static str>
     where
         F: FnOnce(RouteOutcome<'_>),
     {
         self.dispatch_with_key(method, path, path, handler)
     }
+    #[cfg(test)]
     pub(crate) fn dispatch_with_key<F>(
         &mut self,
         method: &str,
@@ -692,6 +699,7 @@ impl ServerState {
     {
         self.dispatch_with_key_at(method, path, key, std::time::Instant::now(), handler)
     }
+    #[cfg(test)]
     pub(crate) fn dispatch_with_key_at<F>(
         &mut self,
         method: &str,

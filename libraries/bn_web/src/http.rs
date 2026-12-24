@@ -18,7 +18,7 @@ use tokio_rustls::TlsAcceptor;
 
 use bn_core_net::TcpStream;
 
-use crate::web::{Heard, RouteOutcome, Seat, ServerState, StopPhase};
+use crate::web::{Heard, OwnAnswer, RouteOutcome, Seat, ServerState, StopPhase};
 use crate::web_error::WebFailure;
 
 pub type Handler = Arc<
@@ -433,11 +433,7 @@ async fn route_response(
         .and_then(|value| value.to_str().ok());
     let client = crate::web::effective_client_address(peer, forwarded, options.trusted_proxy);
     if !crate::web::locked(state).admit_client(client) {
-        return response_with_retry_after(
-            StatusCode::TOO_MANY_REQUESTS,
-            crate::web::RATE_LIMIT_EXCEEDED,
-            1,
-        );
+        return own_answer(OwnAnswer::RateLimited);
     }
     let header_bytes = parts
         .headers
@@ -526,25 +522,22 @@ async fn route_response(
     request.trusted_proxy = options.trusted_proxy;
     request.body_share = Some(Arc::new(share));
     let mut params = Vec::new();
-    let (status, allow, matched) = {
+    let unrouted = {
         let mut state = crate::web::locked(state);
-        let mut status = StatusCode::NOT_FOUND;
-        let mut allow = None;
-        let mut matched = false;
+        let mut unrouted = None;
         let path = request.target.path.as_str();
         let method = request.method.as_str();
-        let dispatch_result = state.dispatch_admitted(method, path, |outcome| {
-            (status, allow) = route_status(method, &outcome);
+        let routed = state.dispatch_admitted(method, path, |outcome| {
+            unrouted = OwnAnswer::without_route(method, &outcome);
             if let RouteOutcome::Matched(_, found) = &outcome {
-                matched = true;
                 params = crate::web::sorted_params(found);
             }
         });
-        if dispatch_result.is_err() {
-            status = StatusCode::SERVICE_UNAVAILABLE;
+        if routed.is_err() {
             state.record_request_failure(false);
+            return own_answer(OwnAnswer::Unavailable);
         }
-        (status, allow, matched)
+        unrouted
     };
     request.params = params;
     let (queue, sessions) = {
@@ -553,10 +546,7 @@ async fn route_response(
     };
     if let Some(table) = &sessions {
         let Ok(cookie) = request.cookie(crate::web::sessions::SESSION_COOKIE) else {
-            return response(
-                StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE,
-                crate::catalog::text("server.too_many_cookies"),
-            );
+            return own_answer(OwnAnswer::TooManyCookies);
         };
         let cookie = cookie.map(str::to_owned);
         request.session = Some(crate::web::sessions::RequestSession::begin(
@@ -564,7 +554,10 @@ async fn route_response(
             cookie.as_deref(),
         ));
     }
-    if matched && let Some(handler) = handler {
+    let Some(unrouted) = unrouted else {
+        let Some(handler) = handler else {
+            return response(StatusCode::OK, "");
+        };
         if let Some(queue) = queue {
             return run_on_queue(
                 &queue,
@@ -585,38 +578,31 @@ async fn route_response(
             &active_handler_tasks,
         )
         .await;
-    }
-    if !matched {
-        let static_mount_data = {
-            let server = crate::web::locked(state);
-            server.match_static_mount(request.target.path.as_str()).map(
-                |(mount, subpath, opener)| {
-                    (
-                        mount.clone(),
-                        subpath.to_owned(),
-                        std::sync::Arc::clone(opener),
-                    )
-                },
-            )
-        };
-        if let Some((mount, subpath, opener)) = static_mount_data {
-            return serve_mount(
-                mount,
-                target,
-                subpath,
-                request,
-                options.max_body_bytes,
-                opener,
-            )
-            .await;
-        }
-    }
-    let body = match status {
-        StatusCode::NOT_FOUND => "not found",
-        StatusCode::METHOD_NOT_ALLOWED => "method not allowed",
-        _ => "",
     };
-    response_with_allow(status, body, allow.as_deref())
+    let static_mount_data = {
+        let server = crate::web::locked(state);
+        server
+            .match_static_mount(request.target.path.as_str())
+            .map(|(mount, subpath, opener)| {
+                (
+                    mount.clone(),
+                    subpath.to_owned(),
+                    std::sync::Arc::clone(opener),
+                )
+            })
+    };
+    if let Some((mount, subpath, opener)) = static_mount_data {
+        return serve_mount(
+            mount,
+            target,
+            subpath,
+            request,
+            options.max_body_bytes,
+            opener,
+        )
+        .await;
+    }
+    own_answer(unrouted)
 }
 
 /// The file of `mount` that `request` asks for, read off the transport threads,
@@ -646,75 +632,9 @@ async fn serve_mount(
         )
     })
     .await;
-    static_outcome_to_response(
-        served.unwrap_or_else(|error| {
-            crate::web::StaticServeOutcome::InternalError(error.to_string())
-        }),
-    )
-}
-
-fn static_outcome_to_response(outcome: crate::web::StaticServeOutcome) -> Response<Full<Bytes>> {
-    match outcome {
-        crate::web::StaticServeOutcome::Ok {
-            status,
-            content_type,
-            content_length,
-            etag,
-            last_modified,
-            body,
-        } => {
-            let mut res = Response::builder()
-                .status(StatusCode::from_u16(status).unwrap_or(StatusCode::OK))
-                .body(Full::new(Bytes::from(body)))
-                .unwrap_or_else(|_| Response::new(Full::new(Bytes::new())));
-            let headers = res.headers_mut();
-            if let Ok(v) = hyper::header::HeaderValue::from_str(content_type) {
-                headers.insert(hyper::header::CONTENT_TYPE, v);
-            }
-            if let Ok(v) = hyper::header::HeaderValue::from_str(&content_length.to_string()) {
-                headers.insert(hyper::header::CONTENT_LENGTH, v);
-            }
-            if let Ok(v) = hyper::header::HeaderValue::from_str(&etag) {
-                headers.insert(hyper::header::ETAG, v);
-            }
-            if let Ok(v) = hyper::header::HeaderValue::from_str(&last_modified) {
-                headers.insert(hyper::header::LAST_MODIFIED, v);
-            }
-            res
-        }
-        crate::web::StaticServeOutcome::NotModified {
-            etag,
-            last_modified,
-        } => {
-            let mut res = Response::builder()
-                .status(StatusCode::NOT_MODIFIED)
-                .body(Full::new(Bytes::new()))
-                .unwrap_or_else(|_| Response::new(Full::new(Bytes::new())));
-            let headers = res.headers_mut();
-            if let Ok(v) = hyper::header::HeaderValue::from_str(&etag) {
-                headers.insert(hyper::header::ETAG, v);
-            }
-            if let Ok(v) = hyper::header::HeaderValue::from_str(&last_modified) {
-                headers.insert(hyper::header::LAST_MODIFIED, v);
-            }
-            res
-        }
-        crate::web::StaticServeOutcome::MethodNotAllowed => response_with_allow(
-            StatusCode::METHOD_NOT_ALLOWED,
-            "method not allowed",
-            Some("GET, HEAD"),
-        ),
-        crate::web::StaticServeOutcome::BadRequest(msg) => response(StatusCode::BAD_REQUEST, msg),
-        crate::web::StaticServeOutcome::PayloadTooLarge => response(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "static file exceeds configured body limit",
-        ),
-        crate::web::StaticServeOutcome::NotFound => response(StatusCode::NOT_FOUND, "not found"),
-        crate::web::StaticServeOutcome::Forbidden => response(StatusCode::FORBIDDEN, "forbidden"),
-        crate::web::StaticServeOutcome::InternalError(_) => {
-            response(StatusCode::INTERNAL_SERVER_ERROR, "internal server error")
-        }
-    }
+    own_answer(OwnAnswer::Static(served.unwrap_or_else(|error| {
+        crate::web::StaticServeOutcome::InternalError(error.to_string())
+    })))
 }
 
 /// The response a handler built, with the session cookie its session work
@@ -858,6 +778,18 @@ async fn run_on_queue(
     }
 }
 
+/// What the server answers itself.
+fn own_answer(answer: OwnAnswer) -> Response<Full<Bytes>> {
+    let mut written = crate::web::Response::new();
+    if answer.write_to(&mut written).is_err() {
+        return response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            crate::catalog::text("server.internal_error"),
+        );
+    }
+    response_from_web(written)
+}
+
 fn response_from_web(web_response: crate::web::Response) -> Response<Full<Bytes>> {
     let mut builder = Response::builder().status(web_response.status);
     for (name, value) in web_response.headers {
@@ -868,48 +800,10 @@ fn response_from_web(web_response: crate::web::Response) -> Response<Full<Bytes>
         .unwrap_or_else(|_| response(StatusCode::INTERNAL_SERVER_ERROR, "invalid response"))
 }
 
-fn route_status(method: &str, outcome: &RouteOutcome<'_>) -> (StatusCode, Option<String>) {
-    match outcome {
-        RouteOutcome::Matched(_, _) => (StatusCode::OK, None),
-        RouteOutcome::MethodNotAllowed(methods) if method == "OPTIONS" => {
-            (StatusCode::NO_CONTENT, Some(methods.join(", ")))
-        }
-        RouteOutcome::MethodNotAllowed(methods) => {
-            (StatusCode::METHOD_NOT_ALLOWED, Some(methods.join(", ")))
-        }
-        RouteOutcome::NotFound => (StatusCode::NOT_FOUND, None),
-    }
-}
-
 fn response(status: StatusCode, body: &str) -> Response<Full<Bytes>> {
-    response_with_allow(status, body, None)
-}
-
-fn response_with_allow(
-    status: StatusCode,
-    body: &str,
-    allow: Option<&str>,
-) -> Response<Full<Bytes>> {
-    let mut builder = Response::builder()
-        .status(status)
-        .header("content-length", body.len());
-    if let Some(allow) = allow {
-        builder = builder.header("allow", allow);
-    }
-    builder
-        .body(Full::new(Bytes::copy_from_slice(body.as_bytes())))
-        .unwrap_or_else(|_| Response::new(Full::new(Bytes::new())))
-}
-
-fn response_with_retry_after(
-    status: StatusCode,
-    body: &str,
-    retry_after: u64,
-) -> Response<Full<Bytes>> {
     Response::builder()
         .status(status)
         .header("content-length", body.len())
-        .header("retry-after", retry_after)
         .body(Full::new(Bytes::copy_from_slice(body.as_bytes())))
         .unwrap_or_else(|_| Response::new(Full::new(Bytes::new())))
 }
