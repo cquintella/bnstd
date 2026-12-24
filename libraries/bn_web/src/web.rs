@@ -708,7 +708,7 @@ pub use routing::{Route, RouteOutcome};
 #[cfg(test)]
 pub(crate) use routing::{allowed_methods, select_route};
 pub(crate) use routing::{dispatch_route, route_for_request, valid_method, valid_route_pattern};
-pub(crate) use server::RATE_LIMIT_EXCEEDED;
+pub(crate) use server::{RATE_LIMIT_EXCEEDED, locked};
 mod access_log;
 pub use access_log::{AccessLogQueue, AccessLogRecord, elapsed_ms, logged_headers, sanitized_path};
 pub use url::sanitized_url_parts;

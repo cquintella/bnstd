@@ -8,7 +8,7 @@
 
 use std::ffi::c_char;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use bn_provider_abi::abi_types::bn_ctx;
 use bn_provider_abi::arc::publish_arc;
@@ -128,10 +128,7 @@ impl Program {
         });
         if !completed {
             response.fail();
-            self.state
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .record_request_failure(false);
+            crate::web::locked(&self.state).record_request_failure(false);
         }
     }
 
@@ -145,10 +142,7 @@ impl Program {
                 return true;
             }
         }
-        let pattern = self
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        let pattern = crate::web::locked(&self.state)
             .matched_route_pattern(&request.method, &request.target.path);
         let Some(pattern) = pattern else {
             return true;
@@ -202,7 +196,7 @@ pub(super) fn start(ctx: &bn_ctx, handle: u64, listen: Listen) -> Done<()> {
         .map_err(|error| crate::web_error::listen_failure(&error))?;
     let state = Arc::clone(&program.state);
     {
-        let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = crate::web::locked(&state);
         state.start_with_options(options)?;
     }
     let handler: crate::http::Handler = Arc::new(move |request, response| {

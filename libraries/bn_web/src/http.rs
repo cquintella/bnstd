@@ -37,9 +37,7 @@ struct HandlerAdmissionGuard(std::sync::Arc<std::sync::Mutex<ServerState>>);
 
 impl Drop for HandlerAdmissionGuard {
     fn drop(&mut self) {
-        if let Ok(mut state) = self.0.lock() {
-            state.finish_handler();
-        }
+        crate::web::locked(&self.0).finish_handler();
     }
 }
 
@@ -90,9 +88,7 @@ pub(crate) async fn serve_stream(
     handler: Option<Handler>,
 ) -> io::Result<()> {
     let (options, stop_notice) = {
-        let server = state
-            .lock()
-            .map_err(|_| io::Error::other("server state unavailable"))?;
+        let server = crate::web::locked(&state);
         (server.options(), server.stop_notice())
     };
     let peer = peer_of(&stream);
@@ -249,9 +245,7 @@ where
     let header_timeout = std::time::Duration::from_millis(options.header_read_ms);
     let idle_timeout = std::time::Duration::from_millis(options.idle_keep_alive_ms);
     let (serial_gate, active_handler_tasks, stop_notice) = {
-        let server = state
-            .lock()
-            .map_err(|_| io::Error::other("server state unavailable"))?;
+        let server = crate::web::locked(&state);
         let tasks = server.active_handler_tasks();
         (server.serial_gate(), tasks, server.stop_notice())
     };
@@ -307,19 +301,17 @@ where
             apply_default_security_headers(&mut response, secure_transport);
             let status = response.status().as_u16();
             let body_bytes = body_length(&response);
-            if let Ok(mut server) = state.lock() {
-                server.log_access(crate::web::AccessLogRecord {
-                    remote,
-                    method,
-                    path,
-                    protocol: protocol.to_owned(),
-                    status: i64::from(status),
-                    bytes: i64::try_from(body_bytes).unwrap_or(i64::MAX),
-                    duration_ms: crate::web::elapsed_ms(started),
-                    request_id: request_id.unwrap_or_default(),
-                    ..crate::web::AccessLogRecord::default()
-                });
-            }
+            crate::web::locked(&state).log_access(crate::web::AccessLogRecord {
+                remote,
+                method,
+                path,
+                protocol: protocol.to_owned(),
+                status: i64::from(status),
+                bytes: i64::try_from(body_bytes).unwrap_or(i64::MAX),
+                duration_ms: crate::web::elapsed_ms(started),
+                request_id: request_id.unwrap_or_default(),
+                ..crate::web::AccessLogRecord::default()
+            });
             Ok::<_, Infallible>(response)
         }
     });
@@ -353,13 +345,6 @@ fn apply_default_security_headers(response: &mut Response<Full<Bytes>>, secure_t
 /// Told to a request that `Stop` finds waiting for its turn or its body.
 fn server_stopping() -> Response<Full<Bytes>> {
     response(StatusCode::SERVICE_UNAVAILABLE, "server is stopping")
-}
-
-fn state_unavailable() -> Response<Full<Bytes>> {
-    response(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "server state unavailable",
-    )
 }
 
 /// Why a request body was not read to its end.
@@ -422,16 +407,12 @@ async fn route_response(
         .get("x-forwarded-for")
         .and_then(|value| value.to_str().ok());
     let client = crate::web::effective_client_address(peer, forwarded, options.trusted_proxy);
-    match state.lock().map(|mut server| server.admit_client(client)) {
-        Ok(true) => {}
-        Ok(false) => {
-            return response_with_retry_after(
-                StatusCode::TOO_MANY_REQUESTS,
-                crate::web::RATE_LIMIT_EXCEEDED,
-                1,
-            );
-        }
-        Err(_) => return state_unavailable(),
+    if !crate::web::locked(state).admit_client(client) {
+        return response_with_retry_after(
+            StatusCode::TOO_MANY_REQUESTS,
+            crate::web::RATE_LIMIT_EXCEEDED,
+            1,
+        );
     }
     let header_bytes = parts
         .headers
@@ -447,11 +428,9 @@ async fn route_response(
             "request headers or target exceed configured bounds",
         );
     }
-    let Ok(mut share) = state.lock().map(|server| server.body_share()) else {
-        return state_unavailable();
-    };
-    let Ok(stop_notice) = state.lock().map(|server| server.stop_notice()) else {
-        return state_unavailable();
+    let (mut share, stop_notice) = {
+        let server = crate::web::locked(state);
+        (server.body_share(), server.stop_notice())
     };
     let body = {
         let mut read = std::pin::pin!(tokio::time::timeout(
@@ -481,9 +460,7 @@ async fn route_response(
             return response(StatusCode::PAYLOAD_TOO_LARGE, &too_large.message());
         }
         Ok(Err(BodyRefusal::ServerFull)) => {
-            if let Ok(mut server) = state.lock() {
-                server.record_request_failure(false);
-            }
+            crate::web::locked(state).record_request_failure(false);
             return response(
                 StatusCode::SERVICE_UNAVAILABLE,
                 crate::catalog::text("server.bodies_in_flight"),
@@ -520,9 +497,7 @@ async fn route_response(
     request.body_share = Some(Arc::new(share));
     let mut params = Vec::new();
     let (status, allow, matched) = {
-        let Ok(mut state) = state.lock() else {
-            return state_unavailable();
-        };
+        let mut state = crate::web::locked(state);
         let mut status = StatusCode::NOT_FOUND;
         let mut allow = None;
         let mut matched = false;
@@ -543,9 +518,7 @@ async fn route_response(
     };
     request.params = params;
     let (queue, sessions) = {
-        let server = state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let server = crate::web::locked(state);
         (server.queue(), server.sessions())
     };
     if let Some(table) = &sessions {
@@ -585,9 +558,7 @@ async fn route_response(
     }
     if !matched {
         let static_mount_data = {
-            let server = state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let server = crate::web::locked(state);
             server.match_static_mount(request.target.path.as_str()).map(
                 |(mount, subpath, opener)| {
                     (
@@ -752,14 +723,10 @@ async fn run_serially(
     active_handler_tasks: &std::sync::Arc<crate::web::HandlerTasks>,
 ) -> Response<Full<Bytes>> {
     let record = |timed_out: bool| {
-        if let Ok(mut server) = state.lock() {
-            server.record_request_failure(timed_out);
-        }
+        crate::web::locked(state).record_request_failure(timed_out);
     };
-    let admitted = state
-        .lock()
-        .is_ok_and(|mut server| server.try_begin_handler().is_ok());
-    if !admitted {
+    let admitted = crate::web::locked(state).try_begin_handler();
+    if admitted.is_err() {
         record(false);
         return response(StatusCode::SERVICE_UNAVAILABLE, "handler queue is full");
     }
@@ -832,9 +799,7 @@ async fn run_on_queue(
         let _ = sender.send((result, application_response));
     });
     let record = |timed_out: bool| {
-        if let Ok(mut server) = state.lock() {
-            server.record_request_failure(timed_out);
-        }
+        crate::web::locked(state).record_request_failure(timed_out);
     };
     if submitted.is_err() {
         record(false);

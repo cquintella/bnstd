@@ -27,7 +27,6 @@ response.session_cookie_failed = session cookie failed
 queue.closed = handler queue closed
 server.runtime_failed = failed to start server runtime
 server.listener_spawn_failed = failed to spawn listener thread
-server.state_unavailable = server state unavailable
 server.options_not_live = ServerOptions handle is not live
 server.tls_config_not_live = BNWeb.TLSConfig handle is not live
 server.invalid_address = invalid address

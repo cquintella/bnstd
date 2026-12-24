@@ -194,8 +194,6 @@ pub enum WebFailure {
     Unavailable(String),
     /// Named provider is unavailable.
     ProviderUnavailable(&'static str),
-    /// Server internal state mutex is unavailable.
-    ServerStateUnavailable,
 
     // 10: HTTP_STATUS
     /// Unexpected HTTP status code outside 200..299.
@@ -283,10 +281,9 @@ impl WebFailure {
             | Self::RequestDispatchFailed
             | Self::ListenerJoinFailed => web::HTTP_FAILED,
 
-            Self::Unavailable(_)
-            | Self::ProviderUnavailable(_)
-            | Self::ServerStateUnavailable
-            | Self::SessionsNotEnabled => web::UNAVAILABLE,
+            Self::Unavailable(_) | Self::ProviderUnavailable(_) | Self::SessionsNotEnabled => {
+                web::UNAVAILABLE
+            }
 
             Self::HttpStatus(_) => web::HTTP_STATUS,
             Self::AlreadyExists(_) => web::ALREADY_EXISTS,
@@ -399,7 +396,6 @@ impl WebFailure {
             Self::ListenerJoinFailed => "server listener join failed".into(),
 
             Self::ProviderUnavailable(p) => format!("{p} provider unavailable"),
-            Self::ServerStateUnavailable => crate::catalog::text("server.state_unavailable").into(),
 
             Self::HttpStatus(s) => crate::catalog::fill(
                 "transfer.http_status.message",
@@ -532,7 +528,6 @@ impl WebFailure {
             Self::ProviderUnavailable(p) => {
                 format!("the {p} provider is not available on this platform or build")
             }
-            Self::ServerStateUnavailable => "could not acquire internal server state lock".into(),
 
             Self::HttpStatus(_) => crate::catalog::text("transfer.http_status.cause").into(),
             Self::AlreadyExists(_) => crate::catalog::text("transfer.already_exists.cause").into(),

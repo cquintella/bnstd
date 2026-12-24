@@ -8,12 +8,12 @@
 //! no thread.
 
 use std::io;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::runtime::{Handle, Runtime};
 
-use super::ServerState;
+use super::{ServerState, locked};
 use crate::web_error::WebFailure;
 
 /// How long the listener waits for a client before it looks for a stop.
@@ -81,8 +81,21 @@ impl Drop for ListenerGuard {
     }
 }
 
-fn locked(server: &Mutex<ServerState>) -> MutexGuard<'_, ServerState> {
-    server.lock().unwrap_or_else(PoisonError::into_inner)
+/// Undoes a start that failed, also by a panic: the server can be started again.
+struct StartAttempt(Option<Arc<Mutex<ServerState>>>);
+
+impl StartAttempt {
+    fn succeeded(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for StartAttempt {
+    fn drop(&mut self) {
+        if let Some(server) = &self.0 {
+            locked(server).undo_start();
+        }
+    }
 }
 
 /// Serves `stream` to its end; the socket closes before its place is given back.
@@ -99,23 +112,27 @@ async fn serve(
 }
 
 /// Starts the transport of a started server: its runtime and the thread that
-/// accepts from `listener`.
+/// accepts from `listener`. A server whose transport fails is not started.
 pub fn spawn_listener_thread(
     state: &Arc<Mutex<ServerState>>,
     listener: bn_core_net::TcpListener,
     handler: crate::http::Handler,
     tls_config: Option<Arc<rustls::ServerConfig>>,
 ) -> Result<(), WebFailure> {
+    let attempt = StartAttempt(Some(Arc::clone(state)));
     let accept_state = Arc::clone(state);
     let (exit_notice, threads) = {
         let server = locked(state);
+        if server.has_listener() {
+            return Err(WebFailure::ServerAlreadyStarted);
+        }
         (
             server.drain_signal().notify_on_drop(),
             server.options().worker_count,
         )
     };
     let (runtime, tasks) = ServerRuntime::new(threads).map_err(|_| {
-        WebFailure::InvalidArgument(crate::catalog::text("server.runtime_failed").into())
+        WebFailure::Unavailable(crate::catalog::text("server.runtime_failed").into())
     })?;
     let thread_name = if tls_config.is_some() {
         "bnweb-tls-listener"
@@ -146,11 +163,12 @@ pub fn spawn_listener_thread(
             }
         })
         .map_err(|_| {
-            WebFailure::InvalidArgument(crate::catalog::text("server.listener_spawn_failed").into())
+            WebFailure::Unavailable(crate::catalog::text("server.listener_spawn_failed").into())
         })?;
     let mut server = locked(state);
     server.install_runtime(runtime);
-    server
-        .install_listener(accepting)
-        .map_err(|reason| WebFailure::InvalidArgument(reason.into()))
+    server.install_listener(accepting);
+    drop(server);
+    attempt.succeeded();
+    Ok(())
 }

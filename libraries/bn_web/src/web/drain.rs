@@ -8,7 +8,7 @@
 //! while waiting (moved from `bn_lib_web`; both backends use it).
 
 use super::ServerState;
-use super::server::StopPending;
+use super::server::{StopPending, locked};
 use crate::web_error::WebFailure;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -162,11 +162,11 @@ pub fn drain_server(
     close: bool,
 ) -> Result<(), WebFailure> {
     let drained = drain_within(state, timeout_ms, close);
-    if drained.is_err()
-        && let Ok(server) = state.lock()
-        && server.is_stopping()
-    {
-        server.cut_connections();
+    if drained.is_err() {
+        let server = locked(state);
+        if server.is_stopping() {
+            server.cut_connections();
+        }
     }
     drained
 }
@@ -181,9 +181,7 @@ fn drain_within(
     );
     let deadline = std::time::Instant::now() + timeout;
     let (mut listener, signal) = {
-        let mut server = state
-            .lock()
-            .map_err(|_| WebFailure::ServerStateUnavailable)?;
+        let mut server = locked(state);
         server.begin_stop(timeout_ms)?;
         (server.take_listener(), server.drain_signal())
     };
@@ -191,20 +189,13 @@ fn drain_within(
         let seen = signal.generation();
         if handle.is_finished() {
             if handle.join().is_err() {
-                if let Ok(mut server) = state.lock() {
-                    server.mark_failed();
-                }
+                locked(state).mark_failed();
                 return Err(WebFailure::ListenerJoinFailed);
             }
             break;
         }
         if std::time::Instant::now() >= deadline {
-            let mut server = state
-                .lock()
-                .map_err(|_| WebFailure::ServerStateUnavailable)?;
-            server.install_listener(handle).map_err(|_| {
-                WebFailure::InvalidArgument("server listener is already installed".into())
-            })?;
+            locked(state).install_listener(handle);
             return Err(WebFailure::ListenerJoinTimeout);
         }
         signal.wait_for_change(seen, deadline);
@@ -213,17 +204,13 @@ fn drain_within(
     loop {
         let seen = signal.generation();
         let result = {
-            let mut server = state
-                .lock()
-                .map_err(|_| WebFailure::ServerStateUnavailable)?;
+            let mut server = locked(state);
             server.finish_stop()
         };
         match result {
             Ok(()) => {
                 let runtime = {
-                    let mut server = state
-                        .lock()
-                        .map_err(|_| WebFailure::ServerStateUnavailable)?;
+                    let mut server = locked(state);
                     if close {
                         server.mark_closed();
                     }
@@ -281,7 +268,7 @@ mod tests {
                 std::thread::yield_now();
             }
         });
-        state.lock().unwrap().install_listener(listener).unwrap();
+        state.lock().unwrap().install_listener(listener);
 
         assert_eq!(
             drain_server(&state, 1, false),

@@ -201,7 +201,7 @@ void_member!(
         let (method, pattern) = (text(ctx, method)?.to_owned(), text(ctx, pattern)?.to_owned());
         Ok(with(ctx, handle, |server: &mut ServerValue| {
             let mut state =
-                server.0.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                crate::web::locked(&server.0.state);
             state.add_route(method.clone(), pattern.clone())?;
             server.0.routes.push((method, pattern, handler));
             Ok(())

@@ -453,3 +453,27 @@ fn server_stop_does_not_claim_success_before_connections_drain() {
 }
 
 include!("tests_part2.rs");
+
+#[test]
+fn a_server_whose_start_failed_can_be_started_again() {
+    let state = std::sync::Arc::new(std::sync::Mutex::new(ServerState::new()));
+    let options = ServerOptions::default();
+    state
+        .lock()
+        .unwrap()
+        .start_with_options(options.clone())
+        .unwrap();
+    // The transport cannot start: a listener of another start is still there.
+    state
+        .lock()
+        .unwrap()
+        .install_listener(std::thread::spawn(|| {}));
+    let endpoint = bn_core_net::Endpoint::new(bn_core_net::Address::parse("127.0.0.1").unwrap(), 0);
+    let listener = bn_core_net::TcpListener::bind_with_backlog(endpoint, options.backlog).unwrap();
+    let handler: crate::http::Handler = std::sync::Arc::new(|_, _| Ok(()));
+    assert!(super::spawn_listener_thread(&state, listener, handler, None).is_err());
+
+    let mut server = state.lock().unwrap();
+    assert_eq!(server.status(), ServerStatus::Starting);
+    server.start_with_options(options).unwrap();
+}

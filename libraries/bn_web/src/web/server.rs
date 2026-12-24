@@ -586,15 +586,15 @@ impl ServerState {
     pub(crate) fn cut_connections(&self) {
         self.stop_phase.send_replace(super::StopPhase::Cutting);
     }
-    pub fn install_listener(
-        &mut self,
-        listener: std::thread::JoinHandle<()>,
-    ) -> Result<(), &'static str> {
-        if self.listener.is_some() {
-            return Err("server listener is already installed");
-        }
+    /// Ends a start whose transport failed: `Start` may be called again.
+    pub(super) fn undo_start(&mut self) {
+        self.started = false;
+    }
+    pub(super) fn has_listener(&self) -> bool {
+        self.listener.is_some()
+    }
+    pub(crate) fn install_listener(&mut self, listener: std::thread::JoinHandle<()>) {
         self.listener = Some(listener);
-        Ok(())
     }
     pub(crate) fn begin_stop(&mut self, timeout_ms: i128) -> Result<(), WebFailure> {
         if !(1..=60_000).contains(&timeout_ms) {
@@ -740,6 +740,16 @@ impl StopPending {
 }
 
 /// `Server.Stop` and `Close` take a timeout in `1..60000` ms.
+/// The state of a server. A panic of another holder leaves it usable: each change
+/// is one field or counter, and a server must still count, answer and stop.
+pub(crate) fn locked(
+    server: &std::sync::Mutex<ServerState>,
+) -> std::sync::MutexGuard<'_, ServerState> {
+    server
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 pub(crate) fn stop_timeout_outside_bounds() -> WebFailure {
     WebFailure::Timeout("stop timeout is outside 1..60000 ms".into())
 }

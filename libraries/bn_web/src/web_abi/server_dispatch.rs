@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use bn_provider_abi::abi_types::bn_ctx;
@@ -91,7 +91,7 @@ struct Dispatch<'a> {
 
 impl Dispatch<'_> {
     fn with_state<R>(&self, read: impl FnOnce(&mut ServerState) -> R) -> R {
-        read(&mut self.state.lock().unwrap_or_else(PoisonError::into_inner))
+        read(&mut crate::web::locked(&self.state))
     }
 
     fn with_request<R>(

@@ -156,9 +156,6 @@ libraries/bn_web/src/http.rs	prose	request body timed out
 libraries/bn_web/src/http.rs	prose	request headers or target exceed configured bounds
 libraries/bn_web/src/http.rs	prose	response commit failed
 libraries/bn_web/src/http.rs	prose	server is stopping
-libraries/bn_web/src/http.rs	prose	server state unavailable
-libraries/bn_web/src/http.rs	prose	server state unavailable
-libraries/bn_web/src/http.rs	prose	server state unavailable
 libraries/bn_web/src/http.rs	prose	static file exceeds configured body limit
 libraries/bn_web/src/lib.rs	identifier	BNWeb
 libraries/bn_web/src/lib.rs	identifier	BNWeb.binding
@@ -192,14 +189,12 @@ libraries/bn_web/src/web.rs	prose	malformed percent escape
 libraries/bn_web/src/web.rs	prose	request body exceeds declared limit
 libraries/bn_web/src/web.rs	prose	request headers exceed bounds
 libraries/bn_web/src/web.rs	prose	request target must be an origin-form path
-libraries/bn_web/src/web/drain.rs	prose	server listener is already installed
 libraries/bn_web/src/web/server.rs	prose	invalid route
 libraries/bn_web/src/web/server.rs	prose	rate limit exceeded
 libraries/bn_web/src/web/server.rs	prose	server connection limit reached
 libraries/bn_web/src/web/server.rs	prose	server drain timed out with active handlers
 libraries/bn_web/src/web/server.rs	prose	server is not accepting connections
 libraries/bn_web/src/web/server.rs	prose	server is not accepting requests
-libraries/bn_web/src/web/server.rs	prose	server listener is already installed
 libraries/bn_web/src/web/server.rs	prose	server options are outside the configured bounds
 libraries/bn_web/src/web/server.rs	prose	server request queue is full
 libraries/bn_web/src/web/server.rs	prose	server request queue is full
@@ -231,7 +226,6 @@ libraries/bn_web/src/web_error.rs	prose	an error occurred while dispatching the 
 libraries/bn_web/src/web_error.rs	prose	cookie max age must be non-negative
 libraries/bn_web/src/web_error.rs	prose	cookie name, value, domain, or path exceeded bounds
 libraries/bn_web/src/web_error.rs	prose	cookie not found
-libraries/bn_web/src/web_error.rs	prose	could not acquire internal server state lock
 libraries/bn_web/src/web_error.rs	prose	filter limit exceeded
 libraries/bn_web/src/web_error.rs	prose	filter must be a FUNCTION
 libraries/bn_web/src/web_error.rs	prose	headers exceed declared limit
