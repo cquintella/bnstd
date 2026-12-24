@@ -283,7 +283,6 @@ BNDispatch	PUBLIC FUNCTION Close() AS VOID	bnstandardlibs	native-current	Preserv
 BNDispatch	PUBLIC FUNCTION Close(timeoutMs AS INTEGER) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNDispatch	PUBLIC FUNCTION Enter() AS VOID	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNDispatch	PUBLIC FUNCTION Error() AS Error OR NA	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
-BNDispatch	PUBLIC FUNCTION Id() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNDispatch	PUBLIC FUNCTION IsDone() AS BOOLEAN	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNDispatch	PUBLIC FUNCTION Join(timeoutMs AS INTEGER) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNDispatch	PUBLIC FUNCTION Leave() AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration

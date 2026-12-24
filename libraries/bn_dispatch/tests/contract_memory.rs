@@ -147,3 +147,28 @@ END FUNCTION",
         queue.Join(20000)",
     );
 }
+
+/// Contract: `TASK_FAILED`
+///
+/// The text the task was building is released with it.
+#[test]
+fn a_task_a_diagnostic_ended_releases_what_it_held() {
+    memory_does_not_grow(
+        "contract-memory-trap",
+        "CLASS Kept
+    PRIVATE text AS STRING
+    PUBLIC FUNCTION CONSTRUCTOR(text AS STRING)
+        SELF.text = text
+    END FUNCTION
+    PUBLIC FUNCTION Size() AS INTEGER
+        RETURN LEN(SELF.text)
+    END FUNCTION
+END CLASS
+
+FUNCTION Leave(text AS STRING) AS INTEGER OR Error
+    LET kept AS Kept = NEW Kept(text + \"?\")
+    RETURN LEN(text + \"!\" + STR(kept.Size() % LEN(\"\")))
+END FUNCTION",
+        "queue.Join(20000)",
+    );
+}

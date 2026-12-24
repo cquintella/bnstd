@@ -16,13 +16,14 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-const SUITES: [&str; 6] = [
+const SUITES: [&str; 7] = [
     include_str!("contract_await.rs"),
     include_str!("contract_queue.rs"),
     include_str!("contract_sync.rs"),
     include_str!("contract_sharing.rs"),
     include_str!("contract_errors.rs"),
     include_str!("contract_memory.rs"),
+    include_str!("contract_trap.rs"),
 ];
 
 /// The words of a paragraph that name it.

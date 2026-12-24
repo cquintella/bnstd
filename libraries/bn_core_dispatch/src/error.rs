@@ -31,6 +31,9 @@ pub enum DispatchFailure {
     Cancelled,
     /// The worker returned `Error` `code` with `message`.
     TaskFailed { code: i64, message: String },
+    /// The worker ended without returning: `cause` names the run-time
+    /// diagnostic that ended it.
+    Interrupted { cause: String },
     /// `Group.Leave` with the count at 0.
     GroupUnderflow,
     /// `Semaphore.Release` with all `permits` available.
@@ -49,10 +52,10 @@ pub enum DispatchFailure {
 
 impl DispatchFailure {
     /// The job of the task panicked instead of returning.
-    pub(crate) fn panicked() -> Self {
-        Self::TaskFailed {
-            code: 1,
-            message: "the task panicked".into(),
+    #[must_use]
+    pub fn panicked() -> Self {
+        Self::Interrupted {
+            cause: "the task panicked".into(),
         }
     }
 
@@ -65,7 +68,7 @@ impl DispatchFailure {
             Self::Closed(_) | Self::NoObject => dispatch::CLOSED,
             Self::Saturated { .. } => dispatch::SATURATED,
             Self::Cancelled => dispatch::CANCELLED,
-            Self::TaskFailed { .. } => dispatch::TASK_FAILED,
+            Self::TaskFailed { .. } | Self::Interrupted { .. } => dispatch::TASK_FAILED,
             Self::GroupUnderflow
             | Self::ReleaseWithEveryPermit { .. }
             | Self::NotOwner
@@ -84,7 +87,7 @@ impl DispatchFailure {
             Self::NoObject => "the object is closed".into(),
             Self::Saturated { .. } => "cannot submit the task".into(),
             Self::Cancelled => "the task was cancelled".into(),
-            Self::TaskFailed { .. } => "the task failed".into(),
+            Self::TaskFailed { .. } | Self::Interrupted { .. } => "the task failed".into(),
             Self::GroupUnderflow => "cannot leave the group".into(),
             Self::ReleaseWithEveryPermit { .. } => "cannot release the semaphore".into(),
             Self::NotOwner => "cannot unlock the mutex".into(),
@@ -119,6 +122,7 @@ impl DispatchFailure {
             Self::TaskFailed { code, message } => {
                 format!("the worker returned Error {code}: {message}")
             }
+            Self::Interrupted { cause } => cause.clone(),
             Self::GroupUnderflow => {
                 "the group count is already 0: each Leave needs an Enter".into()
             }

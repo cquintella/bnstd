@@ -12,7 +12,7 @@ use std::ffi::{CStr, c_char};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use bn_core_dispatch::DispatchFailure;
-use bn_core_dispatch::codes::STOPPED;
+use bn_core_dispatch::codes::{STOPPED, TASK_FAILED};
 use bn_provider_abi::abi_types::{
     BnCallbackBytes, BnCallbackError, BnCallbackPayload, BnCallbackValue, BnCallbackValueKind,
     bn_ctx,
@@ -94,6 +94,8 @@ enum End {
     Value(TaskValue),
     Failed(WorkerError),
     Stopped(String),
+    /// A run-time diagnostic, which it names, ended the worker.
+    Interrupted(String),
 }
 
 /// How a task ended; empty until it does.
@@ -130,6 +132,10 @@ impl Outcome {
         let [domain, operation, message, cause] = texts.map(|text| take_text(text, strings));
         let end = if status == STOPPED.cast_unsigned() {
             End::Stopped(message)
+        } else if status == TASK_FAILED.cast_unsigned() {
+            // The trampoline gives this status only when the worker returned
+            // nothing; an `Error` it returns has status 1.
+            End::Interrupted(cause)
         } else if status != 0 || error.code != 0 {
             let code = if error.code == 0 { status } else { error.code };
             End::Failed(WorkerError {
@@ -177,7 +183,10 @@ impl Outcome {
     }
 
     pub(crate) fn has_failed(&self) -> bool {
-        matches!(self.lock().end, Some(End::Failed(_) | End::Stopped(_)))
+        matches!(
+            self.lock().end,
+            Some(End::Failed(_) | End::Stopped(_) | End::Interrupted(_))
+        )
     }
 
     /// Releases the result, now or when the task ends.
@@ -203,6 +212,11 @@ fn completed(end: Option<&End>) -> Result<&TaskValue, DispatchFailure> {
         }),
         Some(End::Stopped(message)) => Err(DispatchFailure::Stopped {
             message: message.clone(),
+        }),
+        // No text: the worker panicked inside the runtime.
+        Some(End::Interrupted(cause)) if cause.is_empty() => Err(DispatchFailure::panicked()),
+        Some(End::Interrupted(cause)) => Err(DispatchFailure::Interrupted {
+            cause: cause.clone(),
         }),
         // `Close` released the result after the wait saw the task complete.
         None => Err(DispatchFailure::Closed("ticket")),
