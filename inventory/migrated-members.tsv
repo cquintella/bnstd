@@ -928,7 +928,7 @@ BNWeb	PUBLIC FUNCTION HeaderName(index AS INTEGER) AS STRING OR Error	bnstandard
 BNWeb	PUBLIC FUNCTION HeaderValue(index AS INTEGER) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNWeb	PUBLIC FUNCTION Headers(name AS STRING) AS HeaderValues OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNWeb	PUBLIC FUNCTION HttpVersion() AS STRING	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
-BNWeb	PUBLIC FUNCTION Id() AS STRING	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNWeb	PUBLIC FUNCTION Id() AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNWeb	PUBLIC FUNCTION IsCommitted() AS BOOLEAN	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNWeb	PUBLIC FUNCTION IsReady() AS BOOLEAN	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNWeb	PUBLIC FUNCTION MaxRequestDurationMs() AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration

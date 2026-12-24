@@ -194,7 +194,7 @@ LET started AS VOID OR Error = server.Start(endpoint)
 | `Server.UseQueue(queue AS Dispatch.Queue) AS VOID OR Error` | Every request's filters and handler run as one task of `queue`: at most its workers at once |
 | `Server.UseSessions(capacity AS INTEGER, idleMs AS INTEGER) AS VOID OR Error` | The server keeps at most `capacity` sessions, each forgotten after `idleMs` without a request |
 | `Request.Session() AS Session OR Error` | The session of this client: the one its `sid` cookie names, or a new one |
-| `Session.Id() AS STRING` | The session identifier |
+| `Session.Id() AS STRING OR Error` | The session identifier; `UNAVAILABLE` for a `Session` built with `NEW` or when the system has no entropy for a new one (BDFL decision, 2026-12-24) |
 | `Session.Get(key AS STRING) AS STRING OR Error` | The value stored under `key`; `NOT_FOUND` when absent |
 | `Session.Set(key AS STRING, value AS STRING) AS VOID OR Error` | Stores `value` under `key` |
 | `Session.Remove(key AS STRING) AS VOID OR Error` | Removes `key`; `NOT_FOUND` when absent |

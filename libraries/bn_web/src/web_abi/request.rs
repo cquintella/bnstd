@@ -172,13 +172,8 @@ fn session<R>(
     })
 }
 
-stop_member!(bn_web_session_id(handle: u64) -> *mut c_char, |ctx| {
-    // TODO (normative gap): `Id` has no `OR Error`, so a session made by `NEW`,
-    // or one the system has no entropy for, answers the empty text.
-    let id = with(ctx, handle, |session: &mut SessionValue| {
-        Ok(session.0.as_ref().and_then(|session| session.id().ok()))
-    })?;
-    host_text(ctx, id.as_deref().unwrap_or_default())
+member!(bn_web_session_id(handle: u64) -> *mut c_char, "Session.Id", |ctx| {
+    host_text(ctx, &session(ctx, handle, RequestSession::id)?)
 });
 
 member!(

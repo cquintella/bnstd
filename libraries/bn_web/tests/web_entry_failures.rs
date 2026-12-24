@@ -89,6 +89,10 @@ fn an_object_made_from_unusable_input_reports_it_at_its_first_use() {
         PRINT made.Code = Web.INVALID_ARGUMENT, changed.Code = Web.INVALID_ARGUMENT
     END IF
     LET session AS Web.Session = NEW Web.Session()
+    LET id AS STRING OR Error = session.Id()
+    IF id IS Error THEN
+        PRINT id.Code = Web.UNAVAILABLE
+    END IF
     LET kept AS STRING OR Error = session.Get("key")
     IF kept IS Error THEN
         PRINT kept.Code = Web.UNAVAILABLE
@@ -103,7 +107,12 @@ fn an_object_made_from_unusable_input_reports_it_at_its_first_use() {
     END IF
     LET server AS Web.Server = NEW Web.Server()
     PRINT server.StartTLS(place, NEW Web.TLSConfig("no certificate", "no key")) IS Error"#;
-    assert_program(label, &dir, body, "TRUE\nTRUE\nTRUE TRUE\nTRUE\nTRUE\n");
+    assert_program(
+        label,
+        &dir,
+        body,
+        "TRUE\nTRUE\nTRUE TRUE\nTRUE\nTRUE\nTRUE\n",
+    );
 }
 
 /// What answers a missing value at the boundary. Each use says why the value
@@ -165,4 +174,67 @@ fn every_default_at_the_boundary_says_why() {
     }
     assert!(found.is_empty(), "defaults without a reason: {found:#?}");
     assert_eq!(unexplained("let a = b.unwrap_or(0);\n"), [1]);
+}
+
+#[test]
+fn a_session_of_a_request_answers_its_identifier() {
+    let label = "web-entry-session";
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .expect("a free loopback port")
+        .port();
+    let dir = ScratchDir::new(label);
+    let program = format!(
+        r#"IMPORT BNWeb AS Web
+IMPORT HOST.Net AS Net
+
+FUNCTION Show(req AS Web.Request, resp AS Web.Response) AS VOID
+    LET session AS Web.Session OR Error = req.Session()
+    IF session IS Error THEN
+        RETURN
+    END IF
+    LET first AS STRING OR Error = session.Id()
+    LET again AS STRING OR Error = session.Id()
+    IF first IS Error OR again IS Error THEN
+        RETURN
+    END IF
+    IF first <> "" AND first = again THEN
+        IF resp.Write("one identifier") IS Error THEN
+            RETURN
+        END IF
+    END IF
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET server AS Web.Server = NEW Web.Server()
+    PRINT server.UseSessions(4, 60000) IS Error
+    PRINT server.Route("GET", "/", Show) IS Error
+    LET address AS Net.Address OR Error = Net.Address.Parse("127.0.0.1")
+    IF address IS Error THEN
+        RETURN
+    END IF
+    LET place AS Net.Endpoint OR Error = Net.Endpoint.Create(address, {port})
+    IF place IS Error THEN
+        RETURN
+    END IF
+    PRINT server.Start(place) IS Error
+    LET client AS Web.Client = NEW Web.Client()
+    LET reply AS Web.ClientReply OR Error = client.Get("http://127.0.0.1:{port}/", 100)
+    IF NOT (reply IS Error) THEN
+        LET body AS STRING OR Error = reply.BodyText(100)
+        IF NOT (body IS Error) THEN
+            PRINT body
+        END IF
+    END IF
+    PRINT server.Stop(1000) IS Error
+END FUNCTION
+"#
+    );
+    let source = dir.join("main.bn");
+    fs::write(&source, program).expect("write main.bn");
+    assert_outputs(
+        label,
+        WEB.run_three_modes_in(&dir, label, &source),
+        "FALSE\nFALSE\nFALSE\none identifier\nFALSE\n",
+    );
 }

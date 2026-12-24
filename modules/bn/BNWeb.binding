@@ -149,7 +149,6 @@ stop	Server.AverageRequestDurationMs
 stop	Server.MaxRequestDurationMs
 stop	ServerOptions.CONSTRUCTOR
 stop	Session.CONSTRUCTOR
-stop	Session.Id
 stop	SessionStore.CONSTRUCTOR
 stop	TLSClientConfig.CONSTRUCTOR
 stop	TLSConfig.CONSTRUCTOR
