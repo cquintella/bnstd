@@ -1,4 +1,5 @@
 # Extra BNWeb C ABI texts added after the original catalog baseline.
+network.denied = the HOST.Net policy does not let the program use the network
 server.directory_refused = the HOST.FileSystem policy does not let the program read the directory {directory}
 server.closed = server handle is not live
 request.closed = request handle is not live

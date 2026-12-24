@@ -5,6 +5,7 @@ binding	2
 abi	0
 archive	bn_web
 uses	FileSystem
+uses	Net
 link	macos	framework	Security
 link	macos	framework	CoreFoundation
 link	macos	framework	SystemConfiguration

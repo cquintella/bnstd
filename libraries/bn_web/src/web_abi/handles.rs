@@ -225,13 +225,26 @@ pub(crate) fn cookie_jar<R>(
 }
 
 /// The options of an open `Client`.
+/// The options of a client that is open and may use the network.
 pub(crate) fn active_client(ctx: &bn_ctx, handle: u64) -> Result<ClientOptions, WebFailure> {
-    with(ctx, handle, |client: &mut ClientValue| {
+    let options = with(ctx, handle, |client: &mut ClientValue| {
         if client.0.closed {
             return Err(not_live(ClientValue::NOT_LIVE));
         }
         Ok(client.0.options.clone())
-    })
+    })?;
+    network_allowed(ctx)?;
+    Ok(options)
+}
+
+/// Fails when the policy of the program denies `HOST.Net`.
+pub(crate) fn network_allowed(ctx: &bn_ctx) -> Result<(), WebFailure> {
+    if bn_provider_abi::host::host_allows(ctx, c"Net") {
+        Ok(())
+    } else {
+        let denied = crate::catalog::text("network.denied");
+        Err(WebFailure::Unavailable(denied.into()))
+    }
 }
 
 // ---- Requests and responses of worker threads -------------------------------

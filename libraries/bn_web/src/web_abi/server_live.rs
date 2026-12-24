@@ -175,6 +175,7 @@ fn endpoint(ctx: &bn_ctx, listen: Listen) -> Result<bn_core_net::Endpoint, WebFa
 }
 
 pub(super) fn start(ctx: &bn_ctx, handle: u64, listen: Listen) -> Done<()> {
+    super::handles::network_allowed(ctx)?;
     let program = with(ctx, handle, |server: &mut ServerValue| {
         Ok(Program {
             host: capture_static_host_table(ctx),

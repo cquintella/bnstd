@@ -14,7 +14,9 @@ IMPORT BNWeb AS Web
 ```
 
 Every resolver and socket operation is supplied by the resolved `HOST.Net`
-provider. `BNWeb` owns HTTP policy and typed request/response values, not a
+provider. Under `host.net.mode = "deny"` every member of `Client` that sends a
+request and every `Server.Start*` is `Web.UNAVAILABLE` and opens no socket.
+`BNWeb` owns HTTP policy and typed request/response values, not a
 second network capability. Its logging integration uses an explicitly supplied
 `BNLog` logger and never creates a hidden global logger.
 
@@ -486,7 +488,7 @@ reserved and unused). `Code` is one of:
 | `Web.CLOSED` | 5 | A client, server, response, cookie jar, or session store is closed or not accepting requests |
 | `Web.TIMEOUT` | 6 | A connect, handshake, read, total transfer deadline, or `Server.Stop`/`Close` drain ran past its deadline |
 | `Web.HTTP_FAILED` | 8 | A generic HTTP protocol or transport failure not covered by a more specific code |
-| `Web.UNAVAILABLE` | 9 | A required capability (`FileSystem`) or optional service (sessions not enabled) is unavailable |
+| `Web.UNAVAILABLE` | 9 | A required capability (`FileSystem`, `Net`) or optional service (sessions not enabled) is unavailable |
 | `Web.HTTP_STATUS` | 10 | An exchange or download failed because the server returned an HTTP status outside 200..299 when success was required |
 | `Web.ALREADY_EXISTS` | 11 | A download target file exists and overwrite was not requested |
 | `Web.UNSUPPORTED_ENCODING` | 12 | A response body `Content-Encoding` is not supported (only `gzip`, `deflate`, and `identity`) |
