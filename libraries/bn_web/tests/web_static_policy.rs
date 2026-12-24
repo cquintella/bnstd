@@ -36,6 +36,8 @@ END FUNCTION
 enum Policy {
     /// Only the first directory is a read root.
     ReadRoot,
+    /// It keeps it.
+    Open,
     /// The host configuration denies the whole file system.
     Denied,
 }
@@ -43,11 +45,16 @@ enum Policy {
 /// Runs the program under `policy` in the three modes; each must print
 /// `expected`.
 fn check(label: &str, policy: &Policy, expected: &str) {
+    check_program(label, policy, PROGRAM, expected);
+}
+
+fn check_program(label: &str, policy: &Policy, program: &str, expected: &str) {
     let web = Provider::new("bn_web").with_companions(&["bn_crypto", "bn_dispatch"]);
     let dir = ScratchDir::new(label);
     let place = |name: &str| {
         let path = dir.join(name);
         fs::create_dir_all(&path).expect("create a directory");
+        fs::write(path.join("page.txt"), format!("page of {name}")).expect("write a page");
         fs::canonicalize(path).expect("canonical directory")
     };
     let quoted = |path: PathBuf| path.to_str().expect("a UTF-8 path").replace('\\', "\\\\");
@@ -59,7 +66,7 @@ fn check(label: &str, policy: &Policy, expected: &str) {
             .replace("{missing}", &missing)
     };
     let source = dir.join("main.bn");
-    fs::write(&source, fill(PROGRAM)).expect("write the program");
+    fs::write(&source, fill(program)).expect("write the program");
     let (bni, compiled, dynamic) = match policy {
         Policy::ReadRoot => {
             let root = fs::canonicalize(dir.join("allowed")).expect("canonical root");
@@ -67,6 +74,7 @@ fn check(label: &str, policy: &Policy, expected: &str) {
             let options = ["--sandbox", "--read-root", root];
             web.run_three_modes_with_options(&dir, label, &source, &options)
         }
+        Policy::Open => web.run_three_modes_in(&dir, label, &source),
         Policy::Denied => {
             let denied = "[host.filesystem]\nmode = \"deny\"";
             web.run_three_modes_with_config(&dir, label, &source, denied)
@@ -102,5 +110,52 @@ fn a_denied_file_system_refuses_every_directory() {
         "allowed TRUE FALSE the HOST.FileSystem policy does not let the program read the directory {allowed}\n\
          refused TRUE FALSE the HOST.FileSystem policy does not let the program read the directory {refused}\n\
          missing TRUE FALSE the HOST.FileSystem policy does not let the program read the directory {missing}\n",
+    );
+}
+
+/// Each mount serves its own directory on a running server, whichever came last.
+const TWO_MOUNTS: &str = r#"IMPORT BNWeb AS Web
+IMPORT HOST.Net AS Net
+
+FUNCTION Show(client AS Web.Client, path AS STRING) AS VOID
+    LET reply AS Web.ClientReply OR Error = client.Get("http://127.0.0.1:{port}" + path, 100)
+    IF reply IS Error THEN
+        PRINT path, reply.Message
+        RETURN
+    END IF
+    PRINT path, reply.Status(), reply.BodyText(100)
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET server AS Web.Server = NEW Web.Server()
+    PRINT server.Static("/a", "{allowed}") IS Error, server.Static("/b", "{refused}") IS Error
+    LET address AS Net.Address OR Error = Net.Address.Parse("127.0.0.1")
+    IF address IS Error THEN
+        RETURN
+    END IF
+    LET place AS Net.Endpoint OR Error = Net.Endpoint.Create(address, {port})
+    IF place IS Error THEN
+        RETURN
+    END IF
+    PRINT server.Start(place) IS Error
+    LET client AS Web.Client = NEW Web.Client()
+    Show(client, "/a/page.txt")
+    Show(client, "/b/page.txt")
+    PRINT server.Stop(5000) IS Error
+END FUNCTION
+"#;
+
+#[test]
+fn every_mount_of_a_running_server_serves_its_directory() {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .expect("a free port")
+        .port()
+        .to_string();
+    check_program(
+        "static-two-mounts",
+        &Policy::Open,
+        &TWO_MOUNTS.replace("{port}", &port),
+        "FALSE FALSE\nFALSE\n/a/page.txt 200 page of allowed\n/b/page.txt 200 page of refused\nFALSE\n",
     );
 }

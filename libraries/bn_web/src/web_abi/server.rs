@@ -231,18 +231,14 @@ void_member!(
             }
             other => WebFailure::FileFailed(other.to_string()),
         })?;
-        let host = capture_static_host_table(ctx);
-        Ok(server_state(ctx, handle, |state| {
-            state.add_static(prefix, directory)?;
-            if let Some(host) = host {
-                state.set_static_opener(Arc::new(HostTableStaticOpener(host)));
-            } else {
-                let canonical_root = std::fs::canonicalize(directory)
-                    .map_err(|error| WebFailure::FileFailed(error.to_string()))?;
-                state.set_static_opener(Arc::new(AuthorizedRootOpener { canonical_root }));
-            }
-            Ok(())
-        })?)
+        let opener: crate::web::SharedOpener = match capture_static_host_table(ctx) {
+            Some(host) => Arc::new(HostTableStaticOpener(host)),
+            // A directory that does not resolve fails in `add_static`.
+            None => Arc::new(AuthorizedRootOpener {
+                canonical_root: std::fs::canonicalize(directory).unwrap_or_default(),
+            }),
+        };
+        Ok(server_state(ctx, handle, |state| state.add_static(prefix, directory, opener))?)
     }
 );
 

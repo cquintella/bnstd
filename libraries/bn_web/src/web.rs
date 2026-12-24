@@ -718,6 +718,7 @@ pub use drain::{DrainNotice, DrainSignal, HandlerTasks, OpenSockets, drain_serve
 pub mod client;
 mod client_forms;
 pub(crate) mod html_nesting;
+#[cfg(test)]
 pub(crate) mod policy_opener;
 mod server;
 pub mod sessions;
@@ -730,8 +731,8 @@ pub use server::{
     spawn_listener_thread,
 };
 pub use static_files::{
-    StaticFileContent, StaticFileError, StaticFileOpener, StaticMount, StaticServeOutcome,
-    serve_static_file,
+    SharedOpener, StaticFileContent, StaticFileError, StaticFileOpener, StaticMount,
+    StaticServeOutcome, serve_static_file,
 };
 
 #[cfg(test)]

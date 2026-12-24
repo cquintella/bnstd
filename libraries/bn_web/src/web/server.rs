@@ -265,9 +265,8 @@ pub struct ServerState {
     /// Optional access log queue paired with a BN-owned `BNLog.Logger` slot (`Web.Server.New(logger)`).
     access_logs: super::AccessLogQueue,
     /// Registered static file mounts (`Server.Static`).
-    static_mounts: Vec<super::static_files::StaticMount>,
-    /// File opener for static files.
-    static_opener: Option<std::sync::Arc<dyn super::static_files::StaticFileOpener + Send + Sync>>,
+    /// each with what reads its files.
+    static_mounts: Vec<(super::static_files::StaticMount, super::SharedOpener)>,
 }
 
 impl std::fmt::Debug for ServerState {
@@ -281,7 +280,7 @@ impl std::fmt::Debug for ServerState {
             .field("options", &self.options)
             .field("stats", &self.stats)
             .field("has_logger", &(self.access_logs.slot() > 0))
-            .field("static_mounts", &self.static_mounts)
+            .field("static_mounts", &self.static_mounts.len())
             .finish_non_exhaustive()
     }
 }
@@ -327,49 +326,38 @@ impl ServerState {
             sessions: None,
             access_logs: super::AccessLogQueue::default(),
             static_mounts: Vec::new(),
-            static_opener: None,
         }
     }
-    /// Sets the static file opener.
-    pub fn set_static_opener(
+    /// Registers a static file mount point (before `Start`), whose files `opener`
+    /// reads.
+    pub fn add_static(
         &mut self,
-        opener: std::sync::Arc<dyn super::static_files::StaticFileOpener + Send + Sync>,
-    ) {
-        self.static_opener = Some(opener);
-    }
-    /// Returns the static opener, or the policy-checked opener if none set.
-    #[must_use]
-    pub fn static_opener(
-        &self,
-    ) -> std::sync::Arc<dyn super::static_files::StaticFileOpener + Send + Sync> {
-        self.static_opener
-            .clone()
-            .unwrap_or_else(|| std::sync::Arc::new(super::policy_opener::PolicyFileOpener))
-    }
-    /// Registers a static file mount point (before `Start`).
-    pub fn add_static(&mut self, prefix: &str, directory: &str) -> Result<(), WebFailure> {
+        prefix: &str,
+        directory: &str,
+        opener: super::SharedOpener,
+    ) -> Result<(), WebFailure> {
         self.before_start()?;
         let mount = super::static_files::StaticMount::new(prefix, directory)
             .map_err(|reason| WebFailure::InvalidArgument(reason.into()))?;
-        self.static_mounts.push(mount);
+        self.static_mounts.push((mount, opener));
         self.static_mounts
-            .sort_by_key(|a| std::cmp::Reverse(a.prefix.len()));
+            .sort_by_key(|(mount, _)| std::cmp::Reverse(mount.prefix.len()));
         Ok(())
     }
-    /// Returns the static mounts.
-    #[must_use]
-    pub fn static_mounts(&self) -> &[super::static_files::StaticMount] {
-        &self.static_mounts
-    }
-    /// Finds a matching static mount for a path, returning the mount and subpath.
+    /// Finds the static mount of a path: the mount, the path under it, and what
+    /// reads its files.
     #[must_use]
     pub fn match_static_mount<'a>(
         &'a self,
         path: &'a str,
-    ) -> Option<(&'a super::static_files::StaticMount, &'a str)> {
-        for mount in &self.static_mounts {
+    ) -> Option<(
+        &'a super::static_files::StaticMount,
+        &'a str,
+        &'a super::SharedOpener,
+    )> {
+        for (mount, opener) in &self.static_mounts {
             if let Some(subpath) = mount.match_path(path) {
-                return Some((mount, subpath));
+                return Some((mount, subpath, opener));
             }
         }
         None

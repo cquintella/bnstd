@@ -524,9 +524,15 @@ async fn route_response(
             let server = state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            server
-                .match_static_mount(request.target.path.as_str())
-                .map(|(mount, subpath)| (mount.clone(), subpath.to_owned(), server.static_opener()))
+            server.match_static_mount(request.target.path.as_str()).map(
+                |(mount, subpath, opener)| {
+                    (
+                        mount.clone(),
+                        subpath.to_owned(),
+                        std::sync::Arc::clone(opener),
+                    )
+                },
+            )
         };
         if let Some((mount, subpath, opener)) = static_mount_data {
             let if_none_match = request

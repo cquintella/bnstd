@@ -224,7 +224,7 @@ impl Dispatch<'_> {
     fn unmatched(&self, status: u16) -> Result<(), WebFailure> {
         let mount = self.with_state(|state| {
             let found = state.match_static_mount(&self.target);
-            found.map(|(mount, subpath)| (mount.clone(), subpath.to_owned()))
+            found.map(|(mount, subpath, _)| (mount.clone(), subpath.to_owned()))
         });
         let Some((mount, subpath)) = mount.filter(|_| status == NOT_FOUND) else {
             self.answer(status);

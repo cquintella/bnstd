@@ -43,6 +43,9 @@ pub trait StaticFileOpener: Send + Sync {
     ) -> Result<StaticFileContent, StaticFileError>;
 }
 
+/// What reads the files of a mount, shared with the threads that answer.
+pub type SharedOpener = std::sync::Arc<dyn StaticFileOpener>;
+
 /// A registered static mount point.
 #[derive(Clone, Debug)]
 pub struct StaticMount {
