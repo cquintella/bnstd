@@ -107,6 +107,14 @@ extern "C" fn copy_at_end(_: *mut c_void, _: Option<BnCopyEndAction>, _: u64) ->
     HOST_ERR_INVALID_INPUT
 }
 
+extern "C" fn program_directory(_: *mut c_void, _: *mut *mut c_char) -> i32 {
+    HOST_ERR_INVALID_INPUT
+}
+
+extern "C" fn socket_place(_: *mut c_void) -> i32 {
+    HOST_ERR_INVALID_INPUT
+}
+
 /// A complete host table whose slots refuse.
 #[must_use]
 pub fn table() -> bn_host_v1 {
@@ -138,6 +146,9 @@ pub fn table() -> bn_host_v1 {
         file_create_staged,
         ffi_path,
         copy_at_end,
+        program_directory,
+        socket_reserve: socket_place,
+        socket_release: socket_place,
     }
 }
 

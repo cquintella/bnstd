@@ -237,6 +237,14 @@ extern "C" fn stub_copy_at_end(
     HOST_ERR_INVALID_INPUT
 }
 
+extern "C" fn stub_program_directory(_: *mut c_void, _: *mut *mut c_char) -> i32 {
+    HOST_ERR_INVALID_INPUT
+}
+
+extern "C" fn stub_socket_place(_: *mut c_void) -> i32 {
+    HOST_ERR_INVALID_INPUT
+}
+
 fn minimal_host_table() -> bn_host_v1 {
     bn_host_v1 {
         abi_version: ABI_VERSION,
@@ -266,6 +274,9 @@ fn minimal_host_table() -> bn_host_v1 {
         file_create_staged: stub_file_create_staged,
         ffi_path: stub_ffi_path,
         copy_at_end: stub_copy_at_end,
+        program_directory: stub_program_directory,
+        socket_reserve: stub_socket_place,
+        socket_release: stub_socket_place,
     }
 }
 

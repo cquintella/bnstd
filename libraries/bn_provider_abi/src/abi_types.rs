@@ -117,6 +117,13 @@ pub type BnFfiPath = extern "C" fn(*mut c_void, u32, *mut *mut c_char) -> i32;
 pub type BnCopyEndAction = extern "C" fn(u64);
 /// `copy_at_end`: runs an action when the module copy of the call ends.
 pub type BnCopyAtEnd = extern "C" fn(*mut c_void, Option<BnCopyEndAction>, u64) -> i32;
+/// `program_directory`: the directory of the program, empty when it has no file.
+pub type BnProgramDirectory = extern "C" fn(*mut c_void, *mut *mut c_char) -> i32;
+/// `socket_reserve`: takes a place in the socket quota of the process. This
+/// slot and the next may be kept and called with a null host, on any thread.
+pub type BnSocketReserve = extern "C" fn(*mut c_void) -> i32;
+/// `socket_release`: gives back a place `socket_reserve` took.
+pub type BnSocketRelease = extern "C" fn(*mut c_void) -> i32;
 
 #[allow(non_camel_case_types, reason = "C ABI struct name")]
 #[repr(C)]
@@ -149,6 +156,9 @@ pub struct bn_host_v1 {
     pub file_create_staged: BnFileCreateStaged,
     pub ffi_path: BnFfiPath,
     pub copy_at_end: BnCopyAtEnd,
+    pub program_directory: BnProgramDirectory,
+    pub socket_reserve: BnSocketReserve,
+    pub socket_release: BnSocketRelease,
 }
 
 #[allow(non_camel_case_types, reason = "C ABI struct name")]

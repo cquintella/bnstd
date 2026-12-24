@@ -18,10 +18,12 @@
     reason = "DEC-55 tier 3"
 )]
 
+mod bounded_load;
 pub mod catalog;
 pub mod codes {
     include!(concat!(env!("OUT_DIR"), "/module_constants.rs"));
 }
+mod host_facts;
 pub mod http;
 #[cfg(test)]
 mod test_support;

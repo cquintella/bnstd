@@ -9,6 +9,7 @@ pub mod abi_types;
 pub mod arc;
 pub mod host;
 pub mod host_file;
+mod host_slots;
 pub mod numeric;
 pub mod shared_bytes;
 pub mod shared_queue;

@@ -84,10 +84,30 @@ impl ServerCertVerifier for OptionsCertVerifier {
     }
 }
 
+/// The client's trust roots, or `TIMEOUT` when the request's time ends first.
+fn trust_roots(
+    wait: std::time::Duration,
+) -> Result<Arc<rustls::RootCertStore>, crate::web_error::WebFailure> {
+    use crate::bounded_load::LoadFailure;
+    use crate::web_error::WebFailure;
+    crate::tls_roots::client_roots(wait).map_err(|failure| match failure {
+        LoadFailure::TimedOut => {
+            WebFailure::Timeout(crate::catalog::text("client.deadline").into())
+        }
+        LoadFailure::Failed(cause) => WebFailure::HttpFailed(crate::catalog::fill(
+            "tls.trust_failed.message",
+            &[("cause", &cause)],
+        )),
+    })
+}
+
 /// Builds a rustls `ClientConfig` honoring `TlsClientOptions` (`only_tls12`,
 /// `unverified`, and SHA-256 certificate `pins`).
+///
+/// The trust roots are waited for at most `wait`, the time the request has left.
 pub(crate) fn client_config_for(
     options: Option<&crate::web_abi::client_options::TlsClientOptions>,
+    wait: std::time::Duration,
 ) -> Result<rustls::ClientConfig, crate::web_error::WebFailure> {
     let only_tls12 = options.is_some_and(|o| o.only_tls12);
     let unverified = options.is_some_and(|o| o.unverified);
@@ -102,24 +122,14 @@ pub(crate) fn client_config_for(
     let builder = rustls::ClientConfig::builder();
 
     if !unverified && pins.is_empty() {
-        let roots = crate::tls_roots::client_roots().map_err(|cause| {
-            crate::web_error::WebFailure::HttpFailed(crate::catalog::fill(
-                "tls.trust_failed.message",
-                &[("cause", &cause)],
-            ))
-        })?;
+        let roots = trust_roots(wait)?;
         return Ok(builder.with_root_certificates(roots).with_no_client_auth());
     }
 
     let inner: Option<Arc<dyn ServerCertVerifier>> = if unverified {
         None
     } else {
-        let roots = crate::tls_roots::client_roots().map_err(|cause| {
-            crate::web_error::WebFailure::HttpFailed(crate::catalog::fill(
-                "tls.trust_failed.message",
-                &[("cause", &cause)],
-            ))
-        })?;
+        let roots = trust_roots(wait)?;
         let verifier = rustls::client::WebPkiServerVerifier::builder(roots)
             .build()
             .map_err(|error| {

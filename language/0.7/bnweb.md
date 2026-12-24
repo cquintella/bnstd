@@ -281,7 +281,9 @@ fails with `Web.HTTP_FAILED` when `BN_CA_FILE` names a file that cannot be
 read, when the chosen extra file holds no valid certificate, or when no
 usable root remains; an extra file is never skipped. No mode accepts a
 certificate that these roots do not vouch for. The roots are read once per
-process, at the first HTTPS request that reads them successfully.
+process, at the first HTTPS request that reads them successfully. The wait for that read is part of
+the request: past the total deadline it returns `Web.TIMEOUT`, and the read
+goes on for the requests that follow.
 
 HTTPS servers receive certificates through the explicit external `TLSConfig`
 type. `TLSConfig.FromPEM(certificatePem, privateKeyPem)` accepts bounded PEM

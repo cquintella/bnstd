@@ -313,6 +313,7 @@ pub extern "C" fn bn_web_scraper_text(
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_client_create(ctx: *const bn_ctx) -> u64 {
     std::panic::catch_unwind(|| {
+        super::with_ctx(ctx, |ctx| ctx.map(crate::host_facts::learn));
         arc_register(
             ctx,
             CLIENT_ARC_CLASS,

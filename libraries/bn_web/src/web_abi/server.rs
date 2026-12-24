@@ -3,6 +3,7 @@
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_web_server_create(ctx: *const bn_ctx) -> u64 {
     std::panic::catch_unwind(|| {
+        super::with_ctx(ctx, |ctx| ctx.map(crate::host_facts::learn));
         arc_register(
             ctx,
             SERVER_ARC_CLASS,

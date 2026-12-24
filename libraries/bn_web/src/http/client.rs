@@ -162,7 +162,7 @@ pub fn client_transfer_with_policy_bounded(
 }
 
 /// The one deadline of a client request: `totalDeadlineMs` from its start
-/// bounds resolution, connection, TLS, the HTTP handshake, the request and
+/// bounds the trust roots, resolution, connection, TLS, the HTTP handshake, the request and
 /// the body, across every redirect (bnweb.md, Egress policy).
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Deadline(std::time::Instant);
@@ -427,6 +427,7 @@ pub(super) fn client_transfer_once_bounded(
     let tls_config = match url.scheme() {
         crate::web::url::Scheme::Https => Some(Arc::new(crate::tls::client_config_for(
             options.map(|o| &o.tls),
+            deadline.remaining()?,
         )?)),
         crate::web::url::Scheme::Http => None,
     };

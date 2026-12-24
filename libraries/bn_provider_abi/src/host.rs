@@ -15,8 +15,13 @@ use std::ptr;
 use crate::abi_types::{
     ABI_VERSION, BN_NULL_ARGUMENT, BN_OK, BN_PANICKED, BN_STOP, BnAllows, BnArcRegister,
     BnArcRelease, BnArcResolve, BnArcRetain, BnCopyAtEnd, BnCopyEndAction, BnFfiPath,
-    BnLibraryDestructor, BnStringBytes, BnStringNew, BnStringRelease, HOST_STRING_MAX_BYTES,
-    bn_ctx, bn_host_v1, host_table_has_slot,
+    BnLibraryDestructor, BnProgramDirectory, BnSocketRelease, BnSocketReserve, BnStringBytes,
+    BnStringNew, BnStringRelease, HOST_STRING_MAX_BYTES, bn_ctx, bn_host_v1, host_table_has_slot,
+};
+use crate::host_slots::{
+    SLOT_ALLOWS, SLOT_ARC_REGISTER, SLOT_ARC_RELEASE, SLOT_ARC_RESOLVE, SLOT_ARC_RETAIN,
+    SLOT_COPY_AT_END, SLOT_FFI_PATH, SLOT_PROGRAM_DIRECTORY, SLOT_SOCKET_RELEASE,
+    SLOT_STRING_BYTES, SLOT_STRING_NEW, SLOT_STRING_RELEASE,
 };
 
 pub const DIAG_ALLOCATION_TOO_LARGE: &CStr = c"ALLOCATION_TOO_LARGE";
@@ -64,19 +69,6 @@ pub unsafe fn write_handle_out(out: *mut u64, handle: u64) -> bool {
     unsafe { *out = handle };
     true
 }
-
-const SLOT_ALLOWS: usize = offset_of!(bn_host_v1, allows) + size_of::<BnAllows>();
-const SLOT_ARC_REGISTER: usize = offset_of!(bn_host_v1, arc_register) + size_of::<BnArcRegister>();
-const SLOT_ARC_RESOLVE: usize = offset_of!(bn_host_v1, arc_resolve) + size_of::<BnArcResolve>();
-const SLOT_ARC_RETAIN: usize = offset_of!(bn_host_v1, arc_retain) + size_of::<BnArcRetain>();
-const SLOT_ARC_RELEASE: usize = offset_of!(bn_host_v1, arc_release) + size_of::<BnArcRelease>();
-const SLOT_STRING_BYTES: usize = offset_of!(bn_host_v1, string_bytes) + size_of::<BnStringBytes>();
-const SLOT_STRING_NEW: usize = offset_of!(bn_host_v1, string_new) + size_of::<BnStringNew>();
-const SLOT_STRING_RELEASE: usize =
-    offset_of!(bn_host_v1, string_release) + size_of::<BnStringRelease>();
-
-const SLOT_COPY_AT_END: usize = offset_of!(bn_host_v1, copy_at_end) + size_of::<BnCopyAtEnd>();
-const SLOT_FFI_PATH: usize = offset_of!(bn_host_v1, ffi_path) + size_of::<BnFfiPath>();
 
 /// Validated non-null raw host table pointer and opaque host context for one
 /// ABI call. Keeping `host` as a raw pointer avoids materializing `&bn_host_v1`
@@ -671,6 +663,61 @@ pub fn at_copy_end(ctx: &bn_ctx, action: BnCopyEndAction, data: u64) -> bool {
     let slot: Option<BnCopyAtEnd> =
         unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, copy_at_end)) };
     slot.is_some_and(|slot| slot(view.host_context, Some(action), data) == BN_OK)
+}
+
+/// The directory of the program (`bn_host_v1::program_directory`):
+/// `Some(None)` for a program with no file, `None` when the host cannot name it.
+#[allow(
+    unsafe_code,
+    reason = "C ABI: invokes a validated host program_directory slot"
+)]
+#[must_use]
+pub fn program_directory(ctx: &bn_ctx) -> Option<Option<std::path::PathBuf>> {
+    let view = host_view(ctx, SLOT_PROGRAM_DIRECTORY)?;
+    // SAFETY: `host_view` verified `host` is aligned and covers `SLOT_PROGRAM_DIRECTORY`.
+    let slot: BnProgramDirectory =
+        unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, program_directory)) }?;
+    let mut text: *mut c_char = ptr::null_mut();
+    if slot(view.host_context, &raw mut text) != BN_OK {
+        return None;
+    }
+    let directory = read_host_string(ctx, text).map(std::path::PathBuf::from);
+    release_host_string(ctx, text);
+    directory.map(|path| (!path.as_os_str().is_empty()).then_some(path))
+}
+
+/// The places of the process's socket quota (`socket_reserve` and
+/// `socket_release`), which outlive the call that gives them.
+#[derive(Clone, Copy, Debug)]
+pub struct SocketQuota {
+    reserve: BnSocketReserve,
+    release: BnSocketRelease,
+}
+
+impl SocketQuota {
+    /// `None` from a host without the slots.
+    #[allow(unsafe_code, reason = "C ABI: reads validated host socket quota slots")]
+    #[must_use]
+    pub fn of(ctx: &bn_ctx) -> Option<Self> {
+        let view = host_view(ctx, SLOT_SOCKET_RELEASE)?;
+        // SAFETY: `host_view` verified `host` is aligned and covers
+        // `SLOT_SOCKET_RELEASE`, past `socket_reserve`.
+        let reserve = unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, socket_reserve)) }?;
+        // SAFETY: as above.
+        let release = unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, socket_release)) }?;
+        Some(Self { reserve, release })
+    }
+
+    /// Takes a place; `false` when none is free.
+    #[must_use]
+    pub fn reserve(self) -> bool {
+        (self.reserve)(ptr::null_mut()) == BN_OK
+    }
+
+    /// Gives a place back.
+    pub fn release(self) {
+        let _ = (self.release)(ptr::null_mut());
+    }
 }
 
 /// The directories in which a library that loads C shared objects by name
