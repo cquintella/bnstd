@@ -14,6 +14,13 @@ use std::{
 use serde_json::json;
 static UNIQUE_ID: AtomicU64 = AtomicU64::new(0);
 
+/// `path` without the `\\?\` that `canonicalize` puts before a Windows path. A
+/// script that Git Bash runs receives such a path without its backslashes.
+fn plain(path: PathBuf) -> PathBuf {
+    let text = path.to_str().and_then(|text| text.strip_prefix(r"\\?\"));
+    text.map(PathBuf::from).unwrap_or(path)
+}
+
 #[derive(Debug)]
 pub struct TestDir {
     path: PathBuf,
@@ -23,7 +30,7 @@ impl TestDir {
     pub fn new(label: &str) -> io::Result<Self> {
         // Canonical: staging refuses a destination that crosses a symbolic
         // link, and the macOS temporary folder is reached through one.
-        let root = env::temp_dir().canonicalize()?;
+        let root = plain(env::temp_dir().canonicalize()?);
         loop {
             let id = UNIQUE_ID.fetch_add(1, Ordering::Relaxed);
             let path = root.join(format!("basicnext-{label}-{}-{id}", std::process::id()));

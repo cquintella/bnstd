@@ -63,12 +63,16 @@ fn a_canonical_windows_path_is_no_folder_of_the_current_one() {
     fs::create_dir_all(&current).expect("current folder");
     let home = scratch.join("home");
     let is_windows = cfg!(windows);
-    let destinations = if is_windows {
-        vec![home.to_str().expect("a UTF-8 path").to_owned()]
+    let refused = if is_windows {
+        // It reaches the script without its backslashes.
+        let canonical = scratch.path().canonicalize().expect("canonical folder");
+        vec![canonical.join("home").to_str().expect("UTF-8").to_owned()]
     } else {
         vec![r"\\?\C:\home".to_owned(), r"\\server\home".to_owned()]
     };
-    for destination in destinations {
+    let accepted = home.to_str().expect("a UTF-8 path").to_owned();
+    let refused = refused.into_iter().map(|destination| (destination, false));
+    for (destination, is_accepted) in refused.chain([(accepted, true)]) {
         let output = Command::new("bash")
             .current_dir(&current)
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
@@ -77,9 +81,9 @@ fn a_canonical_windows_path_is_no_folder_of_the_current_one() {
             .arg(&destination)
             .output()
             .expect("run staging");
-        assert_eq!(output.status.success(), is_windows, "{destination}");
+        assert_eq!(output.status.success(), is_accepted, "{destination}");
         let created = fs::read_dir(&current).expect("current folder").count();
         assert_eq!(created, 0, "{destination}: nothing in the current folder");
     }
-    assert_eq!(home.join("share/bn/modules/bn").is_dir(), is_windows);
+    assert!(home.join("share/bn/modules/bn").is_dir());
 }
