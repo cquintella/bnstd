@@ -635,6 +635,26 @@ fn contains(network: IpAddr, prefix: u8, address: IpAddr) -> bool {
     }
 }
 
+/// `html` without its `script` elements, read once from start to end. One without
+/// an end tag runs to the end of the document.
+fn without_scripts(html: &str) -> String {
+    const OPEN: &str = "<script";
+    const CLOSE: &str = "</script>";
+    // ASCII case only, so both texts have the same byte positions.
+    let lower = html.to_ascii_lowercase();
+    let mut kept = String::with_capacity(html.len());
+    let mut from = 0;
+    while let Some(start) = lower[from..].find(OPEN).map(|offset| from + offset) {
+        kept.push_str(&html[from..start]);
+        let Some(end) = lower[start..].find(CLOSE) else {
+            return kept;
+        };
+        from = start + end + CLOSE.len();
+    }
+    kept.push_str(&html[from..]);
+    kept
+}
+
 #[derive(Debug)]
 pub struct Scraper {
     html: String,
@@ -663,14 +683,7 @@ impl Scraper {
         {
             return Err(WebFailure::UnsupportedSelector(selector.into()));
         }
-        let mut source = self.html.clone();
-        while let Some(start) = source.to_ascii_lowercase().find("<script") {
-            let Some(end) = source[start..].to_ascii_lowercase().find("</script>") else {
-                source.truncate(start);
-                break;
-            };
-            source.replace_range(start..start + end + 9, "");
-        }
+        let source = without_scripts(&self.html);
         let open = format!("<{}", selector.to_ascii_lowercase());
         let close = format!("</{}>", selector.to_ascii_lowercase());
         let lower = source.to_ascii_lowercase();
