@@ -47,6 +47,16 @@ struct RowIndex<K> {
     next: Vec<usize>,
 }
 
+impl<K: std::hash::Hash + Eq> RowIndex<K> {
+    /// The rows whose key is `key`, in ascending order.
+    fn rows(&self, key: Option<K>) -> impl Iterator<Item = usize> {
+        let first = key.and_then(|key| self.head.get(&key).copied());
+        std::iter::successors(first, |&row| {
+            Some(self.next[row]).filter(|next| *next != NO_NEXT)
+        })
+    }
+}
+
 /// Builds a flat singly-linked hash index (`head` + `next`) over `values`.
 /// Iterating in reverse ensures walking `head[key] -> next[...]` visits
 /// matching rows in ascending order with zero per-key `Vec` allocations.
@@ -76,14 +86,14 @@ fn build_row_index<'a, T: JoinKeySource>(
     Ok(RowIndex { head, next })
 }
 
-fn add_output_rows(
+/// Counts one more output row, refused past the allocation bound.
+fn add_output_row(
     total: &mut usize,
-    delta: usize,
     output_cols: usize,
     key_column: &str,
 ) -> Result<(), DataFailure> {
     let next_total = total
-        .checked_add(delta)
+        .checked_add(1)
         .ok_or_else(|| join_allocation_error(key_column))?;
     let cells = next_total
         .checked_mul(output_cols)
@@ -131,43 +141,118 @@ fn allocate_join_columns<T>(
     Ok(columns)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn push_joined_row<T: Clone>(
-    columns: &mut [DataFrameColumn<T>],
-    left: &DataFrameResource<T>,
-    right: &DataFrameResource<T>,
+/// One checked join of two frames.
+struct Join<'a, T> {
+    left: &'a DataFrameResource<T>,
+    right: &'a DataFrameResource<T>,
     left_key: usize,
     right_key: usize,
-    left_row: Option<usize>,
-    right_row: Option<usize>,
-    not_available: &T,
-) {
-    for (index, column) in left.columns.iter().enumerate() {
-        let cell = match left_row {
-            Some(row) => column.values[row].clone(),
-            None if index == left_key => match right_row {
-                Some(row) => right.columns[right_key].values[row].clone(),
-                None => not_available.clone(),
-            },
-            None => not_available.clone(),
+    config: &'a DataFrameJoinConfig<'a, T>,
+}
+
+impl<T: Clone + JoinKeySource> Join<'_, T> {
+    /// Calls `emit` with the left and the right row of each output row, in order.
+    /// An outer row without a match has no partner.
+    fn each_row(
+        &self,
+        mut emit: impl FnMut(Option<usize>, Option<usize>) -> Result<(), DataFailure>,
+    ) -> Result<(), DataFailure> {
+        let config = self.config;
+        let left = &self.left.columns[self.left_key].values;
+        let right = &self.right.columns[self.right_key].values;
+        let walks_right = config.kind == DataFrameJoin::Right;
+        let (walked, indexed, indexed_label) = if walks_right {
+            (right, left, config.left_label)
+        } else {
+            (left, right, config.right_label)
         };
-        columns[index].values.push(cell);
-    }
-    let mut out_index = left.columns.len();
-    for (index, column) in right.columns.iter().enumerate() {
-        if index == right_key {
-            continue;
+        let index = build_row_index(indexed, config.is_not_available, indexed_label)?;
+        // The right rows that a full join still owes.
+        let mut is_matched = Vec::new();
+        if config.kind == DataFrameJoin::Full {
+            is_matched
+                .try_reserve_exact(right.len())
+                .map_err(|_| join_allocation_error(config.right_label))?;
+            is_matched.resize(right.len(), false);
         }
-        let cell = match right_row {
-            Some(row) => column.values[row].clone(),
-            None => not_available.clone(),
+        for (row, cell) in walked.iter().enumerate() {
+            let key = if (config.is_not_available)(cell) {
+                None
+            } else {
+                cell.join_key()
+            };
+            let mut partners = index.rows(key).peekable();
+            if partners.peek().is_none() && config.kind != DataFrameJoin::Inner {
+                if walks_right {
+                    emit(None, Some(row))?;
+                } else {
+                    emit(Some(row), None)?;
+                }
+            }
+            for partner in partners {
+                if let Some(is_matched) = is_matched.get_mut(partner) {
+                    *is_matched = true;
+                }
+                if walks_right {
+                    emit(Some(partner), Some(row))?;
+                } else {
+                    emit(Some(row), Some(partner))?;
+                }
+            }
+        }
+        for (row, is_matched) in is_matched.into_iter().enumerate() {
+            if !is_matched {
+                emit(None, Some(row))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The number of output rows, refused when they pass the allocation bound.
+    fn output_rows(&self) -> Result<usize, DataFailure> {
+        let output_cols = self.left.columns.len() + self.right.columns.len() - 1;
+        let mut total = 0;
+        self.each_row(|left_row, _| {
+            let walked = if self.config.kind == DataFrameJoin::Right || left_row.is_none() {
+                self.config.right_label
+            } else {
+                self.config.left_label
+            };
+            add_output_row(&mut total, output_cols, walked)
+        })?;
+        Ok(total)
+    }
+
+    /// Adds the output row of `left_row` and `right_row` to `columns`.
+    fn push_row(
+        &self,
+        columns: &mut [DataFrameColumn<T>],
+        left_row: Option<usize>,
+        right_row: Option<usize>,
+    ) {
+        let cell = |column: &DataFrameColumn<T>, row: Option<usize>| {
+            row.map_or(self.config.not_available, |row| &column.values[row])
+                .clone()
         };
-        columns[out_index].values.push(cell);
-        out_index += 1;
+        let (from_left, from_right) = columns.split_at_mut(self.left.columns.len());
+        for (index, (output, column)) in from_left.iter_mut().zip(&self.left.columns).enumerate() {
+            // The key column comes from the right when there is no left row.
+            output
+                .values
+                .push(if left_row.is_none() && index == self.left_key {
+                    cell(&self.right.columns[self.right_key], right_row)
+                } else {
+                    cell(column, left_row)
+                });
+        }
+        let not_key = |(index, column)| (index != self.right_key).then_some(column);
+        let others = self.right.columns.iter().enumerate().filter_map(not_key);
+        for (output, column) in from_right.iter_mut().zip(others) {
+            output.values.push(cell(column, right_row));
+        }
     }
 }
 
-#[allow(clippy::too_many_lines)] // Join modes share schema validation and two-pass indexed shaping.
 /// Joins two typed `DataFrame` resources using a flat hash index while
 /// preserving the selected outer side, duplicate order, `NA` non-matching, and
 /// bounded output growth.
@@ -216,169 +301,100 @@ pub fn join_dataframes<T: Clone + JoinKeySource>(
     {
         return Err(DataFailure::DuplicateColumn(dup));
     }
-    let left_rows = left.columns.first().map_or(0, |column| column.values.len());
-    let right_rows = right
-        .columns
-        .first()
-        .map_or(0, |column| column.values.len());
-    let output_cols = left.columns.len() + right.columns.len() - 1;
+    let join = Join {
+        left,
+        right,
+        left_key,
+        right_key,
+        config,
+    };
+    let mut columns = allocate_join_columns(left, right, right_key, join.output_rows()?)?;
+    join.each_row(|left_row, right_row| {
+        join.push_row(&mut columns, left_row, right_row);
+        Ok(())
+    })?;
+    Ok(DataFrameResource { columns })
+}
 
-    match config.kind {
-        DataFrameJoin::Right => {
-            let RowIndex { head, next } = build_row_index(
-                &left.columns[left_key].values,
-                config.is_not_available,
-                config.left_label,
-            )?;
-            let mut output_rows = 0usize;
-            for right_row in 0..right_rows {
-                let cell = &right.columns[right_key].values[right_row];
-                let first = if (config.is_not_available)(cell) {
-                    None
-                } else {
-                    cell.join_key().and_then(|key| head.get(&key).copied())
-                };
-                if let Some(mut cur) = first {
-                    let mut count = 0usize;
-                    while cur != NO_NEXT {
-                        count += 1;
-                        cur = next[cur];
-                    }
-                    add_output_rows(&mut output_rows, count, output_cols, config.right_label)?;
-                } else {
-                    add_output_rows(&mut output_rows, 1, output_cols, config.right_label)?;
-                }
-            }
-            let mut columns = allocate_join_columns(left, right, right_key, output_rows)?;
-            for right_row in 0..right_rows {
-                let cell = &right.columns[right_key].values[right_row];
-                let first = if (config.is_not_available)(cell) {
-                    None
-                } else {
-                    cell.join_key().and_then(|key| head.get(&key).copied())
-                };
-                if let Some(mut cur) = first {
-                    while cur != NO_NEXT {
-                        push_joined_row(
-                            &mut columns,
-                            left,
-                            right,
-                            left_key,
-                            right_key,
-                            Some(cur),
-                            Some(right_row),
-                            config.not_available,
-                        );
-                        cur = next[cur];
-                    }
-                } else {
-                    push_joined_row(
-                        &mut columns,
-                        left,
-                        right,
-                        left_key,
-                        right_key,
-                        None,
-                        Some(right_row),
-                        config.not_available,
-                    );
-                }
-            }
-            Ok(DataFrameResource { columns })
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NA: i32 = -1;
+
+    fn frame(columns: &[(&str, &[i32])]) -> DataFrameResource<i32> {
+        let columns = columns.iter().map(|(name, values)| DataFrameColumn {
+            name: (*name).to_owned(),
+            values: values.to_vec(),
+        });
+        DataFrameResource {
+            columns: columns.collect(),
         }
-        DataFrameJoin::Inner | DataFrameJoin::Left | DataFrameJoin::Full => {
-            let RowIndex { head, next } = build_row_index(
-                &right.columns[right_key].values,
-                config.is_not_available,
-                config.right_label,
-            )?;
-            let mut right_used = if matches!(config.kind, DataFrameJoin::Full) {
-                let mut used = Vec::new();
-                used.try_reserve_exact(right_rows)
-                    .map_err(|_| join_allocation_error(config.right_label))?;
-                used.resize(right_rows, false);
-                used
-            } else {
-                Vec::new()
-            };
-            let mut output_rows = 0usize;
-            for left_row in 0..left_rows {
-                let cell = &left.columns[left_key].values[left_row];
-                let first = if (config.is_not_available)(cell) {
-                    None
-                } else {
-                    cell.join_key().and_then(|key| head.get(&key).copied())
-                };
-                if let Some(mut cur) = first {
-                    let mut count = 0usize;
-                    while cur != NO_NEXT {
-                        if !right_used.is_empty() {
-                            right_used[cur] = true;
-                        }
-                        count += 1;
-                        cur = next[cur];
-                    }
-                    add_output_rows(&mut output_rows, count, output_cols, config.left_label)?;
-                } else if !matches!(config.kind, DataFrameJoin::Inner) {
-                    add_output_rows(&mut output_rows, 1, output_cols, config.left_label)?;
-                }
-            }
-            if matches!(config.kind, DataFrameJoin::Full) {
-                let unmatched = right_used.iter().filter(|&&used| !used).count();
-                add_output_rows(&mut output_rows, unmatched, output_cols, config.right_label)?;
-            }
-            let mut columns = allocate_join_columns(left, right, right_key, output_rows)?;
-            for left_row in 0..left_rows {
-                let cell = &left.columns[left_key].values[left_row];
-                let first = if (config.is_not_available)(cell) {
-                    None
-                } else {
-                    cell.join_key().and_then(|key| head.get(&key).copied())
-                };
-                if let Some(mut cur) = first {
-                    while cur != NO_NEXT {
-                        push_joined_row(
-                            &mut columns,
-                            left,
-                            right,
-                            left_key,
-                            right_key,
-                            Some(left_row),
-                            Some(cur),
-                            config.not_available,
-                        );
-                        cur = next[cur];
-                    }
-                } else if !matches!(config.kind, DataFrameJoin::Inner) {
-                    push_joined_row(
-                        &mut columns,
-                        left,
-                        right,
-                        left_key,
-                        right_key,
-                        Some(left_row),
-                        None,
-                        config.not_available,
-                    );
-                }
-            }
-            if matches!(config.kind, DataFrameJoin::Full) {
-                for (right_row, used) in right_used.into_iter().enumerate() {
-                    if !used {
-                        push_joined_row(
-                            &mut columns,
-                            left,
-                            right,
-                            left_key,
-                            right_key,
-                            None,
-                            Some(right_row),
-                            config.not_available,
-                        );
-                    }
-                }
-            }
-            Ok(DataFrameResource { columns })
+    }
+
+    fn join(
+        left: &DataFrameResource<i32>,
+        right: &DataFrameResource<i32>,
+        kind: DataFrameJoin,
+    ) -> Result<DataFrameResource<i32>, DataFailure> {
+        let config = DataFrameJoinConfig {
+            left_label: "a",
+            right_label: "b",
+            kind,
+            is_not_available: |value| *value == NA,
+            not_available: &NA,
+        };
+        join_dataframes(left, right, &config)
+    }
+
+    /// The rows of the join of two frames with repeated and missing keys.
+    fn rows(kind: DataFrameJoin) -> Vec<[i32; 3]> {
+        let left = frame(&[("a", &[1, 2, 2, NA]), ("l", &[10, 20, 21, 30])]);
+        let right = frame(&[("b", &[2, 3, 2, NA]), ("r", &[200, 300, 201, 400])]);
+        let joined = join(&left, &right, kind).unwrap();
+        let names: Vec<_> = joined.columns.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["a", "l", "r"]);
+        (0..joined.columns[0].values.len())
+            .map(|row| [0, 1, 2].map(|column| joined.columns[column].values[row]))
+            .collect()
+    }
+
+    const MATCHED: [[i32; 3]; 4] = [[2, 20, 200], [2, 20, 201], [2, 21, 200], [2, 21, 201]];
+
+    #[test]
+    fn each_kind_keeps_its_rows_and_their_order() {
+        assert_eq!(rows(DataFrameJoin::Inner), MATCHED);
+        let left = [&[[1, 10, NA]], &MATCHED[..], &[[NA, 30, NA]]].concat();
+        assert_eq!(rows(DataFrameJoin::Left), left);
+        let full = [&left[..], &[[3, NA, 300], [NA, NA, 400]]].concat();
+        assert_eq!(rows(DataFrameJoin::Full), full);
+        let right = [
+            [2, 20, 200],
+            [2, 21, 200],
+            [3, NA, 300],
+            [2, 20, 201],
+            [2, 21, 201],
+            [NA, NA, 400],
+        ];
+        assert_eq!(rows(DataFrameJoin::Right), right);
+    }
+
+    #[test]
+    fn a_join_past_the_cell_limit_names_the_key_it_walked() {
+        let same = vec![7; 2400];
+        let left = frame(&[("a", &same), ("l", &same)]);
+        let right = frame(&[("b", &same), ("r", &same)]);
+        for (kind, key) in [
+            (DataFrameJoin::Inner, "a"),
+            (DataFrameJoin::Left, "a"),
+            (DataFrameJoin::Full, "a"),
+            (DataFrameJoin::Right, "b"),
+        ] {
+            let failure = join(&left, &right, kind).unwrap_err();
+            assert!(
+                matches!(&failure, DataFailure::AllocationTooLarge { column, .. } if column == key),
+                "{kind:?}: {failure:?}"
+            );
         }
     }
 }
