@@ -289,6 +289,7 @@ impl Request {
         let forwarded = self
             .headers
             .iter()
+            .rev()
             .find(|(name, _)| name.eq_ignore_ascii_case("x-forwarded-for"))
             .map(|(_, value)| value.as_str());
         effective_client_address(self.peer, forwarded, trusted_proxy)
@@ -658,6 +659,9 @@ pub fn bounded_body(body: &str, maximum: i128) -> Result<&str, WebFailure> {
     Ok(body)
 }
 
+/// The client of a request from `peer`: behind a trusted proxy, the last value
+/// of `forwarded_for`, the last `X-Forwarded-For` line. The proxy wrote that one;
+/// those before it are what the client says of itself.
 pub(crate) fn effective_client_address(
     peer: IpAddr,
     forwarded_for: Option<&str>,
@@ -667,9 +671,9 @@ pub(crate) fn effective_client_address(
         return peer;
     }
     forwarded_for
-        .and_then(|value| value.split(',').next())
-        .and_then(|value| value.trim().parse().ok())
-        .unwrap_or(peer)
+        .and_then(|value| value.rsplit(',').next())
+        .and_then(|value| bn_core_net::Address::parse(value.trim()).ok())
+        .map_or(peer, bn_core_net::Address::as_std)
 }
 
 fn decode_component(input: &str) -> Result<String, &'static str> {

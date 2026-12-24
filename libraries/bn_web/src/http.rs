@@ -404,7 +404,9 @@ async fn route_response(
     // Counted before any other work, so nothing a client asks for is free.
     let forwarded = parts
         .headers
-        .get("x-forwarded-for")
+        .get_all("x-forwarded-for")
+        .iter()
+        .next_back()
         .and_then(|value| value.to_str().ok());
     let client = crate::web::effective_client_address(peer, forwarded, options.trusted_proxy);
     if !crate::web::locked(state).admit_client(client) {

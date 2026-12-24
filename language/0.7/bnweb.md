@@ -138,6 +138,24 @@ to a request that arrived over TLS: on cleartext HTTP it is
 Cookie names and values are bounded and reject protocol-invalid characters
 (`INVALID_ARGUMENT`).
 
+#### The client behind a proxy
+
+Decided (BDFL decision, 2026-12-24). `Request.PeerAddress()` is the address of
+the connection. `Request.EffectiveClientAddress()` is the client the server
+counts in its rate limit:
+
+* without `trustedProxy`, the address of the connection; what a header says
+  plays no part;
+* with `trustedProxy`, the last value of `X-Forwarded-For`, all its lines read
+  as one list: the one the proxy wrote. The values before it come from the
+  client, which can write anything. When the last value is not an address as
+  `Net.Address.Parse` reads one, or the header is absent, it is the address of
+  the connection, never an earlier value.
+
+`trustedProxy` trusts one proxy. Behind several, the one next to the server
+replaces the header with the client it knows; otherwise every client is the
+proxy before it, and shares its rate limit.
+
 Duplicate headers are preserved in arrival order and accessed via `Request.Header(name)`
 returning `HeaderValues OR Error` (`Count() AS INTEGER`, `Get(index AS INTEGER) AS STRING OR Error`).
 Request bodies are read with an explicit maximum via `Request.Body(maximum AS INTEGER) AS STRING OR Error`
@@ -210,13 +228,12 @@ END FUNCTION
 
 #### What the server refuses before it reads a body
 
-* The rate limit counts the requests of one client: the address of the
-  connection or, with `trustedProxy`, the one the proxy names. The path plays
-  no part, and a request for a static file or for a path without a route counts
-  as any other. Past `rateLimitBurst`, and until the refill, every request
-  answers `429` with `Retry-After`. `Server.Start` and `Server.StartTLS` allow
-  a client 200 requests at once and 100 more per second (BDFL decision,
-  2026-12-24).
+* The rate limit counts the requests of one client: the
+  `EffectiveClientAddress` of its requests. The path plays no part, and a
+  request for a static file or for a path without a route counts as any other.
+  Past `rateLimitBurst`, and until the refill, every request answers `429` with
+  `Retry-After`. `Server.Start` and `Server.StartTLS` allow a client 200
+  requests at once and 100 more per second (BDFL decision, 2026-12-24).
 * A request whose `Content-Length` is above `maxBodyBytes` answers `413` at
   once. A body of unknown length answers `413` at the part that passes the
   limit; the rest is not read.
