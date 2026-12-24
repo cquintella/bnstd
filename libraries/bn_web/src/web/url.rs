@@ -134,6 +134,8 @@ impl ClientUrl {
         if location.contains(['#', '\n', '\r']) {
             return Err(invalid("client.redirect_location"));
         }
+        let location = ascii_reference(location);
+        let location = location.as_str();
         if location.starts_with("http://") || location.starts_with("https://") {
             return Self::parse(location);
         }
@@ -227,4 +229,20 @@ pub fn parse_authority(authority: &str, default_port: u16) -> Result<(String, u1
         return Err(invalid("client.url_authority"));
     }
     Ok((host.to_owned(), port))
+}
+
+/// `reference` with every byte outside ASCII percent-encoded: a request target
+/// holds ASCII only (RFC 3986, section 2.1).
+fn ascii_reference(reference: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(reference.len());
+    for byte in reference.bytes() {
+        if byte.is_ascii() {
+            out.push(char::from(byte));
+        } else {
+            // Writing to a `String` cannot fail.
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
 }

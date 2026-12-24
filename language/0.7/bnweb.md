@@ -348,6 +348,7 @@ while binary bodies are `BNCrypto.Bytes`.
 - `ClientReply.BodyDecodedText(maximum AS INTEGER) AS STRING OR Error`: decompresses gzip/deflate body and decodes as UTF-8 up to `maximum` bytes.
 - `ClientReply.BodyDecodedBytes(maximum AS INTEGER) AS Crypto.Bytes OR Error`: decompresses gzip/deflate body and returns as `Crypto.Bytes` up to `maximum` bytes.
 - `ClientReply.PeerAddress() AS Net.Address OR Error`: remote socket address.
+- A reply header value with bytes outside ASCII ([RFC 9110](https://www.rfc-editor.org/rfc/rfc9110) §5.5, `obs-text`) is never dropped: it is read as UTF-8 when it is valid UTF-8, otherwise as ISO-8859-1. The same text is what the client follows in `Location`, percent-encoding every byte of its UTF-8 form outside ASCII, and what a `CookieJar` stores from `Set-Cookie` and sends back in UTF-8.
 
 Request structures:
 - `Headers.New() AS Headers OR Error`, `.Add(name, value)`, `.Set(name, value)`, `.Count()`, `.Get(name)`: collection of request headers.

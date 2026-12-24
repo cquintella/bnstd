@@ -11,7 +11,7 @@ use crate::catalog::generated::web as txt;
 use std::sync::Arc;
 
 use http_body_util::{BodyExt, Full};
-use hyper::{Request, body::Bytes};
+use hyper::{Request, body::Bytes, header::COOKIE};
 use hyper_util::rt::TokioIo;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_rustls::TlsConnector;
@@ -579,7 +579,12 @@ impl Exchange<'_> {
             builder = builder.header("proxy-authorization", auth);
         }
         for (name, value) in self.extra_headers {
-            builder = builder.header(name.as_str(), value.as_str());
+            builder = if name.eq_ignore_ascii_case(COOKIE.as_str()) {
+                // A cookie goes back as it came, bytes outside ASCII included.
+                builder.header(COOKIE, value.as_bytes())
+            } else {
+                builder.header(name.as_str(), value.as_str())
+            };
         }
         if !self.body.is_empty() {
             builder = builder.header("content-length", self.body.len());
@@ -606,12 +611,7 @@ impl Exchange<'_> {
         let headers = response
             .headers()
             .iter()
-            .filter_map(|(name, value)| {
-                value
-                    .to_str()
-                    .ok()
-                    .map(|value| (name.as_str().to_owned(), value.to_owned()))
-            })
+            .map(|(name, value)| (name.as_str().to_owned(), field_text(value.as_bytes())))
             .collect::<Vec<_>>();
         let effective_limit = self
             .max_response_bytes
@@ -656,6 +656,15 @@ impl Exchange<'_> {
             closed: false,
         })
     }
+}
+
+/// The text of a field value (RFC 9110, section 5.5): UTF-8 when it is valid
+/// UTF-8, otherwise ISO-8859-1, where each byte is the character of its number.
+fn field_text(value: &[u8]) -> String {
+    std::str::from_utf8(value).map_or_else(
+        |_| value.iter().copied().map(char::from).collect(),
+        str::to_owned,
+    )
 }
 
 #[cfg(test)]
