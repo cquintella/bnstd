@@ -336,6 +336,9 @@ impl Default for Request {
 
 /// The status of a response that nothing set.
 const OK: u16 = 200;
+const NO_CONTENT: u16 = 204;
+const NOT_MODIFIED: u16 = 304;
+const CONTENT_LENGTH: &str = "content-length";
 
 impl Default for Response {
     fn default() -> Self {
@@ -486,8 +489,18 @@ impl Response {
     pub fn close(&mut self) {
         self.closed = true;
     }
+    /// Tells the length of a body that is not sent.
+    pub(crate) fn announce_length(&mut self, length: usize) {
+        self.headers
+            .push((CONTENT_LENGTH.into(), length.to_string()));
+    }
+    /// Commits the answer to `method`: one to `HEAD` keeps the length of its body
+    /// and loses the body. Without a body the length `GET` would tell is unknown.
     pub(crate) fn finish_for_method(&mut self, method: &str) -> Result<(), WebFailure> {
         if method == "HEAD" {
+            if !self.body.is_empty() && !matches!(self.status, NO_CONTENT | NOT_MODIFIED) {
+                self.announce_length(self.body.len());
+            }
             self.body.clear();
         }
         self.commit()

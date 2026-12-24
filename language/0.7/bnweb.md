@@ -74,9 +74,11 @@ decoded path produced by the URL boundary. Query fields never select a route.
 No match produces `404`; a path match with an unregistered method produces `405`
 and an `Allow` header listing permitted methods in sorted order. An incoming `HEAD`
 request matches an explicit `HEAD` route first or falls back to a matching `GET`
-route and suppresses the response body on emission; an incoming `OPTIONS` request
-matches an explicit `OPTIONS` route first or automatically returns `204 No Content`
-with the `Allow` header containing all methods registered for that path pattern.
+route; the reply has the status and headers of that route, the length of the body
+it leaves out and no body. An explicit `HEAD` route that writes no body tells no
+length. An incoming `OPTIONS` request matches an explicit `OPTIONS` route first
+or automatically returns `204 No Content` with the `Allow` header containing all
+methods registered for that path pattern.
 Regex routes, implicit controller discovery, and generic middleware/plugins are
 outside 0.3.
 

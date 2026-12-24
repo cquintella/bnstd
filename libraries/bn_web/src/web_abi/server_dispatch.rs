@@ -49,7 +49,8 @@ fn apply_static(outcome: StaticServeOutcome, response: &mut Response) -> Result<
         } => {
             response.set_status(status)?;
             response.set_header("Content-Type", content_type)?;
-            response.set_header("Content-Length", &content_length.to_string())?;
+            response.ensure_open()?;
+            response.announce_length(content_length);
             response.set_header("ETag", &etag)?;
             response.set_header("Last-Modified", &last_modified)?;
             response.write(&String::from_utf8_lossy(&body))
@@ -75,7 +76,8 @@ fn apply_static(outcome: StaticServeOutcome, response: &mut Response) -> Result<
 }
 
 /// A matched route: its pattern and its parameters.
-type Matched = (String, HashMap<String, String>);
+/// The method and the pattern of a route, and the values of its parameters.
+type Matched = (String, String, HashMap<String, String>);
 
 /// One dispatch: the call and the values the program gave it.
 struct Dispatch<'a> {
@@ -120,7 +122,9 @@ impl Dispatch<'_> {
         self.with_state(|state| {
             state.dispatch(&self.method, &self.target, |outcome| {
                 found = match outcome {
-                    RouteOutcome::Matched(route, found) => Ok((route.pattern().to_owned(), found)),
+                    RouteOutcome::Matched(route, found) => {
+                        Ok((route.method.clone(), route.pattern().to_owned(), found))
+                    }
                     RouteOutcome::MethodNotAllowed(_) => Err(METHOD_NOT_ALLOWED),
                     RouteOutcome::NotFound => Err(NOT_FOUND),
                 };
@@ -157,8 +161,8 @@ impl Dispatch<'_> {
     }
 
     /// Calls the filters and, unless one of them committed the answer, the
-    /// handler of `pattern`; `false` when one of them stopped.
-    fn functions(&self, pattern: &str) -> bool {
+    /// handler of the route; `false` when one of them stopped.
+    fn functions(&self, method: &str, pattern: &str) -> bool {
         for filter in &self.filters {
             if !self.call(filter) {
                 return false;
@@ -174,7 +178,7 @@ impl Dispatch<'_> {
         let handler = self
             .routes
             .iter()
-            .find(|(method, route, _)| *method == self.method && route == pattern);
+            .find(|(own, route, _)| own == method && route == pattern);
         if let Some((_, _, handler)) = handler {
             self.call(handler)
         } else {
@@ -183,9 +187,10 @@ impl Dispatch<'_> {
         }
     }
 
-    /// Runs the filters and the handler of `pattern`; gives the request id.
+    /// Runs the filters and the handler of the route; gives the request id.
     fn matched(
         &self,
+        method: &str,
         pattern: &str,
         params: &HashMap<String, String>,
     ) -> Result<Option<String>, WebFailure> {
@@ -204,7 +209,7 @@ impl Dispatch<'_> {
         if let Some(id) = &id {
             let _ = self.with_response(|response| response.set_header("X-Request-ID", id));
         }
-        if !self.functions(pattern) {
+        if !self.functions(method, pattern) {
             self.with_response(|response| {
                 response.fail();
                 Ok(())
@@ -256,7 +261,7 @@ impl Dispatch<'_> {
     fn run(&self) -> Result<(), WebFailure> {
         let started = Instant::now();
         let id = match self.route()? {
-            Ok((pattern, params)) => self.matched(&pattern, &params)?,
+            Ok((method, pattern, params)) => self.matched(&method, &pattern, &params)?,
             Err(status) => {
                 self.unmatched(status)?;
                 None

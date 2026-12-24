@@ -142,15 +142,15 @@ impl Program {
                 return true;
             }
         }
-        let pattern = crate::web::locked(&self.state)
-            .matched_route_pattern(&request.method, &request.target.path);
-        let Some(pattern) = pattern else {
+        let route =
+            crate::web::locked(&self.state).matched_route(&request.method, &request.target.path);
+        let Some((method, pattern)) = route else {
             return true;
         };
         let handler = self
             .routes
             .iter()
-            .find(|(method, route, _)| *method == request.method && *route == pattern);
+            .find(|(own, route, _)| *own == method && *route == pattern);
         if let Some((_, _, handler)) = handler {
             exchange.call(handler)
         } else {

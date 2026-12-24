@@ -427,9 +427,11 @@ impl ServerState {
         Ok(())
     }
     #[must_use]
-    pub fn matched_route_pattern(&self, method: &str, path: &str) -> Option<String> {
+    /// The method and the pattern of the route that serves a request: the method is
+    /// `GET` for a `HEAD` request without a route of its own.
+    pub fn matched_route(&self, method: &str, path: &str) -> Option<(String, String)> {
         super::route_for_request(&self.routes, method, path)
-            .map(|(route, _)| route.pattern().to_owned())
+            .map(|(route, _)| (route.method.clone(), route.pattern().to_owned()))
     }
     #[cfg(test)]
     pub(crate) fn start(&mut self) -> Result<(), WebFailure> {
