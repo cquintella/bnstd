@@ -1,6 +1,19 @@
 //! The name and value lists a client sends: headers, query, form fields and
 //! multipart parts.
 
+use bn_provider_abi::budget::Exceeded;
+
+use crate::web_error::WebFailure;
+
+/// Refuses an entry past the items one input may hold.
+fn room_for_one_more(count: usize) -> Result<(), WebFailure> {
+    let limit = crate::web_limits().input_items;
+    if count >= limit {
+        return Err(Exceeded::Items(limit).into());
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Headers {
     pub entries: Vec<(String, String)>,
@@ -53,8 +66,10 @@ impl Query {
         Self::default()
     }
 
-    pub fn add(&mut self, name: String, value: String) {
+    pub fn add(&mut self, name: String, value: String) -> Result<(), WebFailure> {
+        room_for_one_more(self.entries.len())?;
         self.entries.push((name, value));
+        Ok(())
     }
 
     #[must_use]
@@ -83,8 +98,10 @@ impl Fields {
         Self::default()
     }
 
-    pub fn add(&mut self, name: String, value: String) {
+    pub fn add(&mut self, name: String, value: String) -> Result<(), WebFailure> {
+        room_for_one_more(self.entries.len())?;
         self.entries.push((name, value));
+        Ok(())
     }
 
     #[must_use]
@@ -114,12 +131,21 @@ impl Form {
         Self::default()
     }
 
-    pub fn add_field(&mut self, name: String, value: String) {
+    pub fn add_field(&mut self, name: String, value: String) -> Result<(), WebFailure> {
+        room_for_one_more(self.fields.len() + self.files.len())?;
         self.fields.push((name, value));
+        Ok(())
     }
 
-    pub fn add_file(&mut self, name: String, path: String, content_type: String) {
+    pub fn add_file(
+        &mut self,
+        name: String,
+        path: String,
+        content_type: String,
+    ) -> Result<(), WebFailure> {
+        room_for_one_more(self.fields.len() + self.files.len())?;
         self.files.push((name, path, content_type));
+        Ok(())
     }
 }
 

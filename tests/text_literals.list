@@ -193,8 +193,6 @@ libraries/bn_web/src/web.rs	prose	invalid response header
 libraries/bn_web/src/web.rs	prose	malformed percent escape
 libraries/bn_web/src/web.rs	prose	malformed percent escape
 libraries/bn_web/src/web.rs	prose	malformed percent escape
-libraries/bn_web/src/web.rs	prose	query fields exceed bounds
-libraries/bn_web/src/web.rs	prose	query key or value exceeds bounds
 libraries/bn_web/src/web.rs	prose	request body exceeds declared limit
 libraries/bn_web/src/web.rs	prose	request headers exceed bounds
 libraries/bn_web/src/web.rs	prose	request target must be an origin-form path
@@ -302,6 +300,5 @@ libraries/bn_web/src/web_state.rs	prose	invalid CIDR
 libraries/bn_web/src/web_state.rs	prose	invalid CIDR prefix
 libraries/bn_web/src/web_state.rs	prose	request ID encoding failed
 libraries/bn_web/src/web_state.rs	prose	request ID entropy provider failed
-libraries/bn_web/src/web_state.rs	prose	scripts are not allowed
 libraries/bn_web/src/web_state.rs	prose	session ID encoding failed
 libraries/bn_web/src/web_state.rs	prose	session entropy provider failed

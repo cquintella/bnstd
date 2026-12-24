@@ -7,6 +7,8 @@
 //! backends: the interpreter turns a [`WebFailure`] into an `Error` value,
 //! and native tooling uses the same code and message definitions.
 
+use bn_provider_abi::budget::Exceeded;
+
 use crate::catalog::generated::web as txt;
 use crate::codes as web;
 
@@ -21,6 +23,21 @@ pub enum SizeLimit {
     /// The `maximum` a program passes to a body reader.
     BodyMaximum,
     TlsMaterial,
+}
+
+impl From<Exceeded> for WebFailure {
+    fn from(exceeded: Exceeded) -> Self {
+        let (key, limit) = match exceeded {
+            Exceeded::Bytes(limit) => ("limit.bytes.message", limit),
+            Exceeded::Items(limit) => ("limit.items.message", limit),
+            Exceeded::Depth(limit) => ("limit.nesting.message", limit),
+        };
+        let message = crate::catalog::fill(key, &[("limit", &limit)]);
+        match exceeded {
+            Exceeded::Bytes(_) => Self::BodyLimitExceeded(message),
+            Exceeded::Items(_) | Exceeded::Depth(_) => Self::LimitExceeded(message),
+        }
+    }
 }
 
 impl SizeLimit {

@@ -306,7 +306,7 @@ fn request_canonicalizes_target_and_exposes_bounded_collections() {
 fn request_enforces_header_and_query_bounds() {
     let headers = vec![("x-test".into(), "a".repeat(64 * 1024))];
     assert!(super::Request::new("GET", "/", headers, "", "127.0.0.1".parse().unwrap()).is_err());
-    let query = (0..101)
+    let query = (0..1_001)
         .map(|index| format!("k{index}=v"))
         .collect::<Vec<_>>()
         .join("&");

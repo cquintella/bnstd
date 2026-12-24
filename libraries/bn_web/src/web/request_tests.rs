@@ -35,10 +35,10 @@ fn request_params_and_cookies_follow_the_route_and_rfc_6265() {
     request.params = super::sorted_params(&found);
     assert_eq!(request.param("id"), Some("00102"));
     assert_eq!(request.param("missing"), None);
-    assert_eq!(request.cookie("sid"), Some("abc"));
-    assert_eq!(request.cookie("lang"), Some("pt"));
-    assert_eq!(request.cookie("theme"), Some("dark"));
-    assert_eq!(request.cookie("absent"), None);
+    assert_eq!(request.cookie("sid").unwrap(), Some("abc"));
+    assert_eq!(request.cookie("lang").unwrap(), Some("pt"));
+    assert_eq!(request.cookie("theme").unwrap(), Some("dark"));
+    assert_eq!(request.cookie("absent").unwrap(), None);
     assert_eq!(request.query("id").unwrap().get(0), Some("7"));
 }
 

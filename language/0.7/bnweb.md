@@ -176,6 +176,29 @@ FUNCTION Start() AS VOID
 END FUNCTION
 ```
 
+### Input limits (0.7.7)
+
+Decided (BDFL decision, 2026-12-24): besides the size limits above, three
+limits hold while an input is read, before the rest of it is read or stored.
+A host may lower each one and never raise it.
+
+| Limit | Value | Applies to | Past it |
+| --- | ---: | --- | --- |
+| Request bodies in flight | 128 MiB per server | The bytes of every request body the server holds, counted as they arrive and until the request ends | The request answers `503` |
+| Items | 1,000 per input | The fields of a query string (`Request.Query`); the pairs of the `Cookie` headers of a request (`Request.Cookie`); the entries of a `Query`, of a `Fields`, and of a `Form`, its fields and files together | `Web.LIMIT` |
+| Nesting | 128 levels | The elements of an HTML document (`Scraper`) | `Web.LIMIT` |
+
+A query string or a `Cookie` header past 1,000 items is refused whole,
+whatever name is asked for. On a server with sessions, a request with more
+than 1,000 cookies answers `431`, since its session cannot be looked up.
+`Add`, `AddField` and `AddFile` refuse the entry past the limit and keep the
+others.
+
+An HTML element nests from its start tag to its end tag. Elements without an
+end tag (`br`, `img`, `<path/>`) and those whose end tag HTML makes optional
+(`p`, `li`, `td`, `option` and the like) add no level, and neither does the
+text of a comment, `script`, `style`, `textarea` or `title`.
+
 ### Parallel handlers and server sessions (0.6.5)
 
 Decided (BDFL decision, 2026-10-10): a server runs its handlers in
@@ -398,7 +421,7 @@ reserved and unused). `Code` is one of:
 | `Web.INVALID_ARGUMENT` | 1 | A status outside 100..599; an unsupported method; a negative cookie age; an invalid SameSite policy or `SameSite=None` without `Secure`; an invalid session idle timeout; invalid server or client options; a `Server.Stop`/`Close` timeout outside `1..60000` |
 | `Web.NOT_FOUND` | 2 | A cookie, session, session key, header, route parameter, or route that does not exist, or a scraper selector with no match |
 | `Web.OUT_OF_RANGE` | 3 | An index outside a collection (`HeaderValues.Get`, `QueryValues.Get`, `ClientReply.HeaderName`/`HeaderValue`) |
-| `Web.LIMIT` | 4 | Too many filters, headers, session keys, or connections; socket quota exhausted on `Server.Start*`; blocked `<script>` in `Scraper.Parse` |
+| `Web.LIMIT` | 4 | Too many filters, headers, input items, nested HTML elements, session keys, or connections; socket quota exhausted on `Server.Start*`; blocked `<script>` in `Scraper.Parse` |
 | `Web.CLOSED` | 5 | A client, server, response, cookie jar, or session store is closed or not accepting requests |
 | `Web.TIMEOUT` | 6 | A connect, handshake, read, total transfer deadline, or `Server.Stop`/`Close` drain ran past its deadline |
 | `Web.HTTP_FAILED` | 8 | A generic HTTP protocol or transport failure not covered by a more specific code |

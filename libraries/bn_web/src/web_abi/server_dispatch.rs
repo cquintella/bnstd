@@ -166,7 +166,7 @@ impl Dispatch<'_> {
         self.with_request(|request| {
             request.params = crate::web::sorted_params(params);
             if let Some(table) = &sessions {
-                let cookie = request.cookie(SESSION_COOKIE).map(str::to_owned);
+                let cookie = request.cookie(SESSION_COOKIE)?.map(str::to_owned);
                 request.session = Some(RequestSession::begin(table, cookie.as_deref()));
             }
             Ok(())

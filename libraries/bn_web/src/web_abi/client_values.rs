@@ -208,8 +208,7 @@ void_member!(
     |ctx| {
         let (name, value) = (text(ctx, name)?.to_owned(), text(ctx, value)?.to_owned());
         Ok(with(ctx, handle, |query: &mut QueryValue| {
-            query.0.add(name, value);
-            Ok(())
+            query.0.add(name, value)
         })?)
     }
 );
@@ -232,8 +231,7 @@ void_member!(
     |ctx| {
         let (name, value) = (text(ctx, name)?.to_owned(), text(ctx, value)?.to_owned());
         Ok(with(ctx, handle, |fields: &mut FieldsValue| {
-            fields.0.add(name, value);
-            Ok(())
+            fields.0.add(name, value)
         })?)
     }
 );
@@ -254,8 +252,7 @@ void_member!(
     |ctx| {
         let (name, value) = (text(ctx, name)?.to_owned(), text(ctx, value)?.to_owned());
         Ok(with(ctx, handle, |form: &mut FormValue| {
-            form.0.add_field(name, value);
-            Ok(())
+            form.0.add_field(name, value)
         })?)
     }
 );
@@ -272,8 +269,7 @@ void_member!(
         let (name, path) = (text(ctx, name)?.to_owned(), text(ctx, path)?.to_owned());
         let content_type = text(ctx, content_type)?.to_owned();
         Ok(with(ctx, handle, |form: &mut FormValue| {
-            form.0.add_file(name, path, content_type);
-            Ok(())
+            form.0.add_file(name, path, content_type)
         })?)
     }
 );

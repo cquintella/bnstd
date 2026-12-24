@@ -75,7 +75,7 @@ member!(
     |ctx| {
         let name = text(ctx, name)?;
         request_text(ctx, handle, |request| {
-            let value = request.cookie(name).ok_or(WebFailure::RequestCookieNotFound)?;
+            let value = request.cookie(name)?.ok_or(WebFailure::RequestCookieNotFound)?;
             Ok(value.to_owned())
         })
     }

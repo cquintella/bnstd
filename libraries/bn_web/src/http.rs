@@ -256,6 +256,46 @@ fn apply_default_security_headers(response: &mut Response<Full<Bytes>>, secure_t
     }
 }
 
+fn state_unavailable() -> Response<Full<Bytes>> {
+    response(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "server state unavailable",
+    )
+}
+
+/// Why a request body was not read to its end.
+enum BodyRefusal {
+    Invalid,
+    /// Past the bytes one body may have.
+    TooLarge(usize),
+    /// Past the bytes the server holds of all its bodies.
+    ServerFull,
+}
+
+/// The bytes of `body`. Each part is counted before it is kept, against the
+/// `maximum` of one body and the `share` of all the bodies of the server.
+async fn read_body(
+    mut body: hyper::body::Incoming,
+    maximum: usize,
+    share: &mut bn_provider_abi::budget::Share,
+) -> Result<Vec<u8>, BodyRefusal> {
+    let mut bytes = Vec::new();
+    while let Some(frame) = body.frame().await {
+        let frame = frame.map_err(|_| BodyRefusal::Invalid)?;
+        let Some(part) = frame.data_ref() else {
+            continue;
+        };
+        if part.len() > maximum - bytes.len() {
+            return Err(BodyRefusal::TooLarge(maximum));
+        }
+        share
+            .grow(part.len())
+            .map_err(|_| BodyRefusal::ServerFull)?;
+        bytes.extend_from_slice(part);
+    }
+    Ok(bytes)
+}
+
 #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 async fn route_response(
     request: Request<hyper::body::Incoming>,
@@ -283,24 +323,38 @@ async fn route_response(
             "request headers or target exceed configured bounds",
         );
     }
+    let Ok(mut share) = state.lock().map(|server| server.body_share()) else {
+        return state_unavailable();
+    };
     let body = match tokio::time::timeout(
         std::time::Duration::from_millis(options.body_read_ms),
-        body.collect(),
+        read_body(body, options.max_body_bytes, &mut share),
     )
     .await
     {
-        Ok(Ok(body)) => body.to_bytes(),
-        Ok(Err(_)) => return response(StatusCode::BAD_REQUEST, "invalid request body"),
+        Ok(Ok(body)) => body,
+        Ok(Err(BodyRefusal::Invalid)) => {
+            return response(StatusCode::BAD_REQUEST, "invalid request body");
+        }
+        Ok(Err(BodyRefusal::TooLarge(limit))) => {
+            let too_large = WebFailure::TooLarge {
+                what: crate::web_error::SizeLimit::RequestBody,
+                limit,
+            };
+            return response(StatusCode::PAYLOAD_TOO_LARGE, &too_large.message());
+        }
+        Ok(Err(BodyRefusal::ServerFull)) => {
+            if let Ok(mut server) = state.lock() {
+                server.record_request_failure(false, false);
+            }
+            return response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                crate::catalog::text("server.bodies_in_flight"),
+            );
+        }
         Err(_) => return response(StatusCode::REQUEST_TIMEOUT, "request body timed out"),
     };
-    if body.len() > options.max_body_bytes {
-        let too_large = WebFailure::TooLarge {
-            what: crate::web_error::SizeLimit::RequestBody,
-            limit: options.max_body_bytes,
-        };
-        return response(StatusCode::PAYLOAD_TOO_LARGE, &too_large.message());
-    }
-    let Ok(body) = String::from_utf8(body.to_vec()) else {
+    let Ok(body) = String::from_utf8(body) else {
         return response(StatusCode::BAD_REQUEST, "request body is not UTF-8");
     };
     let target = parts
@@ -329,13 +383,11 @@ async fn route_response(
         return response(StatusCode::BAD_REQUEST, "invalid request");
     };
     request.secure = secure_transport;
+    request.body_share = Some(Arc::new(share));
     let mut params = Vec::new();
     let (status, allow, matched, rate_limited) = {
         let Ok(mut state) = state.lock() else {
-            return response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "server state unavailable",
-            );
+            return state_unavailable();
         };
         let mut status = StatusCode::NOT_FOUND;
         let mut allow = None;
@@ -377,9 +429,13 @@ async fn route_response(
         (server.queue(), server.sessions())
     };
     if let Some(table) = &sessions {
-        let cookie = request
-            .cookie(crate::web::sessions::SESSION_COOKIE)
-            .map(str::to_owned);
+        let Ok(cookie) = request.cookie(crate::web::sessions::SESSION_COOKIE) else {
+            return response(
+                StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE,
+                crate::catalog::text("server.too_many_cookies"),
+            );
+        };
+        let cookie = cookie.map(str::to_owned);
         request.session = Some(crate::web::sessions::RequestSession::begin(
             table,
             cookie.as_deref(),

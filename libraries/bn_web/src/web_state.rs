@@ -853,11 +853,9 @@ impl Scraper {
         }
     }
     pub fn parse(html: &str) -> Result<Self, WebFailure> {
-        if html.len() > 8 * 1024 * 1024 {
-            return Err(WebFailure::BodyLimitExceeded(
-                "scripts are not allowed".into(),
-            ));
-        }
+        let mut budget = crate::web::input_budget();
+        budget.take_bytes(html.len())?;
+        crate::web::html_nesting::check(html, &mut budget)?;
         Ok(Self { html: html.into() })
     }
     pub fn text(&self, selector: &str) -> Result<String, WebFailure> {

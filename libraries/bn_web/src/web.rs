@@ -1,5 +1,7 @@
 use std::{collections::HashMap, net::IpAddr};
 
+use bn_provider_abi::budget::{Budget, Limits};
+
 use crate::web_error::WebFailure;
 
 /// Why `EgressPolicy::new` refused a redirect limit or deadline (both
@@ -188,6 +190,9 @@ pub struct Request {
     pub secure: bool,
     /// The server session, when the server keeps sessions.
     pub session: Option<sessions::RequestSession>,
+    /// What the body holds of the bytes its server may keep, until the last
+    /// copy of the request ends.
+    pub(crate) body_share: Option<std::sync::Arc<bn_provider_abi::budget::Share>>,
 }
 
 impl Request {
@@ -221,6 +226,7 @@ impl Request {
             params: Vec::new(),
             secure: false,
             session: None,
+            body_share: None,
         })
     }
     pub fn query(&self, name: &str) -> Result<QueryValues, WebFailure> {
@@ -241,20 +247,27 @@ impl Request {
     /// The value of the cookie `name` the client sent (RFC 6265 §5.4: `name=value`
     /// pairs separated by `;` in every `Cookie` header; a quoted value loses its
     /// quotes; the first pair with that name wins).
-    #[must_use]
-    pub fn cookie(&self, name: &str) -> Option<&str> {
-        self.headers
+    ///
+    /// # Errors
+    ///
+    /// `LIMIT` when the request holds more cookies than an input may.
+    pub fn cookie(&self, name: &str) -> Result<Option<&str>, WebFailure> {
+        let mut budget = input_budget();
+        let mut found = None;
+        let pairs = self
+            .headers
             .iter()
             .filter(|(header, _)| header.eq_ignore_ascii_case("cookie"))
             .flat_map(|(_, value)| value.split(';'))
-            .filter_map(|pair| pair.trim().split_once('='))
-            .find(|(key, _)| *key == name)
-            .map(|(_, value)| {
-                value
-                    .strip_prefix('"')
-                    .and_then(|quoted| quoted.strip_suffix('"'))
-                    .unwrap_or(value)
-            })
+            .filter_map(|pair| pair.trim().split_once('='));
+        for (key, value) in pairs {
+            budget.take_item()?;
+            if found.is_none() && key == name {
+                let quoted = value.strip_prefix('"');
+                found = Some(quoted.and_then(|v| v.strip_suffix('"')).unwrap_or(value));
+            }
+        }
+        Ok(found)
     }
     #[must_use]
     pub fn method(&self) -> &str {
@@ -308,6 +321,7 @@ impl Default for Request {
             params: Vec::new(),
             secure: false,
             session: None,
+            body_share: None,
         }
     }
 }
@@ -480,6 +494,16 @@ pub(crate) fn canonical_target(raw: &str) -> Result<Target, &'static str> {
     })
 }
 
+/// What one input may hold (`bnweb.md`, "Input limits").
+pub(crate) fn input_budget() -> Budget {
+    let limits = crate::web_limits();
+    Budget::new(Limits {
+        bytes: limits.max_response_body_bytes,
+        items: limits.input_items,
+        depth: limits.input_nesting,
+    })
+}
+
 pub(crate) fn query_values(query: &str, name: &str) -> Result<Vec<String>, WebFailure> {
     let limit = crate::web_limits().max_target_bytes;
     if query.len() > limit {
@@ -489,27 +513,13 @@ pub(crate) fn query_values(query: &str, name: &str) -> Result<Vec<String>, WebFa
         });
     }
     let mut values = Vec::new();
-    let mut field_count = 0;
+    let mut budget = input_budget();
     for pair in query.split('&').filter(|pair| !pair.is_empty()) {
-        field_count += 1;
-        if pair.len() > crate::web_limits().max_target_bytes
-            || field_count > crate::web_limits().max_header_fields
-        {
-            return Err(WebFailure::LimitExceeded(
-                "query fields exceed bounds".into(),
-            ));
-        }
+        budget.take_item()?;
         let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
         let key = decode_component(key).map_err(|reason| WebFailure::InvalidUrl(reason.into()))?;
         let value =
             decode_component(value).map_err(|reason| WebFailure::InvalidUrl(reason.into()))?;
-        if key.len() > crate::web_limits().max_target_bytes
-            || value.len() > crate::web_limits().max_target_bytes
-        {
-            return Err(WebFailure::LimitExceeded(
-                "query key or value exceeds bounds".into(),
-            ));
-        }
         if key == name {
             values.push(value);
         }
@@ -688,6 +698,7 @@ mod drain;
 pub use drain::{DrainNotice, DrainSignal, HandlerTasks, drain_server};
 pub mod client;
 mod client_forms;
+pub(crate) mod html_nesting;
 pub(crate) mod policy_opener;
 mod server;
 pub mod sessions;

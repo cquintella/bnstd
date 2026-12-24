@@ -243,6 +243,8 @@ pub struct ServerState {
     connection_workers: Vec<std::thread::JoinHandle<()>>,
     work_sender: Option<std::sync::mpsc::SyncSender<ConnectionWork>>,
     http_runtime: Option<std::sync::Arc<tokio::runtime::Runtime>>,
+    /// The bytes of the request bodies this server holds.
+    bodies: bn_provider_abi::budget::SharedBytes,
     /// One permit: without a queue, handlers run one at a time
     /// (`bnweb.md`, "Server lifecycle").
     serial_gate: std::sync::Arc<tokio::sync::Semaphore>,
@@ -304,6 +306,9 @@ impl ServerState {
             connection_workers: Vec::new(),
             work_sender: None,
             http_runtime: None,
+            bodies: bn_provider_abi::budget::SharedBytes::new(
+                crate::web_limits().bodies_in_flight_bytes,
+            ),
             serial_gate: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
             active_handler_tasks: std::sync::Arc::new(super::HandlerTasks::new(
                 std::sync::Arc::clone(&drain_signal),
@@ -516,6 +521,10 @@ impl ServerState {
     #[must_use]
     pub fn http_runtime(&self) -> Option<std::sync::Arc<tokio::runtime::Runtime>> {
         self.http_runtime.clone()
+    }
+    /// The share of one request in the bodies this server holds.
+    pub(crate) fn body_share(&self) -> bn_provider_abi::budget::Share {
+        self.bodies.share()
     }
     pub(crate) fn serial_gate(&self) -> std::sync::Arc<tokio::sync::Semaphore> {
         std::sync::Arc::clone(&self.serial_gate)
