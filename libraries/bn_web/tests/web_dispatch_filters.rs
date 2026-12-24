@@ -145,6 +145,18 @@ fn a_handler_that_stops_is_a_500_without_its_text() {
     );
 }
 
+/// A handler that sets no status answers 200, the status a response starts with.
+#[test]
+fn a_handler_that_sets_no_status_answers_200() {
+    serve(
+        "web-handler-no-status",
+        "Passes",
+        "Passes",
+        "passes\nsecond\npasses\nFALSE\ndispatch 200 TRUE 0\n\
+         passes\nsecond\npasses\nnetwork 200 TRUE 0 []\n",
+    );
+}
+
 /// A committed response does not change (`bnweb.md`, "Filters"); the failure is
 /// counted.
 #[test]

@@ -298,7 +298,7 @@ impl Request {
 /// The status of a request whose filter or handler stopped.
 pub(crate) const INTERNAL_ERROR: u16 = 500;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Response {
     pub status: u16,
     pub headers: Vec<(String, String)>,
@@ -329,13 +329,26 @@ impl Default for Request {
     }
 }
 
+/// The status of a response that nothing set.
+const OK: u16 = 200;
+
+impl Default for Response {
+    fn default() -> Self {
+        Self {
+            status: OK,
+            headers: Vec::new(),
+            body: String::new(),
+            committed: false,
+            secure: false,
+            closed: false,
+        }
+    }
+}
+
 impl Response {
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            status: 200,
-            ..Self::default()
-        }
+        Self::default()
     }
     #[must_use]
     pub fn header(&self, name: &str) -> Option<&str> {

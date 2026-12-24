@@ -107,8 +107,10 @@ plugin or middleware activation model.
 Requests expose typed method, canonical URL components, headers, peer/effective
 origin, route parameters, query values, cookies, and bounded body consumption.
 Responses expose explicit status, headers, bounded body writes, commit state,
-and close behavior. Header names/values reject protocol-invalid controls; a
-committed response cannot be reset or silently replaced.
+and close behavior. A response starts with status 200, under `Server.Dispatch`
+and over the network alike (BDFL decision, 2026-12-24). Header names/values
+reject protocol-invalid controls; a committed response cannot be reset or
+silently replaced.
 
 ### Route parameters, query values and cookies (0.6.5)
 
