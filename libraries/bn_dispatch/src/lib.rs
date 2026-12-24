@@ -5,7 +5,7 @@
 
 //! Isolated C ABI provider for `BNDispatch` on Basic Next ABI 0 (`binding 2`).
 //!
-//! Depends only on `bn_core_dispatch`, `bn_limits`, and `bn_provider_abi`:
+//! Depends only on `bn_core_dispatch` and `bn_provider_abi`:
 //! zero `bn_rt` runtime dependency and zero wildcard runtime re-export.
 
 #![allow(

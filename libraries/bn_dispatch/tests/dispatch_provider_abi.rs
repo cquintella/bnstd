@@ -8,6 +8,7 @@
 //! `bnc --dynamic-libraries`, plus alignment-checked, panic-safe ARC destructors.
 
 #![allow(
+    unsafe_code,
     clippy::disallowed_methods,
     clippy::expect_used,
     reason = "integration test inspects crate manifests and invokes ABI destructors"
@@ -17,7 +18,9 @@ use std::ffi::c_void;
 use std::fs;
 use std::path::PathBuf;
 
-use bn_provider_test::{Provider, ScratchDir, assert_outputs};
+use bn_provider_abi::abi_types::{BN_OK, BnCallbackError, BnCallbackValue};
+use bn_provider_test::fake_host::{table, with_ctx};
+use bn_provider_test::{Provider, ScratchDir, assert_outputs, assert_refused_before_running};
 
 const DISPATCH: Provider = Provider::new("bn_dispatch");
 
@@ -166,5 +169,94 @@ fn dispatch_provider_runs_in_all_three_modes() {
         label,
         DISPATCH.run_three_modes_in(&dir, label, &source),
         EXPECTED,
+    );
+}
+
+/// A handle that names no live object is a failure with its reason in every
+/// member of a ticket and a queue, never an answer about a task.
+#[test]
+fn an_unknown_handle_is_a_failure_and_never_an_answer() {
+    const UNKNOWN: u64 = 7;
+    with_ctx(&table(), |ctx| {
+        let mut status = 9_i64;
+        let mut flag = 9_i32;
+        let mut out = 9_u64;
+        let mut value = BnCallbackValue::null();
+        let mut error = BnCallbackError::empty();
+        for (member, answer) in [
+            (
+                "Status",
+                bn_dispatch::bn_dispatch_ticket_status(ctx, UNKNOWN, &raw mut status),
+            ),
+            (
+                "IsDone",
+                bn_dispatch::bn_dispatch_ticket_is_done(ctx, UNKNOWN, &raw mut flag),
+            ),
+            (
+                "Cancel",
+                bn_dispatch::bn_dispatch_ticket_cancel(ctx, UNKNOWN, &raw mut flag),
+            ),
+            ("Error", bn_dispatch::bn_dispatch_ticket_error(ctx, UNKNOWN)),
+            ("Close", bn_dispatch::bn_dispatch_ticket_close(ctx, UNKNOWN)),
+            (
+                "Wait",
+                bn_dispatch::bn_dispatch_ticket_wait(ctx, UNKNOWN, 1),
+            ),
+            (
+                "AWAIT",
+                bn_dispatch::bn_dispatch_ticket_await(
+                    ctx,
+                    UNKNOWN,
+                    1,
+                    &raw mut value,
+                    &raw mut error,
+                ),
+            ),
+            ("Join", bn_dispatch::bn_dispatch_queue_join(ctx, UNKNOWN, 1)),
+            (
+                "Queue.Close",
+                bn_dispatch::bn_dispatch_queue_close(ctx, UNKNOWN, 1),
+            ),
+            ("Enter", bn_dispatch::bn_dispatch_group_enter(ctx, UNKNOWN)),
+            (
+                "Unlock",
+                bn_dispatch::bn_dispatch_mutex_unlock(ctx, UNKNOWN),
+            ),
+            (
+                "Barrier.Wait",
+                bn_dispatch::bn_dispatch_barrier_wait(ctx, UNKNOWN, 1, &raw mut flag),
+            ),
+        ] {
+            assert_ne!(answer, BN_OK, "{member}");
+        }
+        assert_eq!((status, flag), (0, 0), "the out-slots are cleared");
+        assert_ne!(
+            bn_dispatch::bn_dispatch_group_new(ctx, &raw mut out),
+            BN_OK,
+            "the host registers nothing"
+        );
+        assert_eq!(out, 0);
+        // SAFETY: `with_ctx` gives the context a live report.
+        let code = unsafe { (*ctx.report).code };
+        assert_eq!(code, bn_core_dispatch::codes::UNAVAILABLE);
+    });
+}
+
+/// `ticket.Id()` was no part of the contract and never worked.
+#[test]
+fn a_ticket_has_no_id() {
+    assert_refused_before_running(
+        "dispatch-no-id",
+        "IMPORT BNDispatch AS Dispatch
+
+FUNCTION Tell(ticket AS Dispatch.Ticket) AS VOID
+    PRINT ticket.Id()
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    PRINT 1
+END FUNCTION
+",
+        "NAME_NOT_FOUND",
     );
 }

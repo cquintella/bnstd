@@ -316,7 +316,7 @@ pub extern "C" fn bn_dispatch_mutex_unlock(
             if outcome.is_ok()
                 && let Some(held) = held_mutexes().get_mut(&copy)
             {
-                    held.retain(|other| !std::ptr::eq(other.as_ptr(), Arc::as_ptr(mutex)));
+                held.retain(|other| !std::ptr::eq(other.as_ptr(), Arc::as_ptr(mutex)));
             }
             status(ctx, "BNDispatch.Mutex.Unlock", outcome)
         },
