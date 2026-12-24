@@ -177,3 +177,45 @@ END FUNCTION",
 ",
     );
 }
+
+/// Contract: `ticket.Error()`
+///
+/// `error.md`, "Limits": each text of an `Error` that crosses the end of a task
+/// keeps its first 4,095 bytes, cut between characters, the same for a queue
+/// and for a core task.
+#[test]
+fn the_long_texts_of_a_worker_error_are_cut_at_the_same_character() {
+    holds(
+        "contract-long-error",
+        "FUNCTION Long() AS INTEGER OR Error
+    LET text AS STRING = \"é\"
+    FOR n AS INTEGER = 1 TO 12
+        text = text + text
+    END FOR
+    RETURN NEW Error(\"D\" + text, 7, \"O\" + text, \"M\" + text, text)
+END FUNCTION
+
+FUNCTION Tell(error AS Error) AS VOID
+    PRINT LEN(error.Domain), LEN(error.Operation), LEN(error.Message), LEN(error.Cause)
+END FUNCTION",
+        "    LET queue AS Dispatch.Queue = Made(Dispatch.Queue.Serial())
+    LET ticket AS Dispatch.Ticket = Sent(queue.Async(Long))
+    LET waited AS INTEGER OR Error = AWAIT ticket(20000)
+    IF waited IS Error THEN
+        Tell(waited)
+    END IF
+    LET own AS Error OR NA = ticket.Error()
+    IF own IS Error THEN
+        PRINT own.Code
+        Tell(own)
+    END IF
+    LET task AS Task OR Error = ASYNC Long()
+    IF task IS Task THEN
+        LET result AS INTEGER OR Error = AWAIT task(20000)
+        IF result IS Error THEN
+            Tell(result)
+        END IF
+    END IF",
+        "9 5 15 2062\n7\n2048 2048 2048 2047\n9 5 11 2056\n",
+    );
+}
