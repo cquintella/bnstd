@@ -316,6 +316,11 @@ delete operations; `SessionStore` provides bounded create/get/set/delete with
 idle expiry; `Scraper.Parse` and `Text(selector)` perform static extraction.
 These types hold no hidden network or filesystem capability.
 
+`SessionStore.New(capacity, idleMs)` answers `INVALID_ARGUMENT` for a capacity
+outside 1 to 10,000 or an idle time outside 1 to 1,800,000 ms. `NEW
+Web.SessionStore(capacity, idleMs)` declares no `OR Error`, so it stores the
+failure and every member of that store reports it (BDFL decision, 2026-12-24).
+
 Templates, WebSocket, ORM, OAuth, persistent/distributed sessions, browser
 automation, and HTTP/3 are outside 0.3.
 
@@ -343,12 +348,12 @@ while binary bodies are `BNCrypto.Bytes`.
 - `ClientReply.HeaderCount() AS INTEGER`: total count of response header entries.
 - `ClientReply.HeaderName(index AS INTEGER) AS STRING OR Error`: name of header at index.
 - `ClientReply.HeaderValue(index AS INTEGER) AS STRING OR Error`: value of header at index.
+- A reply header value with bytes outside ASCII ([RFC 9110](https://www.rfc-editor.org/rfc/rfc9110) §5.5, `obs-text`) is never dropped: it is read as UTF-8 when it is valid UTF-8, otherwise as ISO-8859-1. The same text is what the client follows in `Location`, percent-encoding every byte of its UTF-8 form outside ASCII, and what a `CookieJar` stores from `Set-Cookie` and sends back in UTF-8.
 - `ClientReply.BodyText(maximum AS INTEGER) AS STRING OR Error`: decodes body as strict UTF-8 string up to `maximum` bytes; returns `Web.INVALID_ARGUMENT` if invalid UTF-8 or `Web.LIMIT` if oversized.
 - `ClientReply.BodyBytes(maximum AS INTEGER) AS Crypto.Bytes OR Error`: returns binary payload as `Crypto.Bytes` up to `maximum` bytes.
 - `ClientReply.BodyDecodedText(maximum AS INTEGER) AS STRING OR Error`: decompresses gzip/deflate body and decodes as UTF-8 up to `maximum` bytes.
 - `ClientReply.BodyDecodedBytes(maximum AS INTEGER) AS Crypto.Bytes OR Error`: decompresses gzip/deflate body and returns as `Crypto.Bytes` up to `maximum` bytes.
 - `ClientReply.PeerAddress() AS Net.Address OR Error`: remote socket address.
-- A reply header value with bytes outside ASCII ([RFC 9110](https://www.rfc-editor.org/rfc/rfc9110) §5.5, `obs-text`) is never dropped: it is read as UTF-8 when it is valid UTF-8, otherwise as ISO-8859-1. The same text is what the client follows in `Location`, percent-encoding every byte of its UTF-8 form outside ASCII, and what a `CookieJar` stores from `Set-Cookie` and sends back in UTF-8.
 
 Request structures:
 - `Headers.New() AS Headers OR Error`, `.Add(name, value)`, `.Set(name, value)`, `.Count()`, `.Get(name)`: collection of request headers.

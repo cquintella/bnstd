@@ -159,7 +159,7 @@ web_class!(
     "session.closed"
 );
 web_class!(
-    SessionStoreValue(crate::web_state::SessionStore),
+    SessionStoreValue(Result<crate::web_state::SessionStore, WebFailure>),
     bn_provider_abi::c_text!(names::CLASS_SESSION_STORE),
     bn_web_session_store_destroy,
     "session.store_closed"

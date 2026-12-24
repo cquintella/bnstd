@@ -82,6 +82,12 @@ fn an_object_made_from_unusable_input_reports_it_at_its_first_use() {
     PRINT client.UseProxy(NEW Web.Proxy("no proxy")) IS Error
     LET page AS Web.Scraper = NEW Web.Scraper("<script>x</script>")
     PRINT page.Text("p") IS Error
+    LET store AS Web.SessionStore = NEW Web.SessionStore(0, 1000)
+    LET made AS STRING OR Error = store.Create("value")
+    LET changed AS VOID OR Error = store.Set("id", "value")
+    IF made IS Error AND changed IS Error THEN
+        PRINT made.Code = Web.INVALID_ARGUMENT, changed.Code = Web.INVALID_ARGUMENT
+    END IF
     LET session AS Web.Session = NEW Web.Session()
     LET kept AS STRING OR Error = session.Get("key")
     IF kept IS Error THEN
@@ -97,7 +103,7 @@ fn an_object_made_from_unusable_input_reports_it_at_its_first_use() {
     END IF
     LET server AS Web.Server = NEW Web.Server()
     PRINT server.StartTLS(place, NEW Web.TLSConfig("no certificate", "no key")) IS Error"#;
-    assert_program(label, &dir, body, "TRUE\nTRUE\nTRUE\nTRUE\n");
+    assert_program(label, &dir, body, "TRUE\nTRUE\nTRUE TRUE\nTRUE\nTRUE\n");
 }
 
 /// What answers a missing value at the boundary. Each use says why the value
