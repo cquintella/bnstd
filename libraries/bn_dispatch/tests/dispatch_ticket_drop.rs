@@ -63,7 +63,11 @@ FUNCTION Run(queue AS Dispatch.Queue) AS VOID
     PRINT "join", joined IS Error
     FS.DeleteFile("go1")
 
-    queue.Async(Hold, "go2")
+    LET held AS Dispatch.Ticket OR Error = queue.Async(Hold, "go2")
+    IF held IS Dispatch.Ticket THEN
+        WHILE held.Status() = 0
+        END WHILE
+    END IF
     LET cancelled AS Dispatch.Ticket OR Error = queue.Async(Mark, "cancelled")
     IF cancelled IS Dispatch.Ticket THEN
         PRINT "cancel", cancelled.Cancel()
@@ -87,13 +91,13 @@ END FUNCTION
 
 const EXPECTED: &str = "\
 join while held TRUE
-ran discarded
-ran reassigned
-ran closed
 join FALSE
 cancel TRUE
 close while held TRUE
 close FALSE
+ran discarded
+ran reassigned
+ran closed
 ";
 
 #[test]

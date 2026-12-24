@@ -208,6 +208,27 @@ extern "C" fn stub_path_authorize(_: *mut c_void, _: *const c_char, _: i32) -> i
     HOST_ERR_INVALID_INPUT
 }
 
+extern "C" fn stub_file_seek(_: *mut c_void, _: u64, _: i64, _: i32, _: *mut u64) -> i32 {
+    HOST_ERR_INVALID_INPUT
+}
+
+extern "C" fn stub_dir_create_all(_: *mut c_void, _: *const c_char) -> i32 {
+    HOST_ERR_INVALID_INPUT
+}
+
+extern "C" fn stub_file_create_staged(
+    _: *mut c_void,
+    _: *const c_char,
+    _: i32,
+    _: *mut u64,
+) -> i32 {
+    HOST_ERR_INVALID_INPUT
+}
+
+extern "C" fn stub_ffi_path(_: *mut c_void, _: u32, _: *mut *mut c_char) -> i32 {
+    HOST_ERR_INVALID_INPUT
+}
+
 fn minimal_host_table() -> bn_host_v1 {
     bn_host_v1 {
         abi_version: ABI_VERSION,
@@ -232,6 +253,10 @@ fn minimal_host_table() -> bn_host_v1 {
         file_create_private: stub_file_create_private,
         file_discard: stub_file_discard,
         path_authorize: stub_path_authorize,
+        file_seek: stub_file_seek,
+        dir_create_all: stub_dir_create_all,
+        file_create_staged: stub_file_create_staged,
+        ffi_path: stub_ffi_path,
     }
 }
 
@@ -241,6 +266,7 @@ fn empty_report() -> bn_report {
         operation: ptr::null_mut(),
         message: ptr::null_mut(),
         cause: ptr::null_mut(),
+        domain: ptr::null_mut(),
     }
 }
 
@@ -299,6 +325,7 @@ fn str_abi_1_successful_call_clears_previous_report() {
         operation: c"old operation".as_ptr().cast_mut(),
         message: c"old message".as_ptr().cast_mut(),
         cause: c"old cause".as_ptr().cast_mut(),
+        domain: c"old domain".as_ptr().cast_mut(),
     };
     let host = minimal_host_table();
     let ctx = make_ctx(&raw const host, &raw mut report);
@@ -458,7 +485,8 @@ fn abi_types_layout_matches_bn_abi_exactly() {
         code,
         operation,
         message,
-        cause
+        cause,
+        domain
     });
     assert_layout!(bn_library_info {
         abi_version,

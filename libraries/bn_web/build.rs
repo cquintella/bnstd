@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! Generates this library's catalog (`catalog/`), module constants,
-//! `bn_web_library_info` (`abi_version` + `bn-interface-1` SHA-256 hash),
+//! `bn_web_library_info` (`abi_version` + `bn-interface-2` SHA-256 hash),
 //! and compile-time signature checks from `BNWeb.binding` and `BNWeb.bn`.
 
 #![expect(clippy::expect_used, reason = "a build script fails the build")]
@@ -29,7 +29,7 @@ fn main() {
     let abi = table.abi.unwrap_or(0);
     let hash = table
         .interface_hash
-        .expect("resolved binding table carries bn-interface-1 hash");
+        .expect("resolved binding table carries bn-interface-2 hash");
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("out dir"));
     let generated = format!(

@@ -27,6 +27,7 @@ fn empty_report() -> bn_report {
         operation: ptr::null_mut(),
         message: ptr::null_mut(),
         cause: ptr::null_mut(),
+        domain: std::ptr::null_mut(),
     }
 }
 

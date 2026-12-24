@@ -24,6 +24,7 @@ pub mod dispatch_abi;
 pub mod dispatch_error;
 pub mod dispatch_sync;
 pub mod dispatch_sync_abi;
+mod task_outcome_abi;
 
 pub use abi_types::{bn_ctx, bn_host_v1, bn_library_info, bn_report};
 pub use dispatch_abi::*;

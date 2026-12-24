@@ -190,13 +190,13 @@ impl CallbackHandler {
         let mut out = BnCallbackValue::null();
         let mut err = BnCallbackError::empty();
         let status = task(self.0.context, args.as_ptr(), 2, &raw mut out, &raw mut err);
-        if !err.message.is_null() {
-            with_ctx(ctx, |c| {
-                if let Some(c) = c {
-                    release_host_string(c, err.message);
+        with_ctx(ctx, |c| {
+            if let Some(c) = c {
+                for text in err.texts() {
+                    release_host_string(c, text);
                 }
-            });
-        }
+            }
+        });
         status == 0
     }
 }

@@ -46,6 +46,15 @@ The release of the last reference to a ticket has the effect of
 and `queue.Join` waits for it. Only `ticket.Cancel()`, `queue.Close`, and the
 end of the queue cancel a pending task. (BDFL decision, 2026-12-23.)
 
+The rules of `AWAIT` are those of [0.7.md](https://github.com/cquintella/BasicNext/blob/main/language/0.7/0.7.md), "Bounded
+`ASYNC`/`AWAIT`", and hold for a ticket as for a core `Task`:
+
+- The result type `T` of a worker is `VOID`, `INTEGER`, `FLOAT`, `STRING`, or
+  `BOOLEAN`. Submitting a function with any other result, declared `ASYNC` or
+  not, is a static error (`ASYNC_RETURN_TYPE`).
+- What a task prints is held until an `AWAIT` forwards it or the program ends.
+  No other member forwards it, `ticket.Wait` and `queue.Join` included.
+
 A worker may not `Join` or `Close` its own queue (`INVALID_STATE`): it would
 wait for itself.
 
@@ -100,7 +109,10 @@ it. (BDFL decision, 2026-10-15.)
 `Code` of a BNDispatch `Error` ([error.md](https://github.com/cquintella/BasicNext/blob/main/language/0.7/error.md)) is one of these
 `INTEGER` constants of the module (`Dispatch.TIMEOUT` under
 `IMPORT BNDispatch AS Dispatch`). `Operation` names the member
-(`BNDispatch.Semaphore.Release`).
+(`BNDispatch.Semaphore.Release`) and `Domain` is `BNDispatch`. A failure of
+`AWAIT` itself belongs to the core: its `Domain` is `CORE.Task` and its
+`Operation` is `AWAIT` ([0.7.md](https://github.com/cquintella/BasicNext/blob/main/language/0.7/0.7.md), "Typed `AWAIT`"), with the same
+codes. `ticket.Wait` is a member of this module, not an `AWAIT`.
 
 | Constant | Value | When |
 | --- | ---: | --- |

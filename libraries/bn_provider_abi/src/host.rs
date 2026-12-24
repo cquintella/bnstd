@@ -428,6 +428,7 @@ pub fn destroy_arc_payload<T>(payload: *mut c_void) {
 // ---------------------------------------------------------------------------
 
 struct OwnedReport {
+    domain: Option<CString>,
     operation: CString,
     message: CString,
     cause: CString,
@@ -471,6 +472,7 @@ pub fn clear_report(ctx: Option<&bn_ctx>) {
             slot.operation = ptr::null_mut();
             slot.message = ptr::null_mut();
             slot.cause = ptr::null_mut();
+            slot.domain = ptr::null_mut();
         }
     }
     if LAST_REPORT
@@ -485,16 +487,42 @@ pub fn clear_report(ctx: Option<&bn_ctx>) {
     }
 }
 
-/// Records an error code and its three texts into `(*ctx).report` backed by
-/// this thread's [`LAST_REPORT`] storage. Never panics, even during TLS
-/// teardown or reentrant borrow.
+/// Records a failure of the library itself: its code and three texts. The host
+/// supplies the domain.
+#[must_use]
+pub fn record_error(
+    ctx: Option<&bn_ctx>,
+    code: i32,
+    operation: &str,
+    message: &str,
+    cause: &str,
+) -> i32 {
+    write_report(ctx, None, code, operation, message, cause)
+}
+
+/// Records an `Error` the library received and gives back unchanged, with the
+/// domain it already has (`error.md`, "Canonical domains").
+#[must_use]
+pub fn record_forwarded_error(
+    ctx: Option<&bn_ctx>,
+    domain: &str,
+    code: i32,
+    operation: &str,
+    message: &str,
+    cause: &str,
+) -> i32 {
+    write_report(ctx, Some(domain), code, operation, message, cause)
+}
+
+/// Writes `(*ctx).report`, backed by this thread's [`LAST_REPORT`] storage.
+/// Never panics, even during TLS teardown or reentrant borrow.
 #[allow(
     unsafe_code,
     reason = "C ABI: writes thread-local CString pointers into validated host bn_report"
 )]
-#[must_use]
-pub fn record_error(
+fn write_report(
     ctx: Option<&bn_ctx>,
+    domain: Option<&str>,
     code: i32,
     operation: &str,
     message: &str,
@@ -504,6 +532,7 @@ pub fn record_error(
         let report = ctx_ref.report;
         if !report.is_null() && report.is_aligned() {
             let owned = OwnedReport {
+                domain: domain.map(to_cstring_sanitized),
                 operation: to_cstring_sanitized(operation),
                 message: to_cstring_sanitized(message),
                 cause: to_cstring_sanitized(cause),
@@ -518,6 +547,10 @@ pub fn record_error(
                         slot.operation = stored.operation.as_ptr().cast_mut();
                         slot.message = stored.message.as_ptr().cast_mut();
                         slot.cause = stored.cause.as_ptr().cast_mut();
+                        slot.domain = stored
+                            .domain
+                            .as_ref()
+                            .map_or(ptr::null_mut(), |domain| domain.as_ptr().cast_mut());
                     }
                 })
                 .is_err()
@@ -589,6 +622,29 @@ pub fn release_host_string(ctx: &bn_ctx, value: *mut c_char) {
     let _ = release(view.host_context, value);
 }
 
+/// The host function that releases a `STRING`, kept past the call that gave
+/// `ctx`: a `STRING` may be released on any thread and with a null host
+/// context (`value-memory-abi.md`, "Library strings").
+#[derive(Clone, Copy, Debug)]
+pub struct StringRelease(BnStringRelease);
+
+impl StringRelease {
+    #[allow(unsafe_code, reason = "C ABI: reads a validated string_release slot")]
+    #[must_use]
+    pub fn of(ctx: &bn_ctx) -> Option<Self> {
+        let view = host_view(ctx, SLOT_STRING_RELEASE)?;
+        // SAFETY: the validated table covers the string_release slot.
+        unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, string_release)) }.map(Self)
+    }
+
+    /// Gives back one reference to `value`; null is accepted.
+    pub fn release(self, value: *mut c_char) {
+        if !value.is_null() {
+            let _ = (self.0)(ptr::null_mut(), value);
+        }
+    }
+}
+
 /// The directories in which a library that loads C shared objects by name
 /// searches, in order (`bn_host_v1::ffi_path`). A host without the slot has
 /// none; `None` when the host cannot give one of them.
@@ -636,6 +692,7 @@ pub fn record_stop(ctx: Option<&bn_ctx>, diag_code: &'static CStr) -> i32 {
             slot.operation = EMPTY_CSTR.as_ptr().cast_mut();
             slot.message = diag_code.as_ptr().cast_mut();
             slot.cause = EMPTY_CSTR.as_ptr().cast_mut();
+            slot.domain = ptr::null_mut();
         }
     }
     BN_STOP

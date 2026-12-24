@@ -141,6 +141,7 @@ pub fn with_ctx(host: &bn_host_v1, body: impl FnOnce(&bn_ctx)) {
         operation: std::ptr::null_mut(),
         message: std::ptr::null_mut(),
         cause: std::ptr::null_mut(),
+        domain: std::ptr::null_mut(),
     };
     let ctx = bn_ctx {
         abi_version: ABI_VERSION,

@@ -45,9 +45,7 @@ FUNCTION Start() AS VOID
                 PRINT "msg", res.Message
             END IF
             LET te AS Error OR NA = stopped.Error()
-            IF te IS Error THEN
-                PRINT "ticket_err", te.Code = Dispatch.STOPPED
-            END IF
+            PRINT "ticket_err", te IS Error
             stopped.Close()
         END IF
 
@@ -70,7 +68,7 @@ END FUNCTION
 const EXPECTED: &str = "\
 stopped_code TRUE 9
 msg task stopped with STOP 7
-ticket_err TRUE
+ticket_err FALSE
 after_stop 42
 ";
 
