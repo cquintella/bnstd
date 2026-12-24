@@ -160,9 +160,9 @@ pub(crate) fn client_config_for(
 /// The largest certificate or private key PEM text a server configuration takes.
 pub const MAX_TLS_MATERIAL_BYTES: usize = 64 * 1024;
 
-const ENCRYPTED_KEY_LABEL: &str = "-----BEGIN ENCRYPTED PRIVATE KEY-----";
+const PEM_BEGIN: &str = "-----BEGIN";
 const PROC_TYPE_HEADER: &str = "Proc-Type:";
-const ENCRYPTED_PROC_TYPE: &str = "ENCRYPTED";
+const ENCRYPTED: &str = "ENCRYPTED";
 
 /// Builds a bounded Rustls server configuration from PEM text.
 pub fn server_config_from_pem(
@@ -217,11 +217,9 @@ fn private_key(pem: &str) -> Result<PrivateKeyDer<'static>, crate::web_error::We
 /// Whether `pem` holds an encrypted key: PKCS#8 says it in the label (RFC 7468,
 /// section 11), the older formats in a header (RFC 1421, section 4.6.1.1).
 fn is_encrypted(pem: &str) -> bool {
-    pem.lines().map(str::trim).any(|line| {
-        line == ENCRYPTED_KEY_LABEL
-            || line
-                .strip_prefix(PROC_TYPE_HEADER)
-                .is_some_and(|value| value.trim_end().ends_with(ENCRYPTED_PROC_TYPE))
+    pem.lines().any(|line| {
+        let is_label = line.starts_with(PEM_BEGIN) || line.starts_with(PROC_TYPE_HEADER);
+        is_label && line.contains(ENCRYPTED)
     })
 }
 
