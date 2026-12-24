@@ -3,8 +3,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! A full server over real sockets, with and without TLS (`bnweb.md`, "Server
-//! lifecycle").
+//! The connections of a server over real sockets, with and without TLS: a full
+//! server, and the times a connection may wait (`bnweb.md`, "Server lifecycle").
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -38,6 +38,10 @@ impl Slow {
             active_connections: 2,
             ..ServerOptions::default()
         };
+        Self::start_with(options, tls)
+    }
+
+    fn start_with(options: ServerOptions, tls: Option<Arc<rustls::ServerConfig>>) -> Self {
         let address = bn_core_net::Address::parse("127.0.0.1").unwrap();
         let endpoint = bn_core_net::Endpoint::new(address, 0);
         let listener =
@@ -171,5 +175,62 @@ fn a_full_server_over_tls_closes_the_session_that_waits_longest() {
     assert!(ask(&mut third));
     assert!(!is_answered(&mut second), "the second waited longest");
     assert!(ask(&mut first));
+    server.stop();
+}
+
+/// A time that ends within a test, and one that does not.
+const SHORT_MS: u64 = 300;
+const LONG_MS: u64 = 20_000;
+
+/// A server with these times and a client of it that got one answer.
+fn after_an_answer(header_read_ms: u64, idle_keep_alive_ms: u64) -> (Slow, TcpStream) {
+    let options = ServerOptions {
+        header_read_ms,
+        idle_keep_alive_ms,
+        ..ServerOptions::default()
+    };
+    let server = Slow::start_with(options, None);
+    let mut client = server.connect();
+    client.write_all(REQUEST).unwrap();
+    server.answer.send(()).unwrap();
+    assert!(is_answered(&mut client));
+    (server, client)
+}
+
+/// Whether the server ends `stream` well before the long time.
+fn ends_soon(stream: &mut TcpStream) -> bool {
+    let wait = Some(Duration::from_millis(LONG_MS / 2));
+    stream.set_read_timeout(wait).unwrap();
+    is_ended(stream)
+}
+
+#[test]
+fn a_connection_idle_past_idle_keep_alive_ms_is_closed() {
+    let (server, mut client) = after_an_answer(LONG_MS, SHORT_MS);
+    assert!(ends_soon(&mut client));
+    assert_eq!(server.state.lock().unwrap().stats().timed_out, 0);
+    server.stop();
+}
+
+#[test]
+fn a_connection_may_be_idle_for_longer_than_a_request_may_take_to_arrive() {
+    let (server, mut client) = after_an_answer(SHORT_MS, LONG_MS);
+    let wait = Some(Duration::from_millis(SHORT_MS * 3));
+    client.set_read_timeout(wait).unwrap();
+    assert!(!is_ended(&mut client), "still open");
+    client
+        .set_read_timeout(Some(Duration::from_millis(LONG_MS)))
+        .unwrap();
+    client.write_all(REQUEST).unwrap();
+    server.answer.send(()).unwrap();
+    assert!(is_answered(&mut client));
+    server.stop();
+}
+
+#[test]
+fn a_later_request_that_does_not_arrive_whole_is_closed() {
+    let (server, mut client) = after_an_answer(SHORT_MS, LONG_MS);
+    client.write_all(&REQUEST[..REQUEST.len() / 2]).unwrap();
+    assert!(ends_soon(&mut client));
     server.stop();
 }

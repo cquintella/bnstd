@@ -1,10 +1,7 @@
 use std::{
     convert::Infallible,
     io,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex},
     task::Poll,
 };
 
@@ -18,7 +15,7 @@ use tokio_rustls::TlsAcceptor;
 
 use bn_core_net::TcpStream;
 
-use crate::web::{Heard, OwnAnswer, RouteOutcome, Seat, ServerState, StopPhase};
+use crate::web::{Heard, Overdue, OwnAnswer, Patience, RouteOutcome, Seat, ServerState, StopPhase};
 use crate::web_error::WebFailure;
 
 pub type Handler = Arc<
@@ -198,14 +195,14 @@ fn ended_by_stop(error: &(dyn std::error::Error + 'static)) -> bool {
 }
 
 /// Serves `connection` to its end, which `Stop` brings: at once when nothing was
-/// `asked` on it, after the answers it owes otherwise, and as it is when the time
-/// is over. One that asked for nothing by `patience` has timed out. `finish` tells
-/// the connection to take no other request.
-async fn until_stopped<C>(
+/// asked on it, after the answers it owes otherwise, and as it is when the time is
+/// over. It also ends when it waits for its client longer than `patience`. `finish`
+/// tells the connection to take no other request.
+async fn until_over<C>(
     mut connection: std::pin::Pin<&mut C>,
     finish: impl Fn(std::pin::Pin<&mut C>),
-    asked: &AtomicBool,
-    patience: tokio::time::Instant,
+    seat: &Seat,
+    patience: Patience,
     stop_notice: crate::web::StopNotice,
 ) -> Result<(), ServeError>
 where
@@ -213,12 +210,12 @@ where
 {
     let mut stop_begins = std::pin::pin!(stop_notice.clone().reached(StopPhase::Draining));
     let mut time_is_over = std::pin::pin!(stop_notice.reached(StopPhase::Cutting));
-    let mut patience_is_over = std::pin::pin!(tokio::time::sleep_until(patience));
+    let mut patience_is_over = std::pin::pin!(seat.overdue(patience));
     let mut stopping = false;
     std::future::poll_fn(|context| {
         if !stopping && stop_begins.as_mut().poll(context).is_ready() {
             stopping = true;
-            if !asked.load(Ordering::Acquire) {
+            if !seat.has_asked() {
                 return Poll::Ready(Ok(()));
             }
             // Writes the answers of the requests it has, then ends.
@@ -231,11 +228,13 @@ where
             Poll::Ready(Err(error)) if ended_by_stop(error.as_ref()) => Poll::Ready(Ok(())),
             Poll::Ready(served) => Poll::Ready(served),
             // Looked at after the connection, which may have just asked.
-            Poll::Pending if !asked.load(Ordering::Acquire) => patience_is_over
+            Poll::Pending => patience_is_over
                 .as_mut()
                 .poll(context)
-                .map(|()| Err(io::Error::from(io::ErrorKind::TimedOut).into())),
-            Poll::Pending => Poll::Pending,
+                .map(|overdue| match overdue {
+                    Overdue::Head => Err(io::Error::from(io::ErrorKind::TimedOut).into()),
+                    Overdue::Idle => Ok(()),
+                }),
         }
     })
     .await
@@ -262,25 +261,28 @@ where
     // connection (and so the timed-out handler) before its own timer.
     let opened = tokio::time::Instant::now();
     let deadline = opened + connection_timeout;
-    let header_timeout = std::time::Duration::from_millis(options.header_read_ms);
-    let idle_timeout = std::time::Duration::from_millis(options.idle_keep_alive_ms);
+    let patience = Patience {
+        head: std::time::Duration::from_millis(options.header_read_ms),
+        idle: std::time::Duration::from_millis(options.idle_keep_alive_ms),
+    };
+    seat.opened();
+    let waiting = Arc::clone(&seat);
     let (serial_gate, active_handler_tasks, stop_notice) = {
         let server = crate::web::locked(&state);
         let tasks = server.active_handler_tasks();
         (server.serial_gate(), tasks, server.stop_notice())
     };
-    // Whether a request came: `Stop` lets this connection answer it.
-    let asked = Arc::new(AtomicBool::new(false));
-    let asks = Arc::clone(&asked);
+    // `Seat::overdue` bounds the head: the timer of hyper runs from the answer
+    // before, so it would take an idle connection for a slow request.
     builder
         .http1()
         .timer(TokioTimer::new())
-        .header_read_timeout(header_timeout);
+        .header_read_timeout(None);
     builder
         .http2()
         .timer(TokioTimer::new())
-        .keep_alive_interval(idle_timeout)
-        .keep_alive_timeout(idle_timeout);
+        .keep_alive_interval(patience.idle)
+        .keep_alive_timeout(patience.idle);
     let service = service_fn(move |request: Request<hyper::body::Incoming>| {
         let state = Arc::clone(&state);
         let seat = Arc::clone(&seat);
@@ -288,8 +290,9 @@ where
         let request_options = options.clone();
         let serial_gate = std::sync::Arc::clone(&serial_gate);
         let active_handler_tasks = std::sync::Arc::clone(&active_handler_tasks);
-        asks.store(true, Ordering::Release);
+        let served = seat.asked(request.version() == hyper::Version::HTTP_2);
         async move {
+            let _served = served;
             let started = std::time::Instant::now();
             let request_id =
                 crate::web_state::new_request_id(&crate::web_state::SystemEntropy).ok();
@@ -338,11 +341,11 @@ where
         }
     });
     let mut connection = std::pin::pin!(builder.serve_connection(io, service));
-    let served = until_stopped(
+    let served = until_over(
         connection.as_mut(),
         |connection| connection.graceful_shutdown(),
-        &asked,
-        opened + header_timeout,
+        &waiting,
+        patience,
         stop_notice,
     );
     tokio::time::timeout_at(deadline, served)
@@ -518,6 +521,8 @@ async fn route_response(
     else {
         return response(StatusCode::BAD_REQUEST, "invalid request");
     };
+    // The request has its own; the handler does not run with both.
+    drop(body);
     request.secure = secure_transport;
     request.trusted_proxy = options.trusted_proxy;
     request.body_share = Some(Arc::new(share));

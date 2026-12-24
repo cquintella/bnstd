@@ -1,3 +1,6 @@
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
 use super::{Route, RouteOutcome, dispatch_route, valid_method, valid_route_pattern};
 use crate::web_error::WebFailure;
 
@@ -17,7 +20,10 @@ struct RateLimiter {
     burst: usize,
     refill_per_second: usize,
     max_keys: usize,
-    buckets: std::collections::HashMap<String, Bucket>,
+    buckets: std::collections::HashMap<Arc<str>, Bucket>,
+    /// The buckets by age, so a full limiter finds the oldest without a scan
+    /// under the lock of the server.
+    by_age: BTreeSet<(std::time::Instant, Arc<str>)>,
 }
 
 impl RateLimiter {
@@ -27,11 +33,16 @@ impl RateLimiter {
             refill_per_second: options.rate_limit_refill_per_second,
             max_keys: options.rate_limit_key_capacity,
             buckets: std::collections::HashMap::new(),
+            by_age: BTreeSet::new(),
         }
     }
 
     fn allow(&mut self, key: &str, now: std::time::Instant) -> u64 {
-        if let Some(bucket) = self.buckets.get_mut(key) {
+        if let Some((key, _)) = self.buckets.get_key_value(key) {
+            let key = Arc::clone(key);
+            let Some(bucket) = self.buckets.get_mut(&key) else {
+                return 1;
+            };
             let elapsed_ms = now.saturating_duration_since(bucket.updated).as_millis();
             let refill =
                 usize::try_from(elapsed_ms.saturating_mul(self.refill_per_second as u128) / 1_000)
@@ -42,7 +53,10 @@ impl RateLimiter {
                 let converted = std::time::Duration::from_millis(
                     u64::try_from(converted_ms).unwrap_or(u64::MAX),
                 );
-                bucket.updated = bucket.updated.checked_add(converted).unwrap_or(now);
+                let updated = bucket.updated.checked_add(converted).unwrap_or(now);
+                self.by_age.remove(&(bucket.updated, Arc::clone(&key)));
+                self.by_age.insert((updated, key));
+                bucket.updated = updated;
             }
             if bucket.tokens > 0 {
                 bucket.tokens -= 1;
@@ -50,22 +64,15 @@ impl RateLimiter {
             }
             return 1;
         }
-        if self.buckets.len() >= self.max_keys {
-            let victim = self
-                .buckets
-                .iter()
-                .min_by(|(left_key, left), (right_key, right)| {
-                    left.updated
-                        .cmp(&right.updated)
-                        .then_with(|| left_key.cmp(right_key))
-                })
-                .map(|(key, _)| key.clone());
-            if let Some(victim) = victim {
-                self.buckets.remove(&victim);
-            }
+        if self.buckets.len() >= self.max_keys
+            && let Some((_, oldest)) = self.by_age.pop_first()
+        {
+            self.buckets.remove(&oldest);
         }
+        let key: Arc<str> = Arc::from(key);
+        self.by_age.insert((now, Arc::clone(&key)));
         self.buckets.insert(
-            key.to_owned(),
+            key,
             Bucket {
                 tokens: self.burst.saturating_sub(1),
                 updated: now,

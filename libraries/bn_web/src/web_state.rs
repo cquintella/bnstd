@@ -545,7 +545,9 @@ impl SessionStore {
     }
 }
 
-pub(crate) fn new_session_id(provider: &impl EntropyProvider) -> Result<String, WebFailure> {
+pub(crate) fn new_session_id(
+    provider: &(impl EntropyProvider + ?Sized),
+) -> Result<String, WebFailure> {
     let mut bytes = [0_u8; 16];
     provider.fill(&mut bytes).map_err(|EntropyUnavailable| {
         WebFailure::Unavailable("session entropy provider failed".into())

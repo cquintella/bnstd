@@ -11,12 +11,46 @@ use std::io;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
+/// What the connection waits for, which says how long it may.
+#[derive(Clone, Copy, Debug)]
+enum Turn {
+    /// The client, since this instant, for the head of a request.
+    Asking(Instant),
+    /// The client, for the first byte of another request.
+    Idle,
+    /// The server, for its answer.
+    Served,
+    /// Nothing in turn: HTTP/2 carries requests together and has its own pings.
+    Multiplexed,
+}
+
+/// How long a connection may wait for its client.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Patience {
+    /// For the whole head of a request.
+    pub(crate) head: Duration,
+    /// Between an answer and the next request.
+    pub(crate) idle: Duration,
+}
+
+/// Why a connection waited long enough.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Overdue {
+    /// The head of a request did not arrive whole.
+    Head,
+    /// No other request came, which is no failure.
+    Idle,
+}
+
 #[derive(Debug)]
 struct SeatState {
+    turn: Turn,
+    /// A request came on this connection.
+    has_asked: bool,
     /// The requests of the connection that the server is answering.
     answering: usize,
     /// When the client last sent or took a byte, or got its last answer.
@@ -30,17 +64,22 @@ struct SeatState {
 pub struct Seat {
     state: Mutex<SeatState>,
     closed: tokio::sync::Notify,
+    /// The turn changed, and with it the time the connection may wait.
+    turned: tokio::sync::Notify,
 }
 
 impl Default for Seat {
     fn default() -> Self {
         Self {
             state: Mutex::new(SeatState {
+                turn: Turn::Asking(Instant::now()),
+                has_asked: false,
                 answering: 0,
                 heard_at: Instant::now(),
                 is_closed: false,
             }),
             closed: tokio::sync::Notify::new(),
+            turned: tokio::sync::Notify::new(),
         }
     }
 }
@@ -50,8 +89,65 @@ impl Seat {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The client took a byte.
     fn heard(&self) {
         self.state().heard_at = Instant::now();
+    }
+
+    /// The client sent a byte: the first after an answer begins a request.
+    fn heard_from(&self) {
+        let now = Instant::now();
+        let mut state = self.state();
+        state.heard_at = now;
+        if matches!(state.turn, Turn::Idle) {
+            state.turn = Turn::Asking(now);
+            self.turned.notify_one();
+        }
+    }
+
+    /// The connection is open, its TLS handshake over: the client may ask.
+    pub(crate) fn opened(&self) {
+        self.state().turn = Turn::Asking(Instant::now());
+    }
+
+    pub(crate) fn has_asked(&self) -> bool {
+        self.state().has_asked
+    }
+
+    /// The head of a request arrived; its client waits until the guard ends.
+    pub(crate) fn asked(self: &Arc<Self>, is_multiplexed: bool) -> Served {
+        let mut state = self.state();
+        state.has_asked = true;
+        state.turn = if is_multiplexed {
+            Turn::Multiplexed
+        } else {
+            Turn::Served
+        };
+        self.turned.notify_one();
+        Served(Arc::clone(self))
+    }
+
+    /// Until when the connection may wait as it is; `None` without a limit.
+    fn limit(&self, patience: Patience) -> Option<(Instant, Overdue)> {
+        let state = self.state();
+        match state.turn {
+            Turn::Asking(since) => Some((since + patience.head, Overdue::Head)),
+            Turn::Idle => Some((state.heard_at + patience.idle, Overdue::Idle)),
+            Turn::Served | Turn::Multiplexed => None,
+        }
+    }
+
+    /// Ends when the connection waited for its client longer than `patience`.
+    pub(crate) async fn overdue(&self, patience: Patience) -> Overdue {
+        loop {
+            let turned = self.turned.notified();
+            match self.limit(patience) {
+                Some((limit, overdue)) if limit <= Instant::now() => return overdue,
+                // Either end leads to another look at the turn.
+                Some((limit, _)) => drop(tokio::time::timeout_at(limit.into(), turned).await),
+                None => turned.await,
+            }
+        }
     }
 
     /// Since when the connection waits for its client; `None` while the server
@@ -86,6 +182,20 @@ impl Seat {
         }
         state.answering += 1;
         Some(Answering(Arc::clone(self)))
+    }
+}
+
+/// One request that came, until its answer is made.
+pub(crate) struct Served(Arc<Seat>);
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        let mut state = self.0.state();
+        if matches!(state.turn, Turn::Served) {
+            state.turn = Turn::Idle;
+            state.heard_at = Instant::now();
+            self.0.turned.notify_one();
+        }
     }
 }
 
@@ -168,7 +278,7 @@ impl<S: AsyncRead + Unpin> AsyncRead for Heard<S> {
         let before = buffer.filled().len();
         let read = Pin::new(&mut self.stream).poll_read(context, buffer);
         if buffer.filled().len() > before {
-            self.seat.heard();
+            self.seat.heard_from();
         }
         read
     }

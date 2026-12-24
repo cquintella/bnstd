@@ -182,7 +182,7 @@ pub struct Request {
     pub method: String,
     pub target: Target,
     pub headers: Vec<(String, String)>,
-    pub body: String,
+    pub body: std::sync::Arc<str>,
     pub peer: IpAddr,
     /// The matched route's `:name` parameters, sorted by name.
     pub params: Vec<(String, String)>,
@@ -190,10 +190,10 @@ pub struct Request {
     pub secure: bool,
     /// The server session, when the server keeps sessions.
     pub session: Option<sessions::RequestSession>,
-    /// What the body holds of the bytes its server may keep, until the last
-    /// copy of the request ends.
     /// Whether the server trusts the proxy in front of it (`trustedProxy`).
     pub(crate) trusted_proxy: bool,
+    /// What the body holds of the bytes its server may keep, until the last
+    /// copy of the request ends; the copies share the body.
     pub(crate) body_share: Option<std::sync::Arc<bn_provider_abi::budget::Share>>,
 }
 
@@ -323,7 +323,7 @@ impl Default for Request {
                 query: String::new(),
             },
             headers: Vec::new(),
-            body: String::new(),
+            body: std::sync::Arc::default(),
             peer: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
             params: Vec::new(),
             secure: false,
@@ -778,8 +778,8 @@ pub use listener::spawn_listener_thread;
 #[cfg(test)]
 pub(crate) mod policy_opener;
 mod seats;
-pub(crate) use seats::Heard;
 pub use seats::Seat;
+pub(crate) use seats::{Heard, Overdue, Patience};
 mod server;
 pub mod sessions;
 pub(crate) mod static_files;

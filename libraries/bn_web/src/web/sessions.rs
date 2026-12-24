@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use super::Response;
 use crate::web_error::WebFailure;
-use crate::web_state::{CookieOptions, SystemEntropy, new_session_id};
+use crate::web_state::{CookieOptions, EntropyProvider, SystemEntropy, new_session_id};
 
 /// The cookie that names a client's session.
 pub const SESSION_COOKIE: &str = "sid";
@@ -77,12 +77,20 @@ impl SessionTable {
         }
     }
 
-    /// A new empty session; a full table forgets the session idle longest.
-    fn create(&self, values: BTreeMap<String, String>) -> Result<String, WebFailure> {
-        let id = new_session_id(&SystemEntropy).map_err(|_| {
+    /// A new session with the values of `old`, which ends; an empty one without
+    /// `old`. A full table forgets the session idle longest. Without entropy
+    /// nothing changes.
+    fn create(
+        &self,
+        old: Option<&str>,
+        entropy: &dyn EntropyProvider,
+    ) -> Result<String, WebFailure> {
+        let id = new_session_id(entropy).map_err(|_| {
             WebFailure::Unavailable(crate::catalog::text("session.entropy_unavailable").into())
         })?;
         let mut sessions = self.lock();
+        let old = old.and_then(|old| sessions.remove(old));
+        let values = old.map(|entry| entry.values).unwrap_or_default();
         sessions.retain(|_, entry| entry.touched.elapsed() < self.idle);
         if sessions.len() >= self.capacity
             && let Some(oldest) = sessions
@@ -116,8 +124,8 @@ impl SessionTable {
         operation(entry)
     }
 
-    fn remove(&self, id: &str) -> Option<BTreeMap<String, String>> {
-        self.lock().remove(id).map(|entry| entry.values)
+    fn remove(&self, id: &str) {
+        self.lock().remove(id);
     }
 
     /// The number of live sessions.
@@ -181,7 +189,7 @@ impl RequestSession {
         if let Some(id) = state.id.as_ref().filter(|id| self.table.live(id)) {
             return Ok(id.clone());
         }
-        let id = self.table.create(BTreeMap::new())?;
+        let id = self.table.create(None, &SystemEntropy)?;
         state.id = Some(id.clone());
         state.cookie = CookieChange::Set;
         Ok(id)
@@ -229,9 +237,12 @@ impl RequestSession {
 
     /// A new identifier for the same values (call on login).
     pub fn rotate(&self) -> Result<String, WebFailure> {
+        self.rotate_with(&SystemEntropy)
+    }
+
+    pub(super) fn rotate_with(&self, entropy: &dyn EntropyProvider) -> Result<String, WebFailure> {
         let old = self.id()?;
-        let values = self.table.remove(&old).unwrap_or_default();
-        let id = self.table.create(values)?;
+        let id = self.table.create(Some(&old), entropy)?;
         let mut state = self.lock();
         state.id = Some(id.clone());
         state.cookie = CookieChange::Set;

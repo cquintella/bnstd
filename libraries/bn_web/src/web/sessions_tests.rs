@@ -88,6 +88,25 @@ fn a_session_is_created_on_write_and_found_by_its_cookie() {
     assert!(set_cookie(&tls).unwrap().contains("; Secure"));
 }
 
+struct NoEntropy;
+
+impl crate::web_state::EntropyProvider for NoEntropy {
+    fn fill(&self, _: &mut [u8]) -> Result<(), crate::web_state::EntropyUnavailable> {
+        Err(crate::web_state::EntropyUnavailable)
+    }
+}
+
+#[test]
+fn a_rotation_without_entropy_keeps_the_session_and_its_values() {
+    let table = SessionTable::new(4, 60_000).unwrap();
+    let session = RequestSession::begin(&table, None);
+    session.set("user", "ana").unwrap();
+    let id = session.id().unwrap();
+    assert!(session.rotate_with(&NoEntropy).is_err());
+    assert_eq!(session.id().unwrap(), id);
+    assert_eq!(session.get("user").unwrap().as_deref(), Some("ana"));
+}
+
 #[test]
 fn rotate_keeps_the_values_and_end_forgets_the_session() {
     let table = SessionTable::new(16, 60_000).unwrap();
