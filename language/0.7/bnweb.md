@@ -158,6 +158,16 @@ turn or for its body answers `503`. A connection that asked for nothing yet
 closes at once. At the timeout the connections left are cut and the call is
 `Web.TIMEOUT`.
 
+### Static directories
+
+`Server.Static(prefix, directory)` serves the files of `directory` under
+`prefix`. The file policy is asked when the directory is mounted: one that
+`HOST.FileSystem` does not let the program read is `Web.UNAVAILABLE`, with a
+message that names the directory and the policy, and nothing is mounted, so a
+wrong deployment shows when it starts and not at a request (BDFL decision,
+2026-12-24). A directory that does not exist, or a path that is not a
+directory, is `Web.INVALID_ARGUMENT`.
+
 ### Server options (0.6.15)
 
 Decided (BDFL decision, 2026-11-12): `Web.ServerOptions` carries the

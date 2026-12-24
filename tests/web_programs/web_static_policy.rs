@@ -134,7 +134,7 @@ fn a_static_mount_refuses_a_fifo_and_paths_outside_the_read_root() {
     }
     assert!(public.starts_with("HTTP/1.1 200"), "{public}");
     assert!(public.ends_with(PUBLIC), "{public}");
-    // bnweb.md leaves open whether the mount or the request is refused.
+    // The mount is refused (bnweb.md, "Static directories"), so nothing is served.
     assert!(
         secret.starts_with("HTTP/1.1 403") || secret.starts_with("HTTP/1.1 404"),
         "{secret}"
@@ -208,7 +208,7 @@ fn a_static_mount_refuses_a_fifo_and_paths_outside_the_read_root_on_bnc() {
     }
     assert!(public.starts_with("HTTP/1.1 200"), "{public}");
     assert!(public.ends_with(PUBLIC), "{public}");
-    // bnweb.md leaves open whether the mount or the request is refused.
+    // The mount is refused (bnweb.md, "Static directories"), so nothing is served.
     assert!(
         secret.starts_with("HTTP/1.1 403") || secret.starts_with("HTTP/1.1 404"),
         "{secret}"

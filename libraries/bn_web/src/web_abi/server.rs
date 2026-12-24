@@ -209,18 +209,28 @@ void_member!(
     }
 );
 
+/// The failure of a mount whose directory the file policy keeps from the program.
+fn directory_refused(directory: &str) -> WebFailure {
+    WebFailure::Unavailable(crate::catalog::fill(
+        "server.directory_refused",
+        &[("directory", &directory)],
+    ))
+}
+
 void_member!(
     bn_web_server_static(handle: u64, prefix: *const c_char, directory: *const c_char),
     "Server.Static",
     |ctx| {
-        let denied = || {
-            WebFailure::Unavailable(crate::catalog::text("server.filesystem_required").into())
-        };
-        if !host_allows(ctx, c"FileSystem") {
-            return Err(denied().into());
-        }
         let (prefix, directory) = (text(ctx, prefix)?, text(ctx, directory)?);
-        authorize_path(ctx, directory, false).map_err(|_| denied())?;
+        if !host_allows(ctx, c"FileSystem") {
+            return Err(directory_refused(directory).into());
+        }
+        authorize_path(ctx, directory, false).map_err(|error| match error.into_io_error() {
+            refused if refused.kind() == std::io::ErrorKind::PermissionDenied => {
+                directory_refused(directory)
+            }
+            other => WebFailure::FileFailed(other.to_string()),
+        })?;
         let host = capture_static_host_table(ctx);
         Ok(server_state(ctx, handle, |state| {
             state.add_static(prefix, directory)?;
