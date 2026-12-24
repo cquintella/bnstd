@@ -325,16 +325,12 @@ EXPORT CLASS TLSClientConfig EXTENDS HOST.NativeHandle
     PUBLIC STATIC FUNCTION Unverified() AS TLSClientConfig OR Error
     PUBLIC FUNCTION WithPin(digest AS Crypto.Bytes) AS TLSClientConfig OR Error
     PUBLIC FUNCTION AddPin(digest AS Crypto.Bytes) AS TLSClientConfig OR Error
-    PUBLIC STATIC FUNCTION OnlyTls12() AS TLSClientConfig OR Error
 END CLASS
 
 EXPORT CLASS Proxy EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR(url AS STRING)
     PUBLIC STATIC FUNCTION Http(url AS STRING) AS Proxy OR Error
     PUBLIC STATIC FUNCTION HttpBasic(url AS STRING, user AS STRING, password AS STRING) AS Proxy OR Error
-    PUBLIC STATIC FUNCTION Https(url AS STRING) AS Proxy OR Error
-    PUBLIC STATIC FUNCTION Socks5(url AS STRING) AS Proxy OR Error
-    PUBLIC STATIC FUNCTION Socks5Hostname(url AS STRING) AS Proxy OR Error
 END CLASS
 
 EXPORT CLASS RetryPolicy EXTENDS HOST.NativeHandle

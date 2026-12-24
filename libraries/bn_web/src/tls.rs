@@ -112,23 +112,16 @@ fn trust_roots(
     })
 }
 
-/// Builds a rustls `ClientConfig` honoring `TlsClientOptions` (`only_tls12`,
-/// `unverified`, and SHA-256 public key `pins`).
+/// Builds a rustls `ClientConfig` honoring `TlsClientOptions` (`unverified`
+/// and SHA-256 public key `pins`).
 ///
 /// The trust roots are waited for at most `wait`, the time the request has left.
 pub(crate) fn client_config_for(
     options: Option<&crate::web_abi::client_options::TlsClientOptions>,
     wait: std::time::Duration,
 ) -> Result<rustls::ClientConfig, crate::web_error::WebFailure> {
-    let only_tls12 = options.is_some_and(|o| o.only_tls12);
     let unverified = options.is_some_and(|o| o.unverified);
     let pins: Vec<[u8; 32]> = options.map(|o| o.pins.clone()).unwrap_or_default();
-
-    if only_tls12 {
-        return Err(crate::web_error::WebFailure::Unavailable(
-            txt::MSG_TLS_1_2_IS_NOT_ENABLED_IN_THIS.into(),
-        ));
-    }
 
     let builder = rustls::ClientConfig::builder();
 

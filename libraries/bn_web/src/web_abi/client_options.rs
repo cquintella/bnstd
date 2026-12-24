@@ -26,28 +26,21 @@ const RETRY_DELAY_MS: std::ops::RangeInclusive<i32> = 0..=60_000;
 /// `ADDRESS_ANY`, `ADDRESS_IPV4` and `ADDRESS_IPV6`.
 const ADDRESS_FAMILIES: std::ops::RangeInclusive<i32> = 0..=2;
 const SHA256_BYTES: usize = 32;
+/// The connection to a proxy is not encrypted, so no other scheme is taken: the
+/// credentials would go in the clear under a URL that says they do not.
+const PROXY_SCHEME: &str = "http://";
+const PROXY_PORT: u16 = 8080;
 
 /// TLS client verification and protocol options.
 #[derive(Clone, Debug, Default)]
 pub struct TlsClientOptions {
     pub unverified: bool,
-    pub only_tls12: bool,
     pub pins: Vec<[u8; SHA256_BYTES]>,
-}
-
-/// Proxy scheme variant.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ProxyKind {
-    Http,
-    Https,
-    Socks5,
-    Socks5Hostname,
 }
 
 /// Validated client proxy configuration.
 #[derive(Clone, Debug)]
 pub struct ProxyConfig {
-    pub kind: ProxyKind,
     pub host: String,
     pub port: u16,
     pub basic_auth: Option<String>,
@@ -91,32 +84,14 @@ impl std::fmt::Debug for ClientOptions {
     }
 }
 
-fn parse_proxy(
-    url_str: &str,
-    kind: ProxyKind,
-    basic_auth: Option<String>,
-) -> Result<ProxyConfig, WebFailure> {
+fn parse_proxy(url_str: &str, basic_auth: Option<String>) -> Result<ProxyConfig, WebFailure> {
     let trimmed = url_str.trim();
-    let rest = match kind {
-        ProxyKind::Http => trimmed
-            .strip_prefix("http://")
-            .or_else(|| trimmed.strip_prefix("https://")),
-        ProxyKind::Https => trimmed.strip_prefix("https://"),
-        ProxyKind::Socks5 => trimmed.strip_prefix("socks5://"),
-        ProxyKind::Socks5Hostname => trimmed
-            .strip_prefix("socks5h://")
-            .or_else(|| trimmed.strip_prefix("socks5://")),
-    }
-    .ok_or_else(|| WebFailure::InvalidUrl(txt::MSG_UNSUPPORTED_PROXY_URL_SCHEME.into()))?;
+    let rest = trimmed
+        .strip_prefix(PROXY_SCHEME)
+        .ok_or_else(|| WebFailure::InvalidUrl(txt::MSG_UNSUPPORTED_PROXY_URL_SCHEME.into()))?;
     let authority = rest.split(['/', '?']).next().unwrap_or("");
-    let default_port = match kind {
-        ProxyKind::Http => 8080,
-        ProxyKind::Https => 443,
-        ProxyKind::Socks5 | ProxyKind::Socks5Hostname => 1080,
-    };
-    let (host, port) = crate::web::url::parse_authority(authority, default_port)?;
+    let (host, port) = crate::web::url::parse_authority(authority, PROXY_PORT)?;
     Ok(ProxyConfig {
-        kind,
         host,
         port,
         basic_auth,
@@ -168,15 +143,6 @@ member!(
     }))
 );
 
-member!(
-    bn_web_tls_client_config_only_tls12() -> u64,
-    "TLSClientConfig.OnlyTls12",
-    |ctx| publish(ctx, TlsClientValue(TlsClientOptions {
-        only_tls12: true,
-        ..TlsClientOptions::default()
-    }))
-);
-
 /// A new configuration: the one of `handle` and the pin of `digest`.
 fn with_pin(ctx: &bn_ctx, handle: u64, digest: u64) -> Done<u64> {
     let bytes = read_shared_bytes(ctx, digest).ok_or_else(|| {
@@ -209,22 +175,17 @@ member!(
 stop_member!(bn_web_proxy_create(url: *const c_char) -> u64, |ctx| {
     // The constructor has no `OR Error`: `Client.UseProxy` refuses the proxy
     // of a URL it cannot use.
-    let proxy = text(ctx, url).and_then(|url| parse_proxy(url, ProxyKind::Http, None));
+    let proxy = text(ctx, url).and_then(|url| parse_proxy(url, None));
     publish(ctx, ProxyValue(proxy))
 });
 
-fn proxy(
-    ctx: &bn_ctx,
-    url: *const c_char,
-    kind: ProxyKind,
-    basic_auth: Option<String>,
-) -> Done<u64> {
-    let proxy = parse_proxy(text(ctx, url)?, kind, basic_auth)?;
+fn proxy(ctx: &bn_ctx, url: *const c_char, basic_auth: Option<String>) -> Done<u64> {
+    let proxy = parse_proxy(text(ctx, url)?, basic_auth)?;
     publish(ctx, ProxyValue(Ok(proxy)))
 }
 
 member!(bn_web_proxy_http(url: *const c_char) -> u64, "Proxy.Http", |ctx| {
-    proxy(ctx, url, ProxyKind::Http, None)
+    proxy(ctx, url, None)
 });
 
 member!(
@@ -237,22 +198,8 @@ member!(
     |ctx| {
         let (user, password) = (text(ctx, user)?, text(ctx, password)?);
         let encoded = base64_encode(format!("{user}:{password}").as_bytes());
-        proxy(ctx, url, ProxyKind::Http, Some(format!("Basic {encoded}")))
+        proxy(ctx, url, Some(format!("Basic {encoded}")))
     }
-);
-
-member!(bn_web_proxy_https(url: *const c_char) -> u64, "Proxy.Https", |ctx| {
-    proxy(ctx, url, ProxyKind::Https, None)
-});
-
-member!(bn_web_proxy_socks5(url: *const c_char) -> u64, "Proxy.Socks5", |ctx| {
-    proxy(ctx, url, ProxyKind::Socks5, None)
-});
-
-member!(
-    bn_web_proxy_socks5_hostname(url: *const c_char) -> u64,
-    "Proxy.Socks5Hostname",
-    |ctx| proxy(ctx, url, ProxyKind::Socks5Hostname, None)
 );
 
 // ---- RetryPolicy ------------------------------------------------------------

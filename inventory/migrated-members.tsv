@@ -1008,7 +1008,6 @@ BNWeb	PUBLIC STATIC FUNCTION Find(id AS INTEGER) AS Log.Logger OR NULL	bnstandar
 BNWeb	PUBLIC STATIC FUNCTION FromPEM(certificatePem AS STRING, privateKeyPem AS STRING) AS TLSConfig OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNWeb	PUBLIC STATIC FUNCTION Http(url AS STRING) AS Proxy OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNWeb	PUBLIC STATIC FUNCTION HttpBasic(url AS STRING, user AS STRING, password AS STRING) AS Proxy OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
-BNWeb	PUBLIC STATIC FUNCTION Https(url AS STRING) AS Proxy OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNWeb	PUBLIC STATIC FUNCTION New() AS Fields OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNWeb	PUBLIC STATIC FUNCTION New() AS Form OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNWeb	PUBLIC STATIC FUNCTION New() AS Headers OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
@@ -1020,12 +1019,9 @@ BNWeb	PUBLIC STATIC FUNCTION New(logger AS Log.Logger) AS Server OR Error	bnstan
 BNWeb	PUBLIC STATIC FUNCTION NewUnverified(logger AS Log.Logger) AS Client OR Error	bnstandardlibs	BN	Basic Next body in the module
 BNWeb	PUBLIC STATIC FUNCTION None() AS RetryPolicy	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNWeb	PUBLIC STATIC FUNCTION OnTransport(attempts AS INTEGER, delayMs AS INTEGER) AS RetryPolicy OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
-BNWeb	PUBLIC STATIC FUNCTION OnlyTls12() AS TLSClientConfig OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNWeb	PUBLIC STATIC FUNCTION Parse(html AS STRING) AS Scraper OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNWeb	PUBLIC STATIC FUNCTION Register(logger AS Log.Logger) AS INTEGER	bnstandardlibs	BN	Basic Next body in the module
 BNWeb	PUBLIC STATIC FUNCTION Release(id AS INTEGER) AS VOID	bnstandardlibs	BN	Basic Next body in the module
-BNWeb	PUBLIC STATIC FUNCTION Socks5(url AS STRING) AS Proxy OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
-BNWeb	PUBLIC STATIC FUNCTION Socks5Hostname(url AS STRING) AS Proxy OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNWeb	PUBLIC STATIC FUNCTION SystemTrust() AS TLSClientConfig OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNWeb	PUBLIC STATIC FUNCTION Unverified() AS TLSClientConfig OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNWeb	PUBLIC id AS INTEGER = 0	bnstandardlibs	declaration	Exported type, constant or field

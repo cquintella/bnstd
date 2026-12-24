@@ -11,7 +11,11 @@ use crate::catalog::generated::web as txt;
 use std::sync::Arc;
 
 use http_body_util::{BodyExt, Full};
-use hyper::{Request, body::Bytes, header::COOKIE};
+use hyper::{
+    Request,
+    body::Bytes,
+    header::{COOKIE, PROXY_AUTHORIZATION},
+};
 use hyper_util::rt::TokioIo;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio_rustls::TlsConnector;
@@ -392,30 +396,12 @@ pub(super) fn client_transfer_once_bounded(
             limit: body_limit,
         });
     }
-    let http_proxy = match options.and_then(|o| o.proxy.as_ref()) {
-        Some(p)
-            if p.kind == crate::web_abi::client_options::ProxyKind::Http
-                && url.scheme() == crate::web::url::Scheme::Http =>
-        {
-            Some(p)
-        }
-        Some(_) => {
-            return Err(WebFailure::Unavailable(
-                txt::MSG_CONFIGURED_PROXY_MODE_IS_NOT_SUPPORTED_FOR_THIS.into(),
-            ));
-        }
-        None => None,
-    };
-    let (connect_host, connect_port, request_uri, proxy_auth) = if let Some(proxy) = http_proxy {
-        (
-            proxy.host.as_str(),
-            proxy.port,
-            Some(url.to_string()),
-            proxy.basic_auth.as_deref(),
-        )
-    } else {
-        (url.host(), url.port(), None, None)
-    };
+    let proxy = options.and_then(|options| options.proxy.as_ref());
+    let proxy_auth = proxy.and_then(|proxy| proxy.basic_auth.as_deref());
+    let (connect_host, connect_port) = proxy.map_or_else(
+        || (url.host(), url.port()),
+        |proxy| (proxy.host.as_str(), proxy.port),
+    );
     let tls_config = match url.scheme() {
         crate::web::url::Scheme::Https => Some(Arc::new(crate::tls::client_config_for(
             options.map(|o| &o.tls),
@@ -459,8 +445,7 @@ pub(super) fn client_transfer_once_bounded(
         let exchange = Exchange {
             method,
             url,
-            request_uri: request_uri.as_deref(),
-            proxy_auth,
+            proxy: None,
             body,
             extra_headers,
             deadline,
@@ -470,6 +455,10 @@ pub(super) fn client_transfer_once_bounded(
         let Some(config) = tls_config else {
             let connect_ms = i64::try_from(connect_start.elapsed().as_millis()).unwrap_or(i64::MAX);
             return Exchange {
+                proxy: proxy.map(|_| ViaProxy {
+                    target: url.to_string(),
+                    credentials: proxy_auth,
+                }),
                 connect_ms,
                 ..exchange
             }
@@ -480,29 +469,106 @@ pub(super) fn client_transfer_once_bounded(
             rustls::pki_types::ServerName::try_from(url.host().to_owned()).map_err(|_| {
                 WebFailure::InvalidUrl(crate::catalog::text("client.tls_server_name").into())
             })?;
-        let stream = deadline
-            .within(
-                TlsConnector::from(config).connect(server_name, stream),
-                timeout_of("client.tls_timeout"),
-            )
-            .await?
-            .map_err(|error| {
-                WebFailure::TlsHandshakeFailed(crate::catalog::fill(
-                    "client.tls_handshake",
-                    &[("error", &error.to_string())],
-                ))
-            })?;
-        let connect_ms = i64::try_from(connect_start.elapsed().as_millis()).unwrap_or(i64::MAX);
-        Exchange {
-            connect_ms,
-            ..exchange
+        let connector = TlsConnector::from(config);
+        let connected = || i64::try_from(connect_start.elapsed().as_millis()).unwrap_or(i64::MAX);
+        if proxy.is_some() {
+            let tunnel = tunnel(stream, url, proxy_auth, deadline).await?;
+            let stream = secure(connector, server_name, tunnel, deadline).await?;
+            Exchange {
+                connect_ms: connected(),
+                ..exchange
+            }
+            .perform(stream)
+            .await
+        } else {
+            let stream = secure(connector, server_name, stream, deadline).await?;
+            Exchange {
+                connect_ms: connected(),
+                ..exchange
+            }
+            .perform(stream)
+            .await
         }
-        .perform(stream)
-        .await
     })?;
     reply.total_ms = i64::try_from(total_start.elapsed().as_millis()).unwrap_or(i64::MAX);
     reply.peer = Some(peer);
     Ok(reply)
+}
+
+/// The TLS handshake with `name` over `stream`.
+async fn secure<I>(
+    connector: TlsConnector,
+    name: rustls::pki_types::ServerName<'static>,
+    stream: I,
+    deadline: Deadline,
+) -> Result<tokio_rustls::client::TlsStream<I>, WebFailure>
+where
+    I: AsyncRead + AsyncWrite + Unpin,
+{
+    deadline
+        .within(
+            connector.connect(name, stream),
+            timeout_of("client.tls_timeout"),
+        )
+        .await?
+        .map_err(|error| {
+            WebFailure::TlsHandshakeFailed(crate::catalog::fill(
+                "client.tls_handshake",
+                &[("error", &error.to_string())],
+            ))
+        })
+}
+
+/// A tunnel to the server of `url` through the proxy at the end of `stream` (RFC
+/// 9110 §9.3.6). The proxy sees the host, the port and its own credentials;
+/// what the tunnel carries is encrypted with the server.
+async fn tunnel(
+    stream: tokio::net::TcpStream,
+    url: &crate::web::url::ClientUrl,
+    credentials: Option<&str>,
+    deadline: Deadline,
+) -> Result<TokioIo<hyper::upgrade::Upgraded>, WebFailure> {
+    let failed = |error: hyper::Error| WebFailure::HttpFailed(error.to_string());
+    let (mut sender, connection) = deadline
+        .within(
+            hyper::client::conn::http1::handshake(TokioIo::new(stream)),
+            || WebFailure::HandshakeTimeout,
+        )
+        .await?
+        .map_err(failed)?;
+    tokio::spawn(async move {
+        let _ = connection.with_upgrades().await;
+    });
+    let destination = if url.host().contains(':') {
+        format!("[{}]:{}", url.host(), url.port())
+    } else {
+        format!("{}:{}", url.host(), url.port())
+    };
+    let mut builder = Request::connect(&destination).header("host", &destination);
+    if let Some(credentials) = credentials {
+        builder = builder.header(PROXY_AUTHORIZATION, credentials);
+    }
+    let request = builder
+        .body(Full::new(Bytes::new()))
+        .map_err(|error| WebFailure::InvalidHeader(error.to_string()))?;
+    let answer = deadline
+        .within(
+            sender.send_request(request),
+            timeout_of("client.request_timeout"),
+        )
+        .await?
+        .map_err(failed)?;
+    if !answer.status().is_success() {
+        return Err(WebFailure::HttpStatus(answer.status().as_u16().into()));
+    }
+    let upgraded = deadline
+        .within(
+            hyper::upgrade::on(answer),
+            timeout_of("client.request_timeout"),
+        )
+        .await?
+        .map_err(failed)?;
+    Ok(TokioIo::new(upgraded))
 }
 
 /// The first allowed address that accepts a connection before `deadline`.
@@ -533,12 +599,17 @@ fn connect_first(
     }))
 }
 
+/// A request that a proxy reads and forwards: the whole URL is its target.
+struct ViaProxy<'a> {
+    target: String,
+    credentials: Option<&'a str>,
+}
+
 /// One HTTP/1.1 exchange on a connected stream.
 struct Exchange<'a> {
     method: &'a str,
     url: &'a crate::web::url::ClientUrl,
-    request_uri: Option<&'a str>,
-    proxy_auth: Option<&'a str>,
+    proxy: Option<ViaProxy<'a>>,
     body: &'a [u8],
     extra_headers: &'a [(String, String)],
     deadline: Deadline,
@@ -564,10 +635,14 @@ impl Exchange<'_> {
         });
         let mut builder = Request::builder()
             .method(self.method)
-            .uri(self.request_uri.unwrap_or_else(|| self.url.target()))
+            .uri(
+                self.proxy
+                    .as_ref()
+                    .map_or_else(|| self.url.target(), |proxy| proxy.target.as_str()),
+            )
             .header("host", self.url.authority());
-        if let Some(auth) = self.proxy_auth {
-            builder = builder.header("proxy-authorization", auth);
+        if let Some(credentials) = self.proxy.as_ref().and_then(|proxy| proxy.credentials) {
+            builder = builder.header(PROXY_AUTHORIZATION, credentials);
         }
         for (name, value) in self.extra_headers {
             builder = if name.eq_ignore_ascii_case(COOKIE.as_str()) {

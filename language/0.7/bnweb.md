@@ -389,12 +389,8 @@ Configuration:
 - `TLSClientConfig.Unverified() AS TLSClientConfig OR Error`: disables TLS certificate verification.
 - `TLSClientConfig.WithPin(digest AS Crypto.Bytes) AS TLSClientConfig OR Error`: accepts only a server whose public key has this SHA-256: the digest (32 bytes) of the certificate's `SubjectPublicKeyInfo` in DER, not of the whole certificate. The server must prove that it has that key, under `Unverified()` too. Any other server is `Web.TLS_FAILED`.
 - `TLSClientConfig.AddPin(digest AS Crypto.Bytes) AS TLSClientConfig OR Error`: adds alternative pin.
-- `TLSClientConfig.OnlyTls12() AS TLSClientConfig OR Error`: restricts TLS floor and ceiling to TLS 1.2.
-- `Proxy.Http(url AS STRING) AS Proxy OR Error`: HTTP proxy.
-- `Proxy.HttpBasic(url AS STRING, user AS STRING, password AS STRING) AS Proxy OR Error`: authenticated HTTP proxy.
-- `Proxy.Https(url AS STRING) AS Proxy OR Error`: HTTPS proxy.
-- `Proxy.Socks5(url AS STRING) AS Proxy OR Error`: SOCKS5 proxy with local name resolution.
-- `Proxy.Socks5Hostname(url AS STRING) AS Proxy OR Error`: SOCKS5 proxy with remote name resolution.
+- `Proxy.Http(url AS STRING) AS Proxy OR Error`: HTTP proxy. The URL is `http://`, port 8080 when it names none; any other scheme is `Web.INVALID_URL`, since the connection to the proxy is not encrypted. An `http://` request is sent to the proxy with its whole URL. An `https://` request goes through a tunnel (`CONNECT`, [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110) §9.3.6) with TLS to the server inside it, so the proxy sees only the host and the port; a tunnel the proxy refuses is `Web.HTTP_STATUS`.
+- `Proxy.HttpBasic(url AS STRING, user AS STRING, password AS STRING) AS Proxy OR Error`: the same, with the credentials (Basic) sent to the proxy and never to the server.
 - `RetryPolicy.None() AS RetryPolicy`: default no retry.
 - `RetryPolicy.OnTransport(attempts AS INTEGER, delayMs AS INTEGER) AS RetryPolicy OR Error`: sends an idempotent request (`GET`, `HEAD`, `OPTIONS`, `TRACE`, `PUT`, `DELETE`) again after a transport failure (`TIMEOUT`, `CONNECTION_FAILED`, `HTTP_FAILED`), `attempts` sends in all. Any other method is sent once. `attempts` is 1 to 8 and `delayMs` 0 to 60,000; outside them the call is `Web.INVALID_ARGUMENT`.
 - Address families: `Web.ADDRESS_ANY` (0), `Web.ADDRESS_IPV4` (1), `Web.ADDRESS_IPV6` (2).
