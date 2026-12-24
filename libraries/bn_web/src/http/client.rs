@@ -321,7 +321,12 @@ fn client_transfer_with_resolver_and_options(
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             for (name, value) in &reply.headers {
                 if name.eq_ignore_ascii_case("set-cookie") {
-                    jar.ingest_set_cookie(value, current.host(), current.target());
+                    jar.ingest_set_cookie(
+                        value,
+                        current.host(),
+                        current.target(),
+                        current.scheme() == crate::web::url::Scheme::Https,
+                    );
                 }
             }
         }

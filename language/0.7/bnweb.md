@@ -519,12 +519,22 @@ is ignored; the request goes on.
 
 | Attribute | Rule |
 | --- | --- |
-| `Domain` absent, or the reply's own host | The cookie goes back to that host only, not to its subdomains |
+| `Domain` absent | The cookie goes back to that host only, not to its subdomains |
+| `Domain` the reply's own host | The cookie goes to that host and its subdomains. To that host only when it is an IP address or a single label (`localhost`) |
 | `Domain` a parent of the reply's host | The cookie goes to that domain and its subdomains. Refused when the parent has a single label (`com`) or the host is an IP address |
 | `Domain` anything else | Refused |
 | `Path` absent or not starting with `/` | The directory of the request: `/shop/cart` gives `/shop`, `/login` gives `/` |
 | `Max-Age` | Seconds; zero or negative removes the cookie; more than 400 days counts as 400 days. Without it `Expires` decides |
 | `Expires` | The date the cookie ends, read as RFC 6265 §5.1.1 says; one that passed removes the cookie, one more than 400 days ahead counts as 400 days, and a text that is no date is ignored. With neither attribute the cookie lasts one hour |
+| `Secure` | The cookie goes back over `https` only |
+
+A reply over `http` may come from anyone on the way, so it neither sets a `Secure`
+cookie nor replaces or removes one: it is ignored when the jar holds a `Secure`
+cookie of the same name whose domain covers its own, or the reverse, and whose
+path covers its own (BDFL decision, 2026-12-24). This goes past RFC 6265 and
+follows the draft that revises it
+([rfc6265bis](https://datatracker.ietf.org/doc/draft-ietf-httpbis-rfc6265bis/)
+§5.7), which is not approved yet.
 
 A public suffix with more than one label (`co.uk`) is not recognised, so a host
 under it can set a cookie for its siblings.

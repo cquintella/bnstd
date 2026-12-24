@@ -23,7 +23,7 @@ const WEB: Provider = Provider::new("bn_web").with_companions(&["bn_crypto", "bn
 /// What `host` gets back after it answered `/shop/cart` with `header`.
 fn sent_after(header: &str, from: &str, to: &str, path: &str) -> Option<String> {
     let mut jar = CookieJar::new();
-    jar.ingest_set_cookie(header, from, "/shop/cart?step=1");
+    jar.ingest_set_cookie(header, from, "/shop/cart?step=1", true);
     jar.header_for(to, path, true)
 }
 
@@ -34,7 +34,7 @@ fn a_host_sets_cookies_for_itself_and_its_parents_only() {
         ("", shop, true),
         ("", "b.a.shop.example", false),
         ("; Domain=a.shop.example", shop, true),
-        ("; Domain=a.shop.example", "b.a.shop.example", false),
+        ("; Domain=a.shop.example", "b.a.shop.example", true),
         ("; Domain=shop.example", shop, true),
         ("; Domain=.SHOP.example", "b.shop.example", true),
         ("; Domain=shop.example", "evilshop.example", false),
@@ -56,6 +56,8 @@ fn an_address_has_no_parent_domain() {
     for (from, domain, to) in [
         ("127.0.0.1", "bank.example", "bank.example"),
         ("127.0.0.1", "0.0.1", "9.0.0.1"),
+        ("127.0.0.1", "127.0.0.1", "9.127.0.0.1"),
+        ("localhost", "localhost", "a.localhost"),
         ("127.0.0.1", "0.0.1", "127.0.0.1"),
         ("[::1]", "example", "example"),
     ] {
@@ -115,7 +117,7 @@ fn any_max_age_is_read_without_a_panic() {
 fn filled(count: usize, host: impl Fn(usize) -> String) -> CookieJar {
     let mut jar = CookieJar::new();
     for place in 0..count {
-        jar.ingest_set_cookie(&format!("c{place}=v; Path=/"), &host(place), "/");
+        jar.ingest_set_cookie(&format!("c{place}=v; Path=/"), &host(place), "/", true);
     }
     jar
 }
@@ -245,14 +247,55 @@ fn expires_decides_when_max_age_does_not() {
     ] {
         let mut jar = CookieJar::new();
         let target = "/shop/cart";
-        jar.ingest_set_cookie("sid=old; Path=/", "shop.example", target);
+        jar.ingest_set_cookie("sid=old; Path=/", "shop.example", target, true);
         let header = format!("sid=new; Path=/{attributes}");
-        jar.ingest_set_cookie(&header, "shop.example", target);
+        jar.ingest_set_cookie(&header, "shop.example", target, true);
         let expected = is_kept.then(|| "sid=new".to_owned());
         assert_eq!(
             jar.header_for("shop.example", "/", true),
             expected,
             "{attributes}"
         );
+    }
+}
+
+/// What the client sends over TLS after `replies`, each a `Set-Cookie` header
+/// and whether its reply came over TLS.
+fn sent_over_tls(replies: &[(&str, bool)]) -> Option<String> {
+    let mut jar = CookieJar::new();
+    for (header, is_https) in replies {
+        jar.ingest_set_cookie(header, "a.shop.example", "/login/form", *is_https);
+    }
+    jar.header_for("a.shop.example", "/login/form", true)
+}
+
+#[test]
+fn a_reply_over_http_neither_sets_nor_replaces_a_secure_cookie() {
+    let secure = ("id=tls; Secure; Path=/", true);
+    for (over_http, expected) in [
+        ("other=x; Secure; Path=/", "id=tls"),
+        ("id=forged; Path=/", "id=tls"),
+        ("id=forged; Path=/login", "id=tls"),
+        ("id=forged; Domain=shop.example; Path=/", "id=tls"),
+        ("id=; Max-Age=0; Path=/", "id=tls"),
+        ("other=x; Path=/", "id=tls; other=x"),
+    ] {
+        let sent = sent_over_tls(&[secure, (over_http, false)]);
+        assert_eq!(sent.as_deref(), Some(expected), "{over_http}");
+    }
+    for (replies, expected) in [
+        (vec![("id=a; Secure; Path=/", false)], None),
+        (vec![secure, ("id=b; Path=/", true)], Some("id=b")),
+        (
+            vec![("id=a; Path=/", false), ("id=b; Path=/", false)],
+            Some("id=b"),
+        ),
+        // A path the secure cookie does not cover is another cookie.
+        (
+            vec![("id=a; Secure; Path=/login", true), ("id=b; Path=/", false)],
+            Some("id=a; id=b"),
+        ),
+    ] {
+        assert_eq!(sent_over_tls(&replies).as_deref(), expected, "{replies:?}");
     }
 }

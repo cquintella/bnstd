@@ -287,15 +287,31 @@ impl CookieJar {
         Some(pairs.join("; "))
     }
 
+    /// Whether the jar holds a `Secure` cookie that one of `name` for `domain`
+    /// and `path` would hide (rfc6265bis, section 5.7, step 16).
+    fn holds_secure(&self, name: &str, domain: &str, path: &str) -> bool {
+        self.values
+            .iter()
+            .any(|((held_name, held_domain, held_path), held)| {
+                held.options.secure
+                    && held_name == name
+                    && (held_domain == domain
+                        || is_subdomain(held_domain, domain)
+                        || is_subdomain(domain, held_domain))
+                    && path_matches(path, held_path)
+            })
+    }
+
     /// Stores one `Set-Cookie` header of the reply `host` gave to `target`; a
-    /// cookie the host may not set is ignored.
-    pub fn ingest_set_cookie(&mut self, header: &str, host: &str, target: &str) {
+    /// cookie the host may not set is ignored, and so is one that came over
+    /// `http` and is `Secure` or would hide a `Secure` one.
+    pub fn ingest_set_cookie(&mut self, header: &str, host: &str, target: &str, is_https: bool) {
         let mut parts = header.split(';');
         let Some((name, value)) = parts.next().and_then(|first| first.split_once('=')) else {
             return;
         };
         let host = host.to_ascii_lowercase();
-        let mut domain = host.clone();
+        let mut named_domain = None;
         let mut path = default_path(target).to_owned();
         let (mut max_age, mut until_date) = (None, None);
         let mut options = CookieOptions {
@@ -311,11 +327,7 @@ impl CookieJar {
                 "httponly" => options.http_only = true,
                 "domain" => {
                     let named = text.strip_prefix('.').unwrap_or(text);
-                    domain = if named.is_empty() {
-                        host.clone()
-                    } else {
-                        named.to_ascii_lowercase()
-                    };
+                    named_domain = (!named.is_empty()).then(|| named.to_ascii_lowercase());
                 }
                 "path" => {
                     let named = if text.starts_with('/') {
@@ -337,14 +349,22 @@ impl CookieJar {
                 _ => {}
             }
         }
-        let is_host_only = domain == host;
-        let is_parent = domain.contains('.') && is_subdomain(&host, &domain);
-        if !is_host_only && !is_parent {
+        let has_subdomains = host.contains('.') && !is_address(&host);
+        let is_host_only = match &named_domain {
+            None => true,
+            Some(named) if *named == host => !has_subdomains,
+            Some(named) if named.contains('.') && is_subdomain(&host, named) => false,
+            Some(_) => return,
+        };
+        let domain = named_domain.unwrap_or(host);
+        let name = name.trim();
+        self.remove_expired();
+        if !is_https && (options.secure || self.holds_secure(name, &domain, &path)) {
             return;
         }
         // A part out of bounds: the cookie is ignored too.
         let _ = self.store(
-            (name.trim(), &domain, &path),
+            (name, &domain, &path),
             value.trim(),
             max_age.or(until_date).unwrap_or(DEFAULT_AGE),
             options,
