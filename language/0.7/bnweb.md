@@ -86,7 +86,13 @@ canonicalization and route selection but before the handler. A filter may:
 - continue without changing the canonical route identity;
 - add bounded typed context for later filters and the handler;
 - reject with an explicit response;
-- fail with `Error`, which follows the server failure policy.
+- stop, which fails the request.
+
+A filter that commits the response ends the request: no later filter runs, nor
+the handler. When a filter or the handler stops, nothing after it runs, the
+answer is `500` with none of the text, headers or cookies written so far, and
+`Server.FailedRequests` counts it; a response already committed is sent as it
+is, and counts too. `Server.Dispatch` and the network follow the same rules.
 
 Filters do not rewrite malformed URLs, re-run route matching, execute hidden
 network requests, or mutate committed responses. Built-in policy covers

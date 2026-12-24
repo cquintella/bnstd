@@ -25,8 +25,6 @@ use super::outcome::{Done, invalid, text};
 use crate::web::{Request, Response, ServerOptions, ServerState};
 use crate::web_error::WebFailure;
 
-/// The status of a request whose handler failed.
-const INTERNAL_ERROR: u16 = 500;
 /// The status of a request no route serves.
 const NOT_FOUND: u16 = 404;
 
@@ -119,27 +117,32 @@ struct Program {
 
 impl Program {
     fn serve(&self, request: &Request, response: &mut Response) {
-        let Some(exchange) = Exchange::open(self.host, request, response) else {
-            let _ = response.set_status(INTERNAL_ERROR);
-            return;
-        };
-        self.run(request, &exchange);
-        match exchange.close() {
-            Some(answer) => *response = answer,
-            None => {
-                let _ = response.set_status(INTERNAL_ERROR);
+        let completed = Exchange::open(self.host, request, response).is_some_and(|exchange| {
+            let completed = self.run(request, &exchange);
+            let answer = exchange.close();
+            let answered = answer.is_some();
+            if let Some(answer) = answer {
+                *response = answer;
             }
+            completed && answered
+        });
+        if !completed {
+            response.fail();
+            self.state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .record_request_failure(false, false);
         }
     }
 
-    fn run(&self, request: &Request, exchange: &Exchange) {
+    /// Runs the filters and the handler; `false` when one of them stopped.
+    fn run(&self, request: &Request, exchange: &Exchange) -> bool {
         for filter in &self.filters {
             if !exchange.call(filter) {
-                exchange.answer(INTERNAL_ERROR);
-                return;
+                return false;
             }
             if exchange.committed() {
-                return;
+                return true;
             }
         }
         let pattern = self
@@ -148,19 +151,17 @@ impl Program {
             .unwrap_or_else(PoisonError::into_inner)
             .matched_route_pattern(&request.method, &request.target.path);
         let Some(pattern) = pattern else {
-            return;
+            return true;
         };
         let handler = self
             .routes
             .iter()
             .find(|(method, route, _)| *method == request.method && *route == pattern);
-        match handler {
-            Some((_, _, handler)) => {
-                if !exchange.call(handler) {
-                    exchange.answer(INTERNAL_ERROR);
-                }
-            }
-            None => exchange.answer(NOT_FOUND),
+        if let Some((_, _, handler)) = handler {
+            exchange.call(handler)
+        } else {
+            exchange.answer(NOT_FOUND);
+            true
         }
     }
 }

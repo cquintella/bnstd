@@ -295,6 +295,9 @@ impl Request {
     }
 }
 
+/// The status of a request whose filter or handler stopped.
+pub(crate) const INTERNAL_ERROR: u16 = 500;
+
 #[derive(Clone, Debug, Default)]
 pub struct Response {
     pub status: u16,
@@ -447,6 +450,20 @@ impl Response {
     #[must_use]
     pub fn is_committed(&self) -> bool {
         self.committed
+    }
+    /// Turns the answer of a function that stopped into a 500: what it had
+    /// written, headers and cookies included, is not sent. A committed response
+    /// does not change.
+    pub(crate) fn fail(&mut self) {
+        if self.committed {
+            return;
+        }
+        *self = Self {
+            status: INTERNAL_ERROR,
+            secure: self.secure,
+            closed: self.closed,
+            ..Self::new()
+        };
     }
     pub fn close(&mut self) {
         self.closed = true;

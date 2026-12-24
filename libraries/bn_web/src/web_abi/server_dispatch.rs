@@ -24,7 +24,8 @@ use super::outcome::{Done, Fail};
 use super::static_opener::CtxStaticOpener;
 use crate::web::sessions::{RequestSession, SESSION_COOKIE};
 use crate::web::{
-    AccessLogRecord, Request, Response, RouteOutcome, ServerState, StaticServeOutcome,
+    AccessLogRecord, INTERNAL_ERROR, Request, Response, RouteOutcome, ServerState,
+    StaticServeOutcome,
 };
 use crate::web_error::WebFailure;
 
@@ -34,7 +35,6 @@ const FORBIDDEN: u16 = 403;
 const NOT_FOUND: u16 = 404;
 const METHOD_NOT_ALLOWED: u16 = 405;
 const PAYLOAD_TOO_LARGE: u16 = 413;
-const INTERNAL_ERROR: u16 = 500;
 
 /// Writes what a static mount answered.
 fn apply_static(outcome: StaticServeOutcome, response: &mut Response) -> Result<(), WebFailure> {
@@ -156,6 +156,33 @@ impl Dispatch<'_> {
         .is_ok_and(|completed| completed.unwrap_or(false))
     }
 
+    /// Calls the filters and, unless one of them committed the answer, the
+    /// handler of `pattern`; `false` when one of them stopped.
+    fn functions(&self, pattern: &str) -> bool {
+        for filter in &self.filters {
+            if !self.call(filter) {
+                return false;
+            }
+            // A response that is gone cannot take another answer either.
+            if self
+                .with_response(|response| Ok(response.is_committed()))
+                .unwrap_or(true)
+            {
+                return true;
+            }
+        }
+        let handler = self
+            .routes
+            .iter()
+            .find(|(method, route, _)| *method == self.method && route == pattern);
+        if let Some((_, _, handler)) = handler {
+            self.call(handler)
+        } else {
+            self.answer(NOT_FOUND);
+            true
+        }
+    }
+
     /// Runs the filters and the handler of `pattern`; gives the request id.
     fn matched(
         &self,
@@ -171,26 +198,21 @@ impl Dispatch<'_> {
             }
             Ok(())
         })?;
-        for filter in &self.filters {
-            let _ = self.call(filter);
-        }
         // Without entropy the request goes on, with no `X-Request-ID` and an empty
         // id in the log: the id only names it.
         let id = crate::web_state::new_request_id(&crate::web_state::SystemEntropy).ok();
         if let Some(id) = &id {
             let _ = self.with_response(|response| response.set_header("X-Request-ID", id));
         }
-        let handler = self
-            .routes
-            .iter()
-            .find(|(method, route, _)| *method == self.method && route == pattern);
-        match handler {
-            Some((_, _, handler)) => {
-                if !self.call(handler) {
-                    self.answer(INTERNAL_ERROR);
-                }
+        if !self.functions(pattern) {
+            self.with_response(|response| {
+                response.fail();
+                Ok(())
+            })?;
+            if let Some(id) = &id {
+                let _ = self.with_response(|response| response.set_header("X-Request-ID", id));
             }
-            None => self.answer(NOT_FOUND),
+            self.with_state(|state| state.record_request_failure(false, false));
         }
         if let Some(session) = self.with_request(|request| Ok(request.session.clone()))? {
             let _ = self.with_response(|response| session.apply(response));
