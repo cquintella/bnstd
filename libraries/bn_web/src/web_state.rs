@@ -376,6 +376,46 @@ impl Default for CookieOptions {
     }
 }
 
+/// The most bytes of the name and of the value of a cookie a program sets.
+const COOKIE_NAME_BYTES: usize = 128;
+const COOKIE_VALUE_BYTES: usize = 4096;
+
+/// Whether `text` ends neither its part of a cookie nor the header that holds it.
+fn fits_in_cookie(text: &str) -> bool {
+    !text
+        .bytes()
+        .any(|byte| (byte < 0x20 && byte != b'\t') || byte == 0x7f || byte == b';')
+}
+
+/// Checks the parts of a cookie a program sets, in a response or in a jar.
+///
+/// # Errors
+///
+/// `InvalidCookieBounds` for an empty or too long part, or one with a character
+/// that would end it.
+fn check_cookie(
+    name: &str,
+    value: &str,
+    domain: Option<&str>,
+    path: &str,
+) -> Result<(), WebFailure> {
+    let is_token = !name.is_empty()
+        && name.len() <= COOKIE_NAME_BYTES
+        && !name
+            .bytes()
+            .any(|byte| byte <= 0x20 || byte >= 0x7f || byte == b'=' || byte == b';');
+    let is_named = |text: &str| !text.is_empty() && fits_in_cookie(text);
+    if is_token
+        && value.len() <= COOKIE_VALUE_BYTES
+        && fits_in_cookie(value)
+        && is_named(path)
+        && domain.is_none_or(is_named)
+    {
+        return Ok(());
+    }
+    Err(WebFailure::InvalidCookieBounds)
+}
+
 impl CookieOptions {
     /// The policy a program names (`CookieJar.SetWithPolicy`,
     /// `Response.SetCookieWithPolicy`): `sameSite` is `"Strict"`, `"Lax"` or
@@ -405,37 +445,9 @@ impl CookieOptions {
         max_age: Option<Duration>,
     ) -> Result<String, WebFailure> {
         use std::fmt::Write;
-        if name.is_empty()
-            || name.len() > 128
-            || name
-                .bytes()
-                .any(|b| b <= 0x20 || b >= 0x7f || b == b'=' || b == b';')
-        {
-            return Err(WebFailure::InvalidCookieBounds);
-        }
-        if value.len() > 4096
-            || value
-                .bytes()
-                .any(|b| (b < 0x20 && b != b'\t') || b == 0x7f || b == b';')
-        {
-            return Err(WebFailure::InvalidCookieBounds);
-        }
-        if path.is_empty()
-            || path
-                .bytes()
-                .any(|b| (b < 0x20 && b != b'\t') || b == 0x7f || b == b';')
-        {
-            return Err(WebFailure::InvalidCookieBounds);
-        }
+        check_cookie(name, value, domain, path)?;
         let mut out = format!("{name}={value}; Path={path}");
         if let Some(domain) = domain {
-            if domain.is_empty()
-                || domain
-                    .bytes()
-                    .any(|b| (b < 0x20 && b != b'\t') || b == 0x7f || b == b';')
-            {
-                return Err(WebFailure::InvalidCookieBounds);
-            }
             out.push_str("; Domain=");
             out.push_str(domain);
         }

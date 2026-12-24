@@ -476,6 +476,10 @@ under it can set a cookie for its siblings.
 A jar keeps at most 50 cookies per domain and 3,000 in all. The next one
 replaces the oldest of its domain, or of the jar. `CookieJar.Set` follows the
 same count and the same longest age, and its `domain` covers the subdomains.
+`CookieJar.Set` and `SetWithPolicy` refuse with `Web.INVALID_ARGUMENT` the parts
+`Response.SetCookie` refuses: an empty name, domain or path, a name above 128
+bytes or a value above 4,096, a control character or `;` in any part, and a space,
+`=` or a character outside ASCII in the name.
 
 ## Errors
 

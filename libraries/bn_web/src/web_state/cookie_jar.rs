@@ -6,11 +6,14 @@
 //! The cookies a program sets and those a client receives (`bnweb.md`,
 //! "Cookies a client receives").
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use super::{CookieOptions, SameSite, cookie_date};
+use super::{
+    COOKIE_NAME_BYTES, COOKIE_VALUE_BYTES, CookieOptions, SameSite, check_cookie, cookie_date,
+};
 use crate::web_error::WebFailure;
 use crate::web_limits::web_limits;
 
@@ -131,7 +134,8 @@ impl CookieJar {
     ///
     /// # Errors
     ///
-    /// `InvalidCookieBounds` for an empty or too long part.
+    /// `InvalidCookieBounds` for an empty or too long part, or one with a
+    /// character that would end it, as in `Response.SetCookie`.
     pub fn set_with_options(
         &mut self,
         name: &str,
@@ -141,6 +145,7 @@ impl CookieJar {
         max_age: Duration,
         options: CookieOptions,
     ) -> Result<(), WebFailure> {
+        check_cookie(name, value, Some(domain), path)?;
         self.store((name, domain, path), value, max_age, options, false)
     }
 
@@ -153,8 +158,8 @@ impl CookieJar {
         is_host_only: bool,
     ) -> Result<(), WebFailure> {
         if name.is_empty()
-            || name.len() > 128
-            || value.len() > 4096
+            || name.len() > COOKIE_NAME_BYTES
+            || value.len() > COOKIE_VALUE_BYTES
             || domain.is_empty()
             || path.is_empty()
         {
@@ -167,7 +172,11 @@ impl CookieJar {
         }
         let longest = Duration::from_secs(web_limits().cookie_age_seconds);
         self.make_room(&key);
-        let order = self.next_order;
+        // A cookie set again keeps its place (RFC 6265, section 5.3).
+        let order = self
+            .values
+            .get(&key)
+            .map_or(self.next_order, |old| old.order);
         self.next_order += 1;
         self.values.insert(
             key,
@@ -252,12 +261,13 @@ impl CookieJar {
     }
 
     /// Formats a `Cookie` request header for `(host, target, is_https)`,
-    /// pruning expired entries.
+    /// pruning expired entries: the longest path first, then the oldest cookie
+    /// (RFC 6265, section 5.4).
     pub fn header_for(&mut self, host: &str, target: &str, is_https: bool) -> Option<String> {
         self.remove_expired();
         let host = host.to_ascii_lowercase();
         let path = path_of(target);
-        let mut pairs: Vec<(&str, &str)> = self
+        let mut sent: Vec<(&CookieKey, &StoredCookie)> = self
             .values
             .iter()
             .filter(|((_, cookie_domain, cookie_path), cookie)| {
@@ -265,15 +275,14 @@ impl CookieJar {
                     && cookie.goes_to(cookie_domain, &host)
                     && path_matches(path, cookie_path)
             })
-            .map(|((name, _, _), cookie)| (name.as_str(), cookie.value.as_str()))
             .collect();
-        if pairs.is_empty() {
+        if sent.is_empty() {
             return None;
         }
-        pairs.sort_unstable();
-        let pairs: Vec<String> = pairs
+        sent.sort_unstable_by_key(|((_, _, path), cookie)| (Reverse(path.len()), cookie.order));
+        let pairs: Vec<String> = sent
             .into_iter()
-            .map(|(name, value)| format!("{name}={value}"))
+            .map(|((name, _, _), cookie)| format!("{name}={}", cookie.value))
             .collect();
         Some(pairs.join("; "))
     }
