@@ -129,3 +129,21 @@ fn the_last_release_of_a_ticket_releases_its_result() {
 fn the_last_release_of_a_ticket_releases_its_error() {
     memory_does_not_grow("contract-memory-error", LEAVE_ERROR, "queue.Join(20000)");
 }
+
+/// Contract: `ticket.Cancel()`
+#[test]
+fn a_cancelled_task_releases_its_arguments() {
+    memory_does_not_grow(
+        "contract-memory-cancel",
+        "FUNCTION Leave(text AS STRING) AS INTEGER OR Error
+    RETURN 0
+END FUNCTION
+
+FUNCTION Hide(queue AS Dispatch.Queue, text AS STRING) AS VOID
+    LET ticket AS Dispatch.Ticket = Sent(queue.Async(Leave, text + \"!\"))
+    ticket.Cancel()
+END FUNCTION",
+        "Hide(queue, text)
+        queue.Join(20000)",
+    );
+}
