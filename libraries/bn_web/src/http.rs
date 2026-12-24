@@ -304,8 +304,8 @@ where
             .seat
             .asked(request.version() == hyper::Version::HTTP_2);
         async move {
-            let _served = served;
-            Ok::<_, Infallible>(requests.answer(request).await)
+            let response = requests.answer(request).await;
+            Ok::<_, Infallible>(response.map(|body| answer::Answer::new(body, served)))
         }
     });
     let mut connection = std::pin::pin!(builder.serve_connection(io, service));
@@ -618,6 +618,7 @@ fn response(status: StatusCode, body: &str) -> Response<Full<Bytes>> {
         .unwrap_or_else(|_| Response::new(Full::new(Bytes::new())))
 }
 
+mod answer;
 mod client;
 #[cfg(test)]
 mod deadline_tests;

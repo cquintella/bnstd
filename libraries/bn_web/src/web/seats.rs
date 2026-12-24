@@ -22,7 +22,7 @@ enum Turn {
     Asking(Instant),
     /// The client, for the first byte of another request.
     Idle,
-    /// The server, for its answer.
+    /// The server, for its answer, until the last byte of it is sent.
     Served,
     /// Nothing in turn: HTTP/2 carries requests together and has its own pings.
     Multiplexed,
@@ -185,7 +185,7 @@ impl Seat {
     }
 }
 
-/// One request that came, until its answer is made.
+/// One request that came, until its answer is sent.
 pub(crate) struct Served(Arc<Seat>);
 
 impl Drop for Served {

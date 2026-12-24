@@ -199,8 +199,9 @@ closes at once. At the timeout the connections left are cut and the call is
 A connection that waits holds no thread: silent clients do not keep the server
 from the others. One whose first request is not complete `headerReadMs` after it
 opened, or after its TLS handshake, is closed without an answer, whatever it sent
-until then. After an answer, a connection that sends nothing for `idleKeepAliveMs`
-is closed; from the first byte of the next request, `headerReadMs` counts again.
+until then. After an answer was sent whole, a connection that sends nothing for
+`idleKeepAliveMs` is closed; from the first byte of the next request,
+`headerReadMs` counts again.
 HTTP/2 carries requests together: a client that does not answer a ping within
 `idleKeepAliveMs` is closed instead.
 
