@@ -636,21 +636,36 @@ fn contains(network: IpAddr, prefix: u8, address: IpAddr) -> bool {
     }
 }
 
+/// Where the first tag that begins with `tag` (`<p` or `</p`) starts in `lower`,
+/// from `from` on, and where it ends, past its `>`: the name must end there, so
+/// `<pre>` is no `<p`. The end is `None` when the tag never closes.
+fn find_tag(lower: &str, tag: &str, from: usize) -> Option<(usize, Option<usize>)> {
+    lower[from..].match_indices(tag).find_map(|(offset, _)| {
+        let start = from + offset;
+        let rest = &lower[start + tag.len()..];
+        let is_whole =
+            rest.starts_with(|next: char| next.is_ascii_whitespace() || "/>".contains(next));
+        is_whole.then(|| {
+            let end = rest.find('>').map(|end| start + tag.len() + end + 1);
+            (start, end)
+        })
+    })
+}
+
 /// `html` without its `script` elements, read once from start to end. One without
 /// an end tag runs to the end of the document.
 fn without_scripts(html: &str) -> String {
-    const OPEN: &str = "<script";
-    const CLOSE: &str = "</script>";
     // ASCII case only, so both texts have the same byte positions.
     let lower = html.to_ascii_lowercase();
     let mut kept = String::with_capacity(html.len());
     let mut from = 0;
-    while let Some(start) = lower[from..].find(OPEN).map(|offset| from + offset) {
+    while let Some((start, opened)) = find_tag(&lower, "<script", from) {
         kept.push_str(&html[from..start]);
-        let Some(end) = lower[start..].find(CLOSE) else {
+        let closed = opened.and_then(|end| find_tag(&lower, "</script", end));
+        let Some((_, Some(end))) = closed else {
             return kept;
         };
-        from = start + end + CLOSE.len();
+        from = end;
     }
     kept.push_str(&html[from..]);
     kept
@@ -685,17 +700,12 @@ impl Scraper {
             return Err(WebFailure::UnsupportedSelector(selector.into()));
         }
         let source = without_scripts(&self.html);
-        let open = format!("<{}", selector.to_ascii_lowercase());
-        let close = format!("</{}>", selector.to_ascii_lowercase());
+        let name = selector.to_ascii_lowercase();
         let lower = source.to_ascii_lowercase();
-        let start = lower.find(&open).ok_or(WebFailure::SelectorNoMatch)?;
-        let content_start = source[start..]
-            .find('>')
-            .map(|offset| start + offset + 1)
-            .ok_or(WebFailure::MalformedHtml)?;
-        let end = lower[content_start..]
-            .find(&close)
-            .map(|offset| content_start + offset)
+        let (_, opened) =
+            find_tag(&lower, &format!("<{name}"), 0).ok_or(WebFailure::SelectorNoMatch)?;
+        let content_start = opened.ok_or(WebFailure::MalformedHtml)?;
+        let (end, _) = find_tag(&lower, &format!("</{name}"), content_start)
             .ok_or(WebFailure::MalformedHtml)?;
         let source = &source[content_start..end];
         let mut out = String::new();
