@@ -212,7 +212,7 @@ impl Dispatch<'_> {
             if let Some(id) = &id {
                 let _ = self.with_response(|response| response.set_header("X-Request-ID", id));
             }
-            self.with_state(|state| state.record_request_failure(false, false));
+            self.with_state(|state| state.record_request_failure(false));
         }
         if let Some(session) = self.with_request(|request| Ok(request.session.clone()))? {
             let _ = self.with_response(|response| session.apply(response));

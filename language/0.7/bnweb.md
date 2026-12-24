@@ -182,6 +182,19 @@ FUNCTION Start() AS VOID
 END FUNCTION
 ```
 
+#### What the server refuses before it reads a body
+
+* The rate limit counts the requests of one client: the address of the
+  connection or, with `trustedProxy`, the one the proxy names. The path plays
+  no part, and a request for a static file or for a path without a route counts
+  as any other. Past `rateLimitBurst`, and until the refill, every request
+  answers `429` with `Retry-After`. `Server.Start` and `Server.StartTLS` allow
+  a client 200 requests at once and 100 more per second (BDFL decision,
+  2026-12-24).
+* A request whose `Content-Length` is above `maxBodyBytes` answers `413` at
+  once. A body of unknown length answers `413` at the part that passes the
+  limit; the rest is not read.
+
 ### Input limits (0.7.7)
 
 Decided (BDFL decision, 2026-12-24): besides the size limits above, three

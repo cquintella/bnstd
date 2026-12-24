@@ -279,6 +279,11 @@ async fn read_body(
     maximum: usize,
     share: &mut bn_provider_abi::budget::Share,
 ) -> Result<Vec<u8>, BodyRefusal> {
+    // At least the `Content-Length`; zero for a body of unknown length.
+    let announced = hyper::body::Body::size_hint(&body).lower();
+    if usize::try_from(announced).map_or(true, |announced| announced > maximum) {
+        return Err(BodyRefusal::TooLarge(maximum));
+    }
     let mut bytes = Vec::new();
     while let Some(frame) = body.frame().await {
         let frame = frame.map_err(|_| BodyRefusal::Invalid)?;
@@ -309,6 +314,26 @@ async fn route_response(
     active_handler_tasks: std::sync::Arc<crate::web::HandlerTasks>,
 ) -> Response<Full<Bytes>> {
     let (parts, body) = request.into_parts();
+    let Some(peer) = peer else {
+        return response(StatusCode::BAD_REQUEST, "peer address unavailable");
+    };
+    // Counted before any other work, so nothing a client asks for is free.
+    let forwarded = parts
+        .headers
+        .get("x-forwarded-for")
+        .and_then(|value| value.to_str().ok());
+    let client = crate::web::effective_client_address(peer, forwarded, options.trusted_proxy);
+    match state.lock().map(|mut server| server.admit_client(client)) {
+        Ok(true) => {}
+        Ok(false) => {
+            return response_with_retry_after(
+                StatusCode::TOO_MANY_REQUESTS,
+                crate::web::RATE_LIMIT_EXCEEDED,
+                1,
+            );
+        }
+        Err(_) => return state_unavailable(),
+    }
     let header_bytes = parts
         .headers
         .iter()
@@ -345,7 +370,7 @@ async fn route_response(
         }
         Ok(Err(BodyRefusal::ServerFull)) => {
             if let Ok(mut server) = state.lock() {
-                server.record_request_failure(false, false);
+                server.record_request_failure(false);
             }
             return response(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -374,9 +399,6 @@ async fn route_response(
     else {
         return response(StatusCode::BAD_REQUEST, "invalid request header");
     };
-    let Some(peer) = peer else {
-        return response(StatusCode::BAD_REQUEST, "peer address unavailable");
-    };
     let Ok(mut request) =
         crate::web::Request::new(parts.method.as_str(), &target, headers, &body, peer)
     else {
@@ -385,41 +407,27 @@ async fn route_response(
     request.secure = secure_transport;
     request.body_share = Some(Arc::new(share));
     let mut params = Vec::new();
-    let (status, allow, matched, rate_limited) = {
+    let (status, allow, matched) = {
         let Ok(mut state) = state.lock() else {
             return state_unavailable();
         };
         let mut status = StatusCode::NOT_FOUND;
         let mut allow = None;
         let mut matched = false;
-        let mut rate_limited = false;
         let path = request.target.path.as_str();
         let method = request.method.as_str();
-        let key = format!(
-            "{path}|{}",
-            request.effective_client_address(options.trusted_proxy)
-        );
-        let dispatch_result = state.dispatch_with_key(method, path, &key, |outcome| {
+        let dispatch_result = state.dispatch_admitted(method, path, |outcome| {
             (status, allow) = route_status(method, &outcome);
             if let RouteOutcome::Matched(_, found) = &outcome {
                 matched = true;
                 params = crate::web::sorted_params(found);
             }
         });
-        if let Err(message) = dispatch_result {
-            if message == "rate limit exceeded" {
-                rate_limited = true;
-                status = StatusCode::TOO_MANY_REQUESTS;
-            } else {
-                status = StatusCode::SERVICE_UNAVAILABLE;
-            }
+        if dispatch_result.is_err() {
+            status = StatusCode::SERVICE_UNAVAILABLE;
+            state.record_request_failure(false);
         }
-        if rate_limited {
-            state.record_request_failure(false, true);
-        } else if status == StatusCode::SERVICE_UNAVAILABLE {
-            state.record_request_failure(false, false);
-        }
-        (status, allow, matched, rate_limited)
+        (status, allow, matched)
     };
     request.params = params;
     let (queue, sessions) = {
@@ -493,9 +501,6 @@ async fn route_response(
             );
             return static_outcome_to_response(outcome);
         }
-    }
-    if rate_limited {
-        return response_with_retry_after(StatusCode::TOO_MANY_REQUESTS, "rate limit exceeded", 1);
     }
     let body = match status {
         StatusCode::NOT_FOUND => "not found",
@@ -606,7 +611,7 @@ async fn run_serially(
 ) -> Response<Full<Bytes>> {
     let record = |timed_out: bool| {
         if let Ok(mut server) = state.lock() {
-            server.record_request_failure(timed_out, false);
+            server.record_request_failure(timed_out);
         }
     };
     let admitted = state
@@ -686,7 +691,7 @@ async fn run_on_queue(
     });
     let record = |timed_out: bool| {
         if let Ok(mut server) = state.lock() {
-            server.record_request_failure(timed_out, false);
+            server.record_request_failure(timed_out);
         }
     };
     if submitted.is_err() {

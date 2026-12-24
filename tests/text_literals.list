@@ -151,8 +151,6 @@ libraries/bn_web/src/http.rs	prose	method not allowed
 libraries/bn_web/src/http.rs	prose	not found
 libraries/bn_web/src/http.rs	prose	not found
 libraries/bn_web/src/http.rs	prose	peer address unavailable
-libraries/bn_web/src/http.rs	prose	rate limit exceeded
-libraries/bn_web/src/http.rs	prose	rate limit exceeded
 libraries/bn_web/src/http.rs	prose	request body is not UTF-8
 libraries/bn_web/src/http.rs	prose	request body timed out
 libraries/bn_web/src/http.rs	prose	request headers or target exceed configured bounds

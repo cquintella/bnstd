@@ -1,6 +1,9 @@
 use super::{Route, RouteOutcome, dispatch_route, valid_method, valid_route_pattern};
 use crate::web_error::WebFailure;
 
+/// What a request past the rate limit is told.
+pub(crate) const RATE_LIMIT_EXCEEDED: &str = "rate limit exceeded";
+
 #[derive(Debug)]
 struct Bucket {
     tokens: usize,
@@ -557,10 +560,14 @@ impl ServerState {
     pub(crate) fn finish_handler_task(&self) {
         self.active_handler_tasks.end();
     }
-    pub(crate) fn begin_request(&mut self) -> Result<(), &'static str> {
+    fn accepts_requests(&self) -> Result<(), &'static str> {
         if !self.started || self.stopping || self.closed {
             return Err("server is not accepting requests");
         }
+        Ok(())
+    }
+    pub(crate) fn begin_request(&mut self) -> Result<(), &'static str> {
+        self.accepts_requests()?;
         if self.pending >= self.options.pending_work {
             ServerStats::increment(&mut self.stats.rejected);
             return Err("server request queue is full");
@@ -602,16 +609,15 @@ impl ServerState {
     pub fn stats(&self) -> ServerStats {
         self.stats
     }
-    pub(crate) fn record_request_failure(&mut self, timed_out: bool, rate_limited: bool) {
+    pub(crate) fn record_request_failure(&mut self, timed_out: bool) {
         if timed_out {
             ServerStats::increment(&mut self.stats.timed_out);
-        }
-        if !timed_out && !rate_limited {
+        } else {
             ServerStats::increment(&mut self.stats.failed);
         }
     }
     pub fn record_connection_error(&mut self, timed_out: bool) {
-        self.record_request_failure(timed_out, false);
+        self.record_request_failure(timed_out);
     }
     pub(crate) fn record_duration(&mut self, duration: std::time::Duration) {
         let milliseconds = u64::try_from(duration.as_millis()).unwrap_or(u64::MAX);
@@ -792,14 +798,35 @@ impl ServerState {
     where
         F: FnOnce(RouteOutcome<'_>),
     {
-        self.begin_request()?;
-        let allowed = self.rate_limiter.allow(key, now);
-        if allowed != 0 {
-            self.finish_request();
+        self.accepts_requests()?;
+        if !self.admit(key, now) {
+            return Err(RATE_LIMIT_EXCEEDED);
+        }
+        self.dispatch_admitted(method, path, handler)
+    }
+    /// Counts a request of `client` against the rate limit; `false` refuses it.
+    pub(crate) fn admit_client(&mut self, client: std::net::IpAddr) -> bool {
+        self.admit(&client.to_string(), std::time::Instant::now())
+    }
+    fn admit(&mut self, key: &str, now: std::time::Instant) -> bool {
+        let admitted = self.rate_limiter.allow(key, now) == 0;
+        if !admitted {
             ServerStats::increment(&mut self.stats.rejected);
             ServerStats::increment(&mut self.stats.rate_limited);
-            return Err("rate limit exceeded");
         }
+        admitted
+    }
+    /// Routes a request the rate limit already admitted.
+    pub(crate) fn dispatch_admitted<F>(
+        &mut self,
+        method: &str,
+        path: &str,
+        handler: F,
+    ) -> Result<(), &'static str>
+    where
+        F: FnOnce(RouteOutcome<'_>),
+    {
+        self.begin_request()?;
         let outcome = dispatch_route(&self.routes, method, path);
         let started = std::time::Instant::now();
         handler(outcome);

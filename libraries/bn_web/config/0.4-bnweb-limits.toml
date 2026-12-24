@@ -60,9 +60,9 @@ trusted_proxy_default = 0
 [rate_limit]
 key_capacity_default = 10000
 key_capacity_max = 10000
-burst_default = 10
+burst_default = 200
 burst_max = 10000
-refill_per_second_default = 10
+refill_per_second_default = 100
 refill_per_second_max = 10000
 
 [identity]

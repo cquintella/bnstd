@@ -131,7 +131,7 @@ impl Program {
             self.state
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .record_request_failure(false, false);
+                .record_request_failure(false);
         }
     }
 

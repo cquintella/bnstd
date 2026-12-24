@@ -208,7 +208,7 @@ fn server_stats_are_read_only_and_saturating() {
     assert!(stats.duration_total_ms <= 1_000);
     assert!(stats.duration_max_ms <= stats.duration_total_ms);
     assert_eq!(stats.duration_total_ms / stats.completed.max(1), 0);
-    server.record_request_failure(false, false);
+    server.record_request_failure(false);
     assert_eq!(server.stats().failed, 1);
     server.record_connection_error(true);
     server.record_connection_error(false);
