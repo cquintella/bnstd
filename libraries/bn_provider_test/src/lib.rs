@@ -15,6 +15,7 @@
 )]
 
 pub mod fake_host;
+pub mod hostile;
 
 use std::collections::HashMap;
 use std::fs;

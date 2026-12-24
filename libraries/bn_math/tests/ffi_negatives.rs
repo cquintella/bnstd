@@ -325,18 +325,16 @@ fn ffi_records_numeric_overflow_index_length_and_format_stops() {
         "totime diag"
     );
 
-    // Null ctx must never crash on stop or ok paths.
-    assert_eq!(
-        bn_math_abs_int32(ptr::null(), -42, &raw mut i_out),
-        BN_OK,
-        "null ctx ok"
-    );
-    assert_eq!(i_out, 42, "abs_int32(-42)");
-    assert_eq!(
-        bn_math_abs_int32(ptr::null(), i32::MIN, &raw mut i_out),
-        BN_STOP,
-        "null ctx stop"
-    );
+    // A call without a context is refused before the body runs.
+    i_out = 0;
+    for value in [-42, i32::MIN] {
+        assert_eq!(
+            bn_math_abs_int32(ptr::null(), value, &raw mut i_out),
+            BN_NULL_ARGUMENT,
+            "null ctx"
+        );
+        assert_eq!(i_out, 0, "null ctx writes no result");
+    }
 }
 
 #[test]

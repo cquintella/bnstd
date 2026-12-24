@@ -84,6 +84,7 @@ pub extern "C" fn bn_math_mode(
     na: *mut u8,
 ) -> i32 {
     let body = move |ctx_ref: Option<&bn_ctx>| {
+        let ctx_ref = Some(ctx_ref.ok_or(BN_NULL_ARGUMENT)?);
         Ok(
             match statistic(ctx_ref, Statistic::Mode, (ptr, len, element))? {
                 Reduction::Float(value) => Some(value),

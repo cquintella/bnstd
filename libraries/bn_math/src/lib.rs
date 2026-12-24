@@ -23,7 +23,10 @@ macro_rules! status_export {
             out: *mut $out,
         ) -> i32 {
             #[allow(unused_variables, reason = "not every body reads the context")]
-            let body = move |$ctx: Option<&crate::abi_types::bn_ctx>| $body;
+            let body = move |given: Option<&crate::abi_types::bn_ctx>| {
+                let $ctx = Some(given.ok_or(crate::abi_types::BN_NULL_ARGUMENT)?);
+                $body
+            };
             // SAFETY: the host passes a readable context and an out-slot for
             // this call.
             unsafe { bn_provider_abi::host::export(ctx, out, body) }

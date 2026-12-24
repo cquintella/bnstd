@@ -108,6 +108,10 @@ bn_lsp = { path = "../basicnext/crates/bn_lsp" }
 bn_dap = { path = "../basicnext/crates/bn_dap" }
 
 [dev-dependencies]
+bn_data = { path = "libraries/bn_data" }
+bn_math = { path = "libraries/bn_math" }
+bn_provider_test = { path = "libraries/bn_provider_test" }
+bn_string = { path = "libraries/bn_string" }
 bn_abi = { path = "../basicnext/crates/bn_abi" }
 bn_provider_abi = { path = "libraries/bn_provider_abi" }
 bn_catalog = { path = "../basicnext/crates/bn_catalog" }

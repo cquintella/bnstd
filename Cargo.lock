@@ -631,7 +631,9 @@ dependencies = [
 name = "bn_provider_test"
 version = "0.6.14"
 dependencies = [
+ "bn_ir",
  "bn_provider_abi",
+ "bn_thunk_build",
 ]
 
 [[package]]
@@ -773,6 +775,7 @@ dependencies = [
  "bn_core_sqlite",
  "bn_crypto",
  "bn_dap",
+ "bn_data",
  "bn_diag",
  "bn_dispatch",
  "bn_distribution",
@@ -783,10 +786,13 @@ dependencies = [
  "bn_ir",
  "bn_llvm",
  "bn_lsp",
+ "bn_math",
  "bn_provider_abi",
+ "bn_provider_test",
  "bn_rt",
  "bn_source",
  "bn_sqlite",
+ "bn_string",
  "bn_types",
  "bn_value",
  "bn_web",
