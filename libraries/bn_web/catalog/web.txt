@@ -24,6 +24,8 @@ session.key_limit.cause = a session holds at most 64 keys
 # Server sessions and handler queue (bn_core_web).
 session.entropy_unavailable = session entropy provider unavailable
 response.session_cookie_failed = session cookie failed
+response.status_range.message = response status {status} is outside 200..599
+response.status_range.cause = a response status must be from 200 through 599; 1xx is not a final answer
 queue.closed = handler queue closed
 server.runtime_failed = failed to start server runtime
 server.listener_spawn_failed = failed to spawn listener thread

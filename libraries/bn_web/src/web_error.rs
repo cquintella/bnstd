@@ -60,7 +60,7 @@ pub enum WebFailure {
     InvalidArgument(String),
     /// Method outside standard HTTP methods.
     UnsupportedMethod(String),
-    /// Status code outside 100..599.
+    /// A response status outside 200..599.
     InvalidStatus(i128),
     /// Malformed or unsupported URL.
     InvalidUrl(String),
@@ -335,7 +335,7 @@ impl WebFailure {
                 crate::catalog::fill("method.unsupported.message", &[("method", m)])
             }
             Self::InvalidStatus(s) => {
-                format!("status {s} outside valid HTTP status range 100..599")
+                crate::catalog::fill("response.status_range.message", &[("status", s)])
             }
             Self::NegativeCookieAge => "negative cookie age".into(),
             Self::InvalidSameSite => "invalid SameSite policy".into(),
@@ -438,7 +438,7 @@ impl WebFailure {
             Self::UnsupportedMethod(_) => {
                 "HTTP method must be GET, POST, PUT, PATCH, DELETE, or HEAD".into()
             }
-            Self::InvalidStatus(_) => "HTTP status code must be from 100 through 599".into(),
+            Self::InvalidStatus(_) => crate::catalog::text("response.status_range.cause").into(),
             Self::NegativeCookieAge => "cookie max age must be non-negative".into(),
             Self::InvalidSameSite => "SameSite policy must be Strict, Lax, or None".into(),
             Self::SameSiteNoneRequiresSecure => {

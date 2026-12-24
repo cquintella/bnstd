@@ -336,6 +336,8 @@ impl Default for Request {
 
 /// The status of a response that nothing set.
 const OK: u16 = 200;
+/// A handler answers once: 1xx announces an answer still to come (RFC 9110, 15.2).
+const FINAL_STATUSES: std::ops::RangeInclusive<u16> = 200..=599;
 const NO_CONTENT: u16 = 204;
 const NOT_MODIFIED: u16 = 304;
 const CONTENT_LENGTH: &str = "content-length";
@@ -377,7 +379,7 @@ impl Response {
     }
     pub fn set_status(&mut self, status: u16) -> Result<(), WebFailure> {
         self.ensure_open()?;
-        if !(100..=599).contains(&status) {
+        if !FINAL_STATUSES.contains(&status) {
             return Err(WebFailure::InvalidStatus(i128::from(status)));
         }
         self.status = status;
