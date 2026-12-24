@@ -290,15 +290,14 @@ pub struct RequestOutcome {
     pub access: Option<ClientAccess>,
 }
 
-/// `Client.Request` and `Client.RequestWithPolicy` (bnweb 0.3): a method of
-/// [`REQUEST_METHODS`], a client URL, a text body; `policy` as in
-/// [`Transfer::policy`].
+/// `Client.Request`: a method of [`REQUEST_METHODS`], a client URL and a text
+/// body, sent by the `options` of the client as every other [`Transfer`].
 #[must_use]
 pub fn request(
     method: &str,
     url: &str,
     body: &str,
-    policy: Option<&EgressPolicy>,
+    options: Option<&crate::web_abi::client_options::ClientOptions>,
 ) -> RequestOutcome {
     let checked = if REQUEST_METHODS.contains(&method) {
         super::validate_client_url(url)
@@ -311,29 +310,37 @@ pub fn request(
             access: None,
         };
     }
-    let default_policy = EgressPolicy::default();
-    let started = std::time::Instant::now();
-    let result = crate::http::client_request_with_policy(
+    let maximum = crate::web_limits().max_response_body_bytes;
+    let outcome = Transfer {
         method,
         url,
-        body,
-        policy.unwrap_or(&default_policy),
-    );
-    let duration_ms = super::elapsed_ms(started);
-    let access = match &result {
-        Ok(response) => ClientAccess {
-            status: i64::from(response.status),
-            bytes: i64::try_from(response.body.len()).unwrap_or(i64::MAX),
-            duration_ms,
-            headers: response.headers.clone(),
-        },
-        Err(_) => ClientAccess {
-            duration_ms,
-            ..ClientAccess::default()
-        },
-    };
-    RequestOutcome {
-        result,
-        access: Some(access),
+        body: body.as_bytes(),
+        content_type: None,
+        headers: Vec::new(),
+        maximum: i64::try_from(maximum).unwrap_or(i64::MAX),
+        policy: None,
+        options,
     }
+    .run();
+    RequestOutcome {
+        result: outcome.result.and_then(text_response),
+        access: outcome.access,
+    }
+}
+
+/// `reply` as the committed response `Client.Request` answers.
+///
+/// # Errors
+///
+/// `INVALID_ARGUMENT` for a body that is not UTF-8.
+pub(crate) fn text_response(reply: ClientReply) -> Result<super::Response, WebFailure> {
+    let body = String::from_utf8(reply.body).map_err(|_| {
+        WebFailure::InvalidArgument(crate::catalog::text("client.body_not_utf8").into())
+    })?;
+    let mut response = super::Response::new();
+    response.status = reply.status;
+    response.headers = reply.headers;
+    response.body = body;
+    response.commit()?;
+    Ok(response)
 }

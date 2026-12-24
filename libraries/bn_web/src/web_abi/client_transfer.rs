@@ -134,8 +134,8 @@ member!(
     "Client.Request",
     |ctx| {
         let (method, url, body) = (text(ctx, method)?, text(ctx, url)?, text(ctx, body)?);
-        active_client(ctx, client)?;
-        let outcome = crate::web::client::request(method, url, body, None);
+        let options = active_client(ctx, client)?;
+        let outcome = crate::web::client::request(method, url, body, Some(&options));
         if let Some(access) = &outcome.access {
             log_client_access(ctx, client, method, url, access)?;
         }

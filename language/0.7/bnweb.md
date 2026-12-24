@@ -387,7 +387,7 @@ Request structures:
 Configuration:
 - `TLSClientConfig.SystemTrust() AS TLSClientConfig OR Error`: verifies against operating system roots.
 - `TLSClientConfig.Unverified() AS TLSClientConfig OR Error`: disables TLS certificate verification.
-- `TLSClientConfig.WithPin(digest AS Crypto.Bytes) AS TLSClientConfig OR Error`: pins peer SPKI SHA-256 (32 bytes).
+- `TLSClientConfig.WithPin(digest AS Crypto.Bytes) AS TLSClientConfig OR Error`: accepts only a server whose public key has this SHA-256: the digest (32 bytes) of the certificate's `SubjectPublicKeyInfo` in DER, not of the whole certificate. The server must prove that it has that key, under `Unverified()` too. Any other server is `Web.TLS_FAILED`.
 - `TLSClientConfig.AddPin(digest AS Crypto.Bytes) AS TLSClientConfig OR Error`: adds alternative pin.
 - `TLSClientConfig.OnlyTls12() AS TLSClientConfig OR Error`: restricts TLS floor and ceiling to TLS 1.2.
 - `Proxy.Http(url AS STRING) AS Proxy OR Error`: HTTP proxy.
@@ -398,6 +398,10 @@ Configuration:
 - `RetryPolicy.None() AS RetryPolicy`: default no retry.
 - `RetryPolicy.OnTransport(attempts AS INTEGER, delayMs AS INTEGER) AS RetryPolicy OR Error`: retries transport failures (`TIMEOUT`, `HTTP_FAILED`) for idempotent requests up to 8 attempts.
 - Address families: `Web.ADDRESS_ANY` (0), `Web.ADDRESS_IPV4` (1), `Web.ADDRESS_IPV6` (2).
+
+Every client member that sends a request, `Client.Request` included, goes by the
+proxy, cookies, TLS configuration, retry policy and address family its client
+was given.
 
 Client transfer methods:
 - `Client.NewUnverified(logger AS Log.Logger) AS Client OR Error`

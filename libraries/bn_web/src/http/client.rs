@@ -70,16 +70,6 @@ pub(super) fn client_request(
     )
 }
 
-pub fn client_request_with_policy(
-    method: &str,
-    url: &str,
-    body: &str,
-    policy: &crate::web::EgressPolicy,
-) -> Result<crate::web::Response, WebFailure> {
-    let resolver = SystemAddressResolver;
-    client_request_with_resolver_and_policy(method, url, body, &resolver, policy)
-}
-
 pub fn client_transfer_with_policy(
     method: &str,
     url: &str,
@@ -202,6 +192,7 @@ fn timeout_of(key: &str) -> impl FnOnce() -> WebFailure + '_ {
     move || WebFailure::Timeout(crate::catalog::text(key).into())
 }
 
+#[cfg(test)]
 pub(super) fn client_transfer_with_resolver_and_policy(
     method: &str,
     url: &str,
@@ -350,6 +341,7 @@ fn client_transfer_with_resolver_and_options(
     Err(WebFailure::RedirectLimitExceeded)
 }
 
+#[cfg(test)]
 pub(super) fn client_request_with_resolver_and_policy(
     method: &str,
     url: &str,
@@ -365,15 +357,7 @@ pub(super) fn client_request_with_resolver_and_policy(
         resolver,
         policy,
     )?;
-    let text = String::from_utf8(reply.body).map_err(|_| {
-        WebFailure::InvalidArgument(crate::catalog::text("client.body_not_utf8").into())
-    })?;
-    let mut result = crate::web::Response::new();
-    result.status = reply.status;
-    result.headers = reply.headers;
-    result.body = text;
-    result.commit()?;
-    Ok(result)
+    crate::web::client::text_response(reply)
 }
 
 /// One exchange with the destination of `url`, under `deadline`.

@@ -8,8 +8,18 @@ use rustls::{DigitallySignedStruct, SignatureScheme};
 #[derive(Debug)]
 struct OptionsCertVerifier {
     inner: Option<Arc<dyn ServerCertVerifier>>,
+    /// SHA-256 digests of the public keys (`SubjectPublicKeyInfo`) accepted.
     pins: Vec<[u8; 32]>,
-    schemes: Vec<SignatureScheme>,
+    algorithms: rustls::crypto::WebPkiSupportedAlgorithms,
+}
+
+impl OptionsCertVerifier {
+    /// Whether the server must prove that it has the key of its certificate. A
+    /// certificate is public, so without this proof a pin would name anyone who
+    /// copied it. Only a client that asked to trust any server goes without.
+    fn needs_proof(&self) -> bool {
+        self.inner.is_some() || !self.pins.is_empty()
+    }
 }
 
 impl ServerCertVerifier for OptionsCertVerifier {
@@ -31,7 +41,11 @@ impl ServerCertVerifier for OptionsCertVerifier {
             )?;
         }
         if !self.pins.is_empty() {
-            let digest = ring::digest::digest(&ring::digest::SHA256, end_entity.as_ref());
+            let digest = {
+                let certificate = rustls::server::ParsedCertificate::try_from(end_entity)?;
+                let key = certificate.subject_public_key_info();
+                ring::digest::digest(&ring::digest::SHA256, key.as_ref())
+            };
             let matched = self
                 .pins
                 .iter()
@@ -56,8 +70,8 @@ impl ServerCertVerifier for OptionsCertVerifier {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        if let Some(inner) = &self.inner {
-            inner.verify_tls12_signature(message, cert, dss)
+        if self.needs_proof() {
+            rustls::crypto::verify_tls12_signature(message, cert, dss, &self.algorithms)
         } else {
             Ok(HandshakeSignatureValid::assertion())
         }
@@ -69,19 +83,15 @@ impl ServerCertVerifier for OptionsCertVerifier {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        if let Some(inner) = &self.inner {
-            inner.verify_tls13_signature(message, cert, dss)
+        if self.needs_proof() {
+            rustls::crypto::verify_tls13_signature(message, cert, dss, &self.algorithms)
         } else {
             Ok(HandshakeSignatureValid::assertion())
         }
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        if let Some(inner) = &self.inner {
-            inner.supported_verify_schemes()
-        } else {
-            self.schemes.clone()
-        }
+        self.algorithms.supported_schemes()
     }
 }
 
@@ -103,7 +113,7 @@ fn trust_roots(
 }
 
 /// Builds a rustls `ClientConfig` honoring `TlsClientOptions` (`only_tls12`,
-/// `unverified`, and SHA-256 certificate `pins`).
+/// `unverified`, and SHA-256 public key `pins`).
 ///
 /// The trust roots are waited for at most `wait`, the time the request has left.
 pub(crate) fn client_config_for(
@@ -141,13 +151,11 @@ pub(crate) fn client_config_for(
             })?;
         Some(verifier)
     };
-    let schemes = rustls::crypto::ring::default_provider()
-        .signature_verification_algorithms
-        .supported_schemes();
+    let algorithms = rustls::crypto::ring::default_provider().signature_verification_algorithms;
     let verifier = Arc::new(OptionsCertVerifier {
         inner,
         pins,
-        schemes,
+        algorithms,
     });
     Ok(builder
         .dangerous()
