@@ -1,0 +1,214 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! Which cookies a client keeps from a reply, and where they go back
+//! (`bnweb.md`, "Cookies a client receives").
+
+#![allow(
+    clippy::expect_used,
+    reason = "integration test runs real BN programs against a loopback server"
+)]
+
+use std::fs;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+
+use bn_provider_test::{Provider, ScratchDir, assert_outputs};
+use bn_web::web_state::CookieJar;
+
+const WEB: Provider = Provider::new("bn_web").with_companions(&["bn_crypto", "bn_dispatch"]);
+
+/// What `host` gets back after it answered `/shop/cart` with `header`.
+fn sent_after(header: &str, from: &str, to: &str, path: &str) -> Option<String> {
+    let mut jar = CookieJar::new();
+    jar.ingest_set_cookie(header, from, "/shop/cart?step=1");
+    jar.header_for(to, path, true)
+}
+
+#[test]
+fn a_host_sets_cookies_for_itself_and_its_parents_only() {
+    let shop = "a.shop.example";
+    for (domain, to, is_sent) in [
+        ("", shop, true),
+        ("", "b.a.shop.example", false),
+        ("; Domain=a.shop.example", shop, true),
+        ("; Domain=a.shop.example", "b.a.shop.example", false),
+        ("; Domain=shop.example", shop, true),
+        ("; Domain=.SHOP.example", "b.shop.example", true),
+        ("; Domain=shop.example", "evilshop.example", false),
+        ("; Domain=bank.example", shop, false),
+        ("; Domain=bank.example", "bank.example", false),
+        ("; Domain=b.a.shop.example", "b.a.shop.example", false),
+        ("; Domain=op.example", "op.example", false),
+        ("; Domain=example", "example", false),
+        ("; Domain=example", "bank.example", false),
+        ("; Domain=example", shop, false),
+    ] {
+        let sent = sent_after(&format!("a=b{domain}; Path=/"), shop, to, "/");
+        assert_eq!(sent.is_some(), is_sent, "{domain:?} to {to}");
+    }
+}
+
+#[test]
+fn an_address_has_no_parent_domain() {
+    for (from, domain, to) in [
+        ("127.0.0.1", "bank.example", "bank.example"),
+        ("127.0.0.1", "0.0.1", "9.0.0.1"),
+        ("127.0.0.1", "0.0.1", "127.0.0.1"),
+        ("[::1]", "example", "example"),
+    ] {
+        let header = format!("a=b; Domain={domain}; Path=/");
+        assert_eq!(
+            sent_after(&header, from, to, "/"),
+            None,
+            "{domain} by {from}"
+        );
+    }
+    let own = sent_after(
+        "a=b; Domain=127.0.0.1; Path=/",
+        "127.0.0.1",
+        "127.0.0.1",
+        "/",
+    );
+    assert_eq!(own.as_deref(), Some("a=b"));
+}
+
+#[test]
+fn a_cookie_covers_the_directory_it_was_set_in() {
+    let host = "shop.example";
+    for (attribute, path, is_sent) in [
+        ("", "/shop/pay", true),
+        ("", "/shop", true),
+        ("", "/", false),
+        ("", "/shopping", false),
+        ("; Path=relative", "/shop/pay", true),
+        ("; Path=/a/", "/a/b", true),
+        ("; Path=/a", "/ab", false),
+        ("; Path=/a", "/a?x=1", true),
+    ] {
+        let sent = sent_after(&format!("a=b{attribute}"), host, host, path);
+        assert_eq!(sent.is_some(), is_sent, "{attribute:?} at {path}");
+    }
+}
+
+#[test]
+fn any_max_age_is_read_without_a_panic() {
+    let host = "shop.example";
+    for (age, is_kept) in [
+        ("9223372036854775807", true),
+        ("18446744073709551616", true),
+        ("99999999999999999999999999999999", true),
+        ("60", true),
+        ("soon", true),
+        ("0", false),
+        ("-1", false),
+        ("-99999999999999999999999999999999", false),
+    ] {
+        let sent = sent_after(&format!("a=b; Max-Age={age}; Path=/"), host, host, "/");
+        assert_eq!(sent.is_some(), is_kept, "Max-Age={age}");
+    }
+}
+
+/// Sets `count` cookies named by their place, each from its own `host`.
+fn filled(count: usize, host: impl Fn(usize) -> String) -> CookieJar {
+    let mut jar = CookieJar::new();
+    for place in 0..count {
+        jar.ingest_set_cookie(&format!("c{place}=v; Path=/"), &host(place), "/");
+    }
+    jar
+}
+
+#[test]
+fn the_oldest_cookie_leaves_a_full_domain_and_a_full_jar() {
+    let mut one = filled(51, |_| "shop.example".into());
+    assert_eq!(one.len(), 50);
+    assert_eq!(one.get("c0", "shop.example", "/"), None);
+    assert!(one.get("c1", "shop.example", "/").is_some());
+    assert!(one.get("c50", "shop.example", "/").is_some());
+
+    let many = |place: usize| format!("h{}.example", place / 40);
+    let mut all = filled(3_001, many);
+    assert_eq!(all.len(), 3_000);
+    assert_eq!(all.get("c0", &many(0), "/"), None);
+    assert!(all.get("c3000", &many(3_000), "/").is_some());
+}
+
+fn request_head(stream: &mut TcpStream) -> String {
+    let mut head = Vec::new();
+    let mut byte = [0_u8; 1];
+    while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).expect("read the request") == 1 {
+        head.push(byte[0]);
+    }
+    String::from_utf8(head)
+        .expect("an ASCII request")
+        .to_lowercase()
+}
+
+/// Answers `/set` with cookies of every sort, anything else with the `Cookie`
+/// header it received.
+fn serve(listener: &TcpListener) {
+    for stream in listener.incoming() {
+        let mut stream = stream.expect("accept");
+        let head = request_head(&mut stream);
+        let headers = if head.starts_with("get /set ") {
+            "Set-Cookie: long=1; Path=/; Max-Age=9223372036854775807\r\n\
+             Set-Cookie: bank=1; Path=/; Domain=bank.example\r\n\
+             Set-Cookie: top=1; Path=/; Domain=com\r\n"
+                .to_owned()
+        } else {
+            let seen = head.lines().find_map(|line| line.strip_prefix("cookie: "));
+            format!("X-Seen: {}\r\n", seen.unwrap_or("none"))
+        };
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\n{headers}Content-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+        .expect("answer");
+    }
+}
+
+#[test]
+fn a_program_keeps_only_the_cookies_the_server_may_set() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind a loopback port");
+    let port = listener.local_addr().expect("local address").port();
+    std::thread::spawn(move || serve(&listener));
+    let program = format!(
+        r#"IMPORT BNWeb AS Web
+
+FUNCTION Start() AS VOID
+    LET client AS Web.Client = NEW Web.Client()
+    LET jar AS Web.CookieJar = NEW Web.CookieJar()
+    PRINT client.UseCookies(jar) IS Error
+    LET first AS Web.ClientReply OR Error = client.Get("http://127.0.0.1:{port}/set", 100)
+    IF first IS Error THEN
+        PRINT "request: " + first.Message
+        RETURN
+    END IF
+    PRINT jar.Get("bank", "bank.example", "/") IS Error
+    PRINT jar.Get("top", "shop.com", "/") IS Error
+    LET second AS Web.ClientReply OR Error = client.Get("http://127.0.0.1:{port}/seen", 100)
+    IF second IS Error THEN
+        PRINT "request: " + second.Message
+        RETURN
+    END IF
+    LET seen AS STRING OR Error = second.Header("X-Seen")
+    IF seen IS Error THEN
+        PRINT seen.Message
+    ELSE
+        PRINT seen
+    END IF
+END FUNCTION
+"#
+    );
+    let label = "web-cookie-domain";
+    let dir = ScratchDir::new(label);
+    let source = dir.join("main.bn");
+    fs::write(&source, program).expect("write main.bn");
+    assert_outputs(
+        label,
+        WEB.run_three_modes_in(&dir, label, &source),
+        "FALSE\nTRUE\nTRUE\nlong=1\n",
+    );
+}

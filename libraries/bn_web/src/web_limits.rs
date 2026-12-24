@@ -32,6 +32,12 @@ pub struct WebLimits {
     pub input_items: usize,
     /// Levels of nested elements in one document.
     pub input_nesting: usize,
+    /// Cookies a jar keeps for one domain.
+    pub cookies_per_domain: usize,
+    /// Cookies a jar keeps.
+    pub cookies_per_jar: usize,
+    /// The longest a cookie lasts.
+    pub cookie_age_seconds: u64,
     pub tls_handshake_ms: u64,
     pub tls_handshake_max_ms: u64,
     pub header_read_ms: u64,
@@ -124,6 +130,9 @@ fn parse_registry(text: &str) -> Option<WebLimits> {
         bodies_in_flight_bytes: lowered("http", "bodies_in_flight_bytes")?,
         input_items: lowered("input", "items")?,
         input_nesting: lowered("input", "nesting")?,
+        cookies_per_domain: lowered("cookies", "per_domain")?,
+        cookies_per_jar: lowered("cookies", "per_jar")?,
+        cookie_age_seconds: get_u64("cookies", "age_seconds_max")?,
         tls_handshake_ms: get_u64("timeouts_ms", "tls_handshake_default")?,
         tls_handshake_max_ms: get_u64("timeouts_ms", "tls_handshake_max")?,
         header_read_ms: get_u64("timeouts_ms", "header_read_default")?,

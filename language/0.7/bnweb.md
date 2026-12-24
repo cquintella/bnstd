@@ -409,6 +409,28 @@ Client transfer methods:
 - HTTP verbs: `Get`, `GetDecoded`, `GetQuery`, `Head`, `Delete`, `Options`, `Post`, `PostBytes`, `PostFields`, `PostForm`, `PostJson`, `Put`, `PutBytes`, `PutFile`, `Patch`, `PatchBytes`, `RequestMethod`, `Download`, `DownloadReplace`, `DownloadResume`, `DownloadDecoded`, and their `*WithHeaders` variants taking `headers AS Headers` before `maximum`.
 - **Decoded transfers (`GetDecoded`, `DownloadDecoded`, and `*WithHeaders` variants)** (BDFL decision, 2026-12-22; 2026-12-23): send `Accept-Encoding: gzip, deflate` unless the caller supplied `Accept-Encoding`; decode `gzip` and `deflate` responses while enforcing `maximum` on the decoded byte count (`Web.BODY_TOO_LARGE` on overflow); pass through `identity` or unencoded responses unchanged; reject unknown `Content-Encoding` tokens with `Web.UNSUPPORTED_ENCODING`. For `GetDecoded*`, the returned `ClientReply` holds the decoded body (`BodyText`/`BodyBytes` return the decoded payload directly) and `BodySize` reports the decoded byte length. For `DownloadDecoded*`, the decoded bytes are written to the destination file.
 
+#### Cookies a client receives (0.7.7)
+
+A `CookieJar` given to `Client.UseCookies` stores the `Set-Cookie` headers of
+each reply, redirects included, by the rules of
+[RFC 6265](https://www.rfc-editor.org/rfc/rfc6265) §5. A cookie that breaks one
+is ignored; the request goes on.
+
+| Attribute | Rule |
+| --- | --- |
+| `Domain` absent, or the reply's own host | The cookie goes back to that host only, not to its subdomains |
+| `Domain` a parent of the reply's host | The cookie goes to that domain and its subdomains. Refused when the parent has a single label (`com`) or the host is an IP address |
+| `Domain` anything else | Refused |
+| `Path` absent or not starting with `/` | The directory of the request: `/shop/cart` gives `/shop`, `/login` gives `/` |
+| `Max-Age` | Seconds; zero or negative removes the cookie; more than 400 days counts as 400 days. Without it the cookie lasts one hour |
+
+A public suffix with more than one label (`co.uk`) is not recognised, so a host
+under it can set a cookie for its siblings.
+
+A jar keeps at most 50 cookies per domain and 3,000 in all. The next one
+replaces the oldest of its domain, or of the jar. `CookieJar.Set` follows the
+same count and the same longest age, and its `domain` covers the subdomains.
+
 ## Errors
 
 Every function and method in `BNWeb` that returns `T OR Error` yields an
