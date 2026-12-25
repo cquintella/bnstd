@@ -18,8 +18,8 @@ use std::fs;
 #[cfg(target_os = "macos")]
 use std::process::Command;
 
-use bn_provider_test::compile_bnc_static;
 #[cfg(target_os = "macos")]
+use bn_provider_test::compile_bnc_static;
 use bn_provider_test::loopback::free_port;
 use bn_provider_test::{Provider, ScratchDir, assert_outputs};
 
