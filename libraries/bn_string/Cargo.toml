@@ -24,3 +24,4 @@ bn_thunk_build = { path = "../../../basicnext/crates/bn_thunk_build" }
 
 [dev-dependencies]
 bn_abi = { path = "../../../basicnext/crates/bn_abi" }
+bn_provider_test = { path = "../bn_provider_test" }

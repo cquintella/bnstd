@@ -716,6 +716,7 @@ dependencies = [
  "bn_catalog_build",
  "bn_core_string",
  "bn_provider_abi",
+ "bn_provider_test",
  "bn_thunk_build",
 ]
 
