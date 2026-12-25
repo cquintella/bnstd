@@ -234,3 +234,25 @@ fn a_later_request_that_does_not_arrive_whole_is_closed() {
     assert!(ends_soon(&mut client));
     server.stop();
 }
+
+#[test]
+fn a_request_is_active_until_its_answer_is_made() {
+    const HANDLER: Duration = Duration::from_millis(30);
+    let server = Slow::start(None);
+    let mut client = server.connect();
+    client.write_all(REQUEST).unwrap();
+    server.began.recv().unwrap();
+    let running = server.state.lock().unwrap().stats();
+    assert_eq!((running.accepted, running.active), (1, 1));
+    assert_eq!(running.completed, 0, "its handler still runs");
+    // The handler takes this long: no other request comes.
+    assert!(server.began.recv_timeout(HANDLER).is_err());
+    server.answer.send(()).unwrap();
+    assert!(is_answered(&mut client));
+    let done = server.state.lock().unwrap().stats();
+    assert_eq!((done.active, done.completed), (0, 1));
+    let handler_ms = u64::try_from(HANDLER.as_millis()).unwrap();
+    assert!(done.duration_max_ms >= handler_ms, "{done:?}");
+    assert_eq!(done.duration_total_ms, done.duration_max_ms);
+    server.stop();
+}

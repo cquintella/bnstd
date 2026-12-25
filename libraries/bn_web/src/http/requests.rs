@@ -17,7 +17,7 @@ use super::{
     BodyRefusal, Handler, apply_default_security_headers, body_length, own_answer, read_body,
     response, run_on_queue, run_serially, serve_mount, server_stopping,
 };
-use crate::web::{OwnAnswer, RouteOutcome, Seat, ServerState, StopPhase};
+use crate::web::{InProgress, OwnAnswer, RouteOutcome, Seat, ServerState, StopPhase};
 use crate::web_error::WebFailure;
 
 /// What answers the requests of one connection.
@@ -107,7 +107,7 @@ impl Requests {
             return Err(Box::new(server_stopping()));
         };
         let (mut request, target) = self.web_request(peer, Whole { head, body, share })?;
-        let unrouted = self.route(&mut request)?;
+        let (_in_progress, unrouted) = self.route(&mut request)?;
         self.begin_session(&mut request)?;
         Ok(match unrouted {
             None => self.run(request).await,
@@ -228,25 +228,25 @@ impl Requests {
 
     /// Finds the route of `request` and gives it its parameters; the answer it
     /// gets when none matches.
-    fn route(&self, request: &mut crate::web::Request) -> Result<Option<OwnAnswer>, Refusal> {
+    fn route(
+        &self,
+        request: &mut crate::web::Request,
+    ) -> Result<(InProgress, Option<OwnAnswer>), Refusal> {
         let mut params = Vec::new();
         let mut unrouted = None;
-        let mut state = crate::web::locked(&self.state);
         let path = request.target.path.as_str();
         let method = request.method.as_str();
-        let routed = state.dispatch_admitted(method, path, |outcome| {
+        let accepted = InProgress::begin(&self.state, method, path, |outcome| {
             unrouted = OwnAnswer::without_route(method, &outcome);
             if let RouteOutcome::Matched(_, found) = &outcome {
                 params = crate::web::sorted_params(found);
             }
         });
-        if routed.is_err() {
-            state.record_request_failure(false);
+        let Some(in_progress) = accepted else {
             return Err(Box::new(own_answer(OwnAnswer::Unavailable)));
-        }
-        drop(state);
+        };
         request.params = params;
-        Ok(unrouted)
+        Ok((in_progress, unrouted))
     }
 
     /// Gives `request` the session its cookie names, when the server keeps them.

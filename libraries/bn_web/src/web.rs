@@ -778,6 +778,8 @@ mod client_forms;
 pub(crate) mod html_nesting;
 mod own_answers;
 pub(crate) use own_answers::OwnAnswer;
+mod in_progress;
+pub(crate) use in_progress::InProgress;
 mod listener;
 pub use listener::spawn_listener_thread;
 #[cfg(test)]

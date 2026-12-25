@@ -23,7 +23,9 @@ use super::host_table::capture_static_host_table;
 use super::outcome::{Done, Fail};
 use super::static_opener::CtxStaticOpener;
 use crate::web::sessions::{RequestSession, SESSION_COOKIE};
-use crate::web::{AccessLogRecord, OwnAnswer, Request, Response, RouteOutcome, ServerState};
+use crate::web::{
+    AccessLogRecord, InProgress, OwnAnswer, Request, Response, RouteOutcome, ServerState,
+};
 use crate::web_error::WebFailure;
 
 /// The method and the pattern of a route, and the values of its parameters.
@@ -78,23 +80,19 @@ impl Dispatch<'_> {
         })
     }
 
-    /// The route that serves the request, or the answer to one no route serves.
-    fn route(&self) -> Result<Matched, OwnAnswer> {
+    /// The route that serves the request, or the answer to one no route serves;
+    /// and the request in progress, once accepted.
+    fn route(&self) -> (Option<InProgress>, Result<Matched, OwnAnswer>) {
         let mut found = Err(OwnAnswer::Unavailable);
-        self.with_state(|state| {
-            let routed = state.dispatch_admitted(&self.method, &self.target, |outcome| {
-                found = match (OwnAnswer::without_route(&self.method, &outcome), outcome) {
-                    (None, RouteOutcome::Matched(route, found)) => {
-                        Ok((route.method.clone(), route.pattern().to_owned(), found))
-                    }
-                    (answer, _) => Err(answer.unwrap_or(OwnAnswer::NotFound)),
-                };
-            });
-            if routed.is_err() {
-                state.record_request_failure(false);
-            }
+        let accepted = InProgress::begin(&self.state, &self.method, &self.target, |outcome| {
+            found = match (OwnAnswer::without_route(&self.method, &outcome), outcome) {
+                (None, RouteOutcome::Matched(route, found)) => {
+                    Ok((route.method.clone(), route.pattern().to_owned(), found))
+                }
+                (answer, _) => Err(answer.unwrap_or(OwnAnswer::NotFound)),
+            };
         });
-        found
+        (accepted, found)
     }
 
     /// Calls `function` with the program's values; `false` when it stopped.
@@ -231,7 +229,8 @@ impl Dispatch<'_> {
     fn run(&self) -> Result<(), WebFailure> {
         let started = Instant::now();
         let id = if self.is_admitted()? {
-            match self.route() {
+            let (_in_progress, route) = self.route();
+            match route {
                 Ok((method, pattern, params)) => self.matched(&method, &pattern, &params)?,
                 Err(OwnAnswer::Unavailable) => {
                     self.answer(OwnAnswer::Unavailable);

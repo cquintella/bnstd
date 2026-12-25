@@ -507,21 +507,33 @@ impl ServerState {
         }
         Ok(())
     }
-    pub(crate) fn begin_request(&mut self) -> Result<(), &'static str> {
+    /// Counts one more request, unless the server is full of work.
+    fn accept_request(&mut self) -> Result<(), &'static str> {
         self.accepts_requests()?;
         if self.pending >= self.options.pending_work {
             ServerStats::increment(&mut self.stats.rejected);
             return Err(crate::catalog::text("server.queue_full"));
         }
-        self.pending += 1;
         ServerStats::increment(&mut self.stats.accepted);
         ServerStats::increment(&mut self.stats.active);
         Ok(())
     }
-    pub(crate) fn finish_request(&mut self) {
-        self.pending = self.pending.saturating_sub(1);
+    /// Counts an accepted request whose answer took `duration`.
+    pub(super) fn end_request(&mut self, duration: std::time::Duration) {
         self.stats.active = self.stats.active.saturating_sub(1);
         ServerStats::increment(&mut self.stats.completed);
+        self.record_duration(duration);
+    }
+    #[cfg(test)]
+    pub(crate) fn begin_request(&mut self) -> Result<(), &'static str> {
+        self.accept_request()?;
+        self.pending += 1;
+        Ok(())
+    }
+    #[cfg(test)]
+    pub(crate) fn finish_request(&mut self) {
+        self.pending = self.pending.saturating_sub(1);
+        self.end_request(std::time::Duration::ZERO);
     }
     /// A place for the next connection. A full server takes that of the
     /// connection that waits longest for its client; `None` when there is none,
@@ -580,7 +592,7 @@ impl ServerState {
     pub fn record_connection_error(&mut self, timed_out: bool) {
         self.record_request_failure(timed_out);
     }
-    pub(crate) fn record_duration(&mut self, duration: std::time::Duration) {
+    fn record_duration(&mut self, duration: std::time::Duration) {
         let milliseconds = u64::try_from(duration.as_millis()).unwrap_or(u64::MAX);
         self.stats.duration_total_ms = self.stats.duration_total_ms.saturating_add(milliseconds);
         self.stats.duration_max_ms = self.stats.duration_max_ms.max(milliseconds);
@@ -721,7 +733,10 @@ impl ServerState {
         if !self.admit(key, now) {
             return Err(crate::catalog::text("server.rate_limited"));
         }
-        self.dispatch_admitted(method, path, handler)
+        let started = std::time::Instant::now();
+        self.dispatch_admitted(method, path, handler)?;
+        self.end_request(started.elapsed());
+        Ok(())
     }
     /// Counts a request of `client` against the rate limit; `false` refuses it.
     pub(crate) fn admit_client(&mut self, client: std::net::IpAddr) -> bool {
@@ -735,8 +750,9 @@ impl ServerState {
         }
         admitted
     }
-    /// Routes a request the rate limit already admitted.
-    pub(crate) fn dispatch_admitted<F>(
+    /// Accepts and routes a request the rate limit already admitted; the caller
+    /// ends it.
+    pub(super) fn dispatch_admitted<F>(
         &mut self,
         method: &str,
         path: &str,
@@ -745,12 +761,8 @@ impl ServerState {
     where
         F: FnOnce(RouteOutcome<'_>),
     {
-        self.begin_request()?;
-        let outcome = dispatch_route(&self.routes, method, path);
-        let started = std::time::Instant::now();
-        handler(outcome);
-        self.record_duration(started.elapsed());
-        self.finish_request();
+        self.accept_request()?;
+        handler(dispatch_route(&self.routes, method, path));
         Ok(())
     }
 }
