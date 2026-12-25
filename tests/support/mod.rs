@@ -1,5 +1,7 @@
 //! Run an original core example against the staged full distribution over HTTP.
 
+use bn_provider_test::loopback::free_port_if_allowed;
+
 #[path = "../web_support/mod.rs"]
 #[allow(dead_code)]
 mod web_support;
@@ -25,13 +27,7 @@ pub(crate) struct Served {
 
 impl Served {
     pub(crate) fn start(path: &str, arguments: &[&str]) -> Option<Self> {
-        let probe = match std::net::TcpListener::bind("127.0.0.1:0") {
-            Ok(listener) => listener,
-            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return None,
-            Err(error) => panic!("bind loopback probe: {error}"),
-        };
-        let port = probe.local_addr().expect("probe address").port();
-        drop(probe);
+        let port = free_port_if_allowed()?;
         if let Err(error) = std::net::TcpStream::connect(("127.0.0.1", port))
             && error.kind() == std::io::ErrorKind::PermissionDenied
         {

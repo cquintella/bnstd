@@ -10,6 +10,7 @@ pub mod arc;
 pub mod budget;
 pub mod catalog;
 pub mod const_text;
+pub mod failure;
 pub mod host;
 pub mod host_file;
 mod host_slots;

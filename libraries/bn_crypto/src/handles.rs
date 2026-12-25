@@ -16,12 +16,11 @@ use bn_core_crypto::crypto_hash::Hasher;
 use bn_core_crypto::crypto_mac::MacStream;
 use bn_core_crypto::crypto_secret::SecretKeyEntry;
 use bn_provider_abi::abi_types::bn_ctx;
-use bn_provider_abi::arc::{ArcClass, publish_arc, with_arc};
-use bn_provider_abi::define_arc_class;
 use bn_provider_abi::shared_bytes::{
     destroy_shared_bytes, publish_shared_bytes, read_shared_bytes, shared_bytes_len,
     zeroize_shared_bytes,
 };
+use bn_provider_abi::{define_arc_class, define_handle_access};
 use zeroize::Zeroizing;
 
 use crate::outcome::{Done, Fail};
@@ -79,21 +78,7 @@ define_arc_class!(
     bn_crypto_mac_stream_destroy
 );
 
-/// Registers `value` with the host ARC and returns its handle.
-pub(crate) fn publish<T: ArcClass>(ctx: &bn_ctx, value: T) -> Done<u64> {
-    publish_arc(ctx, value).ok_or_else(Fail::contract)
-}
-
-/// Runs `operation` on the payload of `handle`. A dead handle, one of
-/// another class, or a payload whose earlier call panicked mid-change is a
-/// broken contract.
-pub(crate) fn with<T: ArcClass, R>(
-    ctx: &bn_ctx,
-    handle: u64,
-    operation: impl FnOnce(&mut T) -> Done<R>,
-) -> Done<R> {
-    with_arc(ctx, handle, Fail::contract, operation)
-}
+define_handle_access!();
 
 /// A copy of the bytes of the `Bytes` handle, erased when dropped.
 pub(crate) fn bytes(ctx: &bn_ctx, handle: u64) -> Done<Buffer> {

@@ -3,14 +3,16 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+use bn_provider_test::loopback::free_port_if_allowed;
+
 use std::{
     fs,
-    io::{Read, Write},
+    io::{ErrorKind, Read, Write},
     path::Path,
     process::Stdio,
     sync::mpsc,
     thread::JoinHandle,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[path = "../web_support/mod.rs"]
@@ -135,50 +137,38 @@ impl Served {
     /// Runs `path` with the port, then `arguments`, as its arguments; `None` when this
     /// host forbids binding (sandbox).
     pub(crate) fn start(path: &str, arguments: &[&str]) -> Option<Self> {
-        let probe = match std::net::TcpListener::bind("127.0.0.1:0") {
-            Ok(listener) => listener,
-            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return None,
-            Err(error) => panic!("bind probe: {error}"),
-        };
-        let port = probe.local_addr().expect("probe address").port();
-        drop(probe);
+        let port = free_port_if_allowed()?;
         let port_text = port.to_string();
         let mut program_arguments = vec![port_text.as_str()];
         program_arguments.extend_from_slice(arguments);
         let (input, execution) = spawn_program(Path::new(path), &program_arguments);
-        let mut last_err = None;
-        let ready = (0..500).any(
-            |_| match std::net::TcpStream::connect(("127.0.0.1", port)) {
-                Ok(_) => true,
-                Err(error) => {
-                    let is_perm = error.kind() == std::io::ErrorKind::PermissionDenied;
-                    last_err = Some(error);
-                    if is_perm {
-                        return false;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(2));
-                    false
+        let started = Instant::now();
+        let refused = loop {
+            match std::net::TcpStream::connect(("127.0.0.1", port)) {
+                Ok(_) => break None,
+                Err(error)
+                    if error.kind() == ErrorKind::PermissionDenied
+                        || execution.is_finished()
+                        || started.elapsed() >= PROGRAM_TIMEOUT =>
+                {
+                    break Some(error);
                 }
-            },
-        );
+                Err(_) => std::thread::sleep(Duration::from_millis(2)),
+            }
+        };
         let served = Self {
             port,
             input,
             execution,
         };
-        if !ready
-            && last_err
-                .as_ref()
-                .is_some_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied)
-        {
-            let _ = served.stop();
+        if let Some(error) = refused {
+            let end = served.stop();
+            assert!(
+                error.kind() == ErrorKind::PermissionDenied,
+                "the program did not listen on {port}: {error}: {end:?}"
+            );
             return None;
         }
-        assert!(
-            ready,
-            "the program did not listen on {port}: {:?}",
-            served.stop()
-        );
         Some(served)
     }
 
@@ -267,8 +257,13 @@ pub(crate) fn slow_requests(
             })
         })
         .collect();
-    for client in clients {
-        let answer = client.join().expect("client thread");
+    let answers: Vec<_> = clients.into_iter().map(|client| client.join()).collect();
+    if answers.iter().any(Result::is_err) {
+        let (code, output) = served.stop();
+        panic!("a client lost its connection; the program ended with {code}: {output}");
+    }
+    for answer in answers {
+        let answer = answer.expect("no client failed");
         assert!(answer.0.starts_with("HTTP/1.1 200"), "{answer:?}");
         assert_eq!(
             answer.2, "waited",

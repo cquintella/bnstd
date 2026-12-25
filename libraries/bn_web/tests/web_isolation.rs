@@ -15,20 +15,15 @@
 )]
 
 use std::fs;
-use std::net::TcpListener;
 #[cfg(target_os = "macos")]
 use std::process::Command;
 
 #[cfg(target_os = "macos")]
 use bn_provider_test::compile_bnc_static;
+use bn_provider_test::loopback::free_port;
 use bn_provider_test::{Provider, ScratchDir, assert_outputs};
 
 const WEB: Provider = Provider::new("bn_web").with_companions(&["bn_crypto", "bn_dispatch"]);
-
-fn free_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral loopback port");
-    listener.local_addr().expect("local_addr").port()
-}
 
 /// State of every shape a `STATIC` field can have; `/login` fills it and
 /// `/who` answers what it finds.

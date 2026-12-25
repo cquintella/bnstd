@@ -17,16 +17,11 @@
 )]
 
 use std::fs;
-use std::net::TcpListener;
 
+use bn_provider_test::loopback::free_port;
 use bn_provider_test::{Provider, ScratchDir};
 
 const WEB: Provider = Provider::new("bn_web").with_companions(&["bn_crypto", "bn_dispatch"]);
-
-fn free_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
-    listener.local_addr().expect("local addr").port()
-}
 
 #[test]
 fn bn_web_client_and_server_log_to_real_bnlog_file_in_all_three_modes() {

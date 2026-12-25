@@ -94,6 +94,7 @@ bn_core_ffi = { path = "libraries/bn_core_ffi" }
 bn_core_sqlite = { path = "libraries/bn_core_sqlite" }
 bn_crypto = { path = "libraries/bn_crypto" }
 bn_diag = { path = "../basicnext/crates/bn_diag" }
+bn_duplication_gate = { path = "../basicnext/crates/bn_duplication_gate" }
 bn_distribution = { path = "../basicnext/libraries/bn_distribution" }
 bn_dispatch = { path = "libraries/bn_dispatch" }
 bn_ffi = { path = "libraries/bn_ffi" }
@@ -127,3 +128,9 @@ libc = "0.2"
 rustls = { version = "0.23.43", default-features = false, features = ["ring", "std"] }
 serde_json = "1.0"
 
+
+# The external packages are optimized in every build, as in the core: the
+# password hashes and signatures of BNCrypto take minutes without it. The code
+# of the libraries keeps its debug build.
+[profile.dev.package."*"]
+opt-level = 2

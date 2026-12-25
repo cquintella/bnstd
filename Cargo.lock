@@ -251,6 +251,7 @@ dependencies = [
  "blake3",
  "bn_catalog",
  "bn_catalog_build",
+ "bn_core_string",
  "chacha20poly1305",
  "curve25519-dalek",
  "ed25519-dalek",
@@ -424,6 +425,10 @@ dependencies = [
  "bn_value",
  "cc",
 ]
+
+[[package]]
+name = "bn_duplication_gate"
+version = "0.7.6"
 
 [[package]]
 name = "bn_ffi"
@@ -712,6 +717,7 @@ dependencies = [
  "bn_catalog_build",
  "bn_core_string",
  "bn_provider_abi",
+ "bn_provider_test",
  "bn_thunk_build",
 ]
 
@@ -743,6 +749,7 @@ dependencies = [
  "bn_catalog_build",
  "bn_core_compress",
  "bn_core_net",
+ "bn_core_string",
  "bn_core_text",
  "bn_provider_abi",
  "bn_provider_test",
@@ -780,6 +787,7 @@ dependencies = [
  "bn_diag",
  "bn_dispatch",
  "bn_distribution",
+ "bn_duplication_gate",
  "bn_ffi",
  "bn_frontend",
  "bn_interp",

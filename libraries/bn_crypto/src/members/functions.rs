@@ -277,7 +277,7 @@ member!(bn_crypto_decrypt_text(key: u64, token: *const c_char) -> *mut c_char, |
 /// is a key failure of `operation`.
 fn file_key(ctx: &bn_ctx, key: u64, operation: &'static str) -> Done<Zeroizing<Vec<u8>>> {
     secret_key_material(ctx, key).map_err(|fail| match fail {
-        Fail::Crypto(CryptoFailure::ZeroizedKey) => CryptoFailure::Key(operation).into(),
+        Fail::Domain(CryptoFailure::ZeroizedKey) => CryptoFailure::Key(operation).into(),
         other => other,
     })
 }
@@ -413,7 +413,7 @@ stop_member!(bn_crypto_verify_hmac_sha256(key: u64, data: u64, tag: u64) -> i32,
     let tag = bytes(ctx, tag)?;
     match key_material(ctx, key, crypto::ALG_HMAC_SHA256, txt::OP_VERIFY_HMAC_SHA256) {
         Ok(key) => Ok(boolean(crypto::hmac_verify(&key, &data, &tag))),
-        Err(Fail::Crypto(_)) => Ok(boolean(false)),
+        Err(Fail::Domain(_)) => Ok(boolean(false)),
         Err(stop) => Err(stop),
     }
 });
@@ -429,7 +429,7 @@ stop_member!(bn_crypto_verify_mac(key: u64, data: u64, tag: u64) -> i32, |ctx| {
     let tag = bytes(ctx, tag)?;
     match secret_key_material(ctx, key) {
         Ok(key) => Ok(boolean(bn_mac_verify(&key, &data, &tag, MAC_HMAC_SHA256))),
-        Err(Fail::Crypto(_)) => Ok(boolean(false)),
+        Err(Fail::Domain(_)) => Ok(boolean(false)),
         Err(stop) => Err(stop),
     }
 });

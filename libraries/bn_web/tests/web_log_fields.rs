@@ -19,6 +19,7 @@ use std::fs;
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 
+use bn_provider_test::loopback::free_port;
 use bn_provider_test::{Provider, ScratchDir};
 
 const WEB: Provider = Provider::new("bn_web").with_companions(&["bn_crypto", "bn_dispatch"]);
@@ -133,10 +134,7 @@ fn access_records_carry_duration_request_id_and_safe_headers() {
     let dir = ScratchDir::new(label);
     let remote = TcpListener::bind("127.0.0.1:0").expect("bind the remote server");
     let remote_port = remote.local_addr().expect("remote address").port();
-    let server_port = TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("free port")
-        .port();
+    let server_port = free_port();
     std::thread::spawn(move || {
         for stream in remote.incoming() {
             let mut stream = stream.expect("accept");

@@ -18,6 +18,7 @@ workspace = true
 bn_catalog = { path = "../../../basicnext/crates/bn_catalog" }
 bn_core_compress = { path = "../bn_core_compress" }
 bn_core_net = { path = "../../../basicnext/crates/bn_core_net" }
+bn_core_string = { path = "../bn_core_string" }
 bn_core_text = { path = "../../../basicnext/crates/bn_core_text" }
 bn_provider_abi = { path = "../bn_provider_abi" }
 bn_types = { path = "../../../basicnext/crates/bn_types" }

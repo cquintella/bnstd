@@ -11,6 +11,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
 
+use bn_provider_test::loopback::free_port;
 use bn_provider_test::{Provider, ScratchDir, assert_outputs};
 
 const WEB: Provider = Provider::new("bn_web").with_companions(&["bn_crypto", "bn_dispatch"]);
@@ -27,11 +28,6 @@ pub(crate) struct Served {
     /// Requests of one client at once, with one more each second.
     pub(crate) burst: usize,
     pub(crate) trusted_proxy: bool,
-}
-
-fn free_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind a loopback port");
-    listener.local_addr().expect("local address").port()
 }
 
 /// The whole reply to `request`, which asks for the connection to close.

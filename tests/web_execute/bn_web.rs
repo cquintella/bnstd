@@ -7,7 +7,9 @@ use super::support::*;
 use std::{
     fs,
     io::{Read, Write},
+    net::TcpStream,
 };
+
 #[test]
 fn bnweb_server_lifecycle_uses_native_state() {
     let source = r#"IMPORT BNWeb AS Web
@@ -85,13 +87,7 @@ END IF
 END IF
 END FUNCTION
 "#;
-    let (_, output) = match run(source, "") {
-        Ok(result) => result,
-        Err(error) => {
-            assert_eq!(error.code, "WEB_LISTEN", "{error:?}");
-            return;
-        }
-    };
+    let (_, output) = run(source, "").expect("execute the program");
     assert_eq!(output, "FALSE\nDraining\nFALSE\n");
 }
 
@@ -125,13 +121,7 @@ END IF
 END IF
 END FUNCTION
 "#;
-    let (_, output) = match run(source, "") {
-        Ok(result) => result,
-        Err(error) => {
-            assert_eq!(error.code, "WEB_LISTEN", "{error:?}");
-            return;
-        }
-    };
+    let (_, output) = run(source, "").expect("execute the program");
     assert_eq!(output, "FALSE\n");
 }
 
@@ -185,10 +175,8 @@ END IF
 END IF
 END FUNCTION
 "#;
-    match run(source, "") {
-        Ok((_, output)) => assert_eq!(output, "201\nTRUE\n"),
-        Err(error) => assert_eq!(error.code, "WEB_LISTEN", "{error:?}"),
-    }
+    let (_, output) = run(source, "").expect("execute the program");
+    assert_eq!(output, "201\nTRUE\n");
 }
 
 /// The in-process `Server.Dispatch` keeps sessions as the network server
@@ -248,15 +236,7 @@ END FUNCTION
 
 #[test]
 fn bnweb_start_serves_registered_bn_handler_over_http() {
-    let probe = match std::net::TcpListener::bind("127.0.0.1:0") {
-        Ok(listener) => listener,
-        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return,
-        Err(error) => panic!("bind BNWeb bridge probe: {error}"),
-    };
-    let port = probe.local_addr().expect("probe address").port();
-    drop(probe);
-    let source = format!(
-        r#"IMPORT BNWeb AS Web
+    let source = r#"IMPORT BNWeb AS Web
 IMPORT HOST.Net AS Net
 FUNCTION Handler(request AS Web.Request, response AS Web.Response) AS VOID
 response.SetStatus(207)
@@ -267,7 +247,7 @@ LET address AS Net.Address OR Error = Net.Address.Parse("127.0.0.1")
 IF address IS Error THEN
 STOP 1
 END IF
-LET endpoint AS Net.Endpoint OR Error = Net.Endpoint.Create(address, {port})
+LET endpoint AS Net.Endpoint OR Error = Net.Endpoint.Create(address, VAL(HOST.Args[1]) AS UINT16)
 IF endpoint IS Error THEN
 STOP 2
 END IF
@@ -280,30 +260,14 @@ END IF
 LET gate AS STRING OR EOF = INPUT()
 server.Stop(1000)
 END FUNCTION
-"#
-    );
+"#;
     let dir = TestDir::new("bnweb-http-bridge").expect("create test dir");
     let path = dir.join("bnweb-http-bridge.bn");
-    fs::write(&path, &source).expect("write BNWeb bridge fixture");
-    let (input_sender, execution) = spawn_program(&path, &[]);
-    let mut client = None;
-    for _ in 0..200 {
-        match std::net::TcpStream::connect(("127.0.0.1", port)) {
-            Ok(stream) => {
-                client = Some(stream);
-                break;
-            }
-            Err(_) => std::thread::sleep(std::time::Duration::from_millis(1)),
-        }
-    }
-    let Some(mut client) = client else {
-        let _ = input_sender.send(b"release\n".to_vec());
-        let result = execution.join().expect("bridge execution thread");
-        if let Err(error) = result {
-            assert_eq!(error.code, "WEB_LISTEN", "{error:?}");
-        }
+    fs::write(&path, source).expect("write BNWeb bridge fixture");
+    let Some(served) = Served::start(&path.to_string_lossy(), &[]) else {
         return;
     };
+    let mut client = TcpStream::connect(("127.0.0.1", served.port)).expect("connect");
     client
         .write_all(b"GET /bridge HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
         .expect("write BNWeb bridge request");
@@ -311,11 +275,7 @@ END FUNCTION
     client
         .read_to_string(&mut response)
         .expect("read BNWeb bridge response");
-    input_sender
-        .send(b"release\n".to_vec())
-        .expect("release BNWeb server");
-    let result = execution.join().expect("bridge execution thread");
-    let (code, _) = result.expect("execute BNWeb bridge fixture");
+    let (code, _) = served.stop();
     assert_eq!(code, 0);
     assert!(response.starts_with("HTTP/1.1 207"), "{response}");
     assert!(response.ends_with("bn-handler"), "{response}");
@@ -416,11 +376,7 @@ END FUNCTION
 "#,
         bn_path(&path)
     );
-    let (_, output) = match run(&source, "") {
-        Ok(result) => result,
-        Err(error) if error.code == "WEB_LISTEN" => return,
-        Err(error) => panic!("execute BNWeb correlation path: {error:?}"),
-    };
+    let (_, output) = run(&source, "").expect("execute BNWeb correlation path");
     let contents = fs::read_to_string(&path).expect("read BNWeb correlation log");
     let request_id = output.trim();
     assert!(request_id.len() >= 33, "{output}");
@@ -431,13 +387,6 @@ END FUNCTION
 #[test]
 #[allow(clippy::too_many_lines)]
 fn bnweb_network_request_correlates_response_id_with_log_record() {
-    let probe = match std::net::TcpListener::bind("127.0.0.1:0") {
-        Ok(listener) => listener,
-        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return,
-        Err(error) => panic!("bind BNWeb probe: {error}"),
-    };
-    let port = probe.local_addr().expect("probe address").port();
-    drop(probe);
     let dir = TestDir::new("bnweb-network-access").expect("create test dir");
     let log_path = dir.join("bnweb-network-log.jsonl");
     let source = format!(
@@ -466,7 +415,7 @@ LET address AS Net.Address OR Error = Net.Address.Parse("127.0.0.1")
 IF address IS Error THEN
 STOP 3
 END IF
-LET endpoint AS Net.Endpoint OR Error = Net.Endpoint.Create(address, {port})
+LET endpoint AS Net.Endpoint OR Error = Net.Endpoint.Create(address, VAL(HOST.Args[1]) AS UINT16)
 IF endpoint IS Error THEN
 STOP 4
 END IF
@@ -485,35 +434,17 @@ END FUNCTION
     );
     let path = dir.join("bnweb-network-access.bn");
     fs::write(&path, &source).expect("write BNWeb network access fixture");
-    let (input_sender, execution) = spawn_program(&path, &[]);
-    let mut client = None;
-    for _ in 0..200 {
-        match std::net::TcpStream::connect(("127.0.0.1", port)) {
-            Ok(stream) => {
-                client = Some(stream);
-                break;
-            }
-            Err(_) => std::thread::sleep(std::time::Duration::from_millis(1)),
-        }
-    }
-    let Some(mut client) = client else {
-        let _ = input_sender.send(b"release\n".to_vec());
-        let _ = execution.join();
+    let Some(served) = Served::start(&path.to_string_lossy(), &[]) else {
         return;
     };
+    let mut client = TcpStream::connect(("127.0.0.1", served.port)).expect("connect");
     client
         .write_all(b"GET /test-access HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
         .expect("write request");
     let mut response = String::new();
     client.read_to_string(&mut response).expect("read response");
-    input_sender
-        .send(b"release\n".to_vec())
-        .expect("stop server");
-    let result = execution.join().expect("join server execution");
-    if let Err(error) = result {
-        assert_eq!(error.code, "WEB_LISTEN", "{error:?}");
-        return;
-    }
+    let (code, _) = served.stop();
+    assert_eq!(code, 0);
     let contents = fs::read_to_string(&log_path).expect("read access log");
     assert!(
         response.contains("HTTP/1.1 200"),
@@ -729,14 +660,6 @@ fn bnweb_server_static_requires_filesystem_and_serves_files() {
     let out = denied.stdout;
     assert_eq!(String::from_utf8_lossy(&out), "TRUE\n");
 
-    let probe = match std::net::TcpListener::bind("127.0.0.1:0") {
-        Ok(listener) => listener,
-        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return,
-        Err(error) => panic!("bind static probe: {error}"),
-    };
-    let port = probe.local_addr().expect("probe address").port();
-    drop(probe);
-
     let temp_dir = TestDir::new("bnweb-rt-static").expect("create temp dir");
     fs::write(temp_dir.join("index.html"), "<html>hello bnweb</html>").unwrap();
     fs::write(temp_dir.join("info.txt"), "static content").unwrap();
@@ -756,7 +679,7 @@ LET address AS Net.Address OR Error = Net.Address.Parse("127.0.0.1")
 IF address IS Error THEN
 STOP 1
 END IF
-LET endpoint AS Net.Endpoint OR Error = Net.Endpoint.Create(address, {port})
+LET endpoint AS Net.Endpoint OR Error = Net.Endpoint.Create(address, VAL(HOST.Args[1]) AS UINT16)
 IF endpoint IS Error THEN
 STOP 2
 END IF
@@ -777,26 +700,13 @@ END FUNCTION
     );
     let path = temp_dir.join("bnweb-static-test.bn");
     fs::write(&path, &source).expect("write static fixture");
-    let (input_sender, execution) = spawn_program(&path, &[]);
-    let mut client = None;
-    for _ in 0..200 {
-        match std::net::TcpStream::connect(("127.0.0.1", port)) {
-            Ok(stream) => {
-                client = Some(stream);
-                break;
-            }
-            Err(_) => std::thread::sleep(std::time::Duration::from_millis(1)),
-        }
-    }
-    let Some(client) = client else {
-        let _ = input_sender.send(b"stop\n".to_vec());
-        let _ = execution.join();
+    let Some(served) = Served::start(&path.to_string_lossy(), &[]) else {
         return;
     };
-    drop(client);
+    let port = served.port;
 
     let send_req = |req: &str| -> String {
-        let mut conn = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        let mut conn = TcpStream::connect(("127.0.0.1", port)).expect("connect");
         conn.write_all(req.as_bytes()).expect("write");
         let mut res = String::new();
         conn.read_to_string(&mut res).expect("read");
@@ -831,11 +741,8 @@ END FUNCTION
         "{res_custom}"
     );
 
-    input_sender.send(b"stop\n".to_vec()).expect("stop server");
-    let result = execution.join().expect("join server thread");
-    if let Err(error) = result {
-        assert_eq!(error.code, "WEB_LISTEN", "{error:?}");
-    }
+    let (code, _) = served.stop();
+    assert_eq!(code, 0);
 }
 
 #[test]
@@ -868,8 +775,6 @@ PRINT response.Status()
 server.Stop(1000)
 END FUNCTION
 "#;
-    match run(source, "") {
-        Ok((_, output)) => assert_eq!(output, "207\n"),
-        Err(error) => assert_eq!(error.code, "WEB_LISTEN", "{error:?}"),
-    }
+    let (_, output) = run(source, "").expect("execute the program");
+    assert_eq!(output, "207\n");
 }

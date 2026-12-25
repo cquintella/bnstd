@@ -18,17 +18,13 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
 
+use bn_provider_test::loopback::free_port;
 use bn_provider_test::{Provider, ScratchDir, assert_outputs};
 
 const WEB: Provider = Provider::new("bn_web").with_companions(&["bn_crypto", "bn_dispatch"]);
 
 /// Not UTF-8: a text would change it.
 const PICTURE: &[u8] = b"\x89PNG\xff\xfe\x00end";
-
-fn free_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind a loopback port");
-    listener.local_addr().expect("local address").port()
-}
 
 /// The status line, the headers a client acts on, and the body.
 fn answer(port: u16, method: &str, path: &str, cookies: usize) -> String {

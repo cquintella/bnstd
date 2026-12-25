@@ -24,14 +24,9 @@ const ABI_DOMAIN: &str = "web_abi";
 /// When the catalog has no such entry: a defect of the caller.
 #[must_use]
 pub fn text(key: &str) -> &'static str {
-    let index = generated::ENTRIES
-        .binary_search_by(|(domain, entry, _)| (*domain, *entry).cmp(&(DOMAIN, key)))
-        .or_else(|_| {
-            generated::ENTRIES
-                .binary_search_by(|(domain, entry, _)| (*domain, *entry).cmp(&(ABI_DOMAIN, key)))
-        })
-        .unwrap_or_else(|_| panic!("{DOMAIN}:{key}"));
-    generated::ENTRIES[index].2
+    bn_catalog::find(generated::ENTRIES, DOMAIN, key)
+        .or_else(|| bn_catalog::find(generated::ENTRIES, ABI_DOMAIN, key))
+        .unwrap_or_else(|| panic!("{DOMAIN}:{key}"))
 }
 
 /// The text of `key` with each `{name}` replaced by its value.

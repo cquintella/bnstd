@@ -10,10 +10,12 @@
 
 #![cfg(unix)]
 
+use bn_provider_test::loopback::free_port;
+
 use super::support::{TestDir, bnc, bni};
 use std::fs;
 use std::io::{Read as _, Write as _};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -59,11 +61,6 @@ FUNCTION Start() AS VOID
     server.Stop(1000)
 END FUNCTION
 ";
-
-fn free_port() -> u16 {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind");
-    listener.local_addr().expect("address").port()
-}
 
 fn get(port: u16, path: &str) -> String {
     let mut connection = TcpStream::connect(("127.0.0.1", port)).expect("connect");

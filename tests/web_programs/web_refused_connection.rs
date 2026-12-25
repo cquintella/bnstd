@@ -7,8 +7,9 @@
 //! chosen by searching the system's message for words, and "Connection
 //! refused" fell through to `INVALID_ARGUMENT`.
 
+use bn_provider_test::loopback::free_port;
+
 use super::support::{TestDir, bni, compile_native, run, workspace_root};
-use std::net::TcpListener;
 use std::process::Command;
 use std::time::Duration;
 
@@ -18,9 +19,7 @@ const EXPECTED: &str = "TRUE BNWeb.Client.Get TRUE\nTRUE BNWeb.Client.Request TR
 
 /// A loopback URL on a port that was free a moment ago and has no listener.
 fn refused_url() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-    let port = listener.local_addr().expect("local address").port();
-    drop(listener);
+    let port = free_port();
     format!("http://127.0.0.1:{port}/")
 }
 

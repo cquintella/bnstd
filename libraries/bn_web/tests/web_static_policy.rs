@@ -11,6 +11,7 @@
 use std::fs;
 use std::path::PathBuf;
 
+use bn_provider_test::loopback::free_port;
 use bn_provider_test::{Provider, ScratchDir};
 
 /// The directories are the lines `{allowed}`, `{refused}` and `{missing}`.
@@ -147,11 +148,7 @@ END FUNCTION
 
 #[test]
 fn every_mount_of_a_running_server_serves_its_directory() {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a free port")
-        .port()
-        .to_string();
+    let port = free_port().to_string();
     check_program(
         "static-two-mounts",
         &Policy::Open,

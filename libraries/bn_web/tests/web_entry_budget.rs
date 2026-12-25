@@ -17,6 +17,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
 
+use bn_provider_test::loopback::free_port;
 use bn_provider_test::{Provider, ScratchDir, assert_outputs};
 
 const WEB: Provider = Provider::new("bn_web").with_companions(&["bn_crypto", "bn_dispatch"]);
@@ -25,11 +26,6 @@ const ITEMS: usize = 1_000;
 const LEVELS: usize = 128;
 const BODY: usize = 8 * 1024 * 1024;
 const IN_FLIGHT: usize = 128 * 1024 * 1024;
-
-fn free_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind a loopback port");
-    listener.local_addr().expect("local address").port()
-}
 
 fn assert_program(label: &str, program: &str, expected: &str) {
     let dir = ScratchDir::new(label);
