@@ -107,6 +107,37 @@ fn a_planted_name_fails_in_web_surface() {
     assert_eq!(missing(planted, &module), ["PlantedMethod"]);
 }
 
+/// The ending of the client members that take `headers`; the contract names the
+/// member without it and says that these exist.
+const WITH_HEADERS: &str = "WithHeaders";
+
+/// The members an exported class offers and no code span of the contract names.
+fn undocumented(contract: &str, module: &str) -> Vec<String> {
+    let named: BTreeSet<&str> = contract
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .flat_map(|span| span.split(|character: char| !character.is_ascii_alphanumeric()))
+        .collect();
+    declared_members(module)
+        .into_iter()
+        .filter(|member| {
+            let name = member.split_once('.').map_or("", |(_, name)| name);
+            let plain = name.strip_suffix(WITH_HEADERS).unwrap_or(name);
+            name != "CONSTRUCTOR" && !named.contains(name) && !named.contains(plain)
+        })
+        .collect()
+}
+
+#[test]
+fn the_bnweb_contract_names_every_member_of_the_module() {
+    let contract = fs::read_to_string(CONTRACT).expect("read the BNWeb contract");
+    let module = fs::read_to_string(MODULE).expect("read the BNWeb module");
+    assert_eq!(undocumented(&contract, &module), Vec::<String>::new());
+    let planted = "EXPORT CLASS Client\n    PUBLIC FUNCTION PlantedMethod() AS STRING\nEND CLASS\n";
+    assert_eq!(undocumented(&contract, planted), ["Client.PlantedMethod"]);
+}
+
 // ---------------------------------------------------------------------------
 // Served surface: every member `modules/bn/BNWeb.bn` declares is dispatched by
 // the interpreter provider and lowered by the native name map, or is listed in

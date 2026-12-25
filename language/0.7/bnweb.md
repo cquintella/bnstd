@@ -69,6 +69,10 @@ selection is ordered and deterministic: when two patterns match the same method
 and path, literal specificity (more literal segments) precedes registration
 order, and registration order breaks ties.
 
+`Server.Route(method, pattern, handler)` registers a route. A method or a pattern
+outside these rules is `Web.INVALID_ARGUMENT`; on a server that stopped the call
+is `Web.CLOSED`.
+
 Parameter names are unique within a pattern. Matching uses the canonical
 decoded path produced by the URL boundary. Query fields never select a route.
 No match produces `404`; a path match with an unregistered method produces `405`
@@ -98,6 +102,9 @@ answer is `500` with none of the text, headers or cookies written so far, and
 `Server.FailedRequests` counts it; a response already committed is sent as it
 is, and counts too. `Server.Dispatch` and the network follow the same rules.
 
+`Server.AddFilter(filter)` adds a filter after those the server has. A server
+takes 64; one more is `Web.LIMIT`.
+
 Filters do not rewrite malformed URLs, re-run route matching, execute hidden
 network requests, or mutate committed responses. Built-in policy covers
 request/URL limits, trusted-proxy provenance, and rate/overload decisions.
@@ -113,6 +120,13 @@ and close behavior. A response starts with status 200, under `Server.Dispatch`
 and over the network alike (BDFL decision, 2026-12-24). Header names/values
 reject protocol-invalid controls; a committed response cannot be reset or
 silently replaced.
+
+| Member | Result |
+| --- | --- |
+| `Request.Method() AS STRING` | The method as the client wrote it |
+| `Request.Target() AS STRING` | The canonical path of the request, the one its route is chosen by, without the query |
+| `Response.Write(body AS STRING) AS VOID OR Error` | Adds `body` after what was written. `BODY_TOO_LARGE` past 8 MiB in all, with nothing added; `RESPONSE_COMMITTED` after the response was committed |
+| `Response.IsCommitted() AS BOOLEAN` | Whether the response takes no more changes: after `Commit`, or when the server sent it |
 
 ### Route parameters, query values and cookies (0.6.5)
 
@@ -211,6 +225,27 @@ before those of the others (BDFL decision, 2026-12-24). A connection with a
 request that arrived whole and is not answered yet is never closed for this; when
 every one has such a request, the new connection is refused. There is no limit
 per client: that is for the firewall.
+
+### What a server counts
+
+The counters start at zero with the server and never go down, except the three
+that say "now". A request counts the same over the network and by
+`Server.Dispatch`.
+
+| Member | Result |
+| --- | --- |
+| `Server.IsReady() AS BOOLEAN` | Whether the server accepts requests: from its start until `Stop` or `Close` |
+| `Server.ActiveConnections() AS INTEGER` | The connections open now |
+| `Server.PendingRequests() AS INTEGER` | The requests whose handler waits for its turn or runs now, on a server without `UseQueue`; those of a queue are the queue's |
+| `Server.ActiveRequests() AS INTEGER` | The accepted requests whose answer is not made yet, now |
+| `Server.AcceptedRequests() AS INTEGER` | The requests that arrived whole, within every limit, on a server with room for more work. One without a route counts |
+| `Server.CompletedRequests() AS INTEGER` | The accepted requests whose answer was made, whatever its status |
+| `Server.RejectedRequests() AS INTEGER` | The requests refused by the rate limit, or because `pendingWork` was reached |
+| `Server.RateLimitedRequests() AS INTEGER` | Those of them the rate limit refused |
+| `Server.TimedOutRequests() AS INTEGER` | The requests and connections that ran past a time limit |
+| `Server.TotalRequestDurationMs() AS INTEGER` | The time the completed requests took, each from its acceptance to its answer: the wait for its turn, the filters and the handler |
+| `Server.AverageRequestDurationMs() AS INTEGER` | That total divided by `CompletedRequests`, rounded down; `0` before the first |
+| `Server.MaxRequestDurationMs() AS INTEGER` | The longest of them |
 
 ### Static directories
 
@@ -464,6 +499,9 @@ These types hold no hidden network or filesystem capability.
 outside 1 to 10,000 or an idle time outside 1 to 1,800,000 ms. `NEW
 Web.SessionStore(capacity, idleMs)` declares no `OR Error`, so it stores the
 failure and every member of that store reports it (BDFL decision, 2026-12-24).
+
+`SessionStore.Create(value AS STRING) AS STRING OR Error` stores `value` and gives
+its new identifier. A full store first forgets the session used longest ago.
 
 Templates, WebSocket, ORM, OAuth, persistent/distributed sessions, browser
 automation, and HTTP/3 are outside 0.3.
