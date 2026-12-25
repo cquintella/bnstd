@@ -46,6 +46,51 @@ END FUNCTION",
     );
 }
 
+/// "Result type `T`": a worker that is a plain `FUNCTION` gives each of them
+/// without `OR Error`, in each form of submission.
+#[test]
+fn a_plain_worker_gives_each_result_type() {
+    holds(
+        "contract-await-plain",
+        "FUNCTION Whole(n AS INTEGER) AS INTEGER
+    RETURN n
+END FUNCTION
+
+FUNCTION Real() AS FLOAT
+    RETURN -1.5
+END FUNCTION
+
+FUNCTION Text(n AS INTEGER) AS STRING
+    RETURN \"text é \" + (n AS STRING)
+END FUNCTION
+
+FUNCTION Truth() AS BOOLEAN
+    RETURN TRUE
+END FUNCTION
+
+FUNCTION Nothing() AS VOID
+END FUNCTION",
+        "    LET queue AS Dispatch.Queue = Made(Dispatch.Queue.Serial())
+    LET a AS Dispatch.Ticket = Sent(queue.Async(Whole, -2147483648))
+    LET b AS Dispatch.Ticket = Sent(queue.Async(Real))
+    LET c AS Dispatch.Ticket = Sent(queue.Async(Text, 7))
+    LET d AS Dispatch.Ticket = Sent(queue.Async(Truth))
+    LET e AS Dispatch.Ticket = Sent(queue.Async(Nothing))
+    LET f AS Dispatch.Ticket = Sent(ASYNC queue Whole(3))
+    LET g AS Dispatch.Ticket = Sent(ASYNC queue Text(8))
+    LET ra AS INTEGER OR Error = AWAIT a(20000)
+    LET rb AS FLOAT OR Error = AWAIT b(20000)
+    LET rc AS STRING OR Error = AWAIT c(20000)
+    LET rd AS BOOLEAN OR Error = AWAIT d(20000)
+    LET re AS VOID OR Error = AWAIT e(20000)
+    LET rf AS INTEGER OR Error = AWAIT f(20000)
+    LET rg AS STRING OR Error = AWAIT g(20000)
+    LET again AS STRING OR Error = AWAIT c(20000)
+    PRINT ra, rb, rc, rd, Code(re), rf, rg, again",
+        "-2147483648 -1.5 text é 7 TRUE 0 3 text é 8 text é 7\n",
+    );
+}
+
 /// "Replay": the stored value is replayed until the ticket is closed.
 #[test]
 fn a_string_result_is_replayed_by_every_await_in_any_copy() {
