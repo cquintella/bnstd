@@ -94,6 +94,7 @@ bn_core_ffi = { path = "libraries/bn_core_ffi" }
 bn_core_sqlite = { path = "libraries/bn_core_sqlite" }
 bn_crypto = { path = "libraries/bn_crypto" }
 bn_diag = { path = "../basicnext/crates/bn_diag" }
+bn_duplication_gate = { path = "../basicnext/crates/bn_duplication_gate" }
 bn_distribution = { path = "../basicnext/libraries/bn_distribution" }
 bn_dispatch = { path = "libraries/bn_dispatch" }
 bn_ffi = { path = "libraries/bn_ffi" }
