@@ -7,12 +7,12 @@ use bn_provider_test::loopback::free_port_if_allowed;
 
 use std::{
     fs,
-    io::{Read, Write},
+    io::{ErrorKind, Read, Write},
     path::Path,
     process::Stdio,
     sync::mpsc,
     thread::JoinHandle,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[path = "../web_support/mod.rs"]
@@ -142,39 +142,33 @@ impl Served {
         let mut program_arguments = vec![port_text.as_str()];
         program_arguments.extend_from_slice(arguments);
         let (input, execution) = spawn_program(Path::new(path), &program_arguments);
-        let mut last_err = None;
-        let ready = (0..500).any(
-            |_| match std::net::TcpStream::connect(("127.0.0.1", port)) {
-                Ok(_) => true,
-                Err(error) => {
-                    let is_perm = error.kind() == std::io::ErrorKind::PermissionDenied;
-                    last_err = Some(error);
-                    if is_perm {
-                        return false;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(2));
-                    false
+        let started = Instant::now();
+        let refused = loop {
+            match std::net::TcpStream::connect(("127.0.0.1", port)) {
+                Ok(_) => break None,
+                Err(error)
+                    if error.kind() == ErrorKind::PermissionDenied
+                        || execution.is_finished()
+                        || started.elapsed() >= PROGRAM_TIMEOUT =>
+                {
+                    break Some(error);
                 }
-            },
-        );
+                Err(_) => std::thread::sleep(Duration::from_millis(2)),
+            }
+        };
         let served = Self {
             port,
             input,
             execution,
         };
-        if !ready
-            && last_err
-                .as_ref()
-                .is_some_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied)
-        {
-            let _ = served.stop();
+        if let Some(error) = refused {
+            let end = served.stop();
+            assert!(
+                error.kind() == ErrorKind::PermissionDenied,
+                "the program did not listen on {port}: {error}: {end:?}"
+            );
             return None;
         }
-        assert!(
-            ready,
-            "the program did not listen on {port}: {:?}",
-            served.stop()
-        );
         Some(served)
     }
 
