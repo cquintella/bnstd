@@ -21,6 +21,7 @@ use serde_json::json;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::process::{Child, Stdio};
+use std::time::{Duration, Instant};
 
 #[path = "../../basicnext/crates/bn_dap/tests/support/dap_client.rs"]
 mod dap_client;
@@ -146,4 +147,35 @@ fn a_breakpoint_stops_in_a_filter_and_in_a_handler() {
     passes(&mut client, "Answer", 7);
     let answer = request.join().expect("the request");
     assert!(answer.ends_with("filtered answered"), "{answer}");
+}
+
+/// `Start` waits in the library for a task that never ends.
+#[test]
+fn a_call_to_a_library_that_has_not_ended_shows_where() {
+    const WAIT: u64 = 12;
+    let source = QUEUE
+        .replace("    RETURN n * 2\n", "    WHILE TRUE\n    END WHILE\n    RETURN n\n")
+        .replace(
+            "            LET twice AS INTEGER OR Error = AWAIT ticket(60000)\n            PRINT twice\n",
+            "            LET ended AS VOID OR Error = ticket.Wait(60000)\n",
+        );
+    let (mut client, _adapter, _directory) = launched(&source, &[]);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let frame = loop {
+        client.request("pause", &json!({"threadId": 1}));
+        let stop = client.event("stopped");
+        let stack = client.request("stackTrace", &json!({"threadId": 1}));
+        let frame = stack["body"]["stackFrames"][0].clone();
+        let scopes = client.request("scopes", &json!({"frameId": frame["id"]}));
+        let scopes = scopes["body"]["scopes"].as_array().expect("scopes").len();
+        // A thread stopped before a statement shows its live objects too.
+        if frame["line"] == WAIT && scopes == 1 {
+            break frame;
+        }
+        assert!(Instant::now() < deadline, "{stop} {stack}");
+        client.request("continue", &json!({"threadId": 1}));
+    };
+    let asked = json!({"expression": "queue", "frameId": frame["id"]});
+    let reason = client.refused("evaluate", &asked);
+    assert!(reason.contains("waits"), "{reason}");
 }
