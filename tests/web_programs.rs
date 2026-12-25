@@ -19,8 +19,6 @@ mod web_crypto_bytes;
 mod web_default_cookie_policy;
 #[path = "web_programs/web_duplicate_header.rs"]
 mod web_duplicate_header;
-#[path = "web_programs/web_egress_policy_bounds.rs"]
-mod web_egress_policy_bounds;
 #[path = "web_programs/web_error_fields.rs"]
 mod web_error_fields;
 #[path = "web_support/ledger.rs"]

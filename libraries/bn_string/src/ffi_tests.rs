@@ -18,22 +18,54 @@ use bn_abi::HOST_ERR_INVALID_INPUT;
 use bn_core_string::{StringValue, TokenizerState};
 
 use crate::abi_types::{
-    ABI_VERSION, BN_OK, BN_STOP, BnLibraryDestructor, BnStringBytes, HOST_STRING_MAX_BYTES, bn_ctx,
-    bn_host_v1, bn_library_info, bn_report,
+    ABI_VERSION, BN_NULL_ARGUMENT, BN_OK, BN_STOP, BnLibraryDestructor, BnStringBytes,
+    HOST_STRING_MAX_BYTES, bn_ctx, bn_host_v1, bn_library_info, bn_report,
 };
 
 use super::{
-    bn_string_native_to_float, bn_string_native_to_int32, bn_string_native_to_int64,
-    bn_string_native_to_number_kind, bn_string_string_concat, bn_string_string_contains,
-    bn_string_string_destroy, bn_string_string_is_empty, bn_string_string_len,
-    bn_string_string_length, bn_string_string_native_char_at, bn_string_string_native_index_of,
-    bn_string_string_native_number_float, bn_string_string_native_number_int32,
-    bn_string_string_native_number_int64, bn_string_string_native_number_kind,
+    bn_string_string_concat, bn_string_string_destroy, bn_string_string_native_char_at,
     bn_string_string_native_tokenizer, bn_string_string_new, bn_string_string_to_lower,
     bn_string_string_to_string, bn_string_string_to_upper, bn_string_string_trim,
     bn_string_to_lower, bn_string_to_upper, bn_string_tokenizer_destroy,
     bn_string_tokenizer_native_next, bn_string_tokenizer_new, bn_string_tokenizer_reset,
 };
+
+#[path = "ffi_export_tests.rs"]
+mod exports;
+#[path = "ffi_tokenizer_tests.rs"]
+mod tokenizer;
+
+/// Calls each member that answers a plain value and gives the value, or the
+/// status of its stop; a stop leaves the out-slot at its initial value.
+macro_rules! answers {
+    ($($name:ident($($arg:ident: $ty:ty),*) -> $out:ty;)*) => {$(
+        fn $name(ctx: *const bn_ctx, $($arg: $ty),*) -> Result<$out, i32> {
+            let mut out = <$out>::default();
+            let status = super::$name(ctx, $($arg,)* &raw mut out);
+            if status == BN_OK {
+                return Ok(out);
+            }
+            assert!(out.to_ne_bytes().iter().all(|byte| *byte == 0));
+            Err(status)
+        }
+    )*};
+}
+
+answers! {
+    bn_string_native_to_float(text: *const c_char) -> f64;
+    bn_string_native_to_int32(text: *const c_char) -> i64;
+    bn_string_native_to_int64(text: *const c_char) -> i64;
+    bn_string_native_to_number_kind(text: *const c_char) -> i64;
+    bn_string_string_contains(handle: u64, needle: *const c_char) -> i32;
+    bn_string_string_is_empty(handle: u64) -> i32;
+    bn_string_string_len(handle: u64) -> i64;
+    bn_string_string_length(handle: u64) -> i64;
+    bn_string_string_native_index_of(handle: u64, needle: *const c_char) -> i64;
+    bn_string_string_native_number_float(handle: u64) -> f64;
+    bn_string_string_native_number_int32(handle: u64) -> i64;
+    bn_string_string_native_number_int64(handle: u64) -> i64;
+    bn_string_string_native_number_kind(handle: u64) -> i64;
+}
 
 struct AllocationProbe;
 
@@ -204,6 +236,47 @@ extern "C" fn stub_file_discard(_: *mut c_void, _: u64) -> i32 {
     HOST_ERR_INVALID_INPUT
 }
 
+extern "C" fn stub_path_authorize(_: *mut c_void, _: *const c_char, _: i32) -> i32 {
+    HOST_ERR_INVALID_INPUT
+}
+
+extern "C" fn stub_file_seek(_: *mut c_void, _: u64, _: i64, _: i32, _: *mut u64) -> i32 {
+    HOST_ERR_INVALID_INPUT
+}
+
+extern "C" fn stub_dir_create_all(_: *mut c_void, _: *const c_char) -> i32 {
+    HOST_ERR_INVALID_INPUT
+}
+
+extern "C" fn stub_file_create_staged(
+    _: *mut c_void,
+    _: *const c_char,
+    _: i32,
+    _: *mut u64,
+) -> i32 {
+    HOST_ERR_INVALID_INPUT
+}
+
+extern "C" fn stub_ffi_path(_: *mut c_void, _: u32, _: *mut *mut c_char) -> i32 {
+    HOST_ERR_INVALID_INPUT
+}
+
+extern "C" fn stub_copy_at_end(
+    _: *mut c_void,
+    _: Option<bn_provider_abi::abi_types::BnCopyEndAction>,
+    _: u64,
+) -> i32 {
+    HOST_ERR_INVALID_INPUT
+}
+
+extern "C" fn stub_program_directory(_: *mut c_void, _: *mut *mut c_char) -> i32 {
+    HOST_ERR_INVALID_INPUT
+}
+
+extern "C" fn stub_socket_place(_: *mut c_void) -> i32 {
+    HOST_ERR_INVALID_INPUT
+}
+
 fn minimal_host_table() -> bn_host_v1 {
     bn_host_v1 {
         abi_version: ABI_VERSION,
@@ -227,6 +300,15 @@ fn minimal_host_table() -> bn_host_v1 {
         file_read: stub_file_read,
         file_create_private: stub_file_create_private,
         file_discard: stub_file_discard,
+        path_authorize: stub_path_authorize,
+        file_seek: stub_file_seek,
+        dir_create_all: stub_dir_create_all,
+        file_create_staged: stub_file_create_staged,
+        ffi_path: stub_ffi_path,
+        copy_at_end: stub_copy_at_end,
+        program_directory: stub_program_directory,
+        socket_reserve: stub_socket_place,
+        socket_release: stub_socket_place,
     }
 }
 
@@ -236,6 +318,7 @@ fn empty_report() -> bn_report {
         operation: ptr::null_mut(),
         message: ptr::null_mut(),
         cause: ptr::null_mut(),
+        domain: ptr::null_mut(),
     }
 }
 
@@ -278,13 +361,11 @@ fn str_err_1_invalid_handle_stops_instead_of_reporting_absence_or_allocation() {
         BN_STOP
     );
     assert!(out.is_null());
-    assert_eq!(is_na, 1);
     assert_eq!(
         bn_string_tokenizer_native_next(&raw const ctx, 99, &raw mut out, &raw mut is_na),
         BN_STOP
     );
     assert!(out.is_null());
-    assert_eq!(is_na, 1);
 }
 
 #[test]
@@ -294,10 +375,14 @@ fn str_abi_1_successful_call_clears_previous_report() {
         operation: c"old operation".as_ptr().cast_mut(),
         message: c"old message".as_ptr().cast_mut(),
         cause: c"old cause".as_ptr().cast_mut(),
+        domain: c"old domain".as_ptr().cast_mut(),
     };
     let host = minimal_host_table();
     let ctx = make_ctx(&raw const host, &raw mut report);
-    let _ = bn_string_native_to_number_kind(&raw const ctx, ptr::null());
+    assert_eq!(
+        bn_string_native_to_number_kind(&raw const ctx, ptr::null()),
+        Ok(0)
+    );
     assert_eq!(
         report.code, BN_OK,
         "old report code must not survive a new call"
@@ -314,13 +399,13 @@ fn null_context_and_null_destructors_never_panic() {
     bn_string_tokenizer_destroy(ptr::null_mut());
     assert_eq!(
         bn_string_string_len(ptr::null(), 1),
-        0,
-        "null ctx returns 0 length"
+        Err(BN_STOP),
+        "null ctx stops"
     );
     assert_eq!(
         bn_string_native_to_number_kind(ptr::null(), ptr::null()),
-        0,
-        "null ctx returns NA kind"
+        Err(BN_STOP),
+        "null ctx stops"
     );
     let mut handle: u64 = 99;
     assert_eq!(
@@ -363,8 +448,8 @@ fn truncated_host_table_and_wrong_abi_are_refused() {
     let ctx_bad = make_ctx(&raw const wrong_abi_host, &raw mut report);
     assert_eq!(
         bn_string_native_to_number_kind(&raw const ctx_bad, ptr::null()),
-        0,
-        "wrong host ABI returns NA"
+        Err(BN_STOP),
+        "wrong host ABI stops"
     );
 }
 
@@ -453,7 +538,8 @@ fn abi_types_layout_matches_bn_abi_exactly() {
         code,
         operation,
         message,
-        cause
+        cause,
+        domain
     });
     assert_layout!(bn_library_info {
         abi_version,
@@ -481,6 +567,7 @@ fn abi_types_layout_matches_bn_abi_exactly() {
         file_read,
         file_create_private,
         file_discard,
+        path_authorize,
     });
 }
 
@@ -509,19 +596,19 @@ fn truncated_ctx_and_misaligned_pointers_fail_closed() {
     let misaligned_ctx = ptr::without_provenance::<bn_ctx>(1);
     assert_eq!(
         bn_string_string_len(misaligned_ctx, 1),
-        0,
-        "misaligned ctx returns 0"
+        Err(BN_STOP),
+        "misaligned ctx stops"
     );
     let misaligned_u64 = ptr::without_provenance_mut::<u64>(1);
     assert_eq!(
         bn_string_string_to_upper(short_ptr, 1, misaligned_u64),
-        BN_STOP,
+        BN_NULL_ARGUMENT,
         "misaligned out handle pointer rejected"
     );
     let misaligned_str = ptr::without_provenance_mut::<*mut c_char>(1);
     assert_eq!(
         bn_string_string_to_string(short_ptr, 1, misaligned_str),
-        BN_STOP,
+        BN_NULL_ARGUMENT,
         "misaligned out string pointer rejected"
     );
 }
@@ -691,7 +778,7 @@ fn truncated_host_table_covering_string_bytes_reads_slot_without_full_ref() {
     let ctx = make_ctx(&raw const host, &raw mut report);
     assert_eq!(
         bn_string_native_to_number_kind(&raw const ctx, ptr::null()),
-        1,
+        Ok(1),
         "truncated ABI-0 host table covering string_bytes still parses INT32 cleanly"
     );
 }
@@ -734,7 +821,7 @@ fn oversized_string_bytes_lengths_are_rejected_before_slicing() {
     let ctx_huge = make_ctx(&raw const host_huge, &raw mut report);
     assert_eq!(
         bn_string_native_to_number_kind(&raw const ctx_huge, ptr::null()),
-        0,
+        Err(BN_STOP),
         "byte_len > isize::MAX rejected safely"
     );
 
@@ -772,38 +859,38 @@ fn null_out_pointers_never_allocate_register_or_advance_tokenizer() {
 
     assert_eq!(
         bn_string_string_to_lower(&raw const ctx, 1, ptr::null_mut()),
-        BN_STOP
+        BN_NULL_ARGUMENT
     );
     assert_eq!(
         bn_string_string_to_upper(&raw const ctx, 1, ptr::null_mut()),
-        BN_STOP
+        BN_NULL_ARGUMENT
     );
     assert_eq!(
         bn_string_string_concat(&raw const ctx, 1, ptr::null(), ptr::null_mut()),
-        BN_STOP
+        BN_NULL_ARGUMENT
     );
     assert_eq!(
         bn_string_string_to_string(&raw const ctx, 1, ptr::null_mut()),
-        BN_STOP
+        BN_NULL_ARGUMENT
     );
 
     let mut out_str: *mut c_char = ptr::null_mut();
     let mut is_na: u8 = 0;
     assert_eq!(
         bn_string_string_native_char_at(&raw const ctx, 1, 0, &raw mut out_str, ptr::null_mut()),
-        BN_STOP
+        BN_NULL_ARGUMENT
     );
     assert_eq!(
         bn_string_string_native_char_at(&raw const ctx, 1, 0, ptr::null_mut(), &raw mut is_na),
-        BN_STOP
+        BN_NULL_ARGUMENT
     );
     assert_eq!(
         bn_string_tokenizer_native_next(&raw const ctx, 2, &raw mut out_str, ptr::null_mut()),
-        BN_STOP
+        BN_NULL_ARGUMENT
     );
     assert_eq!(
         bn_string_tokenizer_native_next(&raw const ctx, 2, ptr::null_mut(), &raw mut is_na),
-        BN_STOP
+        BN_NULL_ARGUMENT
     );
 
     assert_eq!(
@@ -828,593 +915,19 @@ fn null_out_pointers_never_allocate_register_or_advance_tokenizer() {
 
     assert_eq!(
         bn_string_string_is_empty(&raw const ctx, 1),
-        0,
+        Ok(0),
         "non-empty string returns FALSE (0)"
     );
     assert_eq!(
         bn_string_string_is_empty(&raw const ctx, 3),
-        1,
+        Ok(1),
         "empty string returns TRUE (1)"
     );
     assert_eq!(
         bn_string_string_is_empty(&raw const ctx, 99),
-        0,
-        "unknown handle fails closed to 0"
+        Err(BN_STOP),
+        "unknown handle stops"
     );
-}
-
-#[test]
-fn str_token_1_failed_host_allocation_preserves_next_token() {
-    let mut state = CountingHost {
-        arc_registrations: AtomicUsize::new(0),
-        string_allocs: AtomicUsize::new(0),
-        string_payload: StringValue::new("hello").unwrap_or_else(|_| unreachable!()),
-        empty_string_payload: StringValue::new("").unwrap_or_else(|_| unreachable!()),
-        tokenizer_payload: std::sync::Mutex::new(
-            TokenizerState::new("a,b", ",").unwrap_or_else(|_| unreachable!()),
-        ),
-    };
-    let mut host = minimal_host_table();
-    host.arc_resolve = resolve_counting_payload;
-    let mut report = empty_report();
-    let mut ctx = make_ctx(&raw const host, &raw mut report);
-    ctx.host_context = (&raw mut state).cast::<c_void>();
-    let mut out = ptr::null_mut();
-    let mut is_na = 0_u8;
-    assert_eq!(
-        bn_string_tokenizer_native_next(&raw const ctx, 2, &raw mut out, &raw mut is_na),
-        BN_STOP,
-        "failed string_new must stop"
-    );
-    assert!(out.is_null());
-    assert_eq!(is_na, 1);
-    assert_eq!(
-        state
-            .tokenizer_payload
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .next_token(),
-        Some("a"),
-        "failed allocation must leave the token available"
-    );
-}
-
-struct LockProbeHost {
-    tokenizer: std::sync::Mutex<TokenizerState>,
-    callback_unlocked: AtomicBool,
-}
-
-#[allow(unsafe_code, reason = "FFI regression reads its live host context")]
-extern "C" fn resolve_lock_probe(context: *mut c_void, _: u64, _: *const c_char) -> *mut c_void {
-    // SAFETY: the test keeps LockProbeHost alive for the entire native call.
-    let host = unsafe { &*context.cast::<LockProbeHost>() };
-    (&raw const host.tokenizer).cast_mut().cast::<c_void>()
-}
-
-#[allow(unsafe_code, reason = "FFI regression inspects its live host context")]
-extern "C" fn probe_string_new(
-    context: *mut c_void,
-    _: *const u8,
-    _: i64,
-    _: *mut *mut c_char,
-) -> i32 {
-    // SAFETY: the test keeps LockProbeHost alive for the entire native call.
-    let host = unsafe { &*context.cast::<LockProbeHost>() };
-    host.callback_unlocked
-        .store(host.tokenizer.try_lock().is_ok(), Ordering::SeqCst);
-    HOST_ERR_INVALID_INPUT
-}
-
-#[test]
-fn str_token_1_host_callback_runs_without_tokenizer_lock() {
-    let mut state = LockProbeHost {
-        tokenizer: std::sync::Mutex::new(
-            TokenizerState::new("a,b", ",").unwrap_or_else(|_| unreachable!()),
-        ),
-        callback_unlocked: AtomicBool::new(false),
-    };
-    let mut host = minimal_host_table();
-    host.arc_resolve = resolve_lock_probe;
-    host.string_new = probe_string_new;
-    let mut report = empty_report();
-    let mut ctx = make_ctx(&raw const host, &raw mut report);
-    ctx.host_context = (&raw mut state).cast::<c_void>();
-    let mut out = ptr::null_mut();
-    let mut is_na = 0_u8;
-    assert_eq!(
-        bn_string_tokenizer_native_next(&raw const ctx, 2, &raw mut out, &raw mut is_na),
-        BN_STOP
-    );
-    assert!(state.callback_unlocked.load(Ordering::SeqCst));
-    assert_eq!(
-        state
-            .tokenizer
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .next_token(),
-        Some("a")
-    );
-}
-
-struct ResettingHost {
-    tokenizer: std::sync::Mutex<TokenizerState>,
-    allocations: AtomicUsize,
-    releases: AtomicUsize,
-}
-
-#[allow(unsafe_code, reason = "FFI regression reads its live host context")]
-extern "C" fn resolve_resetting_host(
-    context: *mut c_void,
-    _: u64,
-    _: *const c_char,
-) -> *mut c_void {
-    // SAFETY: the test keeps ResettingHost alive for the entire native call.
-    let host = unsafe { &*context.cast::<ResettingHost>() };
-    (&raw const host.tokenizer).cast_mut().cast::<c_void>()
-}
-
-#[allow(unsafe_code, reason = "FFI regression allocates a real C string")]
-extern "C" fn resetting_string_new(
-    context: *mut c_void,
-    bytes: *const u8,
-    length: i64,
-    out: *mut *mut c_char,
-) -> i32 {
-    // SAFETY: the test keeps ResettingHost alive for the entire native call.
-    let host = unsafe { &*context.cast::<ResettingHost>() };
-    let Ok(count) = usize::try_from(length) else {
-        return HOST_ERR_INVALID_INPUT;
-    };
-    if bytes.is_null() || out.is_null() || count > HOST_STRING_MAX_BYTES {
-        return HOST_ERR_INVALID_INPUT;
-    }
-    // SAFETY: the provider passes `count` readable bytes from its live token.
-    let text = unsafe { std::slice::from_raw_parts(bytes, count) };
-    let Ok(value) = std::ffi::CString::new(text) else {
-        return HOST_ERR_INVALID_INPUT;
-    };
-    if host.allocations.fetch_add(1, Ordering::SeqCst) == 0 {
-        host.tokenizer
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .reset();
-    }
-    // SAFETY: `out` is a valid writable slot supplied by the provider.
-    unsafe { *out = value.into_raw() };
-    BN_OK
-}
-
-#[allow(unsafe_code, reason = "FFI regression releases the allocated C string")]
-extern "C" fn resetting_string_release(context: *mut c_void, value: *mut c_char) -> i32 {
-    // SAFETY: the test keeps ResettingHost alive for the entire native call.
-    let host = unsafe { &*context.cast::<ResettingHost>() };
-    if value.is_null() {
-        return HOST_ERR_INVALID_INPUT;
-    }
-    // SAFETY: `value` came from CString::into_raw in resetting_string_new.
-    drop(unsafe { std::ffi::CString::from_raw(value) });
-    host.releases.fetch_add(1, Ordering::SeqCst);
-    BN_OK
-}
-
-#[test]
-#[allow(
-    unsafe_code,
-    reason = "FFI regression reads and releases a host-owned C string"
-)]
-fn str_token_1_reset_during_allocation_retries_and_releases_old_token() {
-    let mut tokenizer = TokenizerState::new("a,b", ",").unwrap_or_else(|_| unreachable!());
-    assert_eq!(tokenizer.next_token(), Some("a"));
-    let mut state = ResettingHost {
-        tokenizer: std::sync::Mutex::new(tokenizer),
-        allocations: AtomicUsize::new(0),
-        releases: AtomicUsize::new(0),
-    };
-    let mut host = minimal_host_table();
-    host.arc_resolve = resolve_resetting_host;
-    host.string_new = resetting_string_new;
-    host.string_release = resetting_string_release;
-    let mut report = empty_report();
-    let mut ctx = make_ctx(&raw const host, &raw mut report);
-    ctx.host_context = (&raw mut state).cast::<c_void>();
-    let mut out = ptr::null_mut();
-    let mut is_na = 1_u8;
-    assert_eq!(
-        bn_string_tokenizer_native_next(&raw const ctx, 2, &raw mut out, &raw mut is_na),
-        BN_OK
-    );
-    assert_eq!(is_na, 0);
-    // SAFETY: the host callback allocated a valid NUL-terminated CString.
-    assert_eq!(unsafe { CStr::from_ptr(out) }.to_str(), Ok("a"));
-    assert_eq!(state.allocations.load(Ordering::SeqCst), 2);
-    assert_eq!(state.releases.load(Ordering::SeqCst), 1);
-    assert_eq!(resetting_string_release(ctx.host_context, out), BN_OK);
-    assert_eq!(state.releases.load(Ordering::SeqCst), 2);
-}
-
-#[test]
-fn misaligned_arc_payloads_and_zeroed_host_slots_fail_closed() {
-    extern "C" fn misaligned_resolve(_: *mut c_void, _: u64, _: *const c_char) -> *mut c_void {
-        ptr::without_provenance_mut::<c_void>(1)
-    }
-
-    #[repr(C, align(8))]
-    struct ZeroedHost {
-        abi_version: u32,
-        size: u32,
-        slots: [usize; 32],
-    }
-
-    // Misaligned payloads passed to destructors must be safe no-ops.
-    bn_string_string_destroy(ptr::without_provenance_mut::<c_void>(1));
-    bn_string_tokenizer_destroy(ptr::without_provenance_mut::<c_void>(1));
-
-    // Misaligned payload returned by arc_resolve must fail closed without UB.
-    let mut host = minimal_host_table();
-    host.arc_resolve = misaligned_resolve;
-    let mut report = empty_report();
-    let ctx = make_ctx(&raw const host, &raw mut report);
-    assert_eq!(bn_string_string_len(&raw const ctx, 1), 0);
-    assert_eq!(bn_string_string_is_empty(&raw const ctx, 1), 0);
-    bn_string_tokenizer_reset(&raw const ctx, 2);
-
-    // Zeroed bn_host_v1 slots with valid header must not dereference NULL fn pointers.
-    let zeroed = ZeroedHost {
-        abi_version: ABI_VERSION,
-        size: u32::try_from(size_of::<bn_host_v1>()).unwrap_or(0),
-        slots: [0; 32],
-    };
-    let mut report2 = empty_report();
-    let ctx2 = make_ctx((&raw const zeroed).cast::<bn_host_v1>(), &raw mut report2);
-    let mut handle = 99_u64;
-    assert_eq!(
-        bn_string_string_new(&raw const ctx2, ptr::null(), &raw mut handle),
-        BN_STOP
-    );
-    assert_eq!(handle, 0);
-    assert_eq!(bn_string_string_len(&raw const ctx2, 1), 0);
-    assert_eq!(bn_string_string_is_empty(&raw const ctx2, 1), 0);
-    handle = 99;
-    assert_eq!(
-        bn_string_string_native_tokenizer(&raw const ctx2, 1, ptr::null(), &raw mut handle),
-        BN_STOP
-    );
-    assert_eq!(handle, 0);
-}
-
-#[test]
-fn string_native_tokenizer_shares_arc_zero_copy_with_source_string() {
-    struct CaptureHost {
-        source: StringValue,
-        captured: *mut c_void,
-    }
-
-    extern "C" fn resolve_source(ctx: *mut c_void, handle: u64, _: *const c_char) -> *mut c_void {
-        if handle != 1 {
-            return ptr::null_mut();
-        }
-        #[allow(unsafe_code, reason = "test host context dereference")]
-        // SAFETY: test passes a live CaptureHost pointer in host_context.
-        let host = unsafe { &mut *ctx.cast::<CaptureHost>() };
-        (&raw mut host.source).cast::<c_void>()
-    }
-
-    extern "C" fn comma_bytes(
-        _: *mut c_void,
-        _: *const c_char,
-        out_bytes: *mut *const u8,
-        out_len: *mut u64,
-    ) -> i32 {
-        write_bytes_len(out_bytes, out_len, b",".as_ptr(), 1);
-        BN_OK
-    }
-
-    extern "C" fn capture_register(
-        ctx: *mut c_void,
-        _: *const c_char,
-        payload: *mut c_void,
-        _: Option<BnLibraryDestructor>,
-    ) -> u64 {
-        #[allow(unsafe_code, reason = "test host context dereference")]
-        // SAFETY: test passes a live CaptureHost pointer in host_context.
-        let host = unsafe { &mut *ctx.cast::<CaptureHost>() };
-        host.captured = payload;
-        77
-    }
-
-    let mut state = CaptureHost {
-        source: StringValue::new("alpha,beta,gamma").unwrap_or_else(|_| unreachable!()),
-        captured: ptr::null_mut(),
-    };
-    let mut host = minimal_host_table();
-    host.arc_resolve = resolve_source;
-    host.string_bytes = comma_bytes;
-    host.arc_register = capture_register;
-    let mut report = empty_report();
-    let mut ctx = make_ctx(&raw const host, &raw mut report);
-    ctx.host_context = (&raw mut state).cast::<c_void>();
-
-    let mut tok_handle = 0_u64;
-    assert_eq!(
-        bn_string_string_native_tokenizer(&raw const ctx, 1, ptr::null(), &raw mut tok_handle),
-        BN_OK
-    );
-    assert_eq!(tok_handle, 77, "zero-copy tokenizer registered");
-    assert!(!state.captured.is_null(), "captured tokenizer payload");
-
-    #[allow(
-        unsafe_code,
-        reason = "test reclaims captured Mutex<TokenizerState> box"
-    )]
-    // SAFETY: `capture_register` captured the Box::into_raw pointer created by bn_string.
-    let boxed = unsafe { Box::from_raw(state.captured.cast::<std::sync::Mutex<TokenizerState>>()) };
-    let mut tok = boxed
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let first_ptr = tok.next_token().map(str::as_ptr);
-    assert_eq!(
-        first_ptr,
-        Some(state.source.as_str().as_ptr()),
-        "token slice must point directly into StringValue's shared Arc<str> buffer (zero-copy)"
-    );
-    assert_eq!(tok.next_token(), Some("beta"));
-    assert_eq!(tok.next_token(), Some("gamma"));
-    assert_eq!(tok.next_token(), None);
-}
-
-#[allow(
-    unsafe_code,
-    reason = "reads static NUL-terminated provider diagnostic in FFI tests"
-)]
-fn report_message(report: &bn_report) -> &str {
-    assert!(!report.message.is_null(), "report message must be set");
-    // SAFETY: `record_stop` writes a static NUL-terminated C string into `report.message`.
-    unsafe { CStr::from_ptr(report.message) }
-        .to_str()
-        .unwrap_or_default()
-}
-
-extern "C" fn failing_string_bytes(
-    _: *mut c_void,
-    _: *const c_char,
-    out_bytes: *mut *const u8,
-    out_len: *mut u64,
-) -> i32 {
-    write_bytes_len(out_bytes, out_len, ptr::null(), 0);
-    HOST_ERR_INVALID_INPUT
-}
-
-#[test]
-fn module_to_number_exports_fail_closed_on_negative_inputs() {
-    let misaligned_ctx = ptr::without_provenance::<bn_ctx>(1);
-    assert_eq!(bn_string_native_to_number_kind(ptr::null(), ptr::null()), 0);
-    assert_eq!(bn_string_native_to_int32(ptr::null(), ptr::null()), 0);
-    assert_eq!(bn_string_native_to_int64(ptr::null(), ptr::null()), 0);
-    assert_eq!(
-        bn_string_native_to_float(ptr::null(), ptr::null()).to_bits(),
-        0.0_f64.to_bits()
-    );
-
-    assert_eq!(
-        bn_string_native_to_number_kind(misaligned_ctx, ptr::null()),
-        0
-    );
-    assert_eq!(bn_string_native_to_int32(misaligned_ctx, ptr::null()), 0);
-    assert_eq!(bn_string_native_to_int64(misaligned_ctx, ptr::null()), 0);
-    assert_eq!(
-        bn_string_native_to_float(misaligned_ctx, ptr::null()).to_bits(),
-        0.0_f64.to_bits()
-    );
-
-    for bad_string_bytes in [
-        invalid_utf8_bytes,
-        over_limit_string_bytes,
-        failing_string_bytes,
-        stub_string_bytes,
-    ] {
-        let mut host = minimal_host_table();
-        host.string_bytes = bad_string_bytes;
-        let mut report = empty_report();
-        let ctx = make_ctx(&raw const host, &raw mut report);
-        assert_eq!(
-            bn_string_native_to_number_kind(&raw const ctx, ptr::null()),
-            0
-        );
-        assert_eq!(bn_string_native_to_int32(&raw const ctx, ptr::null()), 0);
-        assert_eq!(bn_string_native_to_int64(&raw const ctx, ptr::null()), 0);
-        assert_eq!(
-            bn_string_native_to_float(&raw const ctx, ptr::null()).to_bits(),
-            0.0_f64.to_bits()
-        );
-    }
-
-    let mut wrong_abi_host = minimal_host_table();
-    wrong_abi_host.abi_version = ABI_VERSION + 1;
-    let mut report = empty_report();
-    let ctx_bad = make_ctx(&raw const wrong_abi_host, &raw mut report);
-    assert_eq!(
-        bn_string_native_to_int32(&raw const ctx_bad, ptr::null()),
-        0
-    );
-    assert_eq!(
-        bn_string_native_to_int64(&raw const ctx_bad, ptr::null()),
-        0
-    );
-    assert_eq!(
-        bn_string_native_to_float(&raw const ctx_bad, ptr::null()).to_bits(),
-        0.0_f64.to_bits()
-    );
-}
-
-#[test]
-fn string_query_and_number_exports_fail_closed_on_negative_inputs() {
-    let misaligned_ctx = ptr::without_provenance::<bn_ctx>(1);
-    for bad_ctx in [ptr::null(), misaligned_ctx] {
-        assert_eq!(bn_string_string_len(bad_ctx, 1), 0);
-        assert_eq!(bn_string_string_length(bad_ctx, 1), 0);
-        assert_eq!(bn_string_string_is_empty(bad_ctx, 1), 0);
-        assert_eq!(bn_string_string_contains(bad_ctx, 1, ptr::null()), 0);
-        assert_eq!(
-            bn_string_string_native_index_of(bad_ctx, 1, ptr::null()),
-            -1
-        );
-        assert_eq!(bn_string_string_native_number_kind(bad_ctx, 1), 0);
-        assert_eq!(bn_string_string_native_number_int32(bad_ctx, 1), 0);
-        assert_eq!(bn_string_string_native_number_int64(bad_ctx, 1), 0);
-        assert_eq!(
-            bn_string_string_native_number_float(bad_ctx, 1).to_bits(),
-            0.0_f64.to_bits()
-        );
-    }
-
-    let mut state = CountingHost {
-        arc_registrations: AtomicUsize::new(0),
-        string_allocs: AtomicUsize::new(0),
-        string_payload: StringValue::new("hello").unwrap_or_else(|_| unreachable!()),
-        empty_string_payload: StringValue::new("").unwrap_or_else(|_| unreachable!()),
-        tokenizer_payload: std::sync::Mutex::new(
-            TokenizerState::new("a,b", ",").unwrap_or_else(|_| unreachable!()),
-        ),
-    };
-    let mut host = minimal_host_table();
-    host.arc_resolve = resolve_counting_payload;
-    let mut report = empty_report();
-    let mut ctx = make_ctx(&raw const host, &raw mut report);
-    ctx.host_context = (&raw mut state).cast::<c_void>();
-
-    // Valid receiver sanity for length alias and non-numeric number conversions.
-    assert_eq!(bn_string_string_length(&raw const ctx, 1), 5);
-    assert_eq!(bn_string_string_native_number_kind(&raw const ctx, 1), 0);
-    assert_eq!(bn_string_string_native_number_int32(&raw const ctx, 1), 0);
-    assert_eq!(bn_string_string_native_number_int64(&raw const ctx, 1), 0);
-    assert_eq!(
-        bn_string_string_native_number_float(&raw const ctx, 1).to_bits(),
-        0.0_f64.to_bits()
-    );
-
-    // Invalid handle (99) fails closed across all query and number exports.
-    assert_eq!(bn_string_string_len(&raw const ctx, 99), 0);
-    assert_eq!(bn_string_string_length(&raw const ctx, 99), 0);
-    assert_eq!(bn_string_string_is_empty(&raw const ctx, 99), 0);
-    assert_eq!(
-        bn_string_string_contains(&raw const ctx, 99, ptr::null()),
-        0
-    );
-    assert_eq!(
-        bn_string_string_native_index_of(&raw const ctx, 99, ptr::null()),
-        -1
-    );
-    assert_eq!(bn_string_string_native_number_kind(&raw const ctx, 99), 0);
-    assert_eq!(bn_string_string_native_number_int32(&raw const ctx, 99), 0);
-    assert_eq!(bn_string_string_native_number_int64(&raw const ctx, 99), 0);
-    assert_eq!(
-        bn_string_string_native_number_float(&raw const ctx, 99).to_bits(),
-        0.0_f64.to_bits()
-    );
-
-    // Valid receiver + invalid needle (invalid UTF-8, >16 MiB, host error) fails closed.
-    for bad_needle in [
-        invalid_utf8_bytes,
-        over_limit_string_bytes,
-        failing_string_bytes,
-    ] {
-        host.string_bytes = bad_needle;
-        ctx.host = &raw const host;
-        assert_eq!(bn_string_string_contains(&raw const ctx, 1, ptr::null()), 0);
-        assert_eq!(
-            bn_string_string_native_index_of(&raw const ctx, 1, ptr::null()),
-            -1
-        );
-    }
-}
-
-extern "C" fn sep_invalid_utf8(
-    _: *mut c_void,
-    arg: *const c_char,
-    out_bytes: *mut *const u8,
-    out_len: *mut u64,
-) -> i32 {
-    if arg.is_null() {
-        write_bytes_len(out_bytes, out_len, b"hello".as_ptr(), 5);
-    } else {
-        write_bytes_len(out_bytes, out_len, b"\xff".as_ptr(), 1);
-    }
-    BN_OK
-}
-
-extern "C" fn sep_over_limit(
-    _: *mut c_void,
-    arg: *const c_char,
-    out_bytes: *mut *const u8,
-    out_len: *mut u64,
-) -> i32 {
-    if arg.is_null() {
-        write_bytes_len(out_bytes, out_len, b"hello".as_ptr(), 5);
-    } else {
-        write_bytes_len(
-            out_bytes,
-            out_len,
-            b"x".as_ptr(),
-            u64::try_from(HOST_STRING_MAX_BYTES + 1).unwrap_or(u64::MAX),
-        );
-    }
-    BN_OK
-}
-
-struct ExpandingHost {
-    dotted_upper: StringValue,
-    sharp_lower: StringValue,
-    near_limit: StringValue,
-}
-
-extern "C" fn resolve_expanding(ctx: *mut c_void, handle: u64, _: *const c_char) -> *mut c_void {
-    #[allow(unsafe_code, reason = "test host context dereference")]
-    // SAFETY: test keeps ExpandingHost alive for the entire native call.
-    let host = unsafe { &mut *ctx.cast::<ExpandingHost>() };
-    match handle {
-        1 => (&raw mut host.dotted_upper).cast::<c_void>(),
-        2 => (&raw mut host.sharp_lower).cast::<c_void>(),
-        3 => (&raw mut host.near_limit).cast::<c_void>(),
-        _ => ptr::null_mut(),
-    }
-}
-
-#[allow(
-    unsafe_code,
-    reason = "FFI regression allocates a C string and mutates tokenizer state"
-)]
-extern "C" fn always_resetting_string_new(
-    context: *mut c_void,
-    bytes: *const u8,
-    length: i64,
-    out: *mut *mut c_char,
-) -> i32 {
-    // SAFETY: the test keeps ResettingHost alive for the entire native call.
-    let host = unsafe { &*context.cast::<ResettingHost>() };
-    let Ok(count) = usize::try_from(length) else {
-        return HOST_ERR_INVALID_INPUT;
-    };
-    if bytes.is_null() || out.is_null() || count > HOST_STRING_MAX_BYTES {
-        return HOST_ERR_INVALID_INPUT;
-    }
-    // SAFETY: the provider passes `count` readable bytes from its live token.
-    let text = unsafe { std::slice::from_raw_parts(bytes, count) };
-    let Ok(value) = std::ffi::CString::new(text) else {
-        return HOST_ERR_INVALID_INPUT;
-    };
-    let attempt = host.allocations.fetch_add(1, Ordering::SeqCst);
-    let mut tok = host
-        .tokenizer
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if attempt % 2 == 0 {
-        let _ = tok.next_token();
-    } else {
-        tok.reset();
-    }
-    // SAFETY: `out` is a valid writable slot supplied by the provider.
-    unsafe { *out = value.into_raw() };
-    BN_OK
 }
 
 fn new_counting_host() -> CountingHost {
@@ -1429,300 +942,14 @@ fn new_counting_host() -> CountingHost {
     }
 }
 
-#[test]
-fn handle_returning_exports_reject_null_ctx_out_and_handles() {
-    let mut state = new_counting_host();
-    let mut host = minimal_host_table();
-    host.arc_resolve = resolve_counting_payload;
-    let mut report = empty_report();
-    let mut ctx = make_ctx(&raw const host, &raw mut report);
-    ctx.host_context = (&raw mut state).cast::<c_void>();
-
-    let null_ctx_calls: [fn(*mut u64) -> i32; 5] = [
-        |o| bn_string_string_to_lower(ptr::null(), 1, o),
-        |o| bn_string_string_to_upper(ptr::null(), 1, o),
-        |o| bn_string_string_trim(ptr::null(), 1, o),
-        |o| bn_string_string_native_tokenizer(ptr::null(), 1, ptr::null(), o),
-        |o| bn_string_tokenizer_new(ptr::null(), ptr::null(), ptr::null(), o),
-    ];
-    for call in null_ctx_calls {
-        let mut out = 77_u64;
-        assert_eq!(call(&raw mut out), BN_STOP);
-        assert_eq!(out, 0);
-    }
-
-    let misaligned_u64 = ptr::without_provenance_mut::<u64>(1);
-    let out_calls: [fn(&bn_ctx, *mut u64) -> i32; 7] = [
-        |c, o| bn_string_string_new(c, ptr::null(), o),
-        |c, o| bn_string_string_to_lower(c, 1, o),
-        |c, o| bn_string_string_to_upper(c, 1, o),
-        |c, o| bn_string_string_concat(c, 1, ptr::null(), o),
-        |c, o| bn_string_string_trim(c, 1, o),
-        |c, o| bn_string_string_native_tokenizer(c, 1, ptr::null(), o),
-        |c, o| bn_string_tokenizer_new(c, ptr::null(), ptr::null(), o),
-    ];
-    for bad_out in [ptr::null_mut(), misaligned_u64] {
-        for call in out_calls {
-            assert_eq!(call(&ctx, bad_out), BN_STOP);
-            assert_eq!(report_message(&report), "LIBRARY_CONTRACT_BROKEN");
-        }
-    }
-
-    let handle_calls: [fn(&bn_ctx, u64, *mut u64) -> i32; 5] = [
-        |c, h, o| bn_string_string_to_lower(c, h, o),
-        |c, h, o| bn_string_string_to_upper(c, h, o),
-        |c, h, o| bn_string_string_trim(c, h, o),
-        |c, h, o| bn_string_string_concat(c, h, ptr::null(), o),
-        |c, h, o| bn_string_string_native_tokenizer(c, h, ptr::null(), o),
-    ];
-    for handle in [99_u64, 1_u64] {
-        for call in handle_calls {
-            let mut out = 77_u64;
-            assert_eq!(call(&ctx, handle, &raw mut out), BN_STOP);
-            assert_eq!(out, 0);
-            assert_eq!(report_message(&report), "LIBRARY_CONTRACT_BROKEN");
-        }
-    }
-}
-
-#[test]
-fn handle_returning_exports_distinguish_utf8_and_limit_failures() {
-    let mut state = new_counting_host();
-    let mut host = minimal_host_table();
-    host.arc_resolve = resolve_counting_payload;
-    let mut report = empty_report();
-    let mut ctx = make_ctx(&raw const host, &raw mut report);
-    ctx.host_context = (&raw mut state).cast::<c_void>();
-
-    let bad_inputs: [(BnStringBytes, &str); 2] = [
-        (invalid_utf8_bytes, "LIBRARY_CONTRACT_BROKEN"),
-        (over_limit_string_bytes, "ALLOCATION_TOO_LARGE"),
-    ];
-    let text_calls: [fn(&bn_ctx, *mut u64) -> i32; 3] = [
-        |c, o| bn_string_string_new(c, ptr::null(), o),
-        |c, o| bn_string_string_native_tokenizer(c, 1, ptr::null(), o),
-        |c, o| bn_string_tokenizer_new(c, ptr::null(), ptr::null(), o),
-    ];
-    for (bad_fn, expected_diag) in bad_inputs {
-        host.string_bytes = bad_fn;
-        ctx.host = &raw const host;
-        for call in text_calls {
-            let mut out = 77_u64;
-            assert_eq!(call(&ctx, &raw mut out), BN_STOP);
-            assert_eq!(out, 0);
-            assert_eq!(report_message(&report), expected_diag);
-        }
-    }
-
-    let sep_tag = c"sep".as_ptr();
-    let sep_cases: [(BnStringBytes, &str); 2] = [
-        (sep_invalid_utf8, "LIBRARY_CONTRACT_BROKEN"),
-        (sep_over_limit, "ALLOCATION_TOO_LARGE"),
-    ];
-    for (sep_fn, expected_diag) in sep_cases {
-        host.string_bytes = sep_fn;
-        ctx.host = &raw const host;
-        let mut out = 77_u64;
-        assert_eq!(
-            bn_string_tokenizer_new(&raw const ctx, ptr::null(), sep_tag, &raw mut out),
-            BN_STOP
-        );
-        assert_eq!(out, 0);
-        assert_eq!(report_message(&report), expected_diag);
-    }
-
-    let mut expanding = ExpandingHost {
-        dotted_upper: StringValue::new(&"\u{0130}".repeat((HOST_STRING_MAX_BYTES / 3) + 1))
-            .unwrap_or_else(|_| unreachable!()),
-        sharp_lower: StringValue::new(&"\u{0390}".repeat((HOST_STRING_MAX_BYTES / 6) + 1))
-            .unwrap_or_else(|_| unreachable!()),
-        near_limit: StringValue::new(&"a".repeat(HOST_STRING_MAX_BYTES))
-            .unwrap_or_else(|_| unreachable!()),
-    };
-    host.arc_resolve = resolve_expanding;
-    host.string_bytes = stub_string_bytes;
-    ctx.host = &raw const host;
-    ctx.host_context = (&raw mut expanding).cast::<c_void>();
-
-    let limit_calls: [fn(&bn_ctx, *mut u64) -> i32; 3] = [
-        |c, o| bn_string_string_to_lower(c, 1, o),
-        |c, o| bn_string_string_to_upper(c, 2, o),
-        |c, o| bn_string_string_concat(c, 3, ptr::null(), o),
-    ];
-    for call in limit_calls {
-        let mut out = 77_u64;
-        assert_eq!(call(&ctx, &raw mut out), BN_STOP);
-        assert_eq!(out, 0);
-        assert_eq!(report_message(&report), "ALLOCATION_TOO_LARGE");
-    }
-}
-
-#[test]
-fn string_out_exports_and_reset_negative_paths_fail_closed() {
-    let mut state = new_counting_host();
-    let mut host = minimal_host_table();
-    host.arc_resolve = resolve_counting_payload;
-    let mut report = empty_report();
-    let mut ctx = make_ctx(&raw const host, &raw mut report);
-    ctx.host_context = (&raw mut state).cast::<c_void>();
-
-    let misaligned_str = ptr::without_provenance_mut::<*mut c_char>(1);
-    let mut out_str: *mut c_char = ptr::without_provenance_mut::<c_char>(8);
-    let mut is_na: u8;
-
-    assert_eq!(
-        bn_string_string_to_string(ptr::null(), 1, &raw mut out_str),
-        BN_STOP
-    );
-    assert!(out_str.is_null());
-
-    for handle in [99_u64, 1_u64] {
-        out_str = ptr::without_provenance_mut::<c_char>(8);
-        assert_eq!(
-            bn_string_string_to_string(&raw const ctx, handle, &raw mut out_str),
-            BN_STOP
-        );
-        assert!(out_str.is_null());
-        assert_eq!(report_message(&report), "LIBRARY_CONTRACT_BROKEN");
-    }
-
-    out_str = ptr::without_provenance_mut::<c_char>(8);
-    is_na = 0;
-    assert_eq!(
-        bn_string_string_native_char_at(ptr::null(), 1, 0, &raw mut out_str, &raw mut is_na),
-        BN_STOP
-    );
-    assert!(out_str.is_null());
-    assert_eq!(is_na, 1);
-
-    is_na = 0;
-    assert_eq!(
-        bn_string_string_native_char_at(&raw const ctx, 1, 0, misaligned_str, &raw mut is_na),
-        BN_STOP
-    );
-    assert_eq!(is_na, 1);
-    assert_eq!(report_message(&report), "LIBRARY_CONTRACT_BROKEN");
-
-    for oob in [-1, 5] {
-        out_str = ptr::without_provenance_mut::<c_char>(8);
-        is_na = 0;
-        assert_eq!(
-            bn_string_string_native_char_at(
-                &raw const ctx,
-                1,
-                oob,
-                &raw mut out_str,
-                &raw mut is_na
-            ),
-            BN_OK
-        );
-        assert!(out_str.is_null());
-        assert_eq!(is_na, 1);
-        assert_eq!(report.code, BN_OK);
-    }
-
-    out_str = ptr::without_provenance_mut::<c_char>(8);
-    is_na = 0;
-    assert_eq!(
-        bn_string_string_native_char_at(&raw const ctx, 1, 0, &raw mut out_str, &raw mut is_na),
-        BN_STOP
-    );
-    assert!(out_str.is_null());
-    assert_eq!(is_na, 1);
-    assert_eq!(report_message(&report), "LIBRARY_CONTRACT_BROKEN");
-
-    bn_string_tokenizer_reset(ptr::null(), 2);
-    bn_string_tokenizer_reset(&raw const ctx, 99);
-
-    out_str = ptr::without_provenance_mut::<c_char>(8);
-    is_na = 0;
-    assert_eq!(
-        bn_string_tokenizer_native_next(ptr::null(), 2, &raw mut out_str, &raw mut is_na),
-        BN_STOP
-    );
-    assert!(out_str.is_null());
-    assert_eq!(is_na, 1);
-
-    is_na = 0;
-    assert_eq!(
-        bn_string_tokenizer_native_next(&raw const ctx, 2, misaligned_str, &raw mut is_na),
-        BN_STOP
-    );
-    assert_eq!(is_na, 1);
-    assert_eq!(report_message(&report), "LIBRARY_CONTRACT_BROKEN");
-}
-
-#[test]
-fn tokenizer_next_retry_exhaustion_stops_and_releases_strings() {
-    let mut retry_state = ResettingHost {
-        tokenizer: std::sync::Mutex::new(
-            TokenizerState::new("a,b", ",").unwrap_or_else(|_| unreachable!()),
-        ),
-        allocations: AtomicUsize::new(0),
-        releases: AtomicUsize::new(0),
-    };
-    let mut retry_host = minimal_host_table();
-    retry_host.arc_resolve = resolve_resetting_host;
-    retry_host.string_new = always_resetting_string_new;
-    retry_host.string_release = resetting_string_release;
-    let mut retry_report = empty_report();
-    let mut retry_ctx = make_ctx(&raw const retry_host, &raw mut retry_report);
-    retry_ctx.host_context = (&raw mut retry_state).cast::<c_void>();
-
-    let mut out_str = ptr::without_provenance_mut::<c_char>(8);
-    let mut is_na = 0_u8;
-    assert_eq!(
-        bn_string_tokenizer_native_next(&raw const retry_ctx, 2, &raw mut out_str, &raw mut is_na),
-        BN_STOP
-    );
-    assert!(out_str.is_null());
-    assert_eq!(is_na, 1);
-    assert_eq!(report_message(&retry_report), "LIBRARY_CONTRACT_BROKEN");
-    assert_eq!(
-        retry_state.allocations.load(Ordering::SeqCst),
-        super::TOKEN_COMMIT_RETRIES
-    );
-    assert_eq!(
-        retry_state.releases.load(Ordering::SeqCst),
-        super::TOKEN_COMMIT_RETRIES,
-        "every uncommitted host string must be released on retry exhaustion"
-    );
-}
-
-#[test]
-fn str_case_3_module_case_exports_fail_closed_on_negative_inputs() {
-    let host = minimal_host_table();
-    let mut report = empty_report();
-    let ctx = make_ctx(&raw const host, &raw mut report);
-    let misaligned_str = ptr::without_provenance_mut::<*mut c_char>(1);
-    let exports: [extern "C" fn(*const bn_ctx, *const c_char, *mut *mut c_char) -> i32; 2] =
-        [bn_string_to_lower, bn_string_to_upper];
-    for export in exports {
-        let mut out_str: *mut c_char = ptr::without_provenance_mut::<c_char>(8);
-        assert_eq!(
-            export(ptr::null(), c"Ab".as_ptr(), &raw mut out_str),
-            BN_STOP
-        );
-        assert!(out_str.is_null());
-
-        assert_eq!(
-            export(&raw const ctx, c"Ab".as_ptr(), misaligned_str),
-            BN_STOP
-        );
-        assert_eq!(report_message(&report), "LIBRARY_CONTRACT_BROKEN");
-
-        assert_eq!(
-            export(&raw const ctx, c"Ab".as_ptr(), ptr::null_mut()),
-            BN_STOP
-        );
-        assert_eq!(report_message(&report), "LIBRARY_CONTRACT_BROKEN");
-
-        out_str = ptr::without_provenance_mut::<c_char>(8);
-        assert_eq!(
-            export(&raw const ctx, ptr::null(), &raw mut out_str),
-            BN_STOP
-        );
-        assert!(out_str.is_null());
-        assert_eq!(report_message(&report), "LIBRARY_CONTRACT_BROKEN");
-    }
+#[allow(
+    unsafe_code,
+    reason = "reads static NUL-terminated provider diagnostic in FFI tests"
+)]
+fn report_message(report: &bn_report) -> &str {
+    assert!(!report.message.is_null(), "report message must be set");
+    // SAFETY: `record_stop` writes a static NUL-terminated C string into `report.message`.
+    unsafe { CStr::from_ptr(report.message) }
+        .to_str()
+        .unwrap_or_default()
 }

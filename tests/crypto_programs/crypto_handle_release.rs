@@ -105,7 +105,7 @@ fn crypto_cases() -> [(&'static str, String, i64, bool); 9] {
         (
             "key",
             "FUNCTION Once(text AS STRING) AS INTEGER\n    \
-             LET value AS Crypto.Key OR Error = Crypto.GenerateKey(Crypto.ALG_AES_GCM_256)\n    \
+             LET value AS Crypto.Key OR Error = Crypto.GenerateKey(Crypto.Alg.AES_256_GCM)\n    \
              IF value IS Error THEN\n        STOP 1\n    END IF\n    \
              RETURN value.Length()\nEND FUNCTION\n"
                 .to_string(),

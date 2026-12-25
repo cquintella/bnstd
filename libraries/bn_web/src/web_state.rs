@@ -319,6 +319,11 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
+mod cookie_date;
+mod cookie_jar;
+
+pub use cookie_jar::CookieJar;
+
 use crate::web_error::WebFailure;
 
 use ring::rand::{SecureRandom, SystemRandom};
@@ -361,9 +366,6 @@ pub struct CookieOptions {
     pub same_site: SameSite,
 }
 
-type CookieKey = (String, String, String);
-type CookieEntry = (String, Option<Instant>, CookieOptions);
-
 impl Default for CookieOptions {
     fn default() -> Self {
         Self {
@@ -372,6 +374,46 @@ impl Default for CookieOptions {
             same_site: SameSite::Lax,
         }
     }
+}
+
+/// The most bytes of the name and of the value of a cookie a program sets.
+const COOKIE_NAME_BYTES: usize = 128;
+const COOKIE_VALUE_BYTES: usize = 4096;
+
+/// Whether `text` ends neither its part of a cookie nor the header that holds it.
+fn fits_in_cookie(text: &str) -> bool {
+    !text
+        .bytes()
+        .any(|byte| (byte < 0x20 && byte != b'\t') || byte == 0x7f || byte == b';')
+}
+
+/// Checks the parts of a cookie a program sets, in a response or in a jar.
+///
+/// # Errors
+///
+/// `InvalidCookieBounds` for an empty or too long part, or one with a character
+/// that would end it.
+fn check_cookie(
+    name: &str,
+    value: &str,
+    domain: Option<&str>,
+    path: &str,
+) -> Result<(), WebFailure> {
+    let is_token = !name.is_empty()
+        && name.len() <= COOKIE_NAME_BYTES
+        && !name
+            .bytes()
+            .any(|byte| byte <= 0x20 || byte >= 0x7f || byte == b'=' || byte == b';');
+    let is_named = |text: &str| !text.is_empty() && fits_in_cookie(text);
+    if is_token
+        && value.len() <= COOKIE_VALUE_BYTES
+        && fits_in_cookie(value)
+        && is_named(path)
+        && domain.is_none_or(is_named)
+    {
+        return Ok(());
+    }
+    Err(WebFailure::InvalidCookieBounds)
 }
 
 impl CookieOptions {
@@ -403,37 +445,9 @@ impl CookieOptions {
         max_age: Option<Duration>,
     ) -> Result<String, WebFailure> {
         use std::fmt::Write;
-        if name.is_empty()
-            || name.len() > 128
-            || name
-                .bytes()
-                .any(|b| b <= 0x20 || b >= 0x7f || b == b'=' || b == b';')
-        {
-            return Err(WebFailure::InvalidCookieBounds);
-        }
-        if value.len() > 4096
-            || value
-                .bytes()
-                .any(|b| (b < 0x20 && b != b'\t') || b == 0x7f || b == b';')
-        {
-            return Err(WebFailure::InvalidCookieBounds);
-        }
-        if path.is_empty()
-            || path
-                .bytes()
-                .any(|b| (b < 0x20 && b != b'\t') || b == 0x7f || b == b';')
-        {
-            return Err(WebFailure::InvalidCookieBounds);
-        }
+        check_cookie(name, value, domain, path)?;
         let mut out = format!("{name}={value}; Path={path}");
         if let Some(domain) = domain {
-            if domain.is_empty()
-                || domain
-                    .bytes()
-                    .any(|b| (b < 0x20 && b != b'\t') || b == 0x7f || b == b';')
-            {
-                return Err(WebFailure::InvalidCookieBounds);
-            }
             out.push_str("; Domain=");
             out.push_str(domain);
         }
@@ -452,105 +466,6 @@ impl CookieOptions {
             SameSite::None => out.push_str("; SameSite=None"),
         }
         Ok(out)
-    }
-}
-
-#[derive(Debug)]
-pub struct CookieJar {
-    values: HashMap<CookieKey, CookieEntry>,
-}
-
-impl Default for CookieJar {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl CookieJar {
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            values: HashMap::new(),
-        }
-    }
-    pub fn set(
-        &mut self,
-        name: &str,
-        value: &str,
-        domain: &str,
-        path: &str,
-        max_age: Duration,
-    ) -> Result<(), WebFailure> {
-        self.set_with_options(name, value, domain, path, max_age, CookieOptions::default())
-    }
-    pub fn set_with_options(
-        &mut self,
-        name: &str,
-        value: &str,
-        domain: &str,
-        path: &str,
-        max_age: Duration,
-        options: CookieOptions,
-    ) -> Result<(), WebFailure> {
-        if name.is_empty()
-            || name.len() > 128
-            || value.len() > 4096
-            || domain.is_empty()
-            || path.is_empty()
-        {
-            return Err(WebFailure::InvalidCookieBounds);
-        }
-        let key = (name.into(), domain.to_ascii_lowercase(), path.into());
-        if max_age.is_zero() {
-            self.values.remove(&key);
-            return Ok(());
-        }
-        self.values
-            .insert(key, (value.into(), Some(Instant::now() + max_age), options));
-        Ok(())
-    }
-    pub fn get(&mut self, name: &str, domain: &str, path: &str) -> Option<String> {
-        let domain = domain.to_ascii_lowercase();
-        let key = self
-            .values
-            .keys()
-            .filter(|(cookie_name, cookie_domain, cookie_path)| {
-                cookie_name == name
-                    && (cookie_domain == &domain || domain.ends_with(&format!(".{cookie_domain}")))
-                    && (cookie_path == "/"
-                        || path == cookie_path
-                        || path.starts_with(&format!("{cookie_path}/")))
-            })
-            .max_by_key(|(_, _, cookie_path)| cookie_path.len())
-            .cloned()?;
-        let expired = self
-            .values
-            .get(&key)
-            .is_some_and(|(_, expiry, _)| expiry.is_some_and(|time| Instant::now() >= time));
-        if expired {
-            self.values.remove(&key);
-            None
-        } else {
-            self.values.get(&key).map(|(value, _, _)| value.clone())
-        }
-    }
-    #[cfg(test)]
-    pub(crate) fn options(&self, name: &str, domain: &str, path: &str) -> Option<CookieOptions> {
-        self.values
-            .get(&(name.into(), domain.to_ascii_lowercase(), path.into()))
-            .map(|(_, _, options)| *options)
-    }
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.values.len()
-    }
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.values.is_empty()
-    }
-    pub fn delete(&mut self, name: &str, domain: &str, path: &str) {
-        self.values
-            .remove(&(name.into(), domain.to_ascii_lowercase(), path.into()));
     }
 }
 
@@ -630,7 +545,9 @@ impl SessionStore {
     }
 }
 
-pub(crate) fn new_session_id(provider: &impl EntropyProvider) -> Result<String, WebFailure> {
+pub(crate) fn new_session_id(
+    provider: &(impl EntropyProvider + ?Sized),
+) -> Result<String, WebFailure> {
     let mut bytes = [0_u8; 16];
     provider.fill(&mut bytes).map_err(|EntropyUnavailable| {
         WebFailure::Unavailable("session entropy provider failed".into())
@@ -733,6 +650,41 @@ fn contains(network: IpAddr, prefix: u8, address: IpAddr) -> bool {
     }
 }
 
+/// Where the first tag that begins with `tag` (`<p` or `</p`) starts in `lower`,
+/// from `from` on, and where it ends, past its `>`: the name must end there, so
+/// `<pre>` is no `<p`. The end is `None` when the tag never closes.
+fn find_tag(lower: &str, tag: &str, from: usize) -> Option<(usize, Option<usize>)> {
+    lower[from..].match_indices(tag).find_map(|(offset, _)| {
+        let start = from + offset;
+        let rest = &lower[start + tag.len()..];
+        let is_whole =
+            rest.starts_with(|next: char| next.is_ascii_whitespace() || "/>".contains(next));
+        is_whole.then(|| {
+            let end = rest.find('>').map(|end| start + tag.len() + end + 1);
+            (start, end)
+        })
+    })
+}
+
+/// `html` without its `script` elements, read once from start to end. One without
+/// an end tag runs to the end of the document.
+fn without_scripts(html: &str) -> String {
+    // ASCII case only, so both texts have the same byte positions.
+    let lower = html.to_ascii_lowercase();
+    let mut kept = String::with_capacity(html.len());
+    let mut from = 0;
+    while let Some((start, opened)) = find_tag(&lower, "<script", from) {
+        kept.push_str(&html[from..start]);
+        let closed = opened.and_then(|end| find_tag(&lower, "</script", end));
+        let Some((_, Some(end))) = closed else {
+            return kept;
+        };
+        from = end;
+    }
+    kept.push_str(&html[from..]);
+    kept
+}
+
 #[derive(Debug)]
 pub struct Scraper {
     html: String,
@@ -746,11 +698,9 @@ impl Scraper {
         }
     }
     pub fn parse(html: &str) -> Result<Self, WebFailure> {
-        if html.len() > 8 * 1024 * 1024 {
-            return Err(WebFailure::BodyLimitExceeded(
-                "scripts are not allowed".into(),
-            ));
-        }
+        let mut budget = crate::web::input_budget();
+        budget.take_bytes(html.len())?;
+        crate::web::html_nesting::check(html, &mut budget)?;
         Ok(Self { html: html.into() })
     }
     pub fn text(&self, selector: &str) -> Result<String, WebFailure> {
@@ -763,25 +713,13 @@ impl Scraper {
         {
             return Err(WebFailure::UnsupportedSelector(selector.into()));
         }
-        let mut source = self.html.clone();
-        while let Some(start) = source.to_ascii_lowercase().find("<script") {
-            let Some(end) = source[start..].to_ascii_lowercase().find("</script>") else {
-                source.truncate(start);
-                break;
-            };
-            source.replace_range(start..start + end + 9, "");
-        }
-        let open = format!("<{}", selector.to_ascii_lowercase());
-        let close = format!("</{}>", selector.to_ascii_lowercase());
+        let source = without_scripts(&self.html);
+        let name = selector.to_ascii_lowercase();
         let lower = source.to_ascii_lowercase();
-        let start = lower.find(&open).ok_or(WebFailure::SelectorNoMatch)?;
-        let content_start = source[start..]
-            .find('>')
-            .map(|offset| start + offset + 1)
-            .ok_or(WebFailure::MalformedHtml)?;
-        let end = lower[content_start..]
-            .find(&close)
-            .map(|offset| content_start + offset)
+        let (_, opened) =
+            find_tag(&lower, &format!("<{name}"), 0).ok_or(WebFailure::SelectorNoMatch)?;
+        let content_start = opened.ok_or(WebFailure::MalformedHtml)?;
+        let (end, _) = find_tag(&lower, &format!("</{name}"), content_start)
             .ok_or(WebFailure::MalformedHtml)?;
         let source = &source[content_start..end];
         let mut out = String::new();

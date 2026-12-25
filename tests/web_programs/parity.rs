@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-use super::support::{TestDir, bnc, bni, dual_parity, workspace_root};
+use super::support::{TestDir, bnc, bni, dual_parity};
 use std::fs;
 use std::process::Command;
 
@@ -21,18 +21,14 @@ fn bnweb_s6_parity_fixtures_pass_both_interpreter_and_native() {
             "201 BasicNext FALSE\n",
         ),
         ("tests/grammar/valid/bnweb-server.bn", "201\nstopped\n"),
-        ("tests/grammar/valid/bnweb-tls.bn", "tls-error 1\n"),
+        ("tests/grammar/valid/bnweb-tls.bn", "tls-error 16\n"),
         (
             "tests/grammar/valid/bnweb-client.bn",
-            "abc 1\nsession-data\nBNWeb Hello World\nFALSE\n",
+            "abc 1\nsession-data\nBNWeb Hello World\n",
         ),
         (
             "tests/grammar/valid/bnweb-errors.bn",
             "late-error: TRUE\nunstarted-stop-error: TRUE\n",
-        ),
-        (
-            "tests/grammar/valid/bnweb-policy.bn",
-            "policy-error: FALSE\negress-denied: TRUE 7\n",
         ),
     ];
 
@@ -86,13 +82,13 @@ fn http_client_logs_the_request_on_both_backends() {
 IMPORT BNLog AS Log
 IMPORT HOST.FileSystem AS FS
 FUNCTION Start() AS VOID
-LET made AS Log.Logger OR Error = Log.Logger.New("client", "JSON", "{log}")
+LET made AS Log.Logger OR Error = Log.Logger.ToFile("client", "localhost", Log.FORMAT_SYSLOG, "{log}")
 IF made IS Error THEN
 PRINT "logger-error"
 STOP 1
 END IF
 LET logger AS Log.Logger = made
-LET level AS VOID OR Error = logger.SetLevel(Log.Level.HTTP)
+LET options AS VOID OR Error = logger.SetSyslogOptions(1, 32473, FALSE)
 LET clientResult AS Web.Client OR Error = Web.Client.New(logger)
 IF clientResult IS Error THEN
 PRINT "client-error"
@@ -105,7 +101,7 @@ PRINT "err"
 ELSE
 PRINT "ok"
 END IF
-LET flushed AS VOID OR Error = logger.Flush(1000)
+LET flushed AS VOID OR Error = logger.Close()
 END FUNCTION
 "#
             ),
@@ -142,15 +138,11 @@ END FUNCTION
         );
         let log_text = fs::read_to_string(&log_path).unwrap_or_default();
         assert!(
-            log_text.contains("\"http.method\":\"GET\""),
+            log_text.contains("\"GET /item HTTP/1.1\" "),
             "{backend} stdout {stdout} log {log_text}"
         );
         assert!(
-            log_text.contains("\"http.path\":\"/item\""),
-            "{backend} log {log_text}"
-        );
-        assert!(
-            log_text.contains("\"http.duration_ms\":"),
+            log_text.contains("[http@32473 duration_ms=\""),
             "{backend} log {log_text}"
         );
         assert!(!log_text.contains("token"), "{backend} log {log_text}");
@@ -161,16 +153,16 @@ END FUNCTION
         );
         if stdout.contains("ok") {
             assert!(
-                log_text.contains("\"http.status\":\"200\""),
+                log_text.contains("HTTP/1.1\" 200 2 "),
                 "{backend} log {log_text}"
             );
             assert!(
-                log_text.contains("\"http.header.content-type\":\"text/plain\""),
+                log_text.contains("header=\"content-type: text/plain\""),
                 "{backend} log {log_text}"
             );
         } else {
             assert!(
-                log_text.contains("\"http.status\":\"0\""),
+                log_text.contains("HTTP/1.1\" - - "),
                 "{backend} stdout {stdout} log {log_text}"
             );
         }
@@ -193,35 +185,6 @@ fn web_errors_produce_specified_codes() {
          TRUE BNWeb.Scraper.Text\n\
          TRUE BNWeb.SessionStore.Create\n\
          TRUE BNWeb.Response.Write\n\
-         TRUE BNWeb.Response.Write\n\
-         TRUE BNWeb.Client.RequestWithPolicy\n",
-    );
-}
-
-/// A `BNWeb` member the descriptor does not serve is refused by `bnc` at the
-/// call, not at the enclosing `FUNCTION`, and the message names the member.
-#[test]
-fn web_unserved_member_is_refused_at_its_call_on_bnc() {
-    let path = workspace_root().join("tests/host/web_unserved_member.bn");
-    let compile = bnc()
-        .args(["--no-log".as_ref(), path.as_os_str()])
-        .output()
-        .expect("run bnc");
-    assert_eq!(compile.status.code(), Some(2));
-    let stderr = String::from_utf8_lossy(&compile.stderr);
-    assert!(
-        stderr.contains("TARGET_UNSUPPORTED_OP"),
-        "expected TARGET_UNSUPPORTED_OP, got: {stderr}"
-    );
-    assert!(
-        stderr.contains("BNWeb calls: Client.NewUnverified"),
-        "expected the member name, got: {stderr}"
-    );
-    assert!(
-        stderr.lines().any(|line| {
-            let line = line.trim_start().replace('\\', "/");
-            line.starts_with("-->") && line.contains("web_unserved_member.bn:14:45")
-        }),
-        "expected the call's span, got: {stderr}"
+         TRUE BNWeb.Response.Write\n",
     );
 }

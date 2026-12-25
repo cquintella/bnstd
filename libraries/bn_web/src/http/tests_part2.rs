@@ -501,7 +501,11 @@ fn serves_static_files_with_mime_etag_conditional_and_sanitization() {
 
     let mut state = ServerState::new();
     state
-        .add_static("/assets", temp_dir.to_str().unwrap())
+        .add_static(
+            "/assets",
+            temp_dir.to_str().unwrap(),
+            Arc::new(crate::web::policy_opener::TestFsOpener),
+        )
         .expect("add static mount");
     state
         .add_route("GET".into(), "/assets/override".into())

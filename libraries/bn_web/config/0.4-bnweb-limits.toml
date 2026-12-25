@@ -19,6 +19,23 @@ max_header_fields_default = 100
 max_target_bytes_default = 8192
 max_body_bytes_default = 8388608
 max_response_body_bytes_default = 8388608
+bodies_in_flight_bytes_default = 134217728
+bodies_in_flight_bytes_max = 134217728
+answers_in_flight_bytes_default = 134217728
+answers_in_flight_bytes_max = 134217728
+
+[input]
+items_default = 1000
+items_max = 1000
+nesting_default = 128
+nesting_max = 128
+
+[cookies]
+per_domain_default = 50
+per_domain_max = 50
+per_jar_default = 3000
+per_jar_max = 3000
+age_seconds_max = 34560000
 
 [timeouts_ms]
 tls_handshake_default = 5000
@@ -45,9 +62,9 @@ trusted_proxy_default = 0
 [rate_limit]
 key_capacity_default = 10000
 key_capacity_max = 10000
-burst_default = 10
+burst_default = 200
 burst_max = 10000
-refill_per_second_default = 10
+refill_per_second_default = 100
 refill_per_second_max = 10000
 
 [identity]

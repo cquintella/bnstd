@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-// BNWeb server members on both backends: ACL.Allow, Server.UseSessions,
+// BNWeb server members on both backends: Server.UseSessions,
 // Server.StartTLS and Server.StartTLSWithOptions. HOST.Args[1] and [2] are
 // the certificate and key PEM files.
 IMPORT BNWeb AS Web
@@ -24,15 +24,6 @@ FUNCTION ReadPem(path AS STRING) AS STRING
 END FUNCTION
 
 FUNCTION Start() AS INTEGER
-    LET acl AS Web.ACL = NEW Web.ACL()
-    LET network AS Net.CIDR OR Error = Net.CIDR.Parse("10.0.0.0/8")
-    LET inside AS Net.Address OR Error = Net.Address.Parse("10.1.2.3")
-    IF network IS Error OR inside IS Error THEN
-        RETURN 2
-    END IF
-    LET allowed AS VOID OR Error = acl.Allow(network)
-    PRINT "allow", allowed IS Error, acl.Check(inside)
-
     LET server AS Web.Server = NEW Web.Server()
     PRINT "sessions", server.UseSessions(0, 1000) IS Error, server.UseSessions(4, 60000) IS Error
 

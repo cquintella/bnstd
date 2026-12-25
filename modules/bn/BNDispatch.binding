@@ -1,49 +1,11 @@
-# BNDispatch binding descriptor: how each member of BNDispatch.bn is served by the
-# native library. One record per line, fields separated by one tab.
-binding	1
+# BNDispatch binding descriptor (binding 2, ABI 0).
+# All shapes, default symbols (`bn_dispatch_<class>_<member>`) and handle
+# destructors are derived from BNDispatch.bn.
+binding	2
 abi	0
 archive	bn_dispatch
 
-handle	Ticket	bn_rt_dispatch_ticket_destroy
-handle	Group	bn_rt_dispatch_group_destroy
-handle	Barrier	bn_rt_dispatch_barrier_destroy
-handle	Semaphore	bn_rt_dispatch_semaphore_destroy
-handle	Mutex	bn_rt_dispatch_mutex_destroy
-handle	Queue	bn_rt_dispatch_queue_destroy
-
-body	Ticket.CONSTRUCTOR
-native	Ticket.Id	bn_rt_dispatch_ticket_id	self	-	i64
-native	Ticket.Status	bn_rt_dispatch_ticket_status	self	-	i32
-native	Ticket.Wait	bn_rt_dispatch_ticket_wait	self	i64	void|error
-native	Ticket.Cancel	bn_rt_dispatch_ticket_cancel	self	-	bool|error
-native	Ticket.Error	bn_rt_dispatch_ticket_error	self	-	error|na
-native	Ticket.IsDone	bn_rt_dispatch_ticket_is_done	self	-	bool
-native	Ticket.Close	bn_rt_dispatch_ticket_close	self	-	void
-
-body	Group.CONSTRUCTOR
-native	Group.New	bn_rt_dispatch_group_create	static	-	handle|error
-native	Group.Enter	bn_rt_dispatch_group_enter	self	-	void
-native	Group.Leave	bn_rt_dispatch_group_leave	self	-	void|error
-native	Group.Wait	bn_rt_dispatch_group_wait	self	i64	void|error
-
-body	Barrier.CONSTRUCTOR
-native	Barrier.New	bn_rt_dispatch_barrier_create	static	i64	handle|error
-native	Barrier.Wait	bn_rt_dispatch_barrier_wait	self	i64	bool|error
-
-body	Semaphore.CONSTRUCTOR
-native	Semaphore.New	bn_rt_dispatch_semaphore_create	static	i64	handle|error
-native	Semaphore.Acquire	bn_rt_dispatch_semaphore_acquire	self	i64	void|error
-native	Semaphore.Release	bn_rt_dispatch_semaphore_release	self	-	void|error
-
-body	Mutex.CONSTRUCTOR
-native	Mutex.New	bn_rt_dispatch_mutex_create	static	-	handle|error
-native	Mutex.Lock	bn_rt_dispatch_mutex_lock	self	i64	void|error
-native	Mutex.Unlock	bn_rt_dispatch_mutex_unlock	self	-	void|error
-
-body	Queue.CONSTRUCTOR
-native	Queue.Serial	bn_rt_dispatch_queue_create_serial	static	-	handle|error
-native	Queue.Concurrent	bn_rt_dispatch_queue_create	static	i64	handle|error
-native	Queue.Auto	bn_rt_dispatch_queue_create_auto	static	-	handle|error
-native	Queue.Async	bn_rt_dispatch_submit	self	callback	handle|error
-native	Queue.Join	bn_rt_dispatch_queue_join	self	i64	void|error
-native	Queue.Close	bn_rt_dispatch_queue_close	self	i64	void|error
+stop	Ticket.Status
+stop	Ticket.IsDone
+stop	Ticket.Close
+stop	Group.Enter

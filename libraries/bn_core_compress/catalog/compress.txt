@@ -20,3 +20,7 @@ error.invalid_index.message = entry index is negative
 error.limit_exceeded.message = decompressed data exceeds the limit of {limit} bytes
 msg.bytes_was_already_released = BNCompress.Bytes was already released
 msg.archive_was_already_released = BNCompress.ZipArchive was already released
+
+# Names and messages of the library boundary.
+class.bytes = BNCompress.Bytes
+class.raw_zip = BNCompress.RawZip

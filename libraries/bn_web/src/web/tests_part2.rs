@@ -4,14 +4,19 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 
-#[test]
-fn server_reaps_finished_connection_workers() {
-    let mut server = ServerState::new();
-    let worker = std::thread::spawn(|| {});
-    server.track_connection_worker(worker);
-    std::thread::yield_now();
-    server.reap_finished_workers();
-    assert_eq!(server.active_connections(), 0);
+/// A started server that serves each of `streams` on a thread.
+fn serving(streams: Vec<bn_core_net::TcpStream>) -> std::sync::Arc<std::sync::Mutex<ServerState>> {
+    let state = std::sync::Arc::new(std::sync::Mutex::new(ServerState::new()));
+    state.lock().unwrap().start().unwrap();
+    for stream in streams {
+        let place = super::listener::ConnectionPlace::take(&state).unwrap();
+        let served = std::sync::Arc::clone(&state);
+        std::thread::spawn(move || {
+            let _place = place;
+            crate::http::serve_connection(stream, served).unwrap();
+        });
+    }
+    state
 }
 
 #[test]
@@ -27,16 +32,29 @@ fn server_stop_cancels_an_admitted_socket_without_sleep() {
     let mut client = std::net::TcpStream::connect(endpoint).expect("connect cancellation peer");
     let (accepted, _) = listener.accept().expect("accept cancellation peer");
     let accepted = bn_core_net::TcpStream::from_std(accepted).expect("tcp stream");
-    let mut server = ServerState::new();
-    server.start().unwrap();
-    server.admit_connection().unwrap();
-    assert!(server.track_connection_socket(&accepted));
-
-    server.begin_stop(1000).unwrap();
+    let state = serving(vec![accepted]);
+    state.lock().unwrap().begin_stop(1000).unwrap();
     let mut buffer = [0_u8; 1];
     assert_eq!(client.read(&mut buffer).unwrap(), 0);
-    server.release_connection();
-    server.finish_stop().unwrap();
+    super::drain_server(&state, 1000, false).unwrap();
+}
+
+#[test]
+fn a_listener_that_panics_leaves_the_server_failed() {
+    let state = std::sync::Arc::new(std::sync::Mutex::new(ServerState::new()));
+    state.lock().unwrap().start().unwrap();
+    let listener = |panics: bool| {
+        let guard = super::listener::ListenerGuard(std::sync::Arc::clone(&state));
+        std::thread::spawn(move || {
+            let _guard = guard;
+            assert!(!panics, "controlled listener failure");
+        })
+        .join()
+    };
+    listener(false).expect("the listener ends");
+    assert_eq!(state.lock().unwrap().status(), ServerStatus::Accepting);
+    listener(true).expect_err("the listener panics");
+    assert_eq!(state.lock().unwrap().status(), ServerStatus::Failed);
 }
 
 #[test]
@@ -52,33 +70,16 @@ fn server_stop_is_idempotent_after_drain() {
 #[test]
 fn failed_connection_worker_is_reaped_without_leaking_admission() {
     let state = std::sync::Arc::new(std::sync::Mutex::new(ServerState::new()));
-    {
-        let mut server = state.lock().unwrap();
-        server.start().unwrap();
-        server.admit_connection().unwrap();
-    }
-    let worker_state = std::sync::Arc::clone(&state);
-    let (failed_sender, failed_receiver) = std::sync::mpsc::sync_channel(1);
-    let worker = std::thread::spawn(move || {
-        ServerState::run_connection_worker(&worker_state, || {
-            panic!("controlled connection worker failure");
-        });
-        failed_sender.send(()).unwrap();
-    });
-    state.lock().unwrap().track_connection_worker(worker);
-    failed_receiver.recv().unwrap();
-    let mut server = state.lock().unwrap();
-    for _ in 0..1000 {
-        server.reap_finished_workers();
-        if server.tracked_worker_count() == 0 {
-            assert_eq!(server.active_connections(), 0);
-            return;
-        }
-        drop(server);
-        std::thread::yield_now();
-        server = state.lock().unwrap();
-    }
-    panic!("failed connection worker was not reaped");
+    state.lock().unwrap().start().unwrap();
+    let place = super::listener::ConnectionPlace::take(&state).unwrap();
+    assert_eq!(state.lock().unwrap().active_connections(), 1);
+    std::thread::spawn(move || {
+        let _place = place;
+        panic!("controlled connection worker failure");
+    })
+    .join()
+    .expect_err("the worker panics");
+    assert_eq!(state.lock().unwrap().active_connections(), 0);
 }
 
 #[test]
@@ -103,19 +104,13 @@ fn server_stop_cancels_multiple_admitted_sockets() {
             .expect("tcp stream"),
         );
     }
-    let mut server = ServerState::new();
-    server.start().unwrap();
-    for stream in &accepted {
-        server.admit_connection().unwrap();
-        assert!(server.track_connection_socket(stream));
-    }
-    server.begin_stop(1000).unwrap();
+    let state = serving(accepted);
+    state.lock().unwrap().begin_stop(1000).unwrap();
     for mut client in clients {
         let mut buffer = [0_u8; 1];
         assert_eq!(client.read(&mut buffer).unwrap(), 0);
-        server.release_connection();
     }
-    server.finish_stop().unwrap();
+    super::drain_server(&state, 1000, false).unwrap();
 }
 
 #[test]
@@ -134,7 +129,6 @@ fn server_stop_drains_a_slow_http_worker() {
         let mut server = state.lock().unwrap();
         server.start().unwrap();
         server.admit_connection().unwrap();
-        assert!(server.track_connection_socket(&accepted));
     }
     let worker_state = std::sync::Arc::clone(&state);
     let (worker_done_sender, worker_done_receiver) = std::sync::mpsc::channel();
@@ -150,15 +144,14 @@ fn server_stop_drains_a_slow_http_worker() {
         .expect("write partial request");
     {
         let mut server = state.lock().unwrap();
-        server.track_connection_worker(worker);
         server.begin_stop(1000).unwrap();
     }
 
     let worker_result = worker_done_receiver
         .recv_timeout(std::time::Duration::from_secs(1))
         .expect("slow HTTP worker did not stop after socket cancellation");
+    worker.join().unwrap();
     let mut server = state.lock().unwrap();
-    server.reap_finished_workers();
     let expected_cancellation = worker_result.as_ref().err().is_none_or(|error| {
         error.contains("IncompleteMessage")
             || error.contains("connection closed before message completed")
@@ -306,7 +299,7 @@ fn request_canonicalizes_target_and_exposes_bounded_collections() {
 fn request_enforces_header_and_query_bounds() {
     let headers = vec![("x-test".into(), "a".repeat(64 * 1024))];
     assert!(super::Request::new("GET", "/", headers, "", "127.0.0.1".parse().unwrap()).is_err());
-    let query = (0..101)
+    let query = (0..1_001)
         .map(|index| format!("k{index}=v"))
         .collect::<Vec<_>>()
         .join("&");

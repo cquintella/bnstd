@@ -11,9 +11,9 @@ publish = false
 path = "src/lib.rs"
 
 [dependencies]
+bn_catalog = { path = "../../../basicnext/crates/bn_catalog" }
 bn_limits = { path = "../../../basicnext/crates/bn_limits" }
 bn_types = { path = "../../../basicnext/crates/bn_types" }
-ring = "0.17.14"
 
 [build-dependencies]
 bn_catalog_build = { path = "../../../basicnext/crates/bn_catalog_build" }

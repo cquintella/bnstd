@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! A refused connection is `HTTP_FAILED` on both backends. The code was once
+//! A refused connection is `CONNECTION_FAILED` on both backends. The code was once
 //! chosen by searching the system's message for words, and "Connection
 //! refused" fell through to `INVALID_ARGUMENT`.
 
@@ -25,7 +25,7 @@ fn refused_url() -> String {
 }
 
 #[test]
-fn a_refused_connection_is_http_failed_on_both_backends() {
+fn a_refused_connection_is_connection_failed_on_both_backends() {
     let source = workspace_root().join(PROGRAM);
     let interpreted = run(
         bni().arg("run").arg(&source).arg("--").arg(refused_url()),

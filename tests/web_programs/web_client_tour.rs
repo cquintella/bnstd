@@ -235,8 +235,7 @@ fn tour(command: &mut Command, server: &EchoServer, directory: &TestDir) -> Stri
     command
         .arg(format!("http://127.0.0.1:{}", server.port))
         .arg(&log)
-        .arg(&upload)
-        .arg(server.port.to_string());
+        .arg(&upload);
     let output = run(command, None, PROCESS_TIMEOUT).expect("run the tour");
     assert!(
         output.status.success(),
@@ -350,7 +349,10 @@ fn web_client_tour_runs_alike_on_both_backends() {
         "ok-status 200\noutside-err 1\nmissing-err 2\n"
     );
 
-    // Without IMPORT HOST.FileSystem, Form.AddFile + PostForm is denied on both bni and bnc.
+    // A configuration that denies the file system refuses Form.AddFile + PostForm
+    // on both bni and bnc.
+    let denying = policy_folder.path().join("bnconfig.toml");
+    fs::write(&denying, "[host.filesystem]\nmode = \"deny\"\n").expect("write bnconfig.toml");
     let no_fs_form = policy_folder.path().join("form_no_fs.bn");
     fs::write(
         &no_fs_form,
@@ -366,6 +368,7 @@ fn web_client_tour_runs_alike_on_both_backends() {
     .expect("write form_no_fs.bn");
     let mut bni_no_fs = bni();
     bni_no_fs
+        .env("BN_HOST_CONFIG", &denying)
         .arg("run")
         .arg(&no_fs_form)
         .arg("--")
@@ -374,7 +377,10 @@ fn web_client_tour_runs_alike_on_both_backends() {
     let bni_no_fs_out = run(&mut bni_no_fs, None, PROCESS_TIMEOUT).expect("run bni no-fs form");
     let bnc_no_fs_bin = compile_native(&no_fs_form, &policy_folder);
     let mut bnc_no_fs = Command::new(&bnc_no_fs_bin);
-    bnc_no_fs.arg(&base_url).arg(&allowed_file);
+    bnc_no_fs
+        .env("BN_HOST_CONFIG", &denying)
+        .arg(&base_url)
+        .arg(&allowed_file);
     let bnc_no_fs_out = run(&mut bnc_no_fs, None, PROCESS_TIMEOUT).expect("run bnc no-fs form");
     assert_eq!(String::from_utf8_lossy(&bni_no_fs_out.stdout), "denied 1\n");
     assert_eq!(bni_no_fs_out.stdout, bnc_no_fs_out.stdout);

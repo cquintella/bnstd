@@ -5,9 +5,14 @@
 //! Runtime-owned CSV parsing used by the `BNData` provider.
 
 mod checked;
+mod join;
 mod na;
 pub use checked::{frame_from_csv_rows, slice_dataframe};
-pub use na::{CellKind, FillCells, count_not_available, drop_not_available, fill_not_available};
+pub use join::{DataFrameJoin, DataFrameJoinConfig, join_dataframes};
+pub use na::{
+    CellKind, FillCells, count_not_available, drop_not_available, fill_not_available,
+    set_not_available,
+};
 
 use crate::data_error::DataFailure;
 
@@ -40,166 +45,6 @@ pub struct DataFrameResource<T> {
 pub struct DataFrameColumn<T> {
     pub name: String,
     pub values: Vec<T>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DataFrameJoin {
-    Inner,
-    Left,
-    Right,
-    Full,
-}
-
-#[derive(Debug)]
-pub struct DataFrameJoinConfig<'a, T> {
-    pub left_label: &'a str,
-    pub right_label: &'a str,
-    pub kind: DataFrameJoin,
-    pub equals: fn(&T, &T) -> bool,
-    pub is_not_available: fn(&T) -> bool,
-    pub not_available: &'a T,
-}
-
-#[allow(clippy::too_many_lines)] // Join modes share schema and output shaping.
-/// Joins two typed `DataFrame` resources while preserving the selected outer
-/// side and filling unmatched cells with the configured sentinel.
-///
-/// # Errors
-///
-/// Returns an error when a key column is missing or the output would contain
-/// a duplicate non-key column label.
-pub fn join_dataframes<T: Clone>(
-    left: &DataFrameResource<T>,
-    right: &DataFrameResource<T>,
-    config: &DataFrameJoinConfig<'_, T>,
-) -> Result<DataFrameResource<T>, DataFailure> {
-    let Some(left_key) = left
-        .columns
-        .iter()
-        .position(|column| column.name == config.left_label)
-    else {
-        return Err(DataFailure::KeyColumnNotFound {
-            key: config.left_label.to_string(),
-            side: "left",
-        });
-    };
-    let Some(right_key) = right
-        .columns
-        .iter()
-        .position(|column| column.name == config.right_label)
-    else {
-        return Err(DataFailure::KeyColumnNotFound {
-            key: config.right_label.to_string(),
-            side: "right",
-        });
-    };
-    if let Some(dup) = right
-        .columns
-        .iter()
-        .enumerate()
-        .find_map(|(index, column)| {
-            if index != right_key && left.columns.iter().any(|left| left.name == column.name) {
-                Some(column.name.clone())
-            } else {
-                None
-            }
-        })
-    {
-        return Err(DataFailure::DuplicateColumn(dup));
-    }
-    let left_rows = left.columns.first().map_or(0, |column| column.values.len());
-    let right_rows = right
-        .columns
-        .first()
-        .map_or(0, |column| column.values.len());
-    let matches = |left_row: usize, right_row: usize| {
-        let left_value = &left.columns[left_key].values[left_row];
-        let right_value = &right.columns[right_key].values[right_row];
-        !(config.is_not_available)(left_value)
-            && !(config.is_not_available)(right_value)
-            && (config.equals)(left_value, right_value)
-    };
-    let mut pairs = Vec::new();
-    match config.kind {
-        DataFrameJoin::Right => {
-            for right_row in 0..right_rows {
-                let mut found = false;
-                for left_row in 0..left_rows {
-                    if matches(left_row, right_row) {
-                        pairs.push((Some(left_row), Some(right_row)));
-                        found = true;
-                    }
-                }
-                if !found {
-                    pairs.push((None, Some(right_row)));
-                }
-            }
-        }
-        DataFrameJoin::Inner | DataFrameJoin::Left | DataFrameJoin::Full => {
-            let mut right_used = vec![false; right_rows];
-            for left_row in 0..left_rows {
-                let mut found = false;
-                for (right_row, used) in right_used.iter_mut().enumerate() {
-                    if matches(left_row, right_row) {
-                        pairs.push((Some(left_row), Some(right_row)));
-                        *used = true;
-                        found = true;
-                    }
-                }
-                if !found && !matches!(config.kind, DataFrameJoin::Inner) {
-                    pairs.push((Some(left_row), None));
-                }
-            }
-            if matches!(config.kind, DataFrameJoin::Full) {
-                for (right_row, used) in right_used.into_iter().enumerate() {
-                    if !used {
-                        pairs.push((None, Some(right_row)));
-                    }
-                }
-            }
-        }
-    }
-    let mut columns = Vec::with_capacity(left.columns.len() + right.columns.len() - 1);
-    for (index, column) in left.columns.iter().enumerate() {
-        columns.push(DataFrameColumn {
-            name: column.name.clone(),
-            values: pairs
-                .iter()
-                .map(|(left_row, right_row)| {
-                    left_row.map_or_else(
-                        || {
-                            if index == left_key {
-                                right_row.map_or_else(
-                                    || config.not_available.clone(),
-                                    |row| right.columns[right_key].values[row].clone(),
-                                )
-                            } else {
-                                config.not_available.clone()
-                            }
-                        },
-                        |row| column.values[row].clone(),
-                    )
-                })
-                .collect(),
-        });
-    }
-    for (index, column) in right.columns.iter().enumerate() {
-        if index != right_key {
-            columns.push(DataFrameColumn {
-                name: column.name.clone(),
-                values: pairs
-                    .iter()
-                    .map(|(_, right_row)| {
-                        right_row.map_or_else(
-                            || config.not_available.clone(),
-                            |row| column.values[row].clone(),
-                        )
-                    })
-                    .collect(),
-            });
-        }
-    }
-    Ok(DataFrameResource { columns })
 }
 
 /// 0-based indices as positions below `count`, or the first index (negative or
@@ -517,6 +362,9 @@ pub fn zscore_column<T: Clone>(
         return Err(DataFailure::ColumnNotFound(column_name.to_string()));
     };
     let mut numeric = Vec::new();
+    numeric
+        .try_reserve_exact(column.values.len())
+        .map_err(|_| allocation_too_large(column_name, "ZScore"))?;
     for cell in &column.values {
         if let Some(val) = to_f64(cell) {
             numeric.push(val);
@@ -525,12 +373,16 @@ pub fn zscore_column<T: Clone>(
     let (mean, stdev) = if numeric.is_empty() {
         (f64::NAN, f64::NAN)
     } else {
-        use bn_core_math::{Reduction, Statistic};
-        let m = match reduce_column(Statistic::Mean, &numeric) {
+        use bn_core_math::{Reduction, Statistic, reduce_f64};
+        let m = match statistic_of(reduce_f64(Statistic::Mean, &numeric), column_name, "ZScore")? {
             Reduction::Float(val) => val,
             Reduction::Na => f64::NAN,
         };
-        let s = match reduce_column(Statistic::Stdev, &numeric) {
+        let s = match statistic_of(
+            reduce_f64(Statistic::Stdev, &numeric),
+            column_name,
+            "ZScore",
+        )? {
             Reduction::Float(val) => val,
             Reduction::Na => f64::NAN,
         };
@@ -582,6 +434,9 @@ pub fn dataframe_reduce_column<T>(
         return Err(DataFailure::ColumnNotFound(column_name.to_string()));
     };
     let mut numeric = Vec::new();
+    numeric
+        .try_reserve_exact(column.values.len())
+        .map_err(|_| allocation_too_large(column_name, method))?;
     for cell in &column.values {
         if let Some(val) = to_f64(cell)? {
             numeric.push(val);
@@ -617,20 +472,30 @@ pub fn dataframe_reduce_column<T>(
             )));
         }
     };
-    Ok(reduce_column(statistic, &numeric))
+    statistic_of(
+        bn_core_math::reduce_f64(statistic, &numeric),
+        column_name,
+        method,
+    )
 }
 
-/// A column reduction. `bndata.md` has no rule for a column whose order
-/// statistic cannot copy its values, so this keeps the behaviour the
-/// column buffer itself already has: allocation failure ends the process as
-/// any infallible Rust allocation does. Interim until BNData states the rule.
-fn reduce_column(statistic: bn_core_math::Statistic, values: &[f64]) -> bn_core_math::Reduction {
-    bn_core_math::reduce_f64(statistic, values).unwrap_or_else(|bn_core_math::AllocationFailed| {
-        std::alloc::handle_alloc_error(
-            std::alloc::Layout::array::<f64>(values.len())
-                .unwrap_or(std::alloc::Layout::new::<f64>()),
-        )
-    })
+/// The `Data.ALLOCATION_TOO_LARGE` failure of `statistic` on `column`.
+fn allocation_too_large(column: &str, statistic: &str) -> DataFailure {
+    DataFailure::AllocationTooLarge {
+        column: column.to_owned(),
+        statistic: statistic.to_owned(),
+    }
+}
+
+/// The result of a column statistic: a copy that cannot be allocated is the
+/// `Error` `Data.ALLOCATION_TOO_LARGE` (bndata.md, "Statistics on a column"),
+/// never a process abort.
+fn statistic_of(
+    reduced: Result<bn_core_math::Reduction, bn_core_math::AllocationFailed>,
+    column: &str,
+    statistic: &str,
+) -> Result<bn_core_math::Reduction, DataFailure> {
+    reduced.map_err(|bn_core_math::AllocationFailed| allocation_too_large(column, statistic))
 }
 
 /// Copies typed values from a named column into an output slice using an adapter closure.
@@ -727,6 +592,9 @@ pub fn parse_csv(text: &str, separator: char) -> Result<Vec<Vec<String>>, DataFa
     let mut row = Vec::new();
     let mut field = String::new();
     let mut quoted = false;
+    let mut field_started = false;
+    let mut row_had_quoted = false;
+    let mut last_row_had_quoted = false;
     let mut chars = text.chars().peekable();
     while let Some(ch) = chars.next() {
         if quoted {
@@ -740,32 +608,50 @@ pub fn parse_csv(text: &str, separator: char) -> Result<Vec<Vec<String>>, DataFa
             }
         } else {
             match ch {
-                '"' if field.is_empty() => quoted = true,
-                c if c == separator => row.push(std::mem::take(&mut field)),
+                '"' if !field_started => {
+                    quoted = true;
+                    field_started = true;
+                    row_had_quoted = true;
+                }
+                c if c == separator => {
+                    row.push(std::mem::take(&mut field));
+                    field_started = false;
+                }
                 '\n' => {
                     row.push(std::mem::take(&mut field));
                     rows.push(std::mem::take(&mut row));
+                    last_row_had_quoted = row_had_quoted;
+                    field_started = false;
+                    row_had_quoted = false;
                 }
                 '\r' => {
                     if chars.peek() != Some(&'\n') {
                         row.push(std::mem::take(&mut field));
                         rows.push(std::mem::take(&mut row));
+                        last_row_had_quoted = row_had_quoted;
+                        field_started = false;
+                        row_had_quoted = false;
                     }
                 }
-                _ => field.push(ch),
+                _ => {
+                    field.push(ch);
+                    field_started = true;
+                }
             }
         }
     }
     if quoted {
         return Err(DataFailure::UnterminatedQuotedField);
     }
-    if !field.is_empty() || !row.is_empty() || text.ends_with(separator) {
+    if field_started || !row.is_empty() {
         row.push(field);
     }
     if !row.is_empty() {
         rows.push(row);
+        last_row_had_quoted = row_had_quoted;
     }
-    if let [.., previous, last] = rows.as_slice()
+    if !last_row_had_quoted
+        && let [.., previous, last] = rows.as_slice()
         && last.len() == 1
         && last[0].is_empty()
         && previous.len() != 1
@@ -803,6 +689,30 @@ mod tests {
     }
 
     #[test]
+    fn preserves_final_quoted_empty_record_with_and_without_newline() {
+        assert_eq!(
+            parse_csv("name\n\"\"", ',').expect("CSV without LF"),
+            vec![vec![String::from("name")], vec![String::new()]]
+        );
+        assert_eq!(
+            parse_csv("name\n\"\"\n", ',').expect("CSV with LF"),
+            vec![vec![String::from("name")], vec![String::new()]]
+        );
+        assert_eq!(
+            parse_csv("\"\"", ',').expect("single quoted empty cell"),
+            vec![vec![String::new()]]
+        );
+        assert_eq!(
+            parse_csv("a,b\n1,2\n\"\"", ',').expect("ragged quoted empty row preserved"),
+            vec![
+                vec![String::from("a"), String::from("b")],
+                vec![String::from("1"), String::from("2")],
+                vec![String::new()],
+            ]
+        );
+    }
+
+    #[test]
     fn joins_typed_columns_without_interpreter_value_dependencies() {
         let left = DataFrameResource {
             columns: vec![
@@ -836,7 +746,6 @@ mod tests {
                 left_label: "id",
                 right_label: "id",
                 kind: DataFrameJoin::Inner,
-                equals: |left, right| left == right,
                 is_not_available: |value| *value == -1,
                 not_available: &missing,
             },
@@ -949,6 +858,43 @@ mod tests {
             Err(DataFailure::InvalidFormat(
                 crate::catalog::text("msg.integer_out_of_range").into()
             ))
+        );
+    }
+
+    /// A copy that cannot be allocated is `Data.ALLOCATION_TOO_LARGE` for the
+    /// column and the statistic, never a process abort (bndata.md,
+    /// "Statistics on a column").
+    #[test]
+    fn a_statistic_whose_copy_fails_is_allocation_too_large() {
+        let failed = super::statistic_of(Err(bn_core_math::AllocationFailed), "Price", "Median")
+            .expect_err("an allocation failure is an Error");
+        assert_eq!(failed.code(), crate::codes::ALLOCATION_TOO_LARGE);
+        let message = failed.message();
+        assert!(
+            message.contains("Price") && message.contains("Median"),
+            "the message names the column and the statistic: {message}"
+        );
+        let reduced =
+            super::statistic_of(Ok(bn_core_math::Reduction::Float(2.0)), "Price", "Median")
+                .expect("a reduction passes through");
+        assert!(
+            matches!(reduced, bn_core_math::Reduction::Float(value) if value.to_bits() == 2.0_f64.to_bits())
+        );
+    }
+
+    /// The column copy and the order statistic still answer normally.
+    #[test]
+    fn a_column_statistic_without_allocation_failure_is_unchanged() {
+        let frame = DataFrameResource {
+            columns: vec![DataFrameColumn {
+                name: "x".into(),
+                values: vec![3.0_f64, 1.0, 2.0],
+            }],
+        };
+        let median = super::dataframe_reduce_column(&frame, "x", "Median", |v| Ok(Some(*v)))
+            .expect("median");
+        assert!(
+            matches!(median, bn_core_math::Reduction::Float(value) if value.to_bits() == 2.0_f64.to_bits())
         );
     }
 }

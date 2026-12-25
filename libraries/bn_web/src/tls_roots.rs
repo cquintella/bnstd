@@ -11,14 +11,18 @@
 //!
 //! The roots are built once per process, at the first HTTPS request that
 //! builds them successfully; a failure is not kept, so the next request tries
-//! again.
+//! again. The platform's store can take seconds to read, so a request waits for
+//! it within its own deadline (`crate::bounded_load`).
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::time::Duration;
 
 use rustls::RootCertStore;
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
+
+use crate::bounded_load::{BoundedLoad, LoadFailure};
 
 /// The environment variable that names the extra PEM file.
 pub const CA_FILE_VARIABLE: &str = "BN_CA_FILE";
@@ -28,72 +32,69 @@ pub const PROGRAM_CA_FILES: [&str; 2] = ["bn-cacert.pem", "bn-ca.pem"];
 /// Where "the program's directory" is.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub enum ProgramDirectory {
-    /// Nobody said: a `bnc` executable, whose directory is that of
-    /// `current_exe`.
+    /// The host did not say, or its name cannot cross the ABI. An extra file
+    /// is never skipped, so none can be looked for: the request fails.
     #[default]
-    Executable,
-    /// The directory of the entry `.bn` file (`bni`).
+    Unknown,
+    /// The directory of the entry `.bn` file under `bni`, that of the
+    /// executable a `bnc` build produced.
     Known(PathBuf),
     /// The program has no file (`eval`, a REPL session): no default file.
     None,
 }
 
-static PROGRAM_DIRECTORY: Mutex<ProgramDirectory> = Mutex::new(ProgramDirectory::Executable);
-static ROOTS: Mutex<Option<Arc<RootCertStore>>> = Mutex::new(None);
+static PROGRAM_DIRECTORY: Mutex<ProgramDirectory> = Mutex::new(ProgramDirectory::Unknown);
+static ROOTS: LazyLock<BoundedLoad<RootCertStore>> = LazyLock::new(BoundedLoad::new);
 
-/// Tells the client where the program lives. `bni` calls it before it runs a
-/// program; a compiled executable never does.
-pub fn set_program_directory(directory: ProgramDirectory) {
+/// Tells the client where the program lives, as the host says
+/// ([`crate::host_facts::learn`]).
+pub(crate) fn set_program_directory(directory: ProgramDirectory) {
     *PROGRAM_DIRECTORY
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = directory;
 }
 
-fn program_directory() -> Option<PathBuf> {
-    match PROGRAM_DIRECTORY
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone()
-    {
-        ProgramDirectory::Known(directory) => Some(directory),
-        ProgramDirectory::None => None,
-        ProgramDirectory::Executable => std::env::current_exe()
-            .ok()
-            .and_then(|path| path.parent().map(Path::to_path_buf)),
-    }
-}
-
-/// The client's roots, built at the first successful call.
+/// The client's roots, built at the first successful call, within `wait`.
 ///
 /// # Errors
 ///
 /// The extra file named by `BN_CA_FILE` cannot be read, the chosen extra file
-/// holds no valid certificate, or no usable root remains.
-pub(crate) fn client_roots() -> Result<Arc<RootCertStore>, String> {
-    let mut cached = ROOTS.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(roots) = cached.as_ref() {
-        return Ok(Arc::clone(roots));
-    }
+/// holds no valid certificate, no usable root remains, or `wait` ended first.
+pub(crate) fn client_roots(wait: Duration) -> Result<Arc<RootCertStore>, LoadFailure> {
+    ROOTS.get(wait, load_roots)
+}
+
+fn load_roots() -> Result<RootCertStore, String> {
+    let directory = PROGRAM_DIRECTORY
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
     let extra = choose_extra(
         std::env::var_os(CA_FILE_VARIABLE).map(PathBuf::from),
-        program_directory().as_deref(),
-    );
-    let roots = Arc::new(build_roots(platform::roots(), extra.as_deref())?);
-    *cached = Some(Arc::clone(&roots));
-    Ok(roots)
+        &directory,
+    )?;
+    build_roots(platform::roots(), extra.as_deref())
 }
 
 /// The one extra file, in the order of the rule: the variable when it is
 /// set, otherwise the first default file that exists in `directory`.
-fn choose_extra(variable: Option<PathBuf>, directory: Option<&Path>) -> Option<PathBuf> {
+fn choose_extra(
+    variable: Option<PathBuf>,
+    directory: &ProgramDirectory,
+) -> Result<Option<PathBuf>, String> {
     if let Some(path) = variable {
-        return Some(path);
+        return Ok(Some(path));
     }
-    let directory = directory?;
-    PROGRAM_CA_FILES
-        .iter()
-        .map(|name| directory.join(name))
-        .find(|path| path.is_file())
+    match directory {
+        ProgramDirectory::Unknown => {
+            Err(crate::catalog::text("tls.program_directory.cause").into())
+        }
+        ProgramDirectory::None => Ok(None),
+        ProgramDirectory::Known(directory) => Ok(PROGRAM_CA_FILES
+            .iter()
+            .map(|name| directory.join(name))
+            .find(|path| path.is_file())),
+    }
 }
 
 /// The platform roots plus the extra file. An extra file is never skipped:
@@ -260,7 +261,7 @@ mod platform {
 
 #[cfg(test)]
 mod tests {
-    use super::{PROGRAM_CA_FILES, build_roots, choose_extra};
+    use super::{PROGRAM_CA_FILES, ProgramDirectory, build_roots, choose_extra};
     use std::path::{Path, PathBuf};
 
     fn fixture(name: &str) -> PathBuf {
@@ -276,28 +277,37 @@ mod tests {
     #[test]
     fn the_variable_comes_first_then_the_default_files_in_order() {
         let directory = tempfile_directory("order");
-        assert_eq!(choose_extra(None, Some(&directory)), None);
+        let known = ProgramDirectory::Known(directory.clone());
+        assert_eq!(choose_extra(None, &known), Ok(None));
         std::fs::write(directory.join(PROGRAM_CA_FILES[1]), "x").expect("write");
         assert_eq!(
-            choose_extra(None, Some(&directory)),
-            Some(directory.join(PROGRAM_CA_FILES[1]))
+            choose_extra(None, &known),
+            Ok(Some(directory.join(PROGRAM_CA_FILES[1])))
         );
         std::fs::write(directory.join(PROGRAM_CA_FILES[0]), "x").expect("write");
         assert_eq!(
-            choose_extra(None, Some(&directory)),
-            Some(directory.join(PROGRAM_CA_FILES[0])),
+            choose_extra(None, &known),
+            Ok(Some(directory.join(PROGRAM_CA_FILES[0]))),
             "bn-cacert.pem is looked for before bn-ca.pem"
         );
         let named = PathBuf::from("/elsewhere/ca.pem");
         assert_eq!(
-            choose_extra(Some(named.clone()), Some(&directory)),
-            Some(named),
+            choose_extra(Some(named.clone()), &known),
+            Ok(Some(named.clone())),
             "BN_CA_FILE wins over the default files"
         );
         assert_eq!(
-            choose_extra(None, None),
-            None,
+            choose_extra(None, &ProgramDirectory::None),
+            Ok(None),
             "no program file, no default"
+        );
+        assert!(
+            choose_extra(None, &ProgramDirectory::Unknown).is_err(),
+            "a file that may be there is not skipped"
+        );
+        assert_eq!(
+            choose_extra(Some(named.clone()), &ProgramDirectory::Unknown),
+            Ok(Some(named))
         );
         std::fs::remove_dir_all(&directory).expect("clean up");
     }

@@ -1,167 +1,81 @@
-# BNCrypto binding descriptor: how each member of BNCrypto.bn is served by the
-# native library. One record per line, fields separated by one tab.
-binding	1
+# BNCrypto binding descriptor (binding 2, ABI 0).
+# All shapes, default symbols (`bn_crypto_<class>_<member>`,
+# `bn_crypto_<member>`) and the handle destructors are derived from
+# BNCrypto.bn; only `stop` contracts are declared below. A member with
+# `OR Error` reports its failures as an Error; every other native member has
+# a stop record, so a failure is never a value.
+binding	2
 abi	0
 archive	bn_crypto
+# The file members (EncryptFile, HashFile, SignFile, VerifyFileChecksum and
+# the others) open and create files through the host table.
+uses	FileSystem
 
-handle	Bytes	bn_rt_crypto_bytes_destroy
-handle	Secret	bn_rt_crypto_secret_destroy
-handle	Key	bn_rt_crypto_key_destroy
-handle	SecretKey	bn_rt_crypto_secret_key_destroy
-handle	PublicKey	bn_rt_crypto_public_key_destroy
-handle	PrivateKey	bn_rt_crypto_private_key_destroy
-handle	Hasher	bn_rt_crypto_hasher_destroy
-handle	MacStream	bn_rt_crypto_mac_stream_destroy
-
-body	Bytes.CONSTRUCTOR
-native	Bytes.Length	bn_rt_crypto_bytes_length	self	-	i64
-native	Bytes.ToHex	bn_rt_crypto_bytes_to_hex	self	-	string
-native	Bytes.ToText	bn_rt_crypto_bytes_to_text	self	-	string|error
-native	Bytes.ToBase64	bn_rt_crypto_bytes_to_base64	self	-	string
-native	Bytes.ToBase64Url	bn_rt_crypto_bytes_to_base64url	self	-	string
-native	Bytes.Zeroize	bn_rt_crypto_bytes_zeroize	self	-	void
-native	Bytes.ConstantTimeEquals	bn_rt_crypto_bytes_constant_time_equals	self	handle	bool
-
-body	Secret.CONSTRUCTOR
-native	Secret.Length	bn_rt_crypto_secret_length	self	-	i64
-native	Secret.ToBytes	bn_rt_crypto_secret_to_bytes	self	-	handle
-native	Secret.ConstantTimeEquals	bn_rt_crypto_secret_constant_time_equals	self	handle	bool
-native	Secret.Zeroize	bn_rt_crypto_secret_zeroize	self	-	void
-
-body	Key.CONSTRUCTOR
-native	Key.Algorithm	bn_rt_crypto_key_algorithm	self	-	i64
-native	Key.Length	bn_rt_crypto_key_length	self	-	i64
-native	Key.Zeroize	bn_rt_crypto_key_zeroize	self	-	void
-
-body	SecretKey.CONSTRUCTOR
-native	SecretKey.Id	bn_rt_crypto_secret_key_id	self	-	string
-native	SecretKey.Bits	bn_rt_crypto_secret_key_bits	self	-	i64
-native	SecretKey.Length	bn_rt_crypto_secret_key_length	self	-	i64
-native	SecretKey.Purpose	bn_rt_crypto_secret_key_purpose	self	-	string
-native	SecretKey.Algorithm	bn_rt_crypto_secret_key_algorithm	self	-	string
-native	SecretKey.ExportSecret	bn_rt_crypto_secret_key_export	self	string	handle
-native	SecretKey.Zeroize	bn_rt_crypto_secret_key_zeroize	self	-	void
-
-body	PublicKey.CONSTRUCTOR
-native	PublicKey.Id	bn_rt_crypto_public_key_id	self	-	string
-native	PublicKey.Algorithm	bn_rt_crypto_public_key_algorithm	self	-	i32
-native	PublicKey.Fingerprint	bn_rt_crypto_public_fingerprint	self	i64	string|error
-native	PublicKey.ExportPem	bn_rt_crypto_public_export_pem	self	-	string|error
-
-body	PrivateKey.CONSTRUCTOR
-native	PrivateKey.Id	bn_rt_crypto_private_key_id	self	-	string
-native	PrivateKey.Algorithm	bn_rt_crypto_private_key_algorithm	self	-	i32
-native	PrivateKey.PublicKey	bn_rt_crypto_private_key_public_key	self	-	handle
-native	PrivateKey.ExportPem	bn_rt_crypto_private_export_pem	self	i32,string	string|error
-native	PrivateKey.ExportPemUnencrypted	bn_rt_crypto_private_export_pem_plain	self	i32	string|error
-native	PrivateKey.Zeroize	bn_rt_crypto_private_key_zeroize	self	-	void
-native	GenerateFields	bn_rt_crypto_private_key_generate_fields	static	i32,bool,bool	handle|error
-
-native	Hasher.New	bn_rt_crypto_hasher_new	static	i64	handle|error
-native	Hasher.NewFields	bn_rt_crypto_hasher_new_fields	static	i64,bool,bool	handle|error
-body	Hasher.NewWith
-native	Hasher.Update	bn_rt_crypto_hasher_update_handle	self	handle	void
-native	Hasher.Finish	bn_rt_crypto_hasher_finish_handle	self	-	handle
-
-native	MacStream.New	bn_rt_crypto_mac_stream_new_default	static	handle	handle|error
-native	MacStream.NewFields	bn_rt_crypto_mac_stream_new_fields	static	handle,i64,bool,bool	handle|error
-body	MacStream.NewWith
-native	MacStream.Update	bn_rt_crypto_mac_stream_update_handle	self	handle	void
-native	MacStream.Finish	bn_rt_crypto_mac_stream_finish_handle	self	-	handle
-native	MacStream.Verify	bn_rt_crypto_mac_stream_verify	self	handle	bool
-
-native	Checksum.Crc32	bn_rt_crypto_crc32	static	handle	i64
-native	Checksum.Crc32c	bn_rt_crypto_crc32c	static	handle	i64
-native	Checksum.Adler32	bn_rt_crypto_adler32	static	handle	i64
-native	Checksum.XxHash64	bn_rt_crypto_xxhash64	static	handle	i64
-native	Checksum.VerifyFileChecksum	bn_rt_crypto_verify_file_checksum	static	string,string	bool
-
-native	RandomBytes	bn_rt_crypto_random_bytes	static	i64	handle|error
-native	RandomInt	bn_rt_crypto_random_int	static	i64,i64	i64|error
-native	RandomToken	bn_rt_crypto_random_token	static	i64	string|error
-native	RandomUuidV4	bn_rt_crypto_random_uuid_v4	static	-	string
-native	UuidV7	bn_rt_crypto_uuid_v7	static	-	string
-body	RandomPassword
-native	RandomPasswordFields	bn_rt_crypto_random_password_fields	static	i64,bool,bool,bool,bool	string|error
-native	GenerateNonce	bn_rt_crypto_generate_nonce	static	i64	handle|error
-native	GenerateKey	bn_rt_crypto_generate_key	static	i64	handle|error
-native	ImportKey	bn_rt_crypto_import_key	static	handle,i64	handle|error
-native	SHA256	bn_rt_crypto_sha256	static	string	string
-native	SHA512	bn_rt_crypto_sha512	static	string	string
-native	Hash	bn_rt_crypto_hash	static	handle	handle
-native	HashText	bn_rt_crypto_hash_text	static	string	string
-native	HashFile	bn_rt_crypto_hash_file_default	static	string	handle|error
-native	HashWithFields	bn_rt_crypto_hash_with_fields	static	handle,i64,bool,bool	handle|error
-body	HashWith
-native	FromHex	bn_rt_crypto_bytes_from_hex	static	string	handle|error
-native	FromText	bn_rt_crypto_bytes_from_text	static	string	handle
-native	ToText	bn_rt_crypto_bytes_to_text	static	handle	string|error
-native	ToBase64	bn_rt_crypto_bytes_to_base64	static	handle	string
-native	FromBase64	bn_rt_crypto_bytes_from_base64	static	string	handle|error
-native	ToBase64Url	bn_rt_crypto_bytes_to_base64url	static	handle	string
-native	FromBase64Url	bn_rt_crypto_bytes_from_base64url	static	string	handle|error
-native	Concat	bn_rt_crypto_bytes_concat	static	handle,handle	handle
-native	ToPem	bn_rt_crypto_to_pem	static	string,handle	string
-native	FromPem	bn_rt_crypto_from_pem	static	string	handle|error
-native	NewSecret	bn_rt_crypto_secret_from_text	static	string	handle
-native	SecretFromText	bn_rt_crypto_secret_from_text	static	string	handle
-native	NewSecretKey	bn_rt_crypto_secret_key_generate_default	static	-	handle
-native	NewSecretKeyWith	bn_rt_crypto_secret_key_generate	static	struct	handle
-native	SecretKeyFromBytes	bn_rt_crypto_secret_key_from_bytes_default	static	handle,string	handle
-native	WrapKey	bn_rt_crypto_secret_key_wrap	static	handle,handle	handle
-native	UnwrapKey	bn_rt_crypto_secret_key_unwrap_default	static	handle,handle	handle
-native	UnwrapKeyWith	bn_rt_crypto_secret_key_unwrap	static	handle,handle,struct	handle
-native	Encrypt	bn_rt_crypto_encrypt_status	static	handle,handle	handle|error
-native	Decrypt	bn_rt_crypto_decrypt_status	static	handle,handle	handle|error
-native	EncryptWithFields	bn_rt_crypto_encrypt_with_fields	static	handle,handle,i64,handle,bool	handle|error
-native	DecryptWithFields	bn_rt_crypto_decrypt_with_fields	static	handle,handle,i64,handle	handle|error
-body	EncryptWith
-body	DecryptWith
-native	EncryptText	bn_rt_crypto_encrypt_text_status	static	handle,string	string|error
-native	DecryptText	bn_rt_crypto_decrypt_text_status	static	handle,string	string|error
-native	EncryptFile	bn_rt_crypto_encrypt_file	static	handle,string,string	void|error
-native	DecryptFile	bn_rt_crypto_decrypt_file	static	handle,string,string	void|error
-native	EncryptFileWithPassword	bn_rt_crypto_encrypt_file_with_password	static	string,string,string	void|error
-native	DecryptFileWithPassword	bn_rt_crypto_decrypt_file_with_password	static	string,string,string	void|error
-native	ConstantTimeEquals	bn_rt_crypto_bytes_constant_time_equals	static	handle,handle	bool
-native	Zeroize	bn_rt_crypto_bytes_zeroize	static	handle	void
-native	Slice	bn_rt_crypto_slice	static	handle,i64,i64	handle|error
-native	SealAesGcm	bn_rt_crypto_seal_aes_gcm	static	handle,handle,handle,handle	handle|error
-native	OpenAesGcm	bn_rt_crypto_open_aes_gcm	static	handle,handle,handle,handle	handle|error
-native	SealChaCha20	bn_rt_crypto_seal_chacha20	static	handle,handle,handle,handle	handle|error
-native	OpenChaCha20	bn_rt_crypto_open_chacha20	static	handle,handle,handle,handle	handle|error
-native	HmacSha256	bn_rt_crypto_hmac_sha256	static	handle,handle	handle
-native	VerifyHmacSha256	bn_rt_crypto_hmac_verify	static	handle,handle,handle	bool
-native	Mac	bn_rt_crypto_mac_default	static	handle,handle	handle|error
-native	VerifyMac	bn_rt_crypto_mac_verify_handle	static	handle,handle,handle	bool
-native	MacWithFields	bn_rt_crypto_mac_with_fields	static	handle,handle,i64,bool,bool	handle|error
-body	MacWith
-native	Argon2id	bn_rt_crypto_argon2id	static	handle,handle,i64,i64,i64	handle|error
-native	HashPassword	bn_rt_crypto_hash_password	static	string	string
-native	VerifyPassword	bn_rt_crypto_verify_password	static	string,string	bool
-native	HashPasswordWith	bn_rt_crypto_hash_password_with_i64	static	string,struct	string|error
-native	NeedsRehash	bn_rt_crypto_needs_rehash_i64	static	string,struct	bool
-native	DeriveKey	bn_rt_crypto_derive_key	static	string,handle	handle|error
-native	Hkdf	bn_rt_crypto_hkdf	static	handle,handle,handle,i64	handle|error
-native	DeriveSubkey	bn_rt_crypto_derive_subkey	static	handle,string	handle|error
-body	NewKeyPair
-body	NewKeyPairFor
-body	NewKeyPairWith
-native	Sign	bn_rt_crypto_private_sign	static	handle,handle	handle|error
-native	Verify	bn_rt_crypto_public_verify	static	handle,handle,handle	bool
-native	SignFile	bn_rt_crypto_sign_file	static	handle,string	handle|error
-native	VerifyFile	bn_rt_crypto_verify_file	static	handle,string,handle	bool
-native	LoadPrivateKey	bn_rt_crypto_load_private_key	static	string,string	handle|error
-native	LoadPublicKey	bn_rt_crypto_load_public_key	static	string	handle|error
-native	Ed25519PublicKey	bn_rt_crypto_ed25519_public_key	static	handle	handle|error
-native	Ed25519Sign	bn_rt_crypto_ed25519_sign	static	handle,handle	handle|error
-native	Ed25519Verify	bn_rt_crypto_ed25519_verify	static	handle,handle,handle	bool
-native	EcdsaP256PublicKey	bn_rt_crypto_p256_public_key	static	handle	handle|error
-native	EcdsaP256Sign	bn_rt_crypto_p256_sign	static	handle,handle	handle|error
-native	EcdsaP256Verify	bn_rt_crypto_p256_verify	static	handle,handle,handle	bool
-native	MlKemKeypair	bn_rt_crypto_kem_keypair	static	handle	handle|error
-native	MlKemEncapsulate	bn_rt_crypto_kem_encapsulate	static	handle	handle|error
-native	MlKemDecapsulate	bn_rt_crypto_kem_decapsulate	static	handle,handle	handle|error
-native	MlDsaKeypair	bn_rt_crypto_dsa_keypair	static	handle	handle|error
-native	MlDsaSign	bn_rt_crypto_dsa_sign	static	handle,handle	handle|error
-native	MlDsaVerify	bn_rt_crypto_dsa_verify	static	handle,handle,handle	bool
+stop	Hasher.Update
+stop	Hasher.Finish
+stop	MacStream.Update
+stop	MacStream.Finish
+stop	MacStream.Verify
+stop	Bytes.CONSTRUCTOR
+stop	Bytes.Length
+stop	Bytes.ToHex
+stop	Bytes.ToBase64
+stop	Bytes.ToBase64Url
+stop	Bytes.ConstantTimeEquals
+stop	Secret.CONSTRUCTOR
+stop	Secret.Length
+stop	Secret.ToBytes
+stop	Secret.ConstantTimeEquals
+stop	Key.CONSTRUCTOR
+stop	Key.Algorithm
+stop	Key.Length
+stop	SecretKey.CONSTRUCTOR
+stop	SecretKey.Id
+stop	SecretKey.Bits
+stop	SecretKey.Length
+stop	SecretKey.Purpose
+stop	SecretKey.Algorithm
+stop	SecretKey.ExportSecret
+stop	PublicKey.CONSTRUCTOR
+stop	PublicKey.Id
+stop	PublicKey.Algorithm
+stop	PrivateKey.CONSTRUCTOR
+stop	PrivateKey.Id
+stop	PrivateKey.Algorithm
+stop	PrivateKey.PublicKey
+stop	Checksum.Crc32
+stop	Checksum.Crc32c
+stop	Checksum.Adler32
+stop	Checksum.XxHash64
+stop	Checksum.VerifyFileChecksum
+stop	RandomUuidV4
+stop	UuidV7
+stop	SHA256
+stop	SHA512
+stop	Hash
+stop	HashText
+stop	FromText
+stop	ToBase64
+stop	ToBase64Url
+stop	Concat
+stop	ToPem
+stop	NewSecret
+stop	SecretFromText
+stop	NewSecretKey
+stop	NewSecretKeyWith
+stop	SecretKeyFromBytes
+stop	WrapKey
+stop	UnwrapKey
+stop	UnwrapKeyWith
+stop	ConstantTimeEquals
+stop	HmacSha256
+stop	VerifyHmacSha256
+stop	VerifyMac
+stop	HashPassword
+stop	VerifyPassword
+stop	NeedsRehash
+stop	Verify
+stop	VerifyFile
+stop	Ed25519Verify
+stop	EcdsaP256Verify
+stop	MlDsaVerify

@@ -1,53 +1,34 @@
-#![allow(clippy::not_unsafe_ptr_arg_deref)] // C ABI exports validate nullable out-pointers.
-#![allow(clippy::single_match_else)]
-#![allow(clippy::cast_precision_loss)]
-#![allow(clippy::missing_panics_doc)]
-#![allow(clippy::missing_errors_doc)]
-#![allow(clippy::must_use_candidate)]
 // Author: Carlos Quintella
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Basic Next `BNDispatch` standard library native runtime implementation.
+//! Isolated C ABI provider for `BNDispatch` on Basic Next ABI 0 (`binding 2`).
+//!
+//! Depends only on `bn_core_dispatch` and `bn_provider_abi`:
+//! zero `bn_rt` runtime dependency and zero wildcard runtime re-export.
 
 #![allow(
     unreachable_pub,
     clippy::allow_attributes_without_reason,
-    clippy::let_underscore_must_use,
-    clippy::string_slice,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "DEC-55: native"
+    clippy::not_unsafe_ptr_arg_deref,
+    clippy::missing_panics_doc,
+    clippy::missing_errors_doc,
+    clippy::must_use_candidate,
+    reason = "C ABI exports validate raw pointers and follow ABI-0 conventions"
 )]
 
-pub use bn_rt::*;
+use bn_provider_abi::abi_types;
 
 pub mod dispatch_abi;
 pub mod dispatch_error;
 pub mod dispatch_sync;
 pub mod dispatch_sync_abi;
+mod task_outcome_abi;
 
+pub use abi_types::{bn_ctx, bn_host_v1, bn_library_info, bn_report};
 pub use dispatch_abi::*;
 pub use dispatch_sync_abi::*;
 
-/// The library name in `IMPORT BNDispatch`.
-pub const LIBRARY_NAME: &str = "BNDispatch";
-/// Path of the binding descriptor relative to `modules/bn`.
-pub const BINDING_PATH: &str = "BNDispatch.binding";
-/// Embedded binding descriptor text.
-pub const BINDING_TEXT: &str = include_str!("../../../modules/bn/BNDispatch.binding");
-
-/// Generated thunks for `BNDispatch` plus the `AWAIT` entry point.
-pub mod thunks {
-    include!(concat!(env!("OUT_DIR"), "/dispatch_thunks.rs"));
-
-    /// Looks up a thunk by symbol, including `bn_rt_dispatch_await`.
-    #[must_use]
-    pub fn library_thunk(symbol: &str) -> Option<&'static ::bn_abi::thunk::Entry> {
-        if symbol == "bn_rt_dispatch_await" {
-            return Some(&crate::dispatch_abi::AWAIT_THUNK);
-        }
-        generated_library_thunk(symbol)
-    }
-}
+include!(concat!(env!("OUT_DIR"), "/library_info.rs"));
+include!(concat!(env!("OUT_DIR"), "/signature_checks.rs"));

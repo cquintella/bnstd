@@ -1,10 +1,8 @@
 use std::{collections::HashMap, net::IpAddr};
 
-use crate::web_error::WebFailure;
+use bn_provider_abi::budget::{Budget, Limits};
 
-/// Why `EgressPolicy::new` refused a redirect limit or deadline (both
-/// backends report it as `INVALID_ARGUMENT`).
-pub const EGRESS_POLICY_BOUNDS: &str = "egress policy value is outside the configured bounds";
+use crate::web_error::WebFailure;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EgressPolicy {
@@ -38,14 +36,14 @@ impl EgressPolicy {
     ) -> Result<Self, &'static str> {
         let schemes = Some(parse_csv(schemes, |value| match value {
             "http" | "https" => Ok(value.to_owned()),
-            _ => Err("egress policy contains an unsupported scheme"),
+            _ => Err(crate::catalog::text("egress.scheme")),
         })?);
         let limits = crate::web_limits();
         let cidrs = Some(parse_csv(cidrs, bn_core_net::Cidr::parse)?);
         let ports = Some(parse_csv(ports, |value| {
             value
                 .parse::<u16>()
-                .map_err(|_| "egress policy contains an invalid port")
+                .map_err(|_| crate::catalog::text("egress.port"))
         })?);
         if schemes
             .as_ref()
@@ -57,7 +55,7 @@ impl EgressPolicy {
                 .as_ref()
                 .is_some_and(|values| values.len() > limits.egress_list_max)
         {
-            return Err("egress policy list exceeds configured capacity");
+            return Err(crate::catalog::text("egress.capacity"));
         }
         Self::new(schemes, cidrs, ports, max_redirects, total_deadline_ms)
     }
@@ -73,7 +71,7 @@ impl EgressPolicy {
         if !(0..=limits.redirects_max).contains(&max_redirects)
             || !(1..=limits.connection_total_max_ms).contains(&total_deadline_ms)
         {
-            return Err(EGRESS_POLICY_BOUNDS);
+            return Err(crate::catalog::text("egress.bounds"));
         }
         if schemes.as_ref().is_some_and(|values| {
             values.is_empty()
@@ -81,10 +79,10 @@ impl EgressPolicy {
                     .iter()
                     .any(|scheme| !matches!(scheme.as_str(), "http" | "https"))
         }) {
-            return Err("egress policy contains an unsupported scheme");
+            return Err(crate::catalog::text("egress.scheme"));
         }
         if ports.as_ref().is_some_and(|values| values.contains(&0)) {
-            return Err("egress policy contains an invalid port");
+            return Err(crate::catalog::text("egress.port"));
         }
         Ok(Self {
             schemes,
@@ -111,7 +109,7 @@ impl EgressPolicy {
                 .is_some_and(|values| !values.contains(&port))
         {
             return Err(WebFailure::EgressDenied(
-                "destination is outside the egress policy".into(),
+                crate::catalog::text("egress.refused").into(),
             ));
         }
         if addresses.is_empty() {
@@ -125,7 +123,7 @@ impl EgressPolicy {
         }
         if allowed.is_empty() {
             return Err(WebFailure::EgressDenied(
-                "destination is outside the egress policy".into(),
+                crate::catalog::text("egress.refused").into(),
             ));
         }
         Ok(allowed)
@@ -180,7 +178,7 @@ pub struct Request {
     pub method: String,
     pub target: Target,
     pub headers: Vec<(String, String)>,
-    pub body: String,
+    pub body: std::sync::Arc<str>,
     pub peer: IpAddr,
     /// The matched route's `:name` parameters, sorted by name.
     pub params: Vec<(String, String)>,
@@ -188,6 +186,11 @@ pub struct Request {
     pub secure: bool,
     /// The server session, when the server keeps sessions.
     pub session: Option<sessions::RequestSession>,
+    /// Whether the server trusts the proxy in front of it (`trustedProxy`).
+    pub(crate) trusted_proxy: bool,
+    /// What the body holds of the bytes its server may keep, until the last
+    /// copy of the request ends; the copies share the body.
+    pub(crate) body_share: Option<std::sync::Arc<bn_provider_abi::budget::Share>>,
 }
 
 impl Request {
@@ -206,7 +209,9 @@ impl Request {
                 !byte.is_ascii_uppercase() && !byte.is_ascii_digit() && !b"-".contains(&byte)
             })
         {
-            return Err(WebFailure::InvalidArgument("invalid request method".into()));
+            return Err(WebFailure::InvalidArgument(
+                crate::catalog::text("request.method_invalid").into(),
+            ));
         }
         let target = canonical_target(raw_target)
             .map_err(|reason| WebFailure::InvalidArgument(reason.into()))?;
@@ -221,6 +226,8 @@ impl Request {
             params: Vec::new(),
             secure: false,
             session: None,
+            trusted_proxy: false,
+            body_share: None,
         })
     }
     pub fn query(&self, name: &str) -> Result<QueryValues, WebFailure> {
@@ -241,20 +248,27 @@ impl Request {
     /// The value of the cookie `name` the client sent (RFC 6265 §5.4: `name=value`
     /// pairs separated by `;` in every `Cookie` header; a quoted value loses its
     /// quotes; the first pair with that name wins).
-    #[must_use]
-    pub fn cookie(&self, name: &str) -> Option<&str> {
-        self.headers
+    ///
+    /// # Errors
+    ///
+    /// `LIMIT` when the request holds more cookies than an input may.
+    pub fn cookie(&self, name: &str) -> Result<Option<&str>, WebFailure> {
+        let mut budget = input_budget();
+        let mut found = None;
+        let pairs = self
+            .headers
             .iter()
             .filter(|(header, _)| header.eq_ignore_ascii_case("cookie"))
             .flat_map(|(_, value)| value.split(';'))
-            .filter_map(|pair| pair.trim().split_once('='))
-            .find(|(key, _)| *key == name)
-            .map(|(_, value)| {
-                value
-                    .strip_prefix('"')
-                    .and_then(|quoted| quoted.strip_suffix('"'))
-                    .unwrap_or(value)
-            })
+            .filter_map(|pair| pair.trim().split_once('='));
+        for (key, value) in pairs {
+            budget.take_item()?;
+            if found.is_none() && key == name {
+                let quoted = value.strip_prefix('"');
+                found = Some(quoted.and_then(|v| v.strip_suffix('"')).unwrap_or(value));
+            }
+        }
+        Ok(found)
     }
     #[must_use]
     pub fn method(&self) -> &str {
@@ -276,17 +290,21 @@ impl Request {
         let forwarded = self
             .headers
             .iter()
+            .rev()
             .find(|(name, _)| name.eq_ignore_ascii_case("x-forwarded-for"))
             .map(|(_, value)| value.as_str());
         effective_client_address(self.peer, forwarded, trusted_proxy)
     }
 }
 
-#[derive(Clone, Debug, Default)]
+/// The status of a request whose filter or handler stopped.
+pub(crate) const INTERNAL_ERROR: u16 = 500;
+
+#[derive(Clone, Debug)]
 pub struct Response {
     pub status: u16,
     pub headers: Vec<(String, String)>,
-    pub body: String,
+    pub body: Vec<u8>,
     pub committed: bool,
     /// Whether the response travels over TLS (copied from the request); a
     /// `Secure` cookie needs it.
@@ -303,11 +321,44 @@ impl Default for Request {
                 query: String::new(),
             },
             headers: Vec::new(),
-            body: String::new(),
+            body: std::sync::Arc::default(),
             peer: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
             params: Vec::new(),
             secure: false,
             session: None,
+            trusted_proxy: false,
+            body_share: None,
+        }
+    }
+}
+
+/// The status of a response that nothing set.
+const OK: u16 = 200;
+/// A handler answers once: 1xx announces an answer still to come (RFC 9110, 15.2).
+const FINAL_STATUSES: std::ops::RangeInclusive<u16> = 200..=599;
+const NO_CONTENT: u16 = 204;
+const NOT_MODIFIED: u16 = 304;
+const CONTENT_LENGTH: &str = "content-length";
+/// What the server writes itself: the length of a reply and the headers of its
+/// connection, which HTTP/2 does not have (RFC 9113, 8.2.2).
+const SERVER_HEADERS: [&str; 6] = [
+    CONTENT_LENGTH,
+    "transfer-encoding",
+    "connection",
+    "keep-alive",
+    "proxy-connection",
+    "upgrade",
+];
+
+impl Default for Response {
+    fn default() -> Self {
+        Self {
+            status: OK,
+            headers: Vec::new(),
+            body: Vec::new(),
+            committed: false,
+            secure: false,
+            closed: false,
         }
     }
 }
@@ -315,10 +366,7 @@ impl Default for Request {
 impl Response {
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            status: 200,
-            ..Self::default()
-        }
+        Self::default()
     }
     #[must_use]
     pub fn header(&self, name: &str) -> Option<&str> {
@@ -327,27 +375,43 @@ impl Response {
             .find(|(key, _)| key.eq_ignore_ascii_case(name))
             .map(|(_, value)| value.as_str())
     }
-    pub fn set_status(&mut self, status: u16) -> Result<(), WebFailure> {
-        if self.committed || self.closed {
+    /// Refuses a change to a response that was closed or committed.
+    pub(crate) fn ensure_open(&self) -> Result<(), WebFailure> {
+        if self.closed {
+            return Err(WebFailure::ResponseClosed);
+        }
+        if self.committed {
             return Err(WebFailure::ResponseCommittedOrClosed);
         }
-        if !(100..=599).contains(&status) {
+        Ok(())
+    }
+    pub fn set_status(&mut self, status: u16) -> Result<(), WebFailure> {
+        self.ensure_open()?;
+        if !FINAL_STATUSES.contains(&status) {
             return Err(WebFailure::InvalidStatus(i128::from(status)));
         }
         self.status = status;
         Ok(())
     }
     pub fn set_header(&mut self, name: &str, value: &str) -> Result<(), WebFailure> {
-        if self.committed || self.closed {
-            return Err(WebFailure::ResponseCommittedOrClosed);
-        }
+        self.ensure_open()?;
         if name.is_empty()
             || name
                 .bytes()
                 .any(|byte| byte <= 0x20 || byte == 0x7f || byte == b':')
             || value.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
         {
-            return Err(WebFailure::InvalidHeader("invalid response header".into()));
+            return Err(WebFailure::InvalidHeader(
+                crate::catalog::text("response.header_invalid").into(),
+            ));
+        }
+        if SERVER_HEADERS
+            .iter()
+            .any(|own| own.eq_ignore_ascii_case(name))
+        {
+            return Err(WebFailure::InvalidHeader(
+                crate::catalog::text("response.server_header").into(),
+            ));
         }
         if self
             .headers
@@ -406,9 +470,7 @@ impl Response {
         )
     }
     pub fn write(&mut self, body: &str) -> Result<(), WebFailure> {
-        if self.committed || self.closed {
-            return Err(WebFailure::ResponseCommittedOrClosed);
-        }
+        self.ensure_open()?;
         let limit = crate::web_limits().max_response_body_bytes;
         if self.body.len() + body.len() > limit {
             return Err(WebFailure::TooLarge {
@@ -416,7 +478,7 @@ impl Response {
                 limit,
             });
         }
-        self.body.push_str(body);
+        self.body.extend_from_slice(body.as_bytes());
         Ok(())
     }
     pub fn commit(&mut self) -> Result<(), WebFailure> {
@@ -430,11 +492,35 @@ impl Response {
     pub fn is_committed(&self) -> bool {
         self.committed
     }
+    /// Turns the answer of a function that stopped into a 500: what it had
+    /// written, headers and cookies included, is not sent. A committed response
+    /// does not change.
+    pub(crate) fn fail(&mut self) {
+        if self.committed {
+            return;
+        }
+        *self = Self {
+            status: INTERNAL_ERROR,
+            secure: self.secure,
+            closed: self.closed,
+            ..Self::new()
+        };
+    }
     pub fn close(&mut self) {
         self.closed = true;
     }
+    /// Tells the length of a body that is not sent.
+    pub(crate) fn announce_length(&mut self, length: usize) {
+        self.headers
+            .push((CONTENT_LENGTH.into(), length.to_string()));
+    }
+    /// Commits the answer to `method`: one to `HEAD` keeps the length of its body
+    /// and loses the body. Without a body the length `GET` would tell is unknown.
     pub(crate) fn finish_for_method(&mut self, method: &str) -> Result<(), WebFailure> {
         if method == "HEAD" {
+            if !self.body.is_empty() && !matches!(self.status, NO_CONTENT | NOT_MODIFIED) {
+                self.announce_length(self.body.len());
+            }
             self.body.clear();
         }
         self.commit()
@@ -448,7 +534,7 @@ pub(crate) fn canonical_target(raw: &str) -> Result<Target, &'static str> {
             .bytes()
             .any(|byte| byte == b'\\' || byte < 0x20 || byte == 0x7f)
     {
-        return Err("invalid request target");
+        return Err(crate::catalog::text("target.invalid"));
     }
     let (raw_path, query) = raw.split_once('?').unwrap_or((raw, ""));
     let mut path = String::new();
@@ -463,16 +549,26 @@ pub(crate) fn canonical_target(raw: &str) -> Result<Target, &'static str> {
             || decoded.contains('/')
             || decoded.contains('\\')
         {
-            return Err("ambiguous path segment");
+            return Err(crate::catalog::text("target.ambiguous"));
         }
         path.push_str(&decoded);
     }
     if !path.starts_with('/') {
-        return Err("request target must be an origin-form path");
+        return Err(crate::catalog::text("target.not_origin_form"));
     }
     Ok(Target {
         path,
         query: query.to_string(),
+    })
+}
+
+/// What one input may hold (`bnweb.md`, "Input limits").
+pub(crate) fn input_budget() -> Budget {
+    let limits = crate::web_limits();
+    Budget::new(Limits {
+        bytes: limits.max_response_body_bytes,
+        items: limits.input_items,
+        depth: limits.input_nesting,
     })
 }
 
@@ -485,27 +581,13 @@ pub(crate) fn query_values(query: &str, name: &str) -> Result<Vec<String>, WebFa
         });
     }
     let mut values = Vec::new();
-    let mut field_count = 0;
+    let mut budget = input_budget();
     for pair in query.split('&').filter(|pair| !pair.is_empty()) {
-        field_count += 1;
-        if pair.len() > crate::web_limits().max_target_bytes
-            || field_count > crate::web_limits().max_header_fields
-        {
-            return Err(WebFailure::LimitExceeded(
-                "query fields exceed bounds".into(),
-            ));
-        }
+        budget.take_item()?;
         let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
         let key = decode_component(key).map_err(|reason| WebFailure::InvalidUrl(reason.into()))?;
         let value =
             decode_component(value).map_err(|reason| WebFailure::InvalidUrl(reason.into()))?;
-        if key.len() > crate::web_limits().max_target_bytes
-            || value.len() > crate::web_limits().max_target_bytes
-        {
-            return Err(WebFailure::LimitExceeded(
-                "query key or value exceeds bounds".into(),
-            ));
-        }
         if key == name {
             values.push(value);
         }
@@ -539,7 +621,9 @@ pub(crate) fn header_values(
             .bytes()
             .any(|byte| byte <= 0x20 || byte == 0x7f || byte == b':')
     {
-        return Err(WebFailure::InvalidHeader("invalid header name".into()));
+        return Err(WebFailure::InvalidHeader(
+            crate::catalog::text("header.name_invalid").into(),
+        ));
     }
     let wanted = name.to_ascii_lowercase();
     Ok(headers
@@ -558,7 +642,7 @@ fn validate_headers(headers: &[(String, String)]) -> Result<(), WebFailure> {
             > crate::web_limits().max_header_bytes
     {
         return Err(WebFailure::LimitExceeded(
-            "request headers exceed bounds".into(),
+            crate::catalog::text("request.headers_bounds").into(),
         ));
     }
     if headers.iter().any(|(name, value)| {
@@ -568,7 +652,9 @@ fn validate_headers(headers: &[(String, String)]) -> Result<(), WebFailure> {
                 .any(|byte| byte <= 0x20 || byte == 0x7f || byte == b':')
             || value.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
     }) {
-        return Err(WebFailure::InvalidHeader("invalid request header".into()));
+        return Err(WebFailure::InvalidHeader(
+            crate::catalog::text("request.header_invalid").into(),
+        ));
     }
     Ok(())
 }
@@ -608,12 +694,15 @@ pub fn bounded_body(body: &str, maximum: i128) -> Result<&str, WebFailure> {
     }
     if body.len() > maximum {
         return Err(WebFailure::BodyLimitExceeded(
-            "request body exceeds declared limit".into(),
+            crate::catalog::text("request.body_limit").into(),
         ));
     }
     Ok(body)
 }
 
+/// The client of a request from `peer`: behind a trusted proxy, the last value
+/// of `forwarded_for`, the last `X-Forwarded-For` line. The proxy wrote that one;
+/// those before it are what the client says of itself.
 pub(crate) fn effective_client_address(
     peer: IpAddr,
     forwarded_for: Option<&str>,
@@ -623,9 +712,9 @@ pub(crate) fn effective_client_address(
         return peer;
     }
     forwarded_for
-        .and_then(|value| value.split(',').next())
-        .and_then(|value| value.trim().parse().ok())
-        .unwrap_or(peer)
+        .and_then(|value| value.rsplit(',').next())
+        .and_then(|value| bn_core_net::Address::parse(value.trim()).ok())
+        .map_or(peer, bn_core_net::Address::as_std)
 }
 
 fn decode_component(input: &str) -> Result<String, &'static str> {
@@ -635,10 +724,11 @@ fn decode_component(input: &str) -> Result<String, &'static str> {
     while index < bytes.len() {
         if bytes[index] == b'%' {
             if index + 2 >= bytes.len() {
-                return Err("malformed percent escape");
+                return Err(crate::catalog::text("target.percent_escape"));
             }
-            let high = hex(bytes[index + 1]).ok_or("malformed percent escape")?;
-            let low = hex(bytes[index + 2]).ok_or("malformed percent escape")?;
+            let high =
+                hex(bytes[index + 1]).ok_or(crate::catalog::text("target.percent_escape"))?;
+            let low = hex(bytes[index + 2]).ok_or(crate::catalog::text("target.percent_escape"))?;
             output.push((high << 4) | low);
             index += 3;
         } else {
@@ -646,7 +736,7 @@ fn decode_component(input: &str) -> Result<String, &'static str> {
             index += 1;
         }
     }
-    String::from_utf8(output).map_err(|_| "invalid UTF-8 in target")
+    String::from_utf8(output).map_err(|_| crate::catalog::text("target.not_utf8"))
 }
 
 fn hex(byte: u8) -> Option<u8> {
@@ -677,24 +767,42 @@ pub use routing::{Route, RouteOutcome};
 #[cfg(test)]
 pub(crate) use routing::{allowed_methods, select_route};
 pub(crate) use routing::{dispatch_route, route_for_request, valid_method, valid_route_pattern};
+pub(crate) use server::locked;
+mod access_log;
+pub use access_log::{AccessLogQueue, AccessLogRecord, elapsed_ms, logged_headers, sanitized_path};
+pub use url::sanitized_url_parts;
 mod drain;
-pub use drain::{DrainNotice, DrainSignal, HandlerTasks, drain_server};
+pub use drain::{DrainNotice, DrainSignal, HandlerTasks, StopNotice, StopPhase, drain_server};
 pub mod client;
+mod client_forms;
+pub(crate) mod html_nesting;
+mod own_answers;
+pub(crate) use own_answers::OwnAnswer;
+mod in_progress;
+pub(crate) use in_progress::InProgress;
+mod listener;
+pub use listener::spawn_listener_thread;
+#[cfg(test)]
 pub(crate) mod policy_opener;
+mod seats;
+pub use seats::Seat;
+pub(crate) use seats::{Heard, Overdue, Patience, Served, Unsent};
 mod server;
 pub mod sessions;
 pub(crate) mod static_files;
 pub mod url;
 pub use client::{ClientAccess, RequestOutcome, Transfer, TransferOutcome};
-pub use server::{
-    ConnectionWork, SERVER_OPTION_INTEGERS, ServerOptions, ServerState, ServerStats, ServerStatus,
-    spawn_listener_thread,
-};
+pub use client_forms::{Fields, Form, Headers, Query};
+pub use server::{SERVER_OPTION_INTEGERS, ServerOptions, ServerState, ServerStats, ServerStatus};
 pub use static_files::{
-    StaticFileContent, StaticFileError, StaticFileOpener, StaticMount, StaticServeOutcome,
-    serve_static_file,
+    SharedOpener, StaticFileContent, StaticFileError, StaticFileOpener, StaticMount,
+    StaticServeOutcome, serve_static_file,
 };
 
+#[cfg(test)]
+mod answer_tests;
+#[cfg(test)]
+mod full_server_tests;
 #[cfg(test)]
 mod request_tests;
 #[cfg(test)]
@@ -785,7 +893,7 @@ impl ClientReply {
             )));
         }
         String::from_utf8(self.body.clone())
-            .map_err(|_| WebFailure::InvalidArgument("invalid_utf8".into()))
+            .map_err(|_| WebFailure::InvalidArgument(crate::catalog::text("reply.not_utf8").into()))
     }
 
     pub fn body_bytes(&self, maximum: i64) -> Result<&[u8], WebFailure> {
@@ -803,14 +911,21 @@ impl ClientReply {
     pub fn body_decoded_bytes(&self, maximum: i64) -> Result<Vec<u8>, WebFailure> {
         let maximum = client::body_maximum(maximum)?;
         let encoding = self.header("content-encoding").unwrap_or("").trim();
+        let map_compress = |err: bn_core_compress::CompressError, fallback: &str| {
+            if err.code == bn_core_compress::CODE_LIMIT_EXCEEDED {
+                WebFailure::BodyLimitExceeded(format!(">{maximum}"))
+            } else {
+                WebFailure::InvalidArgument(fallback.into())
+            }
+        };
         let decoded = if encoding.is_empty() || encoding.eq_ignore_ascii_case("identity") {
             self.body.clone()
         } else if encoding.eq_ignore_ascii_case("gzip") {
             bn_core_compress::gunzip_bounded(&self.body, maximum as u64)
-                .map_err(|_| WebFailure::InvalidArgument("gunzip_failed".into()))?
+                .map_err(|err| map_compress(err, crate::catalog::text("reply.gzip_invalid")))?
         } else if encoding.eq_ignore_ascii_case("deflate") {
             bn_core_compress::inflate_bounded(&self.body, maximum as u64)
-                .map_err(|_| WebFailure::InvalidArgument("inflate_failed".into()))?
+                .map_err(|err| map_compress(err, crate::catalog::text("reply.deflate_invalid")))?
         } else {
             return Err(WebFailure::UnsupportedEncoding(encoding.to_owned()));
         };
@@ -824,158 +939,25 @@ impl ClientReply {
         Ok(decoded)
     }
 
+    /// Decodes the reply body in place under `maximum` decoded bytes (`B18`),
+    /// updating `body`/`body_size` and stripping `Content-Encoding`.
+    pub fn decode_body_in_place(&mut self, maximum: i64) -> Result<(), WebFailure> {
+        let decoded = self.body_decoded_bytes(maximum)?;
+        self.body_size = decoded.len();
+        self.body = decoded;
+        self.headers
+            .retain(|(name, _)| !name.eq_ignore_ascii_case("content-encoding"));
+        Ok(())
+    }
+
     pub fn body_decoded_text(&self, maximum: i64) -> Result<String, WebFailure> {
         let bytes = self.body_decoded_bytes(maximum)?;
-        String::from_utf8(bytes).map_err(|_| WebFailure::InvalidArgument("invalid_utf8".into()))
+        String::from_utf8(bytes)
+            .map_err(|_| WebFailure::InvalidArgument(crate::catalog::text("reply.not_utf8").into()))
     }
 
     #[must_use]
     pub fn peer_address(&self) -> Option<IpAddr> {
         self.peer
     }
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct Headers {
-    pub entries: Vec<(String, String)>,
-}
-
-impl Headers {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn add(&mut self, name: String, value: String) {
-        self.entries.push((name, value));
-    }
-
-    pub fn set(&mut self, name: String, value: String) {
-        if let Some((_, v)) = self
-            .entries
-            .iter_mut()
-            .find(|(k, _)| k.eq_ignore_ascii_case(&name))
-        {
-            *v = value;
-        } else {
-            self.entries.push((name, value));
-        }
-    }
-
-    #[must_use]
-    pub fn count(&self) -> usize {
-        self.entries.len()
-    }
-
-    #[must_use]
-    pub fn get(&self, name: &str) -> Option<&str> {
-        self.entries
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case(name))
-            .map(|(_, v)| v.as_str())
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct Query {
-    pub entries: Vec<(String, String)>,
-}
-
-impl Query {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn add(&mut self, name: String, value: String) {
-        self.entries.push((name, value));
-    }
-
-    #[must_use]
-    pub fn encode(&self) -> String {
-        let mut out = String::new();
-        for (i, (k, v)) in self.entries.iter().enumerate() {
-            if i > 0 {
-                out.push('&');
-            }
-            out.push_str(&percent_encode(k));
-            out.push('=');
-            out.push_str(&percent_encode(v));
-        }
-        out
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct Fields {
-    pub entries: Vec<(String, String)>,
-}
-
-impl Fields {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn add(&mut self, name: String, value: String) {
-        self.entries.push((name, value));
-    }
-
-    #[must_use]
-    pub fn encode(&self) -> String {
-        let mut out = String::new();
-        for (i, (k, v)) in self.entries.iter().enumerate() {
-            if i > 0 {
-                out.push('&');
-            }
-            out.push_str(&percent_encode_mode(k, true));
-            out.push('=');
-            out.push_str(&percent_encode_mode(v, true));
-        }
-        out
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct Form {
-    pub fields: Vec<(String, String)>,
-    pub files: Vec<(String, String, String)>,
-}
-
-impl Form {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn add_field(&mut self, name: String, value: String) {
-        self.fields.push((name, value));
-    }
-
-    pub fn add_file(&mut self, name: String, path: String, content_type: String) {
-        self.files.push((name, path, content_type));
-    }
-}
-
-fn percent_encode(input: &str) -> String {
-    percent_encode_mode(input, false)
-}
-
-fn percent_encode_mode(input: &str, space_as_plus: bool) -> String {
-    let mut out = String::new();
-    for b in input.bytes() {
-        match b {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(b as char);
-            }
-            b' ' if space_as_plus => {
-                out.push('+');
-            }
-            _ => {
-                use std::fmt::Write;
-                let _ = write!(out, "%{b:02X}");
-            }
-        }
-    }
-    out
 }

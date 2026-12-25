@@ -33,6 +33,8 @@ pub struct Transfer<'a> {
     /// The client's policy; `None` is a client without one, which connects to
     /// any resolved destination.
     pub policy: Option<&'a EgressPolicy>,
+    /// Optional per-client runtime options (proxy, retry, address family, TLS).
+    pub options: Option<&'a crate::web_abi::client_options::ClientOptions>,
 }
 
 /// What a transfer leaves for the access log of its client.
@@ -70,14 +72,16 @@ impl Transfer<'_> {
         let default_policy = EgressPolicy::default();
         let policy = self.policy.unwrap_or(&default_policy);
         let started = std::time::Instant::now();
-        let outcome = crate::http::client_transfer_with_policy(
+        let outcome = crate::http::client_transfer_with_options(
             self.method,
             self.url,
             self.body,
             &headers,
             policy,
+            maximum,
+            self.options,
         );
-        let duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
+        let duration_ms = super::elapsed_ms(started);
         let access = match &outcome {
             Ok(reply) => ClientAccess {
                 status: i64::from(reply.status),
@@ -127,6 +131,18 @@ pub fn body_maximum(maximum: i64) -> Result<usize, WebFailure> {
     Ok(maximum)
 }
 
+/// Checks the bytes of a file and a reply together against the `maximum`.
+///
+/// # Errors
+///
+/// `BODY_LIMIT_EXCEEDED` when `total` passes `maximum`.
+pub fn check_body_total(total: usize, maximum: usize) -> Result<(), WebFailure> {
+    if total > maximum {
+        return Err(WebFailure::BodyLimitExceeded(format!("{total}/{maximum}")));
+    }
+    Ok(())
+}
+
 /// `headers` with `content_type` added unless one of them already names the
 /// media type.
 #[must_use]
@@ -152,7 +168,10 @@ impl Form {
     /// Returns [`WebFailure`] when entropy is unavailable, a file part cannot
     /// be read under the active filesystem policy, or the form body exceeds the
     /// configured request body limit.
-    pub fn multipart(&self) -> Result<(Vec<u8>, String), WebFailure> {
+    pub fn multipart_with<F>(&self, mut read_file: F) -> Result<(Vec<u8>, String), WebFailure>
+    where
+        F: FnMut(&str, usize) -> Result<Vec<u8>, WebFailure>,
+    {
         let boundary = form_boundary()?;
         let limit = crate::web_limits().max_body_bytes;
         let mut body = Vec::new();
@@ -188,7 +207,7 @@ impl Form {
                 what: SizeLimit::RequestBody,
                 limit,
             })?;
-            let bytes = form_file(path, remaining)?;
+            let bytes = read_file(path, remaining)?;
             push_bounded(&mut body, &bytes, limit)?;
             push_bounded(&mut body, b"\r\n", limit)?;
         }
@@ -233,30 +252,31 @@ fn sanitize_header_token(value: &str) -> String {
         .collect()
 }
 
-/// The bytes of a form file part, read under the active filesystem policy and
-/// bounded by `max_bytes`.
-fn form_file(path: &str, max_bytes: usize) -> Result<Vec<u8>, WebFailure> {
+/// Maps a static-file read failure into the `WebFailure` contract for form file
+/// parts.
+pub(crate) fn map_form_file_error(
+    path: &str,
+    error: super::static_files::StaticFileError,
+) -> WebFailure {
     use super::static_files::StaticFileError;
-    crate::web_abi::read_static_under_policy(std::path::Path::new(path), max_bytes)
-        .map(|file| file.bytes)
-        .map_err(|error| match error {
-            StaticFileError::TooLarge => WebFailure::TooLarge {
-                what: SizeLimit::RequestBody,
-                limit: crate::web_limits().max_body_bytes,
-            },
-            StaticFileError::NotFound => WebFailure::NotFound(crate::catalog::fill(
-                "client.form_file_missing",
-                &[("path", &path)],
-            )),
-            StaticFileError::Forbidden => WebFailure::InvalidArgument(crate::catalog::fill(
-                "client.form_file_denied",
-                &[("path", &path)],
-            )),
-            StaticFileError::Io(reason) => WebFailure::InvalidArgument(crate::catalog::fill(
-                "client.form_file_io",
-                &[("path", &path), ("error", &reason)],
-            )),
-        })
+    match error {
+        StaticFileError::TooLarge => WebFailure::TooLarge {
+            what: SizeLimit::RequestBody,
+            limit: crate::web_limits().max_body_bytes,
+        },
+        StaticFileError::NotFound => WebFailure::NotFound(crate::catalog::fill(
+            "client.form_file_missing",
+            &[("path", &path)],
+        )),
+        StaticFileError::Forbidden => WebFailure::InvalidArgument(crate::catalog::fill(
+            "client.form_file_denied",
+            &[("path", &path)],
+        )),
+        StaticFileError::Io(reason) => WebFailure::InvalidArgument(crate::catalog::fill(
+            "client.form_file_io",
+            &[("path", &path), ("error", &reason)],
+        )),
+    }
 }
 
 /// The methods the 0.3 `Client.Request` API sends.
@@ -270,15 +290,14 @@ pub struct RequestOutcome {
     pub access: Option<ClientAccess>,
 }
 
-/// `Client.Request` and `Client.RequestWithPolicy` (bnweb 0.3): a method of
-/// [`REQUEST_METHODS`], a client URL, a text body; `policy` as in
-/// [`Transfer::policy`].
+/// `Client.Request`: a method of [`REQUEST_METHODS`], a client URL and a text
+/// body, sent by the `options` of the client as every other [`Transfer`].
 #[must_use]
 pub fn request(
     method: &str,
     url: &str,
     body: &str,
-    policy: Option<&EgressPolicy>,
+    options: Option<&crate::web_abi::client_options::ClientOptions>,
 ) -> RequestOutcome {
     let checked = if REQUEST_METHODS.contains(&method) {
         super::validate_client_url(url)
@@ -291,29 +310,37 @@ pub fn request(
             access: None,
         };
     }
-    let default_policy = EgressPolicy::default();
-    let started = std::time::Instant::now();
-    let result = crate::http::client_request_with_policy(
+    let maximum = crate::web_limits().max_response_body_bytes;
+    let outcome = Transfer {
         method,
         url,
-        body,
-        policy.unwrap_or(&default_policy),
-    );
-    let duration_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
-    let access = match &result {
-        Ok(response) => ClientAccess {
-            status: i64::from(response.status),
-            bytes: i64::try_from(response.body.len()).unwrap_or(i64::MAX),
-            duration_ms,
-            headers: response.headers.clone(),
-        },
-        Err(_) => ClientAccess {
-            duration_ms,
-            ..ClientAccess::default()
-        },
-    };
-    RequestOutcome {
-        result,
-        access: Some(access),
+        body: body.as_bytes(),
+        content_type: None,
+        headers: Vec::new(),
+        maximum: i64::try_from(maximum).unwrap_or(i64::MAX),
+        policy: None,
+        options,
     }
+    .run();
+    RequestOutcome {
+        result: outcome.result.and_then(text_response),
+        access: outcome.access,
+    }
+}
+
+/// `reply` as the committed response `Client.Request` answers.
+///
+/// # Errors
+///
+/// `INVALID_ARGUMENT` for a body that is not UTF-8.
+pub(crate) fn text_response(reply: ClientReply) -> Result<super::Response, WebFailure> {
+    let body = String::from_utf8(reply.body).map_err(|_| {
+        WebFailure::InvalidArgument(crate::catalog::text("client.body_not_utf8").into())
+    })?;
+    let mut response = super::Response::new();
+    response.status = reply.status;
+    response.headers = reply.headers;
+    response.body = body.into_bytes();
+    response.commit()?;
+    Ok(response)
 }

@@ -19,6 +19,7 @@ bn_core_string = { path = "../bn_core_string" }
 bn_provider_abi = { path = "../bn_provider_abi" }
 
 [build-dependencies]
+bn_catalog_build = { path = "../../../basicnext/crates/bn_catalog_build" }
 bn_thunk_build = { path = "../../../basicnext/crates/bn_thunk_build" }
 
 [dev-dependencies]

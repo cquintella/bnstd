@@ -1,5 +1,7 @@
+#[cfg(unix)]
 use super::resident;
 use super::support::{TestDir, bni, compile_native, run, workspace_root};
+#[cfg(unix)]
 use std::fs;
 use std::process::Command;
 use std::time::Duration;

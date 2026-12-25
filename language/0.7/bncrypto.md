@@ -101,6 +101,8 @@ END CLASS
 | `Crypto.KeyPair` | `STRUCT` | Contains `PublicKey AS PublicKey` and `PrivateKey AS PrivateKey`. |
 | `Crypto.Secret` | Sensitive text | Prints as `"***"`. Cannot be concatenated. Converts explicitly to `Bytes`. |
 
+Each handle class above extends `HOST.NativeHandle`. `NEW` on one of them builds an empty value (BDFL decision, 2026-12-17): `NEW Crypto.Bytes()` and `NEW Crypto.Secret()` hold no bytes (`Length()` is `0`); `NEW Crypto.Key()`, `NEW Crypto.SecretKey()` and `NEW Crypto.PrivateKey()` start in the zeroized state, so every member that needs the secret fails as it does after `Zeroize()`; `NEW Crypto.PublicKey()` holds no key, so `Id()` is `""`, `Algorithm()` is `0` and every member that needs the key fails. `KeyPair` uses these as the defaults of its fields. `Hasher` and `MacStream` have no `NEW`: they come from `Hasher.New`/`NewWith` and `MacStream.New`/`NewWith`.
+
 ### Key Identifiers (KeyId)
 
 Every key carries a KeyId (`key.Id() AS STRING`):
@@ -124,7 +126,7 @@ All cryptographic randomness derives directly from the operating system CSPRNG (
 | `RandomToken` | `RandomToken(nBytes AS INTEGER) AS STRING OR Error` | URL-safe base64 string from `nBytes` random bytes without padding. Rejects `nBytes <= 0` or length above 1 MiB. |
 | `RandomUuidV4` | `RandomUuidV4() AS STRING` | Canonical RFC 4122 UUID version 4 string. |
 | `UuidV7` | `UuidV7() AS STRING` | Time-ordered RFC 9562 UUID version 7 string. |
-| `RandomPassword` | `RandomPassword(opts AS PasswordGenOptions) AS STRING OR Error` | Secure password generated with configurable character classes and length (default 20). |
+| `RandomPassword` | `RandomPassword(opts AS PasswordGenOptions) AS STRING OR Error` | Secure password generated with configurable character classes and length (default 20). A length outside 1 to 1048576 (1 MiB, the bound of `RandomBytes`) is `INVALID_ARGUMENT` (BDFL decision, 2026-12-19). |
 
 **Prohibition:** The CSPRNG never accepts a user seed in production. Cryptographic nonces and keys must never be derived from pseudo-random generators (`HOST.Random`); they must be drawn directly from the operating system CSPRNG via `Crypto.RandomBytes`.
 
@@ -189,7 +191,7 @@ END STRUCT
 * `EncryptFileWithPassword(inPath, outPath, password AS STRING) AS VOID OR Error`
 * `DecryptFileWithPassword(inPath, outPath, password AS STRING) AS VOID OR Error`
 
-File encryption streams in 64 KiB authenticated chunks. New target files use atomic creation (`FS.OpenNew`). Decryption failure deletes partial output and fails closed. `EncryptFileWithPassword` draws a 16-byte random salt, derives the key as `DeriveKey` does and writes the `STREAM` and `PASSWORD` sections; `DecryptFileWithPassword` derives the key from the recorded cost and salt, and a first segment that does not authenticate is `WRONG_PASSWORD` (BDFL decision, 2026-11-07). `EncryptFileWithPassword` takes no options, so it always records the floor cost of `HashPassword`; a file that records any other cost is `INVALID_ARGUMENT`, which bounds the memory a hostile header can demand.
+File encryption streams in 64 KiB authenticated chunks. File output is staged privately and published at completion without replacing an existing target. If the operation fails, it discards the stage without removing or creating a destination entry. `EncryptFileWithPassword` draws a 16-byte random salt, derives the key as `DeriveKey` does and writes the `STREAM` and `PASSWORD` sections; `DecryptFileWithPassword` derives the key from the recorded cost and salt, and a first segment that does not authenticate is `WRONG_PASSWORD` (BDFL decision, 2026-11-07). `EncryptFileWithPassword` takes no options, so it always records the floor cost of `HashPassword`; a file that records any other cost is `INVALID_ARGUMENT`, which bounds the memory a hostile header can demand.
 
 ### Raw AEAD (Legacy / Expert)
 
@@ -199,6 +201,31 @@ File encryption streams in 64 KiB authenticated chunks. New target files use ato
 * **Key rotation warning:** When generating random 96-bit (12-byte) nonces with AES-GCM, the birthday paradox mandates rotating the key well before 2^32 encryptions (NIST SP 800-38D recommends rotation at or before 2^32 invocations).
 * **Safe alternative:** Prefer the higher-level Two-Layer API (`Encrypt`/`Decrypt` or `EncryptFile`/`DecryptFile`), which derives safe internal nonces (e.g. 24-byte nonces for XChaCha20-Poly1305 or per-segment nonces) automatically.
 * **Forbidden unauthenticated modes:** Electronic Codebook (ECB), unauthenticated Cipher Block Chaining (CBC), unauthenticated Counter (CTR), RC4, and DES/3DES are strictly rejected. Unauthenticated modes fail closed with `INVALID_ARGUMENT`. Legacy CBC+HMAC decryption is restricted to explicit legacy policy (see Part 5).
+
+### Raw keys (`Key`) (BDFL decision, 2026-12-19)
+
+A `Key` holds raw key material and the `Alg` code of the one algorithm it is for. There is one algorithm numbering, the `Alg` class: the module exports no other algorithm constants.
+
+| Function | Signature | Meaning |
+| --- | --- | --- |
+| `GenerateKey` | `GenerateKey(algorithm AS INTEGER) AS Key OR Error` | New material from the system CSPRNG for `algorithm`. An ECDSA P-256 scalar is drawn again until it lies in 1 through n − 1. |
+| `ImportKey` | `ImportKey(material AS Bytes, algorithm AS INTEGER) AS Key OR Error` | A `Key` over a copy of `material`, which must have the algorithm's length. |
+| `GenerateNonce` | `GenerateNonce(cipherAlgorithm AS INTEGER) AS Bytes OR Error` | A 12-byte CSPRNG nonce for `Alg.AES_256_GCM` or `Alg.CHACHA20_POLY1305`. |
+| `Key.Algorithm` | `Algorithm() AS INTEGER` | The key's `Alg` code. |
+
+| `Alg` code | Material | Raw functions that take the key |
+| --- | ---: | --- |
+| `Alg.AES_256_GCM` (20) | 32 bytes | `SealAesGcm`, `OpenAesGcm` |
+| `Alg.CHACHA20_POLY1305` (21) | 32 bytes | `SealChaCha20`, `OpenChaCha20` |
+| `Alg.HMAC_SHA256` (11) | 32 bytes | `HmacSha256`, `VerifyHmacSha256` |
+| `Alg.ED25519` (30) | 32-byte seed | `Ed25519PublicKey`, `Ed25519Sign` |
+| `Alg.ECDSA_P256` (32) | 32-byte scalar | `EcdsaP256PublicKey`, `EcdsaP256Sign` |
+| `Alg.ML_KEM_768` (40) | 64-byte seed | `MlKemKeypair`, `MlKemDecapsulate` |
+| `Alg.ML_DSA_65` (41) | 32-byte seed | `MlDsaKeypair`, `MlDsaSign` |
+
+* Any other code given to `GenerateKey`, `ImportKey` or `GenerateNonce` is `UNSUPPORTED_ALGORITHM`; material of another length is `INVALID_ARGUMENT`.
+* A raw function given a `Key` of another algorithm is `WRONG_KEY_TYPE`: the material is never used under an algorithm it was not made for. `HmacSha256` has no `Error` alternative, so it stops at the call, as for a zeroized key; `VerifyHmacSha256` returns `FALSE`.
+* The verify functions (`Ed25519Verify`, `EcdsaP256Verify`, `MlDsaVerify`) and `MlKemEncapsulate` take public key bytes, not a `Key`.
 
 ---
 
@@ -226,6 +253,8 @@ Streaming hash updates are provided via `Hasher.New(alg)` and `Hasher.NewWith(op
 
 `VerifyMac` operates in constant time. Streaming MAC computation is supported via `MacStream.New(key, opts)`.
 
+A `Hasher` or a `MacStream` produces one result: `Finish()` (and `Verify(tag)` on a `MacStream`) ends it, and any later `Update`, `Finish` or `Verify` on it stops the program with `LIBRARY_CONTRACT_BROKEN` (BDFL decision, 2026-12-18).
+
 ---
 
 ## Passwords and Key Derivation
@@ -233,14 +262,16 @@ Streaming hash updates are provided via `Hasher.New(alg)` and `Hasher.NewWith(op
 | Function | Signature | Description |
 | --- | --- | --- |
 | `HashPassword` | `HashPassword(password AS STRING) AS STRING` | Produces an Argon2id PHC string with OWASP recommended floor (m=19456 KiB, t=2, p=1, 16-byte random salt) (BDFL decision, 2026-11-01). |
-| `VerifyPassword` | `VerifyPassword(password AS STRING, phc AS STRING) AS BOOLEAN` | Constant-time verification against an Argon2id PHC string. |
-| `HashPasswordWith` | `HashPasswordWith(password AS STRING, opts AS PasswordOptions) AS STRING OR Error` | An Argon2id PHC string at the cost of `opts`, with a 16-byte random salt. A cost below the floor of `HashPassword` is `INVALID_ARGUMENT`. |
+| `VerifyPassword` | `VerifyPassword(password AS STRING, phc AS STRING) AS BOOLEAN` | Constant-time verification against an Argon2id PHC string. `FALSE` for a string that is not Argon2id version 19 or whose memory cost is above the ceiling, without computing a hash (BDFL decision, 2026-12-19). |
+| `HashPasswordWith` | `HashPasswordWith(password AS STRING, opts AS PasswordOptions) AS STRING OR Error` | An Argon2id PHC string at the cost of `opts`, with a 16-byte random salt. A cost below the floor of `HashPassword` is `INVALID_ARGUMENT`, and so is a memory cost above the ceiling. |
 | `NeedsRehash` | `NeedsRehash(phc AS STRING, opts AS PasswordOptions) AS BOOLEAN` | `TRUE` when `phc` is not Argon2id version 19, has a memory, iteration or parallelism cost below `opts`, or is malformed. |
 | `DeriveKey` | `DeriveKey(password AS STRING, salt AS Bytes) AS SecretKey OR Error` | The 32-byte Argon2id output at the floor of `HashPassword` (m=19456 KiB, t=2, p=1), as a `SecretKey`. A salt under 16 bytes is `INVALID_ARGUMENT`. |
 | `Hkdf` | `Hkdf(ikm AS SecretKey, salt, info AS Bytes, length AS INTEGER) AS SecretKey OR Error` | RFC 5869 extract-and-expand key derivation returning a typed `SecretKey`. |
 | `DeriveSubkey` | `DeriveSubkey(master AS SecretKey, context AS STRING) AS SecretKey OR Error` | HKDF-SHA256 of `master` with an empty salt and the info `"BNC-SUBKEY\0" || UTF-8(context)`, 32 bytes. An empty `context` or a zeroized `master` is `INVALID_ARGUMENT`. |
 
 `PasswordOptions` is `{ memoryKiB AS INTEGER = 19456, iterations AS INTEGER = 2, parallelism AS INTEGER = 1 }`: Argon2id only in this version; no other password algorithm and no policy field (BDFL decision, 2026-11-07). `DeriveKey` and `DeriveSubkey` are deterministic: the same inputs give the same key (BDFL decision, 2026-11-07).
+
+Argon2 memory ceiling (BDFL decision, 2026-12-19): no call of this library takes an Argon2 memory cost above 1048576 KiB (1 GiB). `HashPasswordWith` and `Argon2id` refuse a larger cost with `INVALID_ARGUMENT` before any memory is taken, and `VerifyPassword` returns `FALSE` for a PHC string that records one, since that string may come from untrusted storage.
 
 ---
 
@@ -299,7 +330,7 @@ Non-cryptographic integrity checks are grouped under the `Checksum` class:
 | `SignFile` | `SignFile(key AS PrivateKey, path AS STRING) AS Bytes OR Error` |
 | `VerifyFile` | `VerifyFile(key AS PublicKey, path AS STRING, signature AS Bytes) AS BOOLEAN` |
 
-Deterministic signatures (RFC 8032 for Ed25519, RFC 6979 for ECDSA P-256). `Verify` returns `FALSE` for invalid signatures or mismatched keys. Ed25519 verification is strict: a signature whose public key or `R` component has small order is `FALSE`.
+Deterministic signatures (RFC 8032 for Ed25519, RFC 6979 for ECDSA P-256). `Verify` returns `FALSE` for invalid signatures or mismatched keys. Ed25519 verification is strict: a signature whose public key or `R` component has small order is `FALSE`. ECDSA P-256 signatures are low-S (BDFL decision, 2026-12-19): `Sign` writes `s` as the smaller of `s` and `n - s`, where `n` is the order of the P-256 group, and `Verify` returns `FALSE` for a signature whose `s` is greater than `n / 2`, so a signature has one valid encoding and cannot be altered into a second one that verifies.
 
 ### Key Import and Export
 
@@ -316,6 +347,20 @@ Deterministic signatures (RFC 8032 for Ed25519, RFC 6979 for ECDSA P-256). `Veri
 * ML-KEM-768 (FIPS 203) key encapsulation: `MlKemEncapsulate`, `MlKemDecapsulate`.
 * ML-DSA-65 (FIPS 204) digital signatures: `MlDsaSign`, `MlDsaVerify`.
 * Decapsulation follows **implicit rejection**: a well-sized invalid ciphertext produces an independent pseudo-random shared secret rather than `AUTHENTICATION_FAILED`. That secret is `J(z || c)`, the first 32 bytes of SHAKE256 over the seed half `z` and the ciphertext (FIPS 203, Algorithm 18), so it is the same for the same key and ciphertext. Key generation from a seed matches the NIST ACVP known-answer vectors; the seed is `d || z` for ML-KEM and `xi` for ML-DSA.
+
+### Quantum-vulnerable algorithms (NIST IR 8547)
+
+NIST IR 8547 (final, October 2026) schedules the end of the public-key algorithms that a quantum computer breaks (BDFL decision, 2026-12-17):
+
+| Selector | Family | NIST status |
+| --- | --- | --- |
+| `Alg.ED25519` | EdDSA signature | deprecated after 2030, disallowed after 2035 |
+| `Alg.ECDSA_P256` | ECDSA signature | deprecated after 2030, disallowed after 2035 |
+| `Alg.X25519` | elliptic-curve key agreement | deprecated after 2030, disallowed after 2035 |
+| `Alg.ML_KEM_768` | ML-KEM key encapsulation (FIPS 203) | approved; the parameter set NIST recommends by default |
+| `Alg.ML_DSA_65` | ML-DSA signature (FIPS 204) | approved |
+
+This version accepts every selector in the table whatever the date: the status is guidance for the program that chooses the algorithm, not a refusal by the library. Data that must stay confidential beyond 2030 is protected with `Alg.ML_KEM_768` rather than `Alg.X25519`, because ciphertext recorded today can be decrypted once a large quantum computer exists. The symmetric algorithms of this library (AES-256, ChaCha20, SHA-2 at 256 bits or more, SHA-3, HMAC) are outside that schedule. `Alg.SHA1`, which NIST disallows in validated modules after 2030, is already `LEGACY_DISABLED`.
 
 ---
 

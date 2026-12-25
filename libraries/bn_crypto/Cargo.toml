@@ -3,43 +3,26 @@ name = "bn_crypto"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Basic Next BNCrypto library: C ABI exports, CSPRNG, symmetric/asymmetric primitives, digests, and envelopes"
+description = "Basic Next BNCrypto library: isolated C ABI provider over bn_core_crypto"
 license.workspace = true
 publish = false
 
 [lib]
 path = "src/lib.rs"
-crate-type = ["rlib", "staticlib"]
+crate-type = ["rlib", "staticlib", "cdylib"]
 
 [lints]
 workspace = true
 
 [dependencies]
-bn_abi = { path = "../../../basicnext/crates/bn_abi" }
-bn_catalog = { path = "../../../basicnext/crates/bn_catalog" }
-bn_core_text = { path = "../../../basicnext/crates/bn_core_text" }
-bn_limits = { path = "../../../basicnext/crates/bn_limits" }
-bn_rt = { path = "../../../basicnext/crates/bn_rt" }
-bn_types = { path = "../../../basicnext/crates/bn_types" }
-libc = "0.2"
-aes-gcm = "0.10"
-argon2 = "0.5"
-chacha20poly1305 = "0.10"
-curve25519-dalek = { version = "4.1", default-features = false, features = ["zeroize"] }
-ed25519-dalek = { version = "2.1", features = ["pkcs8"] }
-hmac = "0.12"
-ml-dsa = "0.1"
-ml-kem = { version = "0.3", features = ["getrandom"] }
-p256 = { version = "0.13", features = ["ecdsa", "pkcs8"] }
-sha2 = "0.10"
-sha3 = "0.10"
-blake2 = "0.10"
-blake3 = "1.8"
-subtle = "2.6"
-getrandom = "0.2"
+bn_core_crypto = { path = "../bn_core_crypto" }
+bn_provider_abi = { path = "../bn_provider_abi" }
 zeroize = { version = "1.9", features = ["zeroize_derive"] }
-pkcs8 = { version = "0.10", default-features = false, features = ["pem", "encryption", "std", "getrandom"] }
 
 [build-dependencies]
-bn_catalog_build = { path = "../../../basicnext/crates/bn_catalog_build" }
+bn_thunk_build = { path = "../../../basicnext/crates/bn_thunk_build" }
+
+[dev-dependencies]
+bn_ir = { path = "../../../basicnext/crates/bn_ir" }
+bn_provider_test = { path = "../bn_provider_test" }
 bn_thunk_build = { path = "../../../basicnext/crates/bn_thunk_build" }

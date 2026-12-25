@@ -14,6 +14,9 @@
     reason = "a test harness reports a broken precondition by failing the test"
 )]
 
+pub mod fake_host;
+pub mod hostile;
+
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -160,6 +163,10 @@ pub fn dyn_target_dir() -> String {
 /// host configuration `config`, from `cwd`.
 #[must_use]
 pub fn run_bni(source: &Path, cwd: &Path, config: &Path) -> Output {
+    run_bni_with(source, cwd, config, &[])
+}
+
+fn run_bni_with(source: &Path, cwd: &Path, config: &Path, options: &[&str]) -> Output {
     Command::new(bni_bin())
         .current_dir(cwd)
         .env("BN_HOST_CONFIG", config)
@@ -167,6 +174,7 @@ pub fn run_bni(source: &Path, cwd: &Path, config: &Path) -> Output {
         .arg("run")
         .arg("--module-path")
         .arg(bnstd_root().join("modules/bn"))
+        .args(options)
         .arg(source)
         .output()
         .unwrap_or_else(|error| panic!("failed to execute bni: {error}"))
@@ -190,6 +198,15 @@ pub fn run_executable(artifact: &Path, cwd: &Path, config: Option<&Path>) -> Out
 /// Compiles `source` with `bnc` against the static archives in `static_dir`.
 #[must_use]
 pub fn compile_bnc_static(source: &Path, artifact: &Path, static_dir: &Path) -> Output {
+    compile_bnc_static_with(source, artifact, static_dir, &[])
+}
+
+fn compile_bnc_static_with(
+    source: &Path,
+    artifact: &Path,
+    static_dir: &Path,
+    options: &[&str],
+) -> Output {
     Command::new(bnc_bin())
         .env("BN_RT_LIB", bn_rt_archive())
         .env_remove("BN_LIBRARY_PATH")
@@ -197,6 +214,7 @@ pub fn compile_bnc_static(source: &Path, artifact: &Path, static_dir: &Path) -> 
         .arg(bnstd_root().join("modules/bn"))
         .arg("--library-path")
         .arg(static_dir)
+        .args(options)
         .arg(source)
         .arg("-o")
         .arg(artifact)
@@ -207,12 +225,17 @@ pub fn compile_bnc_static(source: &Path, artifact: &Path, static_dir: &Path) -> 
 /// Compiles `source` with `bnc --dynamic-libraries`.
 #[must_use]
 pub fn compile_bnc_dynamic(source: &Path, artifact: &Path) -> Output {
+    compile_bnc_dynamic_with(source, artifact, &[])
+}
+
+fn compile_bnc_dynamic_with(source: &Path, artifact: &Path, options: &[&str]) -> Output {
     Command::new(bnc_bin())
         .env("BN_RT_LIB", bn_rt_archive())
         .env_remove("BN_LIBRARY_PATH")
         .arg("--module-path")
         .arg(bnstd_root().join("modules/bn"))
         .arg("--dynamic-libraries")
+        .args(options)
         .arg(source)
         .arg("-o")
         .arg(artifact)
@@ -225,12 +248,28 @@ pub fn compile_bnc_dynamic(source: &Path, artifact: &Path) -> Output {
 #[derive(Clone, Copy, Debug)]
 pub struct Provider {
     package: &'static str,
+    /// Providers this one's module imports, staged beside it.
+    companions: &'static [&'static str],
 }
 
 impl Provider {
     #[must_use]
     pub const fn new(package: &'static str) -> Self {
-        Self { package }
+        Self {
+            package,
+            companions: &[],
+        }
+    }
+
+    /// The same provider, staged with `companions`: the providers of the
+    /// libraries its module imports (`BNSqlite` builds a `BNData`
+    /// `DataFrame`), built and copied into the same root.
+    #[must_use]
+    pub const fn with_companions(self, companions: &'static [&'static str]) -> Self {
+        Self {
+            package: self.package,
+            companions,
+        }
     }
 
     /// The provider's shared object file name on this platform.
@@ -347,23 +386,83 @@ impl Provider {
         label: &str,
         source_path: &Path,
     ) -> (Output, Output, Output) {
+        self.run_three_modes_configured(dir, label, source_path, None, &[])
+    }
+
+    /// [`Self::run_three_modes_in`] under a host configuration that adds
+    /// `extra` (TOML, such as `[host.filesystem]` settings) to the provider
+    /// root's; the three modes, the static executable included, read it.
+    #[must_use]
+    pub fn run_three_modes_with_config(
+        self,
+        dir: &ScratchDir,
+        label: &str,
+        source_path: &Path,
+        extra: &str,
+    ) -> (Output, Output, Output) {
+        self.run_three_modes_configured(dir, label, source_path, Some(extra), &[])
+    }
+
+    /// [`Self::run_three_modes_in`] with `options` given to `bni run` and to
+    /// both builds of `bnc`, such as `--sandbox --read-root <directory>`.
+    #[must_use]
+    pub fn run_three_modes_with_options(
+        self,
+        dir: &ScratchDir,
+        label: &str,
+        source_path: &Path,
+        options: &[&str],
+    ) -> (Output, Output, Output) {
+        self.run_three_modes_configured(dir, label, source_path, None, options)
+    }
+
+    fn run_three_modes_configured(
+        self,
+        dir: &ScratchDir,
+        label: &str,
+        source_path: &Path,
+        extra: Option<&str>,
+        options: &[&str],
+    ) -> (Output, Output, Output) {
         let (static_lib, shared_lib) = self.ensure_built();
         let (config, _dest) = self.stage_dynamic_root(dir, &shared_lib);
+        for companion in self.companions {
+            let companion = Self::new(companion);
+            let (_, companion_lib) = companion.ensure_built();
+            let dest = dir
+                .join("providers")
+                .join(dyn_target_dir())
+                .join(companion.shared_lib_name());
+            assert!(
+                fs::copy(&companion_lib, &dest).is_ok(),
+                "copy companion provider to {}",
+                dest.display()
+            );
+            set_owner_only_mode(&dest);
+        }
+        if let Some(extra) = extra {
+            let staged = fs::read_to_string(&config).unwrap_or_default();
+            assert!(
+                fs::write(&config, format!("{staged}{extra}\n")).is_ok(),
+                "write bnconfig.toml"
+            );
+        }
+        let static_config = extra.map(|_| config.as_path());
 
-        let bni_out = run_bni(source_path, dir.path(), &config);
+        let bni_out = run_bni_with(source_path, dir.path(), &config, options);
 
         let static_exe = dir.join(format!("static_app{}", std::env::consts::EXE_SUFFIX));
         let static_dir = static_lib.parent().unwrap_or_else(|| Path::new("."));
-        let static_build = compile_bnc_static(source_path, &static_exe, static_dir);
+        let static_build = compile_bnc_static_with(source_path, &static_exe, static_dir, options);
         assert!(
             static_build.status.success(),
             "{label} static bnc failed: {}",
             String::from_utf8_lossy(&static_build.stderr)
         );
-        let static_out = run_executable(&static_exe, dir.path(), None);
+        let static_out = run_executable(&static_exe, dir.path(), static_config);
 
         let dyn_exe = dir.join(format!("dyn_app{}", std::env::consts::EXE_SUFFIX));
-        let dyn_build = compile_bnc_dynamic(source_path, &dyn_exe);
+        let dyn_build = compile_bnc_dynamic_with(source_path, &dyn_exe, options);
         assert!(
             dyn_build.status.success(),
             "{label} dynamic bnc failed: {}",

@@ -1,3 +1,6 @@
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
 use super::{Route, RouteOutcome, dispatch_route, valid_method, valid_route_pattern};
 use crate::web_error::WebFailure;
 
@@ -14,7 +17,10 @@ struct RateLimiter {
     burst: usize,
     refill_per_second: usize,
     max_keys: usize,
-    buckets: std::collections::HashMap<String, Bucket>,
+    buckets: std::collections::HashMap<Arc<str>, Bucket>,
+    /// The buckets by age, so a full limiter finds the oldest without a scan
+    /// under the lock of the server.
+    by_age: BTreeSet<(std::time::Instant, Arc<str>)>,
 }
 
 impl RateLimiter {
@@ -24,11 +30,16 @@ impl RateLimiter {
             refill_per_second: options.rate_limit_refill_per_second,
             max_keys: options.rate_limit_key_capacity,
             buckets: std::collections::HashMap::new(),
+            by_age: BTreeSet::new(),
         }
     }
 
     fn allow(&mut self, key: &str, now: std::time::Instant) -> u64 {
-        if let Some(bucket) = self.buckets.get_mut(key) {
+        if let Some((key, _)) = self.buckets.get_key_value(key) {
+            let key = Arc::clone(key);
+            let Some(bucket) = self.buckets.get_mut(&key) else {
+                return 1;
+            };
             let elapsed_ms = now.saturating_duration_since(bucket.updated).as_millis();
             let refill =
                 usize::try_from(elapsed_ms.saturating_mul(self.refill_per_second as u128) / 1_000)
@@ -39,7 +50,10 @@ impl RateLimiter {
                 let converted = std::time::Duration::from_millis(
                     u64::try_from(converted_ms).unwrap_or(u64::MAX),
                 );
-                bucket.updated = bucket.updated.checked_add(converted).unwrap_or(now);
+                let updated = bucket.updated.checked_add(converted).unwrap_or(now);
+                self.by_age.remove(&(bucket.updated, Arc::clone(&key)));
+                self.by_age.insert((updated, key));
+                bucket.updated = updated;
             }
             if bucket.tokens > 0 {
                 bucket.tokens -= 1;
@@ -47,22 +61,15 @@ impl RateLimiter {
             }
             return 1;
         }
-        if self.buckets.len() >= self.max_keys {
-            let victim = self
-                .buckets
-                .iter()
-                .min_by(|(left_key, left), (right_key, right)| {
-                    left.updated
-                        .cmp(&right.updated)
-                        .then_with(|| left_key.cmp(right_key))
-                })
-                .map(|(key, _)| key.clone());
-            if let Some(victim) = victim {
-                self.buckets.remove(&victim);
-            }
+        if self.buckets.len() >= self.max_keys
+            && let Some((_, oldest)) = self.by_age.pop_first()
+        {
+            self.buckets.remove(&oldest);
         }
+        let key: Arc<str> = Arc::from(key);
+        self.by_age.insert((now, Arc::clone(&key)));
         self.buckets.insert(
-            key.to_owned(),
+            key,
             Bucket {
                 tokens: self.burst.saturating_sub(1),
                 updated: now,
@@ -223,7 +230,7 @@ impl ServerOptions {
             || self.rate_limit_key_capacity > limits.rate_limit_key_capacity
         {
             return Err(WebFailure::InvalidArgument(
-                "server options are outside the configured bounds".into(),
+                crate::catalog::text("server.options_bounds").into(),
             ));
         }
         Ok(())
@@ -238,11 +245,17 @@ pub struct ServerState {
     failed: Option<()>,
     pending: usize,
     active_connections: usize,
-    active_sockets: Vec<bn_core_net::TcpStream>,
+    /// The place of each connection the listener took.
+    seats: super::seats::Seats,
+    /// Tells each connection how far `Stop` has gone.
+    stop_phase: tokio::sync::watch::Sender<super::StopPhase>,
     listener: Option<std::thread::JoinHandle<()>>,
-    connection_workers: Vec<std::thread::JoinHandle<()>>,
-    work_sender: Option<std::sync::mpsc::SyncSender<ConnectionWork>>,
-    http_runtime: Option<std::sync::Arc<tokio::runtime::Runtime>>,
+    /// Serves the connections, from the start to the end of the drain.
+    runtime: Option<super::listener::ServerRuntime>,
+    /// The bytes of the request bodies this server holds.
+    bodies: bn_provider_abi::budget::SharedBytes,
+    /// The most bytes of answers this server holds until its clients take them.
+    pub(super) answers_limit: usize,
     /// One permit: without a queue, handlers run one at a time
     /// (`bnweb.md`, "Server lifecycle").
     serial_gate: std::sync::Arc<tokio::sync::Semaphore>,
@@ -252,17 +265,14 @@ pub struct ServerState {
     rate_limiter: RateLimiter,
     stats: ServerStats,
     /// The `BNDispatch` queue that runs the handlers (`Server.UseQueue`).
-    queue: Option<bn_core_dispatch::Queue>,
+    queue: Option<bn_provider_abi::shared_queue::SharedQueueHandle>,
     /// The server sessions (`Server.UseSessions`).
     sessions: Option<std::sync::Arc<super::sessions::SessionTable>>,
-    /// Optional access logger (`Web.Server.New(logger)`).
-    logger: Option<std::sync::Arc<std::sync::Mutex<bn_core_log::Logger>>>,
-    /// The sink through which access records are written.
-    log_sink: Option<std::sync::Arc<dyn bn_core_log::LogSink + Send + Sync>>,
+    /// Optional access log queue paired with a BN-owned `BNLog.Logger` slot (`Web.Server.New(logger)`).
+    access_logs: super::AccessLogQueue,
     /// Registered static file mounts (`Server.Static`).
-    static_mounts: Vec<super::static_files::StaticMount>,
-    /// File opener for static files.
-    static_opener: Option<std::sync::Arc<dyn super::static_files::StaticFileOpener + Send + Sync>>,
+    /// each with what reads its files.
+    static_mounts: Vec<(super::static_files::StaticMount, super::SharedOpener)>,
 }
 
 impl std::fmt::Debug for ServerState {
@@ -275,13 +285,11 @@ impl std::fmt::Debug for ServerState {
             .field("active_connections", &self.active_connections)
             .field("options", &self.options)
             .field("stats", &self.stats)
-            .field("has_logger", &self.logger.is_some())
-            .field("static_mounts", &self.static_mounts)
+            .field("has_logger", &(self.access_logs.slot() > 0))
+            .field("static_mounts", &self.static_mounts.len())
             .finish_non_exhaustive()
     }
 }
-
-pub type ConnectionWork = Box<dyn FnOnce() + Send + 'static>;
 
 impl Default for ServerState {
     fn default() -> Self {
@@ -301,11 +309,14 @@ impl ServerState {
             failed: None,
             pending: 0,
             active_connections: 0,
-            active_sockets: Vec::new(),
+            seats: super::seats::Seats::default(),
+            stop_phase: tokio::sync::watch::Sender::default(),
             listener: None,
-            connection_workers: Vec::new(),
-            work_sender: None,
-            http_runtime: None,
+            runtime: None,
+            bodies: bn_provider_abi::budget::SharedBytes::new(
+                crate::web_limits().bodies_in_flight_bytes,
+            ),
+            answers_limit: crate::web_limits().answers_in_flight_bytes,
             serial_gate: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
             active_handler_tasks: std::sync::Arc::new(super::HandlerTasks::new(
                 std::sync::Arc::clone(&drain_signal),
@@ -316,88 +327,74 @@ impl ServerState {
             stats: ServerStats::default(),
             queue: None,
             sessions: None,
-            logger: None,
-            log_sink: None,
+            access_logs: super::AccessLogQueue::default(),
             static_mounts: Vec::new(),
-            static_opener: None,
         }
     }
-    /// Sets the static file opener.
-    pub fn set_static_opener(
+    /// Registers a static file mount point (before `Start`), whose files `opener`
+    /// reads.
+    pub fn add_static(
         &mut self,
-        opener: std::sync::Arc<dyn super::static_files::StaticFileOpener + Send + Sync>,
-    ) {
-        self.static_opener = Some(opener);
-    }
-    /// Returns the static opener, or the policy-checked opener if none set.
-    #[must_use]
-    pub fn static_opener(
-        &self,
-    ) -> std::sync::Arc<dyn super::static_files::StaticFileOpener + Send + Sync> {
-        self.static_opener
-            .clone()
-            .unwrap_or_else(|| std::sync::Arc::new(super::policy_opener::PolicyFileOpener))
-    }
-    /// Registers a static file mount point (before `Start`).
-    pub fn add_static(&mut self, prefix: &str, directory: &str) -> Result<(), WebFailure> {
+        prefix: &str,
+        directory: &str,
+        opener: super::SharedOpener,
+    ) -> Result<(), WebFailure> {
         self.before_start()?;
         let mount = super::static_files::StaticMount::new(prefix, directory)
             .map_err(|reason| WebFailure::InvalidArgument(reason.into()))?;
-        self.static_mounts.push(mount);
+        self.static_mounts.push((mount, opener));
         self.static_mounts
-            .sort_by_key(|a| std::cmp::Reverse(a.prefix.len()));
+            .sort_by_key(|(mount, _)| std::cmp::Reverse(mount.prefix.len()));
         Ok(())
     }
-    /// Returns the static mounts.
-    #[must_use]
-    pub fn static_mounts(&self) -> &[super::static_files::StaticMount] {
-        &self.static_mounts
-    }
-    /// Finds a matching static mount for a path, returning the mount and subpath.
+    /// Finds the static mount of a path: the mount, the path under it, and what
+    /// reads its files.
     #[must_use]
     pub fn match_static_mount<'a>(
         &'a self,
         path: &'a str,
-    ) -> Option<(&'a super::static_files::StaticMount, &'a str)> {
-        for mount in &self.static_mounts {
+    ) -> Option<(
+        &'a super::static_files::StaticMount,
+        &'a str,
+        &'a super::SharedOpener,
+    )> {
+        for (mount, opener) in &self.static_mounts {
             if let Some(subpath) = mount.match_path(path) {
-                return Some((mount, subpath));
+                return Some((mount, subpath, opener));
             }
         }
         None
     }
-    /// Attaches a logger and its destination sink for access records.
-    pub fn set_logger(
-        &mut self,
-        logger: std::sync::Arc<std::sync::Mutex<bn_core_log::Logger>>,
-        sink: std::sync::Arc<dyn bn_core_log::LogSink + Send + Sync>,
-    ) {
-        self.logger = Some(logger);
-        self.log_sink = Some(sink);
+    /// Attaches a BN-side `BNLog.Logger` registry slot for access records.
+    pub fn attach_logger_slot(&mut self, slot: i32) {
+        self.access_logs.attach_slot(slot);
     }
-    /// Returns the attached logger, if any.
+    /// Returns the attached BN-side logger slot, or `-1` if none.
     #[must_use]
-    pub fn logger(&self) -> Option<std::sync::Arc<std::sync::Mutex<bn_core_log::Logger>>> {
-        self.logger.clone()
+    pub fn logger_slot(&self) -> i32 {
+        self.access_logs.slot()
     }
-    /// Emits an access record for a served request if a logger is configured.
-    pub fn log_access(&self, method: &str, path: &str, status: u16, request_id: Option<&str>) {
-        let (Some(logger), Some(sink)) = (&self.logger, &self.log_sink) else {
-            return;
-        };
-        if let Ok(logger) = logger.lock() {
-            let mut fields = bn_core_log::FieldMap::new();
-            fields.insert("http.method".to_owned(), method.to_owned());
-            fields.insert("http.path".to_owned(), path.to_owned());
-            fields.insert("http.status".to_owned(), status.to_string());
-            if let Some(request_id) = request_id {
-                fields.insert("request_id".to_owned(), request_id.to_owned());
-            }
-            let _ = logger.write_access(sink.as_ref(), &fields);
-        }
+    /// Returns whether queued access records are waiting to be flushed.
+    #[must_use]
+    pub fn has_access_log(&self) -> bool {
+        self.access_logs.has_records()
+    }
+    /// Pops the oldest queued access record, if any.
+    pub fn take_access_log(&mut self) -> Option<super::AccessLogRecord> {
+        self.access_logs.pop()
+    }
+    /// Enqueues the access record of a served request if a logger is
+    /// configured; the path is kept without its query.
+    pub fn log_access(&mut self, record: super::AccessLogRecord) {
+        let path = super::sanitized_path(&record.path);
+        self.access_logs
+            .push(super::AccessLogRecord { path, ..record });
     }
     /// Runs every handler as a task of `queue` (before `Start`).
-    pub fn use_queue(&mut self, queue: bn_core_dispatch::Queue) -> Result<(), WebFailure> {
+    pub fn use_queue(
+        &mut self,
+        queue: bn_provider_abi::shared_queue::SharedQueueHandle,
+    ) -> Result<(), WebFailure> {
         self.before_start()?;
         self.queue = Some(queue);
         Ok(())
@@ -418,7 +415,7 @@ impl ServerState {
         Ok(())
     }
     #[must_use]
-    pub fn queue(&self) -> Option<bn_core_dispatch::Queue> {
+    pub fn queue(&self) -> Option<bn_provider_abi::shared_queue::SharedQueueHandle> {
         self.queue.clone()
     }
     #[must_use]
@@ -430,7 +427,9 @@ impl ServerState {
             return Err(WebFailure::ServerStoppingOrClosed);
         }
         if !valid_method(&method) || !valid_route_pattern(&pattern) {
-            return Err(WebFailure::InvalidRoute("invalid route".into()));
+            return Err(WebFailure::InvalidRoute(
+                crate::catalog::text("route.invalid").into(),
+            ));
         }
         self.routes.push(Route {
             method,
@@ -440,9 +439,11 @@ impl ServerState {
         Ok(())
     }
     #[must_use]
-    pub fn matched_route_pattern(&self, method: &str, path: &str) -> Option<String> {
+    /// The method and the pattern of the route that serves a request: the method is
+    /// `GET` for a `HEAD` request without a route of its own.
+    pub fn matched_route(&self, method: &str, path: &str) -> Option<(String, String)> {
         super::route_for_request(&self.routes, method, path)
-            .map(|(route, _)| route.pattern().to_owned())
+            .map(|(route, _)| (route.method.clone(), route.pattern().to_owned()))
     }
     #[cfg(test)]
     pub(crate) fn start(&mut self) -> Result<(), WebFailure> {
@@ -461,66 +462,16 @@ impl ServerState {
         self.started = true;
         Ok(())
     }
-    pub fn install_worker_pool(&mut self) -> Result<(), WebFailure> {
-        if self.work_sender.is_some() {
-            return Err(WebFailure::InvalidArgument(
-                "server worker pool is already installed".into(),
-            ));
-        }
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(self.options.worker_count)
-            .enable_io()
-            .enable_time()
-            .build()
-            .map_err(|_| WebFailure::InvalidArgument("failed to start server runtime".into()))?;
-        let (sender, receiver) = std::sync::mpsc::sync_channel(self.options.pending_work);
-        let receiver = std::sync::Arc::new(std::sync::Mutex::new(receiver));
-        let mut workers = Vec::with_capacity(self.options.worker_count);
-        for index in 0..self.options.worker_count {
-            let worker_receiver = std::sync::Arc::clone(&receiver);
-            let exit_notice = self.drain_signal.notify_on_drop();
-            let worker = std::thread::Builder::new()
-                .name(format!("bnweb-worker-{index}"))
-                .spawn(move || {
-                    let _exit_notice = exit_notice;
-                    loop {
-                        let work = match worker_receiver.lock() {
-                            Ok(receiver) => receiver.recv(),
-                            Err(_) => return,
-                        };
-                        match work {
-                            Ok(work) => {
-                                let _ =
-                                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
-                            }
-                            Err(_) => return,
-                        }
-                    }
-                })
-                .map_err(|_| {
-                    WebFailure::InvalidArgument("failed to start server worker pool".into())
-                })?;
-            workers.push(worker);
-        }
-        self.work_sender = Some(sender);
-        self.http_runtime = Some(std::sync::Arc::new(runtime));
-        self.serial_gate = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
-        self.connection_workers.extend(workers);
-        Ok(())
+    pub(super) fn install_runtime(&mut self, runtime: super::listener::ServerRuntime) {
+        self.runtime = Some(runtime);
     }
-    pub fn submit_connection_work(&self, work: ConnectionWork) -> Result<(), &'static str> {
-        let sender = self
-            .work_sender
-            .as_ref()
-            .ok_or("server worker pool is unavailable")?;
-        sender.try_send(work).map_err(|error| match error {
-            std::sync::mpsc::TrySendError::Full(_) => "server worker queue is full",
-            std::sync::mpsc::TrySendError::Disconnected(_) => "server worker pool is unavailable",
-        })
+    /// The runtime of a server that drained, to end it without the state lock.
+    pub(super) fn take_runtime(&mut self) -> Option<super::listener::ServerRuntime> {
+        self.runtime.take()
     }
-    #[must_use]
-    pub fn http_runtime(&self) -> Option<std::sync::Arc<tokio::runtime::Runtime>> {
-        self.http_runtime.clone()
+    /// The share of one request in the bodies this server holds.
+    pub(crate) fn body_share(&self) -> bn_provider_abi::budget::Share {
+        self.bodies.share()
     }
     pub(crate) fn serial_gate(&self) -> std::sync::Arc<tokio::sync::Semaphore> {
         std::sync::Arc::clone(&self.serial_gate)
@@ -529,7 +480,7 @@ impl ServerState {
         std::sync::Arc::clone(&self.active_handler_tasks)
     }
     /// What `Server.Stop` waits on: it is notified when a connection, handler
-    /// task, worker or listener ends.
+    /// task or listener ends.
     #[must_use]
     pub fn drain_signal(&self) -> std::sync::Arc<super::DrainSignal> {
         std::sync::Arc::clone(&self.drain_signal)
@@ -540,7 +491,7 @@ impl ServerState {
     }
     pub(crate) fn try_begin_handler(&mut self) -> Result<(), &'static str> {
         if self.pending >= self.options.pending_work {
-            return Err("server request queue is full");
+            return Err(crate::catalog::text("server.queue_full"));
         }
         self.pending += 1;
         Ok(())
@@ -553,38 +504,88 @@ impl ServerState {
     pub(crate) fn finish_handler_task(&self) {
         self.active_handler_tasks.end();
     }
-    pub(crate) fn begin_request(&mut self) -> Result<(), &'static str> {
+    pub(crate) fn accepts_requests(&self) -> Result<(), &'static str> {
         if !self.started || self.stopping || self.closed {
-            return Err("server is not accepting requests");
+            return Err(crate::catalog::text("server.not_accepting_requests"));
         }
+        Ok(())
+    }
+    /// Counts one more request, unless the server is full of work.
+    fn accept_request(&mut self) -> Result<(), &'static str> {
+        self.accepts_requests()?;
         if self.pending >= self.options.pending_work {
             ServerStats::increment(&mut self.stats.rejected);
-            return Err("server request queue is full");
+            return Err(crate::catalog::text("server.queue_full"));
         }
-        self.pending += 1;
         ServerStats::increment(&mut self.stats.accepted);
         ServerStats::increment(&mut self.stats.active);
         Ok(())
     }
-    pub(crate) fn finish_request(&mut self) {
-        self.pending = self.pending.saturating_sub(1);
+    /// Counts an accepted request whose answer took `duration`.
+    pub(super) fn end_request(&mut self, duration: std::time::Duration) {
         self.stats.active = self.stats.active.saturating_sub(1);
         ServerStats::increment(&mut self.stats.completed);
+        self.record_duration(duration);
+    }
+    #[cfg(test)]
+    pub(crate) fn begin_request(&mut self) -> Result<(), &'static str> {
+        self.accept_request()?;
+        self.pending += 1;
+        Ok(())
+    }
+    #[cfg(test)]
+    pub(crate) fn finish_request(&mut self) {
+        self.pending = self.pending.saturating_sub(1);
+        self.end_request(std::time::Duration::ZERO);
+    }
+    /// A place for the next connection. A full server takes that of the
+    /// connection that waits longest for its client; `None` when there is none,
+    /// or when the server takes no more connections.
+    pub(super) fn take_seat(&mut self) -> Option<std::sync::Arc<super::seats::Seat>> {
+        let is_full = self.active_connections >= self.options.active_connections;
+        if is_full && self.is_ready() && self.seats.close_longest_waiting() {
+            self.release_connection();
+        }
+        self.admit_connection().ok()?;
+        Some(self.seats.add())
+    }
+    /// Holds an answer of `bytes` for the client of `seat` until it is sent. Past
+    /// the limit, connections with several answers waiting are closed; `None` when
+    /// that of `seat` is closed.
+    pub(crate) fn hold_answer(
+        &mut self,
+        seat: &std::sync::Arc<super::seats::Seat>,
+        bytes: usize,
+    ) -> Option<super::seats::Unsent> {
+        let held = seat.hold(bytes)?;
+        while self.seats.unsent_bytes() > self.answers_limit && self.seats.close_most_stalled() {
+            self.release_connection();
+        }
+        (!seat.is_closed()).then_some(held)
+    }
+    /// Gives a place back, unless another connection already has it.
+    pub(super) fn leave_seat(&mut self, seat: &std::sync::Arc<super::seats::Seat>) {
+        if self.seats.remove(seat) {
+            self.release_connection();
+        }
     }
     pub fn admit_connection(&mut self) -> Result<(), &'static str> {
         if !self.started || self.stopping || self.closed {
-            return Err("server is not accepting connections");
+            return Err(crate::catalog::text("server.not_accepting"));
         }
         if self.active_connections >= self.options.active_connections {
-            return Err("server connection limit reached");
+            return Err(crate::catalog::text("server.connection_limit"));
         }
         self.active_connections += 1;
         Ok(())
     }
     pub fn release_connection(&mut self) {
         self.active_connections = self.active_connections.saturating_sub(1);
-        let _ = self.active_sockets.pop();
         self.drain_signal.notify();
+    }
+    /// How a connection learns that `Stop` began or ran out of time.
+    pub(crate) fn stop_notice(&self) -> super::StopNotice {
+        super::StopNotice::new(self.stop_phase.subscribe())
     }
     #[must_use]
     pub fn active_connections(&self) -> usize {
@@ -598,18 +599,17 @@ impl ServerState {
     pub fn stats(&self) -> ServerStats {
         self.stats
     }
-    pub(crate) fn record_request_failure(&mut self, timed_out: bool, rate_limited: bool) {
+    pub(crate) fn record_request_failure(&mut self, timed_out: bool) {
         if timed_out {
             ServerStats::increment(&mut self.stats.timed_out);
-        }
-        if !timed_out && !rate_limited {
+        } else {
             ServerStats::increment(&mut self.stats.failed);
         }
     }
     pub fn record_connection_error(&mut self, timed_out: bool) {
-        self.record_request_failure(timed_out, false);
+        self.record_request_failure(timed_out);
     }
-    pub(crate) fn record_duration(&mut self, duration: std::time::Duration) {
+    fn record_duration(&mut self, duration: std::time::Duration) {
         let milliseconds = u64::try_from(duration.as_millis()).unwrap_or(u64::MAX);
         self.stats.duration_total_ms = self.stats.duration_total_ms.saturating_add(milliseconds);
         self.stats.duration_max_ms = self.stats.duration_max_ms.max(milliseconds);
@@ -640,65 +640,18 @@ impl ServerState {
     pub(crate) fn options(&self) -> ServerOptions {
         self.options.clone()
     }
-    pub fn track_connection_socket(&mut self, stream: &bn_core_net::TcpStream) -> bool {
-        if let Ok(clone) = stream.try_clone() {
-            self.active_sockets.push(clone);
-            true
-        } else {
-            self.release_connection();
-            false
-        }
+    pub(crate) fn cut_connections(&self) {
+        self.stop_phase.send_replace(super::StopPhase::Cutting);
     }
-    pub(crate) fn cancel_connections(&self) {
-        for stream in &self.active_sockets {
-            let _ = stream.shutdown(std::net::Shutdown::Both);
-        }
+    /// Ends a start whose transport failed: `Start` may be called again.
+    pub(super) fn undo_start(&mut self) {
+        self.started = false;
     }
-    pub fn install_listener(
-        &mut self,
-        listener: std::thread::JoinHandle<()>,
-    ) -> Result<(), &'static str> {
-        if self.listener.is_some() {
-            return Err("server listener is already installed");
-        }
+    pub(super) fn has_listener(&self) -> bool {
+        self.listener.is_some()
+    }
+    pub(crate) fn install_listener(&mut self, listener: std::thread::JoinHandle<()>) {
         self.listener = Some(listener);
-        Ok(())
-    }
-    #[cfg(test)]
-    pub(crate) fn track_connection_worker(&mut self, worker: std::thread::JoinHandle<()>) {
-        self.connection_workers.push(worker);
-    }
-    pub fn run_connection_worker<F>(state: &std::sync::Arc<std::sync::Mutex<Self>>, work: F)
-    where
-        F: FnOnce(),
-    {
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
-        if let Ok(mut server) = state.lock() {
-            server.release_connection();
-        }
-    }
-    #[cfg(test)]
-    pub(crate) fn tracked_worker_count(&self) -> usize {
-        self.connection_workers.len()
-    }
-    #[cfg(test)]
-    pub(crate) fn worker_capacity_available(&self) -> bool {
-        self.connection_workers.len() < self.options.worker_count
-    }
-    pub(crate) fn reap_finished_workers(&mut self) {
-        let mut unfinished = Vec::with_capacity(self.connection_workers.len());
-        for worker in self.connection_workers.drain(..) {
-            if worker.is_finished() {
-                let _ = worker.join();
-            } else {
-                unfinished.push(worker);
-            }
-        }
-        self.connection_workers = unfinished;
-    }
-    pub(crate) fn workers_finished(&mut self) -> bool {
-        self.reap_finished_workers();
-        self.connection_workers.is_empty()
     }
     pub(crate) fn begin_stop(&mut self, timeout_ms: i128) -> Result<(), WebFailure> {
         if !(1..=60_000).contains(&timeout_ms) {
@@ -709,11 +662,9 @@ impl ServerState {
         }
         self.stopping = true;
         self.pending = 0;
-        self.work_sender.take();
-        self.http_runtime.take();
         // Requests still waiting for their turn answer 503.
         self.serial_gate.close();
-        self.cancel_connections();
+        self.stop_phase.send_replace(super::StopPhase::Draining);
         self.started = false;
         Ok(())
     }
@@ -721,7 +672,6 @@ impl ServerState {
         if self.closed {
             return Ok(());
         }
-        self.reap_finished_workers();
         if self.active_handler_tasks.running() != 0 {
             return Err(StopPending::Handlers);
         }
@@ -759,12 +709,19 @@ impl ServerState {
     pub fn is_closed(&self) -> bool {
         self.closed
     }
-    pub fn dispatch<F>(&mut self, method: &str, path: &str, handler: F) -> Result<(), &'static str>
+    #[cfg(test)]
+    pub(crate) fn dispatch<F>(
+        &mut self,
+        method: &str,
+        path: &str,
+        handler: F,
+    ) -> Result<(), &'static str>
     where
         F: FnOnce(RouteOutcome<'_>),
     {
         self.dispatch_with_key(method, path, path, handler)
     }
+    #[cfg(test)]
     pub(crate) fn dispatch_with_key<F>(
         &mut self,
         method: &str,
@@ -777,6 +734,7 @@ impl ServerState {
     {
         self.dispatch_with_key_at(method, path, key, std::time::Instant::now(), handler)
     }
+    #[cfg(test)]
     pub(crate) fn dispatch_with_key_at<F>(
         &mut self,
         method: &str,
@@ -788,121 +746,42 @@ impl ServerState {
     where
         F: FnOnce(RouteOutcome<'_>),
     {
-        self.begin_request()?;
-        let allowed = self.rate_limiter.allow(key, now);
-        if allowed != 0 {
-            self.finish_request();
-            ServerStats::increment(&mut self.stats.rejected);
-            ServerStats::increment(&mut self.stats.rate_limited);
-            return Err("rate limit exceeded");
+        self.accepts_requests()?;
+        if !self.admit(key, now) {
+            return Err(crate::catalog::text("server.rate_limited"));
         }
-        let outcome = dispatch_route(&self.routes, method, path);
         let started = std::time::Instant::now();
-        handler(outcome);
-        self.record_duration(started.elapsed());
-        self.finish_request();
+        self.dispatch_admitted(method, path, handler)?;
+        self.end_request(started.elapsed());
         Ok(())
     }
-}
-
-/// Spawns the background listener thread and attaches it to the server state.
-pub fn spawn_listener_thread(
-    state: &std::sync::Arc<std::sync::Mutex<ServerState>>,
-    listener: bn_core_net::TcpListener,
-    handler: crate::http::Handler,
-    tls_config: Option<std::sync::Arc<rustls::ServerConfig>>,
-) -> Result<(), WebFailure> {
-    let accept_state = std::sync::Arc::clone(state);
-    let exit_notice = accept_state
-        .lock()
-        .ok()
-        .map(|server| server.drain_signal().notify_on_drop());
-    let thread_name = if tls_config.is_some() {
-        "bnweb-tls-listener"
-    } else {
-        "bnweb-listener"
-    };
-    let listener_handle = std::thread::Builder::new()
-        .name(thread_name.into())
-        .spawn(move || {
-            let _exit_notice = exit_notice;
-            loop {
-                let stopped = accept_state
-                    .lock()
-                    .map_or(true, |server| server.is_stopping() || server.is_closed());
-                if stopped {
-                    break;
-                }
-                match listener.accept_timeout(std::time::Duration::from_millis(25)) {
-                    Ok(Some(stream)) => {
-                        let admitted = accept_state.lock().is_ok_and(|mut server| {
-                            server.admit_connection().is_ok()
-                                && server.track_connection_socket(&stream)
-                        });
-                        if !admitted {
-                            continue;
-                        }
-                        let Some(http_runtime) = accept_state
-                            .lock()
-                            .ok()
-                            .and_then(|server| server.http_runtime())
-                        else {
-                            if let Ok(mut server) = accept_state.lock() {
-                                server.release_connection();
-                            }
-                            continue;
-                        };
-                        let connection_state = std::sync::Arc::clone(&accept_state);
-                        let connection_handler = std::sync::Arc::clone(&handler);
-                        let tls = tls_config.clone();
-                        let work: ConnectionWork = Box::new(move || {
-                            ServerState::run_connection_worker(&connection_state, || {
-                                let result = if let Some(tls) = &tls {
-                                    crate::http::serve_tls_connection_with_runtime(
-                                        stream,
-                                        std::sync::Arc::clone(&connection_state),
-                                        std::sync::Arc::clone(tls),
-                                        Some(connection_handler),
-                                        &http_runtime,
-                                    )
-                                } else {
-                                    crate::http::serve_connection_with_runtime(
-                                        stream,
-                                        std::sync::Arc::clone(&connection_state),
-                                        Some(connection_handler),
-                                        &http_runtime,
-                                    )
-                                };
-                                if let Err(error) = result
-                                    && let Ok(mut server) = connection_state.lock()
-                                {
-                                    server.record_connection_error(
-                                        error.kind() == std::io::ErrorKind::TimedOut,
-                                    );
-                                }
-                            });
-                        });
-                        if !accept_state
-                            .lock()
-                            .is_ok_and(|server| server.submit_connection_work(work).is_ok())
-                            && let Ok(mut server) = accept_state.lock()
-                        {
-                            server.release_connection();
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(_) => break,
-                }
-            }
-        })
-        .map_err(|_| {
-            WebFailure::InvalidArgument(crate::catalog::text("server.listener_spawn_failed").into())
-        })?;
-    state
-        .lock()
-        .map_err(|_| WebFailure::ServerStateUnavailable)?
-        .install_listener(listener_handle)
-        .map_err(|reason| WebFailure::InvalidArgument(reason.into()))
+    /// Counts a request of `client` against the rate limit; `false` refuses it.
+    pub(crate) fn admit_client(&mut self, client: std::net::IpAddr) -> bool {
+        self.admit(&client.to_string(), std::time::Instant::now())
+    }
+    fn admit(&mut self, key: &str, now: std::time::Instant) -> bool {
+        let admitted = self.rate_limiter.allow(key, now) == 0;
+        if !admitted {
+            ServerStats::increment(&mut self.stats.rejected);
+            ServerStats::increment(&mut self.stats.rate_limited);
+        }
+        admitted
+    }
+    /// Accepts and routes a request the rate limit already admitted; the caller
+    /// ends it.
+    pub(super) fn dispatch_admitted<F>(
+        &mut self,
+        method: &str,
+        path: &str,
+        handler: F,
+    ) -> Result<(), &'static str>
+    where
+        F: FnOnce(RouteOutcome<'_>),
+    {
+        self.accept_request()?;
+        handler(dispatch_route(&self.routes, method, path));
+        Ok(())
+    }
 }
 
 /// What still runs when a server is asked to finish stopping.
@@ -918,7 +797,7 @@ impl StopPending {
     pub(crate) fn failure(self) -> WebFailure {
         match self {
             Self::Handlers => {
-                WebFailure::Timeout("server drain timed out with active handlers".into())
+                WebFailure::Timeout(crate::catalog::text("server.drain_timeout").into())
             }
             Self::Connections => WebFailure::WorkerDrainTimeout,
         }
@@ -926,6 +805,16 @@ impl StopPending {
 }
 
 /// `Server.Stop` and `Close` take a timeout in `1..60000` ms.
+/// The state of a server. A panic of another holder leaves it usable: each change
+/// is one field or counter, and a server must still count, answer and stop.
+pub(crate) fn locked(
+    server: &std::sync::Mutex<ServerState>,
+) -> std::sync::MutexGuard<'_, ServerState> {
+    server
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 pub(crate) fn stop_timeout_outside_bounds() -> WebFailure {
-    WebFailure::Timeout("stop timeout is outside 1..60000 ms".into())
+    WebFailure::Timeout(crate::catalog::text("server.stop_bounds").into())
 }

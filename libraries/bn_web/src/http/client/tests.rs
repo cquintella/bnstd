@@ -32,8 +32,8 @@ fn client_connect_failure_due_to_socket_quota_returns_web_limit() {
     let refused = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
     assert_eq!(
         super::connect_failure(&refused).code(),
-        crate::codes::HTTP_FAILED,
-        "a refused connection must map to Web.HTTP_FAILED"
+        crate::codes::CONNECTION_FAILED,
+        "a refused connection must map to Web.CONNECTION_FAILED"
     );
 }
 
@@ -199,6 +199,10 @@ fn assert_timed_out(outcome: Result<std::time::Duration, String>) {
 
 #[test]
 fn client_deadline_bounds_a_stalled_tls_handshake() {
+    // No host names a program here: say what it says of one with no file.
+    crate::tls_roots::set_program_directory(crate::tls_roots::ProgramDirectory::None);
+    // Ready beforehand: the handshake is what the deadline cuts here.
+    crate::tls_roots::client_roots(std::time::Duration::from_secs(60)).expect("trust roots");
     let server = StallingServer::start(Vec::new(), false);
     assert_timed_out(timed_get("https", server.port));
 }

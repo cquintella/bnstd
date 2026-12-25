@@ -6,6 +6,8 @@
 //! CSV text to and from a frame (`bndata.md`, "CSV"). The file I/O runs in
 //! BN over `FS.File`; this module only parses and formats the text.
 
+use std::fmt::Write as _;
+
 use bn_core_data::{DataFailure, StoredValue};
 
 use crate::frame::Frame;
@@ -28,7 +30,7 @@ pub(crate) fn parse(text: &str, has_header: bool, separator: char) -> Result<Fra
     })
 }
 
-/// One cell as CSV text.
+/// One cell as text (used by `Transpose` for column labels).
 pub(crate) fn render_value(value: &StoredValue) -> String {
     match value {
         StoredValue::Boolean(v) => v.to_string(),
@@ -60,9 +62,41 @@ fn push_field(output: &mut String, field: &str, separator: char) {
     output.push('"');
 }
 
+/// Writes one cell directly into `output` without intermediate heap strings.
+fn push_cell(output: &mut String, value: &StoredValue, separator: char) {
+    match value {
+        StoredValue::Boolean(v) => {
+            write!(output, "{v}").ok();
+        }
+        StoredValue::Integer(v) => {
+            write!(output, "{v}").ok();
+        }
+        StoredValue::Float(v) => {
+            write!(output, "{v}").ok();
+        }
+        StoredValue::String(v) | StoredValue::Bytes(v) => match std::str::from_utf8(v) {
+            Ok(text) => push_field(output, text, separator),
+            Err(_) => push_field(output, &String::from_utf8_lossy(v), separator),
+        },
+        StoredValue::Null => output.push_str("NULL"),
+        StoredValue::NotAvailable => output.push_str("NA"),
+        StoredValue::EndOfFile => output.push_str("EOF"),
+        StoredValue::Handle(v) => {
+            write!(output, "{v}").ok();
+        }
+    }
+}
+
 /// The whole frame as CSV text, written by `WriteCSV` in one host write.
 pub(crate) fn format(source: &Frame, write_header: bool, separator: char) -> String {
-    let mut output = String::new();
+    let rows = source
+        .columns
+        .first()
+        .map_or(0, |column| column.values.len());
+    let estimated = rows
+        .saturating_add(usize::from(write_header))
+        .saturating_mul(source.columns.len().saturating_mul(8));
+    let mut output = String::with_capacity(estimated.min(1024 * 1024));
     if write_header {
         for (index, column) in source.columns.iter().enumerate() {
             if index > 0 {
@@ -72,17 +106,13 @@ pub(crate) fn format(source: &Frame, write_header: bool, separator: char) -> Str
         }
         output.push('\n');
     }
-    let rows = source
-        .columns
-        .first()
-        .map_or(0, |column| column.values.len());
     for row in 0..rows {
         for (index, column) in source.columns.iter().enumerate() {
             if index > 0 {
                 output.push(separator);
             }
             if let Some(cell) = column.values.get(row) {
-                push_field(&mut output, &render_value(cell), separator);
+                push_cell(&mut output, cell, separator);
             }
         }
         output.push('\n');

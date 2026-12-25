@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! `BNCompress` obeys the file execution policy (bncompress.md, "File access
-//! and execution policy"): under `BN_FS_POLICY=deny` and under a sandbox,
+//! and execution policy"): under `host.filesystem.mode = "deny"` and under a sandbox,
 //! `ZipArchive.Open`, `Create` and `AddFile` return `POLICY_DENIED` and touch
 //! nothing, the same on both backends.
 
@@ -71,6 +71,13 @@ fn stdout(output: &ProcessOutput) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
+/// A `bnconfig.toml` beside `source` that denies every file operation.
+fn denying_configuration(source: &Path) -> std::path::PathBuf {
+    let path = source.with_file_name("bnconfig.toml");
+    fs::write(&path, "[host.filesystem]\nmode = \"deny\"\n").expect("write the configuration");
+    path
+}
+
 fn interpreted(source: &Path, policy: &[&str], deny: bool, paths: &Paths<'_>) -> String {
     let mut command = bni();
     command
@@ -80,7 +87,7 @@ fn interpreted(source: &Path, policy: &[&str], deny: bool, paths: &Paths<'_>) ->
         .arg("--")
         .args(paths.arguments());
     if deny {
-        command.env("BN_FS_POLICY", "deny");
+        command.env("BN_HOST_CONFIG", denying_configuration(source));
     }
     stdout(&run(&mut command, None, PROCESS_TIMEOUT).expect("run bni"))
 }
@@ -108,7 +115,7 @@ fn compiled(
     let mut command = Command::new(&artifact);
     command.args(paths.arguments());
     if deny {
-        command.env("BN_FS_POLICY", "deny");
+        command.env("BN_HOST_CONFIG", denying_configuration(source));
     }
     stdout(&run(&mut command, None, PROCESS_TIMEOUT).expect("run artifact"))
 }

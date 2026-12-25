@@ -265,7 +265,6 @@ fn a_request_waits_for_the_serial_turn_until_its_deadline() {
             ..crate::web::ServerOptions::default()
         })
         .unwrap();
-    state.install_worker_pool().unwrap();
     let state = Arc::new(Mutex::new(state));
     let gate = state.lock().expect("server lock").serial_gate();
     let slot = gate.try_acquire().expect("occupy the serial turn");
@@ -301,10 +300,7 @@ fn a_request_waits_for_the_serial_turn_until_its_deadline() {
     );
     assert!(!called.load(std::sync::atomic::Ordering::SeqCst));
     let mut state = state.lock().expect("server lock");
-    state.begin_stop(1000).expect("stop worker pool");
-    while !state.workers_finished() {
-        std::thread::yield_now();
-    }
+    state.begin_stop(1000).expect("stop the server");
 }
 
 #[test]
@@ -440,8 +436,7 @@ fn serves_local_http2_route_over_host_net_stream() {
 
 #[test]
 fn method_not_allowed_response_carries_allow_header() {
-    let response =
-        super::response_with_allow(hyper::StatusCode::METHOD_NOT_ALLOWED, "", Some("GET, HEAD"));
+    let response = super::own_answer(super::OwnAnswer::OtherMethods("GET, HEAD".into()));
     assert_eq!(response.status(), hyper::StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(response.headers()["allow"], "GET, HEAD");
 }
@@ -449,9 +444,10 @@ fn method_not_allowed_response_carries_allow_header() {
 #[test]
 fn options_uses_no_content_and_allow() {
     let outcome = RouteOutcome::MethodNotAllowed(vec!["GET".into(), "HEAD".into()]);
-    let (status, allow) = super::route_status("OPTIONS", &outcome);
-    assert_eq!(status, hyper::StatusCode::NO_CONTENT);
-    assert_eq!(allow.as_deref(), Some("GET, HEAD"));
+    let answer = super::OwnAnswer::without_route("OPTIONS", &outcome).expect("no route takes it");
+    let response = super::own_answer(answer);
+    assert_eq!(response.status(), hyper::StatusCode::NO_CONTENT);
+    assert_eq!(response.headers()["allow"], "GET, HEAD");
 }
 
 #[test]
@@ -467,7 +463,7 @@ fn authority_parser_handles_default_and_ipv6_ports() {
 }
 
 #[test]
-fn redirects_resolve_relative_paths_and_reject_fragments() {
+fn redirects_resolve_relative_paths_and_drop_fragments() {
     assert_eq!(
         super::resolve_redirect("http://example.test/a", "/next").unwrap(),
         "http://example.test/next"
@@ -480,7 +476,90 @@ fn redirects_resolve_relative_paths_and_reject_fragments() {
         super::resolve_redirect("http://example.test/dir/a", "next").unwrap(),
         "http://example.test/dir/next"
     );
-    assert!(super::resolve_redirect("http://example.test/a", "/next#x").is_err());
+    assert_eq!(
+        super::resolve_redirect("http://example.test/a", "/next#x").unwrap(),
+        "http://example.test/next"
+    );
+}
+
+/// The examples of RFC 3986, section 5.4, with the fragment left out.
+#[test]
+fn a_redirect_resolves_as_the_examples_of_rfc_3986() {
+    for (reference, expected) in [
+        ("g", "http://a/b/c/g"),
+        ("./g", "http://a/b/c/g"),
+        ("g/", "http://a/b/c/g/"),
+        ("/g", "http://a/g"),
+        ("//g", "http://g/"),
+        ("?y", "http://a/b/c/d;p?y"),
+        ("g?y", "http://a/b/c/g?y"),
+        ("#s", "http://a/b/c/d;p?q"),
+        ("g#s", "http://a/b/c/g"),
+        ("g?y#s", "http://a/b/c/g?y"),
+        (";x", "http://a/b/c/;x"),
+        ("g;x", "http://a/b/c/g;x"),
+        ("g;x?y#s", "http://a/b/c/g;x?y"),
+        ("", "http://a/b/c/d;p?q"),
+        (".", "http://a/b/c/"),
+        ("./", "http://a/b/c/"),
+        ("..", "http://a/b/"),
+        ("../", "http://a/b/"),
+        ("../g", "http://a/b/g"),
+        ("../..", "http://a/"),
+        ("../../", "http://a/"),
+        ("../../g", "http://a/g"),
+        ("../../../g", "http://a/g"),
+        ("../../../../g", "http://a/g"),
+        ("/./g", "http://a/g"),
+        ("/../g", "http://a/g"),
+        ("g.", "http://a/b/c/g."),
+        (".g", "http://a/b/c/.g"),
+        ("g..", "http://a/b/c/g.."),
+        ("..g", "http://a/b/c/..g"),
+        ("./../g", "http://a/b/g"),
+        ("./g/.", "http://a/b/c/g/"),
+        ("g/./h", "http://a/b/c/g/h"),
+        ("g/../h", "http://a/b/c/h"),
+        ("g;x=1/./y", "http://a/b/c/g;x=1/y"),
+        ("g;x=1/../y", "http://a/b/c/y"),
+    ] {
+        assert_eq!(
+            super::resolve_redirect("http://a/b/c/d;p?q", reference).unwrap(),
+            expected,
+            "{reference:?}"
+        );
+    }
+}
+
+#[test]
+fn a_redirect_goes_to_http_and_https_only() {
+    let base = "http://a.test/b";
+    for reference in [
+        "g:h",
+        "mailto:x",
+        "ftp://a.test/",
+        "http:g",
+        "http://u@a.test/",
+        "//",
+        "/a\nb",
+    ] {
+        assert!(
+            super::resolve_redirect(base, reference).is_err(),
+            "{reference:?}"
+        );
+    }
+    for (reference, expected) in [
+        ("HTTPS://a.test/x", "https://a.test/x"),
+        ("//c.test:81/x", "http://c.test:81/x"),
+        ("/a//b/../c", "http://a.test/a//c"),
+        ("/%2e%2e/x", "http://a.test/%2e%2e/x"),
+        (
+            "/x?u=http://c.test/../y",
+            "http://a.test/x?u=http://c.test/../y",
+        ),
+    ] {
+        assert_eq!(super::resolve_redirect(base, reference).unwrap(), expected);
+    }
 }
 
 #[test]

@@ -6,7 +6,7 @@
 use super::support::*;
 use std::{
     fs,
-    io::{Cursor, Read, Write},
+    io::{Read, Write},
 };
 #[test]
 fn bnweb_server_lifecycle_uses_native_state() {
@@ -285,25 +285,7 @@ END FUNCTION
     let dir = TestDir::new("bnweb-http-bridge").expect("create test dir");
     let path = dir.join("bnweb-http-bridge.bn");
     fs::write(&path, &source).expect("write BNWeb bridge fixture");
-    let graph = load(path.to_str().expect("fixture path")).expect("load BNWeb bridge fixture");
-    let models = analyze_modules(&graph).expect("analyze BNWeb bridge fixture");
-    let module = lower_graph(&graph, &models).expect("lower BNWeb bridge fixture");
-    let (input_sender, input_receiver) = std::sync::mpsc::channel();
-    let execution = std::thread::spawn(move || {
-        let reader = ChannelReader {
-            receiver: input_receiver,
-            current: Cursor::new(Vec::new()),
-        };
-        let mut input = std::io::BufReader::new(reader);
-        let mut output = Vec::new();
-        execute_with_host(
-            &module,
-            &mut input,
-            &mut output,
-            &fixed(vec!["bridge.bn".into()], 0, 0),
-        )
-        .map(|code| (code, output))
-    });
+    let (input_sender, execution) = spawn_program(&path, &[]);
     let mut client = None;
     for _ in 0..200 {
         match std::net::TcpStream::connect(("127.0.0.1", port)) {
@@ -354,7 +336,7 @@ fn bnweb_handlers_run_in_parallel_on_a_dispatch_queue() {
     let lines: Vec<&str> = output.lines().collect();
     assert_eq!(lines[..2], ["NULL", "NULL"], "{output}");
     assert!(
-        lines[2].starts_with("Error 1 in BNWeb.Server.UseQueue: server is already started"),
+        lines[2].starts_with("Error 21 in BNWeb.Server.UseQueue: server is already started"),
         "{output}"
     );
 }
@@ -386,12 +368,12 @@ FUNCTION Handler(request AS Web.Request, response AS Web.Response) AS VOID
 response.SetStatus(204)
 END FUNCTION
 FUNCTION Start() AS VOID
-LET made AS Log.Logger OR Error = Log.Logger.New("web", "JSON", "{}")
+LET made AS Log.Logger OR Error = Log.Logger.ToFile("web", "localhost", Log.FORMAT_SYSLOG, "{}")
 IF made IS Error THEN
 PRINT "logger-error"
 ELSE
 LET logger AS Log.Logger = made
-LET level AS VOID OR Error = logger.SetLevel(Log.Level.HTTP)
+LET options AS VOID OR Error = logger.SetSyslogOptions(1, 32473, FALSE)
 LET serverResult AS Web.Server OR Error = Web.Server.New(logger)
 IF serverResult IS Error THEN
 PRINT "server-error"
@@ -420,12 +402,12 @@ LET requestId AS STRING OR Error = response.Header("X-Request-ID")
 IF requestId IS Error THEN
 PRINT "missing-request-id"
 ELSE
-PRINT LEN(requestId) >= 33
+PRINT requestId
 END IF
 END IF
 server.Stop(1000)
 END IF
-logger.Flush(1000)
+logger.Close()
 END IF
 END IF
 END IF
@@ -440,8 +422,10 @@ END FUNCTION
         Err(error) => panic!("execute BNWeb correlation path: {error:?}"),
     };
     let contents = fs::read_to_string(&path).expect("read BNWeb correlation log");
-    assert_eq!(output, "TRUE\n");
-    assert!(contents.contains("\"request_id\":\"r"), "{contents}");
+    let request_id = output.trim();
+    assert!(request_id.len() >= 33, "{output}");
+    assert!(contents.contains("\"GET / HTTP/1.1\" 204"), "{contents}");
+    assert!(contents.contains(request_id), "{request_id}: {contents}");
 }
 
 #[test]
@@ -466,13 +450,13 @@ response.SetStatus(200)
 response.Write("ok")
 END FUNCTION
 FUNCTION Start() AS VOID
-LET made AS Log.Logger OR Error = Log.Logger.New("netweb", "JSON", "{}")
+LET made AS Log.Logger OR Error = Log.Logger.ToFile("netweb", "localhost", Log.FORMAT_SYSLOG, "{}")
 IF made IS Error THEN
 PRINT "logger-error"
 STOP 1
 END IF
 LET logger AS Log.Logger = made
-LET level AS VOID OR Error = logger.SetLevel(Log.Level.HTTP)
+LET options AS VOID OR Error = logger.SetSyslogOptions(1, 32473, FALSE)
 LET serverResult AS Web.Server OR Error = Web.Server.New(logger)
 IF serverResult IS Error THEN
 PRINT "server-error"
@@ -494,32 +478,14 @@ STOP 5
 END IF
 LET gate AS STRING OR EOF = INPUT()
 server.Stop(1000)
-logger.Flush(1000)
+logger.Close()
 END FUNCTION
 "#,
         bn_path(&log_path)
     );
     let path = dir.join("bnweb-network-access.bn");
     fs::write(&path, &source).expect("write BNWeb network access fixture");
-    let graph = load(path.to_str().expect("fixture path")).expect("load fixture");
-    let models = analyze_modules(&graph).expect("analyze fixture");
-    let module = lower_graph(&graph, &models).expect("lower fixture");
-    let (input_sender, input_receiver) = std::sync::mpsc::channel();
-    let execution = std::thread::spawn(move || {
-        let reader = ChannelReader {
-            receiver: input_receiver,
-            current: Cursor::new(Vec::new()),
-        };
-        let mut input = std::io::BufReader::new(reader);
-        let mut output = Vec::new();
-        execute_with_host(
-            &module,
-            &mut input,
-            &mut output,
-            &fixed(vec!["network-access.bn".into()], 0, 0),
-        )
-        .map(|code| (code, output))
-    });
+    let (input_sender, execution) = spawn_program(&path, &[]);
     let mut client = None;
     for _ in 0..200 {
         match std::net::TcpStream::connect(("127.0.0.1", port)) {
@@ -558,20 +524,16 @@ END FUNCTION
         "response was: {response}"
     );
     assert!(
-        contents.contains("\"http.method\":\"GET\""),
+        contents.contains("\"GET /test-access HTTP/1.1\" 200"),
         "log was: {contents}"
     );
+    let request_id = response
+        .lines()
+        .find_map(|line| line.strip_prefix("x-request-id: "))
+        .expect("the response names its request");
     assert!(
-        contents.contains("\"http.path\":\"/test-access\""),
-        "log was: {contents}"
-    );
-    assert!(
-        contents.contains("\"http.status\":\"200\""),
-        "log was: {contents}"
-    );
-    assert!(
-        contents.contains("\"request_id\":\"r"),
-        "log was: {contents}"
+        contents.contains(request_id),
+        "{request_id}, log was: {contents}"
     );
 }
 
@@ -580,40 +542,15 @@ fn bnweb_client_rejects_unsafe_urls_before_transport() {
     let source = r#"IMPORT BNWeb AS Web
 FUNCTION Start() AS VOID
 LET client AS Web.Client = NEW Web.Client()
-LET policy AS Web.EgressPolicy OR Error = Web.EgressPolicy.New("http", "10.0.0.0/8", "80", 0, 1000)
-IF policy IS Error THEN
-    PRINT "policy error"
-    RETURN
-END IF
-LET response AS Web.Response OR Error = client.RequestWithPolicy("GET", "http://127.0.0.1/", "", policy)
-PRINT response IS Error AND response.Code = Web.EGRESS_DENIED
+LET scheme AS Web.Response OR Error = client.Request("GET", "ftp://127.0.0.1/", "")
+PRINT scheme IS Error AND scheme.Code = Web.INVALID_URL
 LET malformed AS Web.Response OR Error = client.Request("GET", "not-a-url", "")
-PRINT malformed IS Error
+PRINT malformed IS Error AND malformed.Code = Web.INVALID_URL
 RELEASE client
 END FUNCTION
 "#;
     let (_, output) = run(source, "").expect("execute BNWeb client validation");
     assert_eq!(output, "TRUE\nTRUE\n");
-}
-
-#[test]
-fn bnweb_egress_policy_is_constructed_and_applied_before_transport() {
-    let source = r#"IMPORT BNWeb AS Web
-FUNCTION Start() AS VOID
-LET policy AS Web.EgressPolicy OR Error = Web.EgressPolicy.New("https", "203.0.113.0/24", "443", 2, 1000)
-PRINT policy IS Error
-LET client AS Web.Client = NEW Web.Client()
-IF policy IS Error THEN
-PRINT TRUE
-ELSE
-LET response AS Web.Response OR Error = client.RequestWithPolicy("GET", "http://127.0.0.1/", "", policy)
-PRINT response IS Error
-END IF
-RELEASE client
-END FUNCTION
-"#;
-    let (_, output) = run(source, "").expect("execute BNWeb egress policy");
-    assert_eq!(output, "FALSE\nTRUE\n");
 }
 
 #[test]
@@ -721,23 +658,16 @@ END FUNCTION
 }
 
 #[test]
-fn bnweb_scraper_and_acl_reach_providers() {
+fn bnweb_scraper_reaches_provider() {
     let source = r#"IMPORT BNWeb AS Web
-IMPORT HOST.Net AS Net
 FUNCTION Start() AS VOID
 LET page AS Web.Scraper = NEW Web.Scraper("<p>Hello</p><script>x()</script>")
 PRINT page.Text("p")
-LET acl AS Web.ACL = NEW Web.ACL()
-LET cidr AS Net.CIDR OR Error = Net.CIDR.Parse("10.0.0.0/8")
-IF cidr IS Error THEN PRINT "error" ELSE acl.Deny(cidr)
-LET address AS Net.Address OR Error = Net.Address.Parse("10.1.2.3")
-IF address IS Error THEN PRINT "error" ELSE PRINT acl.Check(address)
 RELEASE page
-RELEASE acl
 END FUNCTION
 "#;
-    let (_, output) = run(source, "").expect("execute scraper and ACL providers");
-    assert_eq!(output, "Hello\nFALSE\n");
+    let (_, output) = run(source, "").expect("execute scraper provider");
+    assert_eq!(output, "Hello\n");
 }
 
 #[test]
@@ -776,17 +706,28 @@ END FUNCTION
 #[test]
 #[allow(clippy::too_many_lines)]
 fn bnweb_server_static_requires_filesystem_and_serves_files() {
-    let no_fs_source = r#"IMPORT BNWeb AS Web
-FUNCTION Start() AS VOID
-LET server AS Web.Server = NEW Web.Server()
-LET res AS VOID OR Error = server.Static("/assets", ".")
-IF res IS Error THEN
-PRINT res.Code
-END IF
-END FUNCTION
-"#;
-    let (_, out) = run(no_fs_source, "").expect("execute no-fs source");
-    assert_eq!(out, "9\n");
+    // The descriptor of BNWeb gives the program the FileSystem capability;
+    // a configuration that denies it is what makes `Static` unavailable.
+    let denied_source = "IMPORT BNWeb AS Web\nFUNCTION Start() AS VOID\nLET server AS Web.Server = NEW Web.Server()\nLET res AS VOID OR Error = server.Static(\"/assets\", \".\")\nIF res IS Error THEN\nPRINT res.Code = Web.UNAVAILABLE\nEND IF\nEND FUNCTION\n";
+    let denied_dir = TestDir::new("bnweb-static-denied").expect("create temp dir");
+    let denied_path = denied_dir.join("main.bn");
+    fs::write(&denied_path, denied_source).expect("write denied source");
+    fs::write(
+        denied_dir.join("bnconfig.toml"),
+        "[host.filesystem]\nmode = \"deny\"\n",
+    )
+    .expect("write the configuration");
+    let denied = web_support::run(
+        web_support::bni()
+            .arg("run")
+            .arg(&denied_path)
+            .env("BN_HOST_CONFIG", denied_dir.join("bnconfig.toml")),
+        None,
+        PROGRAM_TIMEOUT,
+    )
+    .expect("execute denied source");
+    let out = denied.stdout;
+    assert_eq!(String::from_utf8_lossy(&out), "TRUE\n");
 
     let probe = match std::net::TcpListener::bind("127.0.0.1:0") {
         Ok(listener) => listener,
@@ -836,25 +777,7 @@ END FUNCTION
     );
     let path = temp_dir.join("bnweb-static-test.bn");
     fs::write(&path, &source).expect("write static fixture");
-    let graph = load(path.to_str().expect("fixture path")).expect("load fixture");
-    let models = analyze_modules(&graph).expect("analyze fixture");
-    let module = lower_graph(&graph, &models).expect("lower fixture");
-    let (input_sender, input_receiver) = std::sync::mpsc::channel();
-    let execution = std::thread::spawn(move || {
-        let reader = ChannelReader {
-            receiver: input_receiver,
-            current: Cursor::new(Vec::new()),
-        };
-        let mut input = std::io::BufReader::new(reader);
-        let mut output = Vec::new();
-        execute_with_host(
-            &module,
-            &mut input,
-            &mut output,
-            &fixed(vec!["static.bn".into()], 0, 0),
-        )
-        .map(|code| (code, output))
-    });
+    let (input_sender, execution) = spawn_program(&path, &[]);
     let mut client = None;
     for _ in 0..200 {
         match std::net::TcpStream::connect(("127.0.0.1", port)) {

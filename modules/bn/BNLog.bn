@@ -16,6 +16,14 @@ EXPORT CONST PIPE_STDERR AS INTEGER = 2
 
 CONST MAX_RECORD_BYTES AS INTEGER = 65536
 CONST SYSLOG_FACILITY_USER AS INTEGER = 1
+CONST SYSLOG_FACILITY_MAX AS INTEGER = 23
+CONST SYSLOG_SEVERITY_COUNT AS INTEGER = 8
+CONST SYSLOG_MSGID_MAX_BYTES AS INTEGER = 32
+CONST SYSLOG_PARAMETER_MAX_BYTES AS INTEGER = 1024
+CONST ACCESS_HEADERS_MAX AS INTEGER = 32
+CONST LINE_FEED_CODE AS INTEGER = 10
+CONST INVALID_SYSLOG_OPTIONS AS INTEGER = 1
+CONST WRITE_INCOMPLETE AS INTEGER = 2
 CONST SYSLOG_HOST_MAX_BYTES AS INTEGER = 255
 CONST SYSLOG_APP_MAX_BYTES AS INTEGER = 48
 
@@ -39,6 +47,9 @@ EXPORT STRUCT Apache
     bytes AS INTEGER
     referrer AS STRING
     agent AS STRING
+    durationMs AS INTEGER
+    requestId AS STRING
+    headers AS STRING
 END STRUCT
 
 STRUCT UtcParts
@@ -307,85 +318,102 @@ FUNCTION EscapeControlHex(code AS INTEGER) AS STRING
     RETURN "\\x" + HexByte(b0) + "\\x" + HexByte(b1)
 END FUNCTION
 
-FUNCTION SanitizeSyslogMsg(value AS STRING) AS STRING
-    LET out AS STRING = ""
-    FOR EACH ch IN value
-        LET code AS INTEGER = CodeOf(ch)
-        IF code = 10 OR code = 13 OR code = 9 THEN
-            out = out + " "
-        ELSE IF IsControlCode(code) THEN
-            out = out + "?"
-        ELSE
-            out = out + ch
-        END IF
-    END FOR
-    RETURN out
-END FUNCTION
+CONST RECORD_CHUNK_BYTES AS INTEGER = 1024
 
-FUNCTION StripUrlSecrets(url AS STRING) AS STRING
-    LET out AS STRING = ""
-    FOR EACH ch IN url
-        IF ch = "?" OR ch = "#" THEN
-            RETURN out
-        END IF
-        out = out + ch
-    END FOR
-    RETURN out
-END FUNCTION
+CLASS Record
+    PRIVATE prefix AS STRING = ""
+    PRIVATE chunk AS STRING = ""
+    PRIVATE remaining AS INTEGER = MAX_RECORD_BYTES
+    PRIVATE capped AS BOOLEAN = FALSE
 
-FUNCTION EscapeApacheUnquoted(value AS STRING) AS STRING
-    IF SIZEOF(value) = 0 THEN
-        RETURN "-"
-    END IF
-    LET out AS STRING = ""
-    FOR EACH ch IN value
-        LET code AS INTEGER = CodeOf(ch)
-        IF IsControlCode(code) OR IsWhitespaceCode(code) THEN
-            out = out + "?"
-        ELSE
-            out = out + ch
-        END IF
-    END FOR
-    RETURN out
-END FUNCTION
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
 
-FUNCTION EscapeApacheQuoted(value AS STRING) AS STRING
-    IF SIZEOF(value) = 0 THEN
-        RETURN "-"
-    END IF
-    LET out AS STRING = ""
-    FOR EACH ch IN value
-        IF ch = "\"" THEN
-            out = out + "\\\""
-        ELSE IF ch = "\\" THEN
-            out = out + "\\\\"
-        ELSE
+    PUBLIC FUNCTION Emit(piece AS STRING) AS BOOLEAN
+        IF SELF.capped THEN
+            RETURN FALSE
+        END IF
+        LET bytes AS INTEGER = SIZEOF(piece)
+        IF bytes > SELF.remaining THEN
+            SELF.capped = TRUE
+            RETURN FALSE
+        END IF
+        SELF.remaining = SELF.remaining - bytes
+        SELF.chunk = SELF.chunk + piece
+        IF SIZEOF(SELF.chunk) >= RECORD_CHUNK_BYTES THEN
+            SELF.prefix = SELF.prefix + SELF.chunk
+            SELF.chunk = ""
+        END IF
+        RETURN TRUE
+    END FUNCTION
+
+    PUBLIC FUNCTION Text() AS STRING
+        RETURN SELF.prefix + SELF.chunk
+    END FUNCTION
+
+    PUBLIC FUNCTION SyslogMessage(value AS STRING) AS VOID
+        FOR EACH ch IN value
             LET code AS INTEGER = CodeOf(ch)
-            IF IsControlCode(code) THEN
-                out = out + EscapeControlHex(code)
-            ELSE
-                out = out + ch
+            LET piece AS STRING = ch
+            IF code = 10 OR code = 13 OR code = 9 THEN
+                piece = " "
+            ELSE IF IsControlCode(code) THEN
+                piece = "?"
             END IF
-        END IF
-    END FOR
-    RETURN out
-END FUNCTION
+            IF NOT SELF.Emit(piece) THEN
+                RETURN
+            END IF
+        END FOR
+    END FUNCTION
 
-FUNCTION CapUtf8Bytes(text AS STRING, maxBytes AS INTEGER) AS STRING
-    IF SIZEOF(text) <= maxBytes THEN
-        RETURN text
-    END IF
-    LET out AS STRING = ""
-    LET used AS INTEGER = 0
-    FOR EACH ch IN text
-        LET chBytes AS INTEGER = SIZEOF(ch)
-        IF used + chBytes > maxBytes THEN
-            RETURN out
+    PUBLIC FUNCTION Unquoted(value AS STRING) AS VOID
+        IF SELF.capped THEN
+            RETURN
         END IF
-        out = out + ch
-        used = used + chBytes
-    END FOR
-    RETURN out
+        IF SIZEOF(value) = 0 THEN
+            SELF.Emit("-")
+            RETURN
+        END IF
+        FOR EACH ch IN value
+            LET code AS INTEGER = CodeOf(ch)
+            LET piece AS STRING = ch
+            IF IsControlCode(code) OR IsWhitespaceCode(code) THEN
+                piece = "?"
+            END IF
+            IF NOT SELF.Emit(piece) THEN
+                RETURN
+            END IF
+        END FOR
+    END FUNCTION
+
+    PUBLIC FUNCTION Quoted(value AS STRING, redact AS BOOLEAN) AS VOID
+        IF SELF.capped THEN
+            RETURN
+        END IF
+        FOR EACH ch IN value
+            IF redact AND (ch = "?" OR ch = "#") THEN
+                RETURN
+            END IF
+            LET code AS INTEGER = CodeOf(ch)
+            LET piece AS STRING = ch
+            IF ch = "\"" OR ch = "\\" THEN
+                piece = "\\" + ch
+            ELSE IF IsControlCode(code) THEN
+                piece = EscapeControlHex(code)
+            END IF
+            IF NOT SELF.Emit(piece) THEN
+                RETURN
+            END IF
+        END FOR
+    END FUNCTION
+END CLASS
+
+FUNCTION HasUrlPrefix(url AS STRING) AS BOOLEAN
+    IF SIZEOF(url) = 0 THEN
+        RETURN FALSE
+    END IF
+    LET first AS STRING = url[0]
+    RETURN first <> "?" AND first <> "#"
 END FUNCTION
 
 FUNCTION CurrentTimestamp() AS STRING
@@ -460,54 +488,174 @@ FUNCTION WriteTcpLine(stream AS Net.TCPStream, line AS STRING) AS VOID OR Error
             RETURN sent
         END IF
         IF sent <= 0 THEN
-            EXIT WHILE
+            RETURN NEW Error("BNLog", WRITE_INCOMPLETE, "BNLog.Logger.WriteTcpLine", "Incomplete TCP syslog write", "Connection closed before full record was written")
         END IF
         offset = offset + sent
     END WHILE
     RETURN
 END FUNCTION
 
-EXPORT FUNCTION FormatSyslog(level AS INTEGER, timestamp AS STRING, hostname AS STRING, appName AS STRING, message AS STRING) AS STRING
-    LET clamped AS INTEGER = ClampLevel(level)
-    LET pri AS INTEGER = SYSLOG_FACILITY_USER * 8 + clamped
-    LET utc AS UtcParts = ParseRfc3339Utc(timestamp)
-    LET tsOut AS STRING = "-"
-    IF utc.valid THEN
-        tsOut = timestamp
+FUNCTION ErrorMessageId(domain AS STRING, code AS STRING) AS STRING
+    LET suffix AS STRING = "." + code
+    LET limit AS INTEGER = SYSLOG_MSGID_MAX_BYTES - SIZEOF(suffix)
+    LET prefix AS STRING = ""
+    FOR EACH ch IN domain
+        IF SIZEOF(prefix) = limit THEN
+            EXIT FOR
+        END IF
+        LET scalar AS INTEGER = CodeOf(ch)
+        IF scalar < 33 OR scalar > 126 THEN
+            prefix = prefix + "_"
+        ELSE
+            prefix = prefix + ch
+        END IF
+    END FOR
+    RETURN prefix + suffix
+END FUNCTION
+
+FUNCTION SyslogParameter(value AS STRING) AS STRING
+    LET encoded AS STRING = ""
+    LET remaining AS INTEGER = SYSLOG_PARAMETER_MAX_BYTES
+    FOR EACH ch IN value
+        IF remaining = 0 THEN
+            EXIT FOR
+        END IF
+        LET piece AS STRING = ch
+        IF ch = "\"" OR ch = "\\" OR ch = "]" THEN
+            piece = "\\" + ch
+        ELSE IF IsControlCode(CodeOf(ch)) THEN
+            piece = "?"
+        END IF
+        LET bytes AS INTEGER = SIZEOF(piece)
+        IF bytes > remaining THEN
+            EXIT FOR
+        END IF
+        encoded = encoded + piece
+        remaining = remaining - bytes
+    END FOR
+    RETURN encoded
+END FUNCTION
+
+FUNCTION ErrorData(failure AS Error, code AS STRING, enterpriseNumber AS INTEGER, includeCause AS BOOLEAN) AS STRING
+    IF enterpriseNumber = 0 THEN
+        RETURN "-"
     END IF
+    LET element AS STRING = "[error@" + STR(enterpriseNumber) + " domain=\"" + SyslogParameter(failure.Domain) + "\" code=\"" + code + "\" operation=\"" + SyslogParameter(failure.Operation) + "\""
+    IF includeCause THEN
+        element = element + " cause=\"" + SyslogParameter(failure.Cause) + "\""
+    END IF
+    RETURN element + "]"
+END FUNCTION
+
+// One `header` parameter for each nonempty line, up to ACCESS_HEADERS_MAX.
+FUNCTION AccessHeaders(headers AS STRING) AS STRING
+    LET parameters AS STRING = ""
+    LET line AS STRING = ""
+    LET written AS INTEGER = 0
+    FOR EACH ch IN headers
+        IF written = ACCESS_HEADERS_MAX THEN
+            RETURN parameters
+        END IF
+        IF CodeOf(ch) = LINE_FEED_CODE THEN
+            IF SIZEOF(line) > 0 THEN
+                parameters = parameters + " header=\"" + SyslogParameter(line) + "\""
+                written = written + 1
+            END IF
+            line = ""
+        ELSE IF SIZEOF(line) <= SYSLOG_PARAMETER_MAX_BYTES THEN
+            line = line + ch
+        END IF
+    END FOR
+    IF SIZEOF(line) > 0 AND written < ACCESS_HEADERS_MAX THEN
+        parameters = parameters + " header=\"" + SyslogParameter(line) + "\""
+    END IF
+    RETURN parameters
+END FUNCTION
+
+FUNCTION AccessData(request AS Apache, enterpriseNumber AS INTEGER) AS STRING
+    IF enterpriseNumber = 0 THEN
+        RETURN "-"
+    END IF
+    LET parameters AS STRING = ""
+    IF request.durationMs > 0 THEN
+        parameters = " duration_ms=\"" + STR(request.durationMs) + "\""
+    END IF
+    IF SIZEOF(request.requestId) > 0 THEN
+        parameters = parameters + " request_id=\"" + SyslogParameter(request.requestId) + "\""
+    END IF
+    parameters = parameters + AccessHeaders(request.headers)
+    IF SIZEOF(parameters) = 0 THEN
+        RETURN "-"
+    END IF
+    RETURN "[http@" + STR(enterpriseNumber) + parameters + "]"
+END FUNCTION
+
+CONST SYSLOG_MAX_TIMESTAMP_BYTES AS INTEGER = 32
+CONST SYSLOG_MAX_FRACTION_DIGITS AS INTEGER = 6
+
+FUNCTION SyslogTimestamp(timestamp AS STRING) AS STRING
+    LET bytes AS INTEGER = SIZEOF(timestamp)
+    IF bytes < 20 OR bytes > SYSLOG_MAX_TIMESTAMP_BYTES THEN
+        RETURN "-"
+    END IF
+    IF LEN(timestamp) <> bytes OR timestamp[10] <> "T" OR timestamp[bytes - 1] = "z" THEN
+        RETURN "-"
+    END IF
+    LET zone AS INTEGER = bytes - 6
+    IF timestamp[bytes - 1] = "Z" THEN
+        zone = bytes - 1
+    END IF
+    IF timestamp[19] = "." AND zone - 20 > SYSLOG_MAX_FRACTION_DIGITS THEN
+        RETURN "-"
+    END IF
+    LET utc AS UtcParts = ParseRfc3339Utc(timestamp)
+    IF utc.valid THEN
+        RETURN timestamp
+    END IF
+    RETURN "-"
+END FUNCTION
+
+FUNCTION SyslogRecord(facility AS INTEGER, level AS INTEGER, timestamp AS STRING, hostname AS STRING, appName AS STRING, msgId AS STRING, structured AS STRING, message AS STRING) AS STRING
+    LET pri AS INTEGER = facility * SYSLOG_SEVERITY_COUNT + ClampLevel(level)
+    LET tsOut AS STRING = SyslogTimestamp(timestamp)
     LET hostOut AS STRING = SanitizeSyslogHeader(hostname, SYSLOG_HOST_MAX_BYTES)
     LET appOut AS STRING = SanitizeSyslogHeader(appName, SYSLOG_APP_MAX_BYTES)
-    LET header AS STRING = "<" + STR(pri) + ">1 " + tsOut + " " + hostOut + " " + appOut + " - - - "
-    LET maxMsgBytes AS INTEGER = MAX_RECORD_BYTES - SIZEOF(header)
-    IF maxMsgBytes <= 0 THEN
-        RETURN CapUtf8Bytes(header, MAX_RECORD_BYTES)
-    END IF
-    LET cleanMsg AS STRING = CapUtf8Bytes(SanitizeSyslogMsg(message), maxMsgBytes)
-    RETURN header + cleanMsg
+    LET header AS STRING = "<" + STR(pri) + ">1 " + tsOut + " " + hostOut + " " + appOut + " - " + msgId + " " + structured + " "
+    LET line AS Record = NEW Record()
+    line.Emit(header)
+    line.SyslogMessage(message)
+    RETURN line.Text()
+END FUNCTION
+
+EXPORT FUNCTION FormatSyslog(level AS INTEGER, timestamp AS STRING, hostname AS STRING, appName AS STRING, message AS STRING) AS STRING
+    RETURN SyslogRecord(SYSLOG_FACILITY_USER, level, timestamp, hostname, appName, "-", "-", message)
 END FUNCTION
 
 EXPORT FUNCTION FormatApache(timestamp AS STRING, request AS Apache) AS STRING
-    LET remoteOut AS STRING = EscapeApacheUnquoted(request.remote)
-    LET timeOut AS STRING = FormatApacheTime(timestamp)
-
-    LET reqLine AS STRING = ""
-    IF SIZEOF(request.method) > 0 THEN
-        reqLine = request.method
+    LET line AS Record = NEW Record()
+    line.Unquoted(request.remote)
+    line.Emit(" - - [" + FormatApacheTime(timestamp) + "] \"")
+    LET hasMethod AS BOOLEAN = SIZEOF(request.method) > 0
+    LET hasPath AS BOOLEAN = HasUrlPrefix(request.path)
+    LET hasProtocol AS BOOLEAN = SIZEOF(request.protocol) > 0
+    IF hasMethod THEN
+        line.Quoted(request.method, FALSE)
     END IF
-    LET cleanPath AS STRING = StripUrlSecrets(request.path)
-    IF SIZEOF(cleanPath) > 0 THEN
-        IF SIZEOF(reqLine) > 0 THEN
-            reqLine = reqLine + " "
+    IF hasPath THEN
+        IF hasMethod THEN
+            line.Emit(" ")
         END IF
-        reqLine = reqLine + cleanPath
+        line.Quoted(request.path, TRUE)
     END IF
-    IF SIZEOF(request.protocol) > 0 THEN
-        IF SIZEOF(reqLine) > 0 THEN
-            reqLine = reqLine + " "
+    IF hasProtocol THEN
+        IF hasMethod OR hasPath THEN
+            line.Emit(" ")
         END IF
-        reqLine = reqLine + request.protocol
+        line.Quoted(request.protocol, FALSE)
     END IF
-    LET reqOut AS STRING = EscapeApacheQuoted(reqLine)
+    IF NOT (hasMethod OR hasPath OR hasProtocol) THEN
+        line.Emit("-")
+    END IF
 
     LET statusOut AS STRING = "-"
     IF request.status > 0 THEN
@@ -517,11 +665,20 @@ EXPORT FUNCTION FormatApache(timestamp AS STRING, request AS Apache) AS STRING
     IF request.bytes > 0 THEN
         bytesOut = STR(request.bytes)
     END IF
-    LET refOut AS STRING = EscapeApacheQuoted(StripUrlSecrets(request.referrer))
-    LET agentOut AS STRING = EscapeApacheQuoted(request.agent)
-
-    LET line AS STRING = remoteOut + " - - [" + timeOut + "] \"" + reqOut + "\" " + statusOut + " " + bytesOut + " \"" + refOut + "\" \"" + agentOut + "\""
-    RETURN CapUtf8Bytes(line, MAX_RECORD_BYTES)
+    line.Emit("\" " + statusOut + " " + bytesOut + " \"")
+    IF HasUrlPrefix(request.referrer) THEN
+        line.Quoted(request.referrer, TRUE)
+    ELSE
+        line.Emit("-")
+    END IF
+    line.Emit("\" \"")
+    IF SIZEOF(request.agent) = 0 THEN
+        line.Emit("-")
+    ELSE
+        line.Quoted(request.agent, FALSE)
+    END IF
+    line.Emit("\"")
+    RETURN line.Text()
 END FUNCTION
 
 CLASS LogTarget
@@ -619,7 +776,11 @@ EXPORT CLASS Logger
     PRIVATE hostname AS STRING = ""
     PRIVATE format AS INTEGER = FORMAT_SYSLOG
     PRIVATE minimum AS INTEGER = Level.INFO
+    PRIVATE facility AS INTEGER = SYSLOG_FACILITY_USER
+    PRIVATE enterpriseNumber AS INTEGER = 0
+    PRIVATE includeCause AS BOOLEAN = FALSE
     PRIVATE filePath AS STRING = ""
+    PRIVATE isPipe AS BOOLEAN = FALSE
     PRIVATE closed AS BOOLEAN = FALSE
     PRIVATE target AS LogTarget = NEW LogTarget()
 
@@ -650,7 +811,9 @@ EXPORT CLASS Logger
             selected = PIPE_STDERR
         END IF
         LET target AS LogTarget = NEW PipeTarget(selected)
-        RETURN NEW Logger(target, appName, hostname, format, "")
+        LET logger AS Logger = NEW Logger(target, appName, hostname, format, "")
+        logger.isPipe = TRUE
+        RETURN logger
     END FUNCTION
 
     PUBLIC STATIC FUNCTION ToSyslogUDP(appName AS STRING, hostname AS STRING, endpoint AS Net.Endpoint) AS Logger OR Error
@@ -684,7 +847,7 @@ EXPORT CLASS Logger
     END FUNCTION
 
     PUBLIC FUNCTION Log(level AS INTEGER, message AS STRING) AS VOID OR Error
-        IF SELF.format = FORMAT_APACHE THEN
+        IF SELF.format = FORMAT_APACHE OR (SELF.closed AND SELF.isPipe) THEN
             RETURN
         END IF
         LET clamped AS INTEGER = ClampLevel(level)
@@ -692,7 +855,32 @@ EXPORT CLASS Logger
             RETURN
         END IF
         LET ts AS STRING = CurrentTimestamp()
-        LET line AS STRING = FormatSyslog(clamped, ts, SELF.hostname, SELF.appName, message)
+        LET line AS STRING = SyslogRecord(SELF.facility, clamped, ts, SELF.hostname, SELF.appName, "-", "-", message)
+        RETURN SELF.target.WriteLine(line)
+    END FUNCTION
+
+    PUBLIC FUNCTION SetSyslogOptions(facility AS INTEGER, enterpriseNumber AS INTEGER, includeCause AS BOOLEAN) AS VOID OR Error
+        IF facility < 0 OR facility > SYSLOG_FACILITY_MAX OR enterpriseNumber < 0 THEN
+            RETURN NEW Error("BNLog", INVALID_SYSLOG_OPTIONS, "BNLog.Logger.SetSyslogOptions", "Invalid syslog options", "Facility must be in 0..23 and PEN must be nonnegative")
+        END IF
+        SELF.facility = facility
+        SELF.enterpriseNumber = enterpriseNumber
+        SELF.includeCause = includeCause
+        RETURN
+    END FUNCTION
+
+    PUBLIC FUNCTION LogError(level AS INTEGER, failure AS Error) AS VOID OR Error
+        IF SELF.format = FORMAT_APACHE OR (SELF.closed AND SELF.isPipe) THEN
+            RETURN
+        END IF
+        LET clamped AS INTEGER = ClampLevel(level)
+        IF NOT SELF.closed AND clamped > SELF.minimum THEN
+            RETURN
+        END IF
+        LET code AS STRING = STR(failure.Code)
+        LET msgId AS STRING = ErrorMessageId(failure.Domain, code)
+        LET structured AS STRING = ErrorData(failure, code, SELF.enterpriseNumber, SELF.includeCause)
+        LET line AS STRING = SyslogRecord(SELF.facility, clamped, CurrentTimestamp(), SELF.hostname, SELF.appName, msgId, structured, failure.Message)
         RETURN SELF.target.WriteLine(line)
     END FUNCTION
 
@@ -729,6 +917,9 @@ EXPORT CLASS Logger
     END FUNCTION
 
     PUBLIC FUNCTION Access(request AS Apache) AS VOID OR Error
+        IF SELF.closed AND SELF.isPipe THEN
+            RETURN
+        END IF
         IF NOT SELF.closed AND Level.INFO > SELF.minimum THEN
             RETURN
         END IF
@@ -737,7 +928,7 @@ EXPORT CLASS Logger
         IF SELF.format = FORMAT_APACHE THEN
             RETURN SELF.target.WriteLine(accessLine)
         END IF
-        LET syslogLine AS STRING = FormatSyslog(Level.INFO, ts, SELF.hostname, SELF.appName, accessLine)
+        LET syslogLine AS STRING = SyslogRecord(SELF.facility, Level.INFO, ts, SELF.hostname, SELF.appName, "-", AccessData(request, SELF.enterpriseNumber), accessLine)
         RETURN SELF.target.WriteLine(syslogLine)
     END FUNCTION
 

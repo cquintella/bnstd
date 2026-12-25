@@ -1,5 +1,4 @@
-// BNJson 0.3 external-module interface. The Rust provider supplies parsing and
-// bounded serialization; no JSON implementation is embedded in the language core.
+// BNJson typed documents.
 
 // DOM. Accessors are typed so the result type is visible at the
 // call site and a scalar read allocates no handle to release. Bounds are
@@ -18,124 +17,1064 @@ EXPORT CONST LIMIT AS INTEGER = 5
 EXPORT CONST UNAVAILABLE AS INTEGER = 6
 EXPORT CONST PARSE_FAILED AS INTEGER = 7
 
+CONST MAX_DEPTH AS INTEGER = 64
+CONST MAX_TEXT AS INTEGER = 8388608
+CONST MAX_DOCUMENT AS INTEGER = 16777216
+CONST FIRST_INEXACT_RANGE AS INT64 = 9007199254740992
+
+FUNCTION ErrorMessage(code AS INTEGER) AS STRING
+    IF code = INVALID_ARGUMENT THEN
+        RETURN "Invalid JSON argument"
+    ELSE IF code = NOT_FOUND THEN
+        RETURN "JSON key not found"
+    ELSE IF code = TYPE_MISMATCH THEN
+        RETURN "JSON value type mismatch"
+    ELSE IF code = OUT_OF_RANGE THEN
+        RETURN "JSON array index out of range"
+    ELSE IF code = LIMIT THEN
+        RETURN "JSON document limit exceeded"
+    ELSE IF code = UNAVAILABLE THEN
+        RETURN "JSON operation unavailable"
+    ELSE IF code = PARSE_FAILED THEN
+        RETURN "Invalid JSON input"
+    END IF
+    RETURN "JSON operation failed"
+END FUNCTION
+
+FUNCTION Failure(op AS STRING, code AS INTEGER) AS Error
+    RETURN NEW Error("BNJson", code, "BNJson.Json." + op, ErrorMessage(code), op)
+END FUNCTION
+
+// Published values and index nodes are immutable. A write copies the search
+// path only. Cached subtree totals include every occurrence of a shared value.
+CLASS Value
+    PUBLIC tag AS STRING = "object"
+    PUBLIC content AS STRING = ""
+    PUBLIC whole AS INT64 = 0
+    PUBLIC realValue AS FLOAT = 0.0
+    PUBLIC truth AS BOOLEAN = FALSE
+    PUBLIC root AS Entry OR NULL = NULL
+    PUBLIC count AS INTEGER = 0
+    PUBLIC depth AS INTEGER = 1
+    PUBLIC cost AS INTEGER = 1
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+CLASS Entry
+    PUBLIC key AS STRING
+    PUBLIC idx AS INTEGER
+    PUBLIC item AS Value = NEW Value()
+    PUBLIC lhs AS Entry OR NULL = NULL
+    PUBLIC rhs AS Entry OR NULL = NULL
+    PUBLIC height AS INTEGER = 1
+    PUBLIC depth AS INTEGER = 0
+    PUBLIC cost AS INTEGER = 0
+
+    PUBLIC FUNCTION CONSTRUCTOR(key AS STRING, idx AS INTEGER, item AS Value, lhs AS Entry OR NULL, rhs AS Entry OR NULL)
+        SELF.key = key
+        SELF.idx = idx
+        SELF.item = item
+        SELF.lhs = lhs
+        SELF.rhs = rhs
+        SELF.cost = SIZEOF(key) + item.cost
+        SELF.depth = item.depth
+        IF lhs IS Entry THEN
+            SELF.height = lhs.height + 1
+            SELF.cost = SELF.cost + lhs.cost
+            IF lhs.depth > SELF.depth THEN
+                SELF.depth = lhs.depth
+            END IF
+        END IF
+        IF rhs IS Entry THEN
+            IF rhs.height >= SELF.height THEN
+                SELF.height = rhs.height + 1
+            END IF
+            SELF.cost = SELF.cost + rhs.cost
+            IF rhs.depth > SELF.depth THEN
+                SELF.depth = rhs.depth
+            END IF
+        END IF
+    END FUNCTION
+END CLASS
+
+FUNCTION HeightOf(node AS Entry OR NULL) AS INTEGER
+    IF node IS Entry THEN
+        RETURN node.height
+    END IF
+    RETURN 0
+END FUNCTION
+
+FUNCTION Branch(node AS Entry, lhs AS Entry OR NULL, rhs AS Entry OR NULL) AS Entry
+    RETURN NEW Entry(node.key, node.idx, node.item, lhs, rhs)
+END FUNCTION
+
+FUNCTION Balance(node AS Entry, lhs AS Entry OR NULL, rhs AS Entry OR NULL) AS Entry
+    LET delta AS INTEGER = HeightOf(lhs) - HeightOf(rhs)
+    IF lhs IS Entry AND delta > 1 THEN
+        LET pivot AS Entry OR NULL = lhs.rhs
+        IF pivot IS Entry AND HeightOf(lhs.lhs) < HeightOf(pivot) THEN
+            RETURN Branch(pivot, Branch(lhs, lhs.lhs, pivot.lhs), Branch(node, pivot.rhs, rhs))
+        END IF
+        RETURN Branch(lhs, lhs.lhs, Branch(node, lhs.rhs, rhs))
+    END IF
+    IF rhs IS Entry AND delta < -1 THEN
+        LET middle AS Entry OR NULL = rhs.lhs
+        IF middle IS Entry AND HeightOf(rhs.rhs) < HeightOf(middle) THEN
+            RETURN Branch(middle, Branch(node, lhs, middle.lhs), Branch(rhs, middle.rhs, rhs.rhs))
+        END IF
+        RETURN Branch(rhs, Branch(node, lhs, rhs.lhs), rhs.rhs)
+    END IF
+    RETURN Branch(node, lhs, rhs)
+END FUNCTION
+
+FUNCTION Insert(node AS Entry OR NULL, key AS STRING, idx AS INTEGER, item AS Value) AS Entry
+    IF node IS NULL THEN
+        RETURN NEW Entry(key, idx, item, NULL, NULL)
+    END IF
+    IF idx = node.idx AND key = node.key THEN
+        RETURN NEW Entry(key, idx, item, node.lhs, node.rhs)
+    END IF
+    IF idx < node.idx OR (idx = node.idx AND key < node.key) THEN
+        RETURN Balance(node, Insert(node.lhs, key, idx, item), node.rhs)
+    END IF
+    RETURN Balance(node, node.lhs, Insert(node.rhs, key, idx, item))
+END FUNCTION
+
+FUNCTION FindItem(container AS Value, key AS STRING, idx AS INTEGER) AS Value OR NULL
+    LET cursor AS Entry OR NULL = container.root
+    WHILE cursor IS Entry
+        IF idx = cursor.idx AND key = cursor.key THEN
+            RETURN cursor.item
+        END IF
+        IF idx < cursor.idx OR (idx = cursor.idx AND key < cursor.key) THEN
+            cursor = cursor.lhs
+        ELSE
+            cursor = cursor.rhs
+        END IF
+    END WHILE
+    RETURN NULL
+END FUNCTION
+
+FUNCTION Scalar(tag AS STRING) AS Value
+    LET result AS Value = NEW Value()
+    result.tag = tag
+    result.depth = 0
+    RETURN result
+END FUNCTION
+
+FUNCTION Updated(container AS Value, key AS STRING, idx AS INTEGER, item AS Value, op AS STRING) AS Value OR Error
+    IF item.depth >= MAX_DEPTH OR SIZEOF(key) >= MAX_DOCUMENT OR item.cost >= MAX_DOCUMENT THEN
+        RETURN Failure(op, LIMIT)
+    END IF
+    LET tree AS Entry = Insert(container.root, key, idx, item)
+    IF tree.cost >= MAX_DOCUMENT THEN
+        RETURN Failure(op, LIMIT)
+    END IF
+    LET result AS Value = NEW Value()
+    result.tag = container.tag
+    result.root = tree
+    result.depth = tree.depth + 1
+    result.cost = tree.cost + 1
+    result.count = container.count
+    IF FindItem(container, key, idx) IS NULL THEN
+        result.count = result.count + 1
+    END IF
+    RETURN result
+END FUNCTION
+
+FUNCTION NumberAsFloat(item AS Value, op AS STRING) AS FLOAT OR Error
+    IF item.tag = "float" THEN
+        RETURN item.realValue
+    END IF
+    IF item.tag = "integer" THEN
+        LET n AS INT64 = item.whole
+        WHILE n >= FIRST_INEXACT_RANGE OR n <= -FIRST_INEXACT_RANGE
+            IF n % 2 <> 0 THEN
+                RETURN Failure(op, TYPE_MISMATCH)
+            END IF
+            n = n DIV 2
+        END WHILE
+        RETURN item.whole AS FLOAT
+    END IF
+    RETURN Failure(op, TYPE_MISMATCH)
+END FUNCTION
+
+CONST CHUNK_BYTES AS INTEGER = 1024
+CONST HEX_DIGITS AS STRING = "0123456789abcdef"
+
+CLASS Chunk
+    PUBLIC text AS STRING = ""
+    PUBLIC previous AS Chunk OR NULL = NULL
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+CLASS Buffer
+    PRIVATE head AS Chunk OR NULL = NULL
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+
+    PUBLIC FUNCTION Push(text AS STRING) AS VOID
+        LET part AS Chunk = NEW Chunk()
+        LET cursor AS Chunk OR NULL = SELF.head
+        part.text = text
+        WHILE cursor IS Chunk
+            IF SIZEOF(cursor.text) > SIZEOF(part.text) THEN
+                EXIT WHILE
+            END IF
+            part.text = cursor.text + part.text
+            cursor = cursor.previous
+        END WHILE
+        part.previous = cursor
+        SELF.head = part
+    END FUNCTION
+
+    PUBLIC FUNCTION Finish(tail AS STRING) AS STRING
+        LET result AS STRING = tail
+        LET cursor AS Chunk OR NULL = SELF.head
+        WHILE cursor IS Chunk
+            result = cursor.text + result
+            cursor = cursor.previous
+        END WHILE
+        RETURN result
+    END FUNCTION
+END CLASS
+
+FUNCTION CodeOf(ch AS STRING) AS INTEGER
+    LET n AS INTEGER OR Error = ASC(ch)
+    IF n IS INTEGER THEN
+        RETURN n
+    END IF
+    RETURN -1
+END FUNCTION
+
+CLASS Writer
+    PRIVATE output AS Buffer = NEW Buffer()
+    PRIVATE remaining AS INTEGER = MAX_TEXT
+    PRIVATE tail AS STRING = ""
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+
+    PUBLIC FUNCTION Finish() AS STRING
+        RETURN SELF.output.Finish(SELF.tail)
+    END FUNCTION
+
+    PRIVATE FUNCTION Emit(text AS STRING) AS BOOLEAN
+        IF SIZEOF(text) > SELF.remaining THEN
+            RETURN FALSE
+        END IF
+        SELF.remaining = SELF.remaining - SIZEOF(text)
+        SELF.tail = SELF.tail + text
+        IF SIZEOF(SELF.tail) >= CHUNK_BYTES THEN
+            SELF.output.Push(SELF.tail)
+            SELF.tail = ""
+        END IF
+        RETURN TRUE
+    END FUNCTION
+
+    PRIVATE FUNCTION Quoted(text AS STRING) AS BOOLEAN
+        IF SIZEOF(text) + 2 > SELF.remaining THEN
+            RETURN FALSE
+        END IF
+        LET piece AS STRING = "\""
+        FOR EACH ch IN text
+            IF ch = "\"" OR ch = "\\" THEN
+                piece = piece + "\\" + ch
+            ELSE IF ch < " " THEN
+                LET n AS INTEGER = CodeOf(ch)
+                piece = piece + "\\u00" + HEX_DIGITS[n DIV 16] + HEX_DIGITS[n % 16]
+            ELSE
+                piece = piece + ch
+            END IF
+            IF SIZEOF(piece) >= CHUNK_BYTES THEN
+                IF NOT SELF.Emit(piece) THEN
+                    RETURN FALSE
+                END IF
+                piece = ""
+            END IF
+        END FOR
+        RETURN SELF.Emit(piece + "\"")
+    END FUNCTION
+
+    PRIVATE FUNCTION Entries(node AS Entry OR NULL, keyed AS BOOLEAN) AS BOOLEAN
+        IF node IS NULL THEN
+            RETURN TRUE
+        END IF
+        IF node.lhs IS Entry THEN
+            IF NOT SELF.Entries(node.lhs, keyed) OR NOT SELF.Emit(",") THEN
+                RETURN FALSE
+            END IF
+        END IF
+        IF keyed THEN
+            IF NOT SELF.Quoted(node.key) OR NOT SELF.Emit(":") THEN
+                RETURN FALSE
+            END IF
+        END IF
+        IF NOT SELF.Encode(node.item) THEN
+            RETURN FALSE
+        END IF
+        IF node.rhs IS Entry THEN
+            RETURN SELF.Emit(",") AND SELF.Entries(node.rhs, keyed)
+        END IF
+        RETURN TRUE
+    END FUNCTION
+
+    PUBLIC FUNCTION Encode(item AS Value) AS BOOLEAN
+        IF item.tag = "object" THEN
+            RETURN SELF.Emit("{") AND SELF.Entries(item.root, TRUE) AND SELF.Emit("}")
+        ELSE IF item.tag = "array" THEN
+            RETURN SELF.Emit("[") AND SELF.Entries(item.root, FALSE) AND SELF.Emit("]")
+        ELSE IF item.tag = "string" THEN
+            RETURN SELF.Quoted(item.content)
+        ELSE IF item.tag = "integer" THEN
+            RETURN SELF.Emit(STR(item.whole))
+        ELSE IF item.tag = "float" THEN
+            RETURN SELF.Emit(STR(item.realValue))
+        ELSE IF item.tag = "boolean" THEN
+            IF item.truth THEN
+                RETURN SELF.Emit("true")
+            END IF
+            RETURN SELF.Emit("false")
+        END IF
+        RETURN SELF.Emit("null")
+    END FUNCTION
+END CLASS
+
+FUNCTION Digit(ch AS STRING) AS BOOLEAN
+    RETURN ch >= "0" AND ch <= "9"
+END FUNCTION
+
+// Every binary64 rounding midpoint terminates within 1075 decimal
+// fractional places. Keep a further digit for a nonzero discarded tail.
+CONST SIGNIFICANT_DIGITS AS INTEGER = 1100
+CONST EXPONENT_CAP AS INTEGER = 10000000
+CONST MAX_DECIMAL_POSITION AS INTEGER = 309
+CONST MIN_DECIMAL_POSITION AS INTEGER = -323
+CONST INTEGER_CUTOFF AS INT64 = -922337203685477580
+
+CLASS Reader
+    PRIVATE source AS STRING = ""
+    PRIVATE size AS INTEGER = 0
+    PRIVATE pos AS INTEGER = 0
+
+    PUBLIC FUNCTION CONSTRUCTOR(text AS STRING)
+        SELF.source = text
+        SELF.size = LEN(text)
+    END FUNCTION
+
+    PUBLIC FUNCTION Invalid() AS Error
+        RETURN NEW Error("BNJson", PARSE_FAILED, "BNJson.Json.Parse", ErrorMessage(PARSE_FAILED), STR(SELF.pos + 1))
+    END FUNCTION
+
+    PRIVATE FUNCTION Peek() AS STRING
+        IF SELF.pos >= SELF.size THEN
+            RETURN ""
+        END IF
+        RETURN SELF.source[SELF.pos]
+    END FUNCTION
+
+    PRIVATE FUNCTION Take(ch AS STRING) AS BOOLEAN
+        IF SELF.Peek() <> ch THEN
+            RETURN FALSE
+        END IF
+        SELF.pos = SELF.pos + 1
+        RETURN TRUE
+    END FUNCTION
+
+    PRIVATE FUNCTION Space() AS VOID
+        WHILE SELF.pos < SELF.size
+            LET ch AS STRING = SELF.source[SELF.pos]
+            IF ch > " " THEN
+                RETURN
+            END IF
+            LET n AS INTEGER = CodeOf(ch)
+            IF n <> 32 AND n <> 9 AND n <> 10 AND n <> 13 THEN
+                RETURN
+            END IF
+            SELF.pos = SELF.pos + 1
+        END WHILE
+    END FUNCTION
+
+    PRIVATE FUNCTION HexUnit() AS INTEGER
+        LET unit AS INTEGER = 0
+        FOR i = 1 TO 4
+            LET code AS INTEGER = CodeOf(SELF.Peek())
+            IF code >= 48 AND code <= 57 THEN
+                unit = unit * 16 + code - 48
+            ELSE IF code >= 65 AND code <= 70 THEN
+                unit = unit * 16 + code - 55
+            ELSE IF code >= 97 AND code <= 102 THEN
+                unit = unit * 16 + code - 87
+            ELSE
+                RETURN -1
+            END IF
+            SELF.pos = SELF.pos + 1
+        END FOR
+        RETURN unit
+    END FUNCTION
+
+    PRIVATE FUNCTION Escape() AS STRING OR Error
+        LET ch AS STRING = SELF.Peek()
+        IF ch = "" THEN
+            RETURN SELF.Invalid()
+        END IF
+        SELF.pos = SELF.pos + 1
+        LET code AS INTEGER = 0
+        IF ch = "\"" OR ch = "\\" OR ch = "/" THEN
+            RETURN ch
+        ELSE IF ch = "b" THEN
+            code = 8
+        ELSE IF ch = "f" THEN
+            code = 12
+        ELSE IF ch = "n" THEN
+            code = 10
+        ELSE IF ch = "r" THEN
+            code = 13
+        ELSE IF ch = "t" THEN
+            code = 9
+        ELSE IF ch = "u" THEN
+            code = SELF.HexUnit()
+            IF code < 0 OR (code >= 56320 AND code <= 57343) THEN
+                RETURN SELF.Invalid()
+            END IF
+            IF code >= 55296 AND code < 56320 THEN
+                IF NOT SELF.Take("\\") OR NOT SELF.Take("u") THEN
+                    RETURN SELF.Invalid()
+                END IF
+                LET low AS INTEGER = SELF.HexUnit()
+                IF low < 56320 OR low > 57343 THEN
+                    RETURN SELF.Invalid()
+                END IF
+                code = 65536 + (code - 55296) * 1024 + low - 56320
+            END IF
+        ELSE
+            RETURN SELF.Invalid()
+        END IF
+        RETURN CHAR(code)
+    END FUNCTION
+
+    PRIVATE FUNCTION ReadString() AS STRING OR Error
+        IF NOT SELF.Take("\"") THEN
+            RETURN SELF.Invalid()
+        END IF
+        LET output AS Buffer = NEW Buffer()
+        LET piece AS STRING = ""
+        LET text AS STRING = SELF.source
+        LET at AS INTEGER = SELF.pos
+        LET last AS INTEGER = SELF.size
+        WHILE at < last
+            LET ch AS STRING = text[at]
+            IF ch = "\"" THEN
+                SELF.pos = at + 1
+                RETURN output.Finish(piece)
+            ELSE IF ch = "\\" THEN
+                SELF.pos = at + 1
+                LET decoded AS STRING OR Error = SELF.Escape()
+                IF decoded IS Error THEN
+                    RETURN decoded
+                END IF
+                piece = piece + decoded
+                at = SELF.pos
+            ELSE IF ch < " " THEN
+                SELF.pos = at
+                RETURN SELF.Invalid()
+            ELSE
+                piece = piece + ch
+                at = at + 1
+            END IF
+            IF SIZEOF(piece) >= CHUNK_BYTES THEN
+                output.Push(piece)
+                piece = ""
+            END IF
+        END WHILE
+        SELF.pos = at
+        RETURN SELF.Invalid()
+    END FUNCTION
+
+    PRIVATE FUNCTION ReadNumber() AS Value OR Error
+        LET negative AS BOOLEAN = SELF.Take("-")
+        IF NOT Digit(SELF.Peek()) THEN
+            RETURN SELF.Invalid()
+        END IF
+        LET leadingZero AS BOOLEAN = SELF.Peek() = "0"
+        LET digits AS STRING = ""
+        LET point AS INTEGER = 0
+        LET fraction AS BOOLEAN = FALSE
+        LET sticky AS BOOLEAN = FALSE
+        LET whole AS INT64 = 0
+        LET overflow AS BOOLEAN = FALSE
+        LET limitDigit AS INTEGER = 7
+        IF negative THEN
+            limitDigit = 8
+        END IF
+        WHILE Digit(SELF.Peek())
+            LET ch AS STRING = SELF.Peek()
+            LET n AS INTEGER = CodeOf(ch) - 48
+            IF NOT fraction THEN
+                point = point + 1
+                IF whole < INTEGER_CUTOFF OR (whole = INTEGER_CUTOFF AND n > limitDigit) THEN
+                    overflow = TRUE
+                ELSE IF NOT overflow THEN
+                    whole = whole * 10 - (n AS INT64)
+                END IF
+            END IF
+            IF digits = "" AND n = 0 THEN
+                point = point - 1
+            ELSE IF SIZEOF(digits) < SIGNIFICANT_DIGITS THEN
+                digits = digits + ch
+            ELSE IF n <> 0 THEN
+                sticky = TRUE
+            END IF
+            SELF.pos = SELF.pos + 1
+            IF NOT fraction THEN
+                IF leadingZero AND Digit(SELF.Peek()) THEN
+                    RETURN SELF.Invalid()
+                END IF
+                IF SELF.Take(".") THEN
+                    fraction = TRUE
+                    IF NOT Digit(SELF.Peek()) THEN
+                        RETURN SELF.Invalid()
+                    END IF
+                END IF
+            END IF
+        END WHILE
+        IF SELF.Take("e") OR SELF.Take("E") THEN
+            fraction = TRUE
+            LET minus AS BOOLEAN = SELF.Take("-")
+            IF NOT minus AND SELF.Peek() = "+" THEN
+                SELF.pos = SELF.pos + 1
+            END IF
+            IF NOT Digit(SELF.Peek()) THEN
+                RETURN SELF.Invalid()
+            END IF
+            LET exponent AS INTEGER = 0
+            WHILE Digit(SELF.Peek())
+                IF exponent < EXPONENT_CAP THEN
+                    exponent = exponent * 10 + CodeOf(SELF.Peek()) - 48
+                END IF
+                SELF.pos = SELF.pos + 1
+            END WHILE
+            IF minus THEN
+                point = point - exponent
+            ELSE
+                point = point + exponent
+            END IF
+        END IF
+        IF NOT fraction THEN
+            IF overflow THEN
+                RETURN SELF.Invalid()
+            END IF
+            LET integerValue AS Value = Scalar("integer")
+            IF negative THEN
+                integerValue.whole = whole
+            ELSE
+                integerValue.whole = -whole
+            END IF
+            RETURN integerValue
+        END IF
+        LET result AS Value = Scalar("float")
+        IF digits <> "" AND point >= MIN_DECIMAL_POSITION THEN
+            IF point > MAX_DECIMAL_POSITION THEN
+                RETURN SELF.Invalid()
+            END IF
+            IF sticky THEN
+                digits = digits + "1"
+            END IF
+            LET decimal AS STRING = ""
+            WHILE point <= 0
+                digits = "0" + digits
+                point = point + 1
+            END WHILE
+            WHILE SIZEOF(digits) < point
+                digits = digits + "0"
+            END WHILE
+            FOR i = 0 TO LEN(digits) - 1
+                IF i = point THEN
+                    decimal = decimal + "."
+                END IF
+                decimal = decimal + digits[i]
+            END FOR
+            result.realValue = VAL(decimal)
+            IF result.realValue IS INF THEN
+                RETURN SELF.Invalid()
+            END IF
+        END IF
+        IF negative THEN
+            result.realValue = -result.realValue
+        END IF
+        RETURN result
+    END FUNCTION
+
+    PRIVATE FUNCTION Container(level AS INTEGER, keyed AS BOOLEAN) AS Value OR Error
+        IF level >= MAX_DEPTH THEN
+            RETURN SELF.Invalid()
+        END IF
+        LET result AS Value = NEW Value()
+        LET closing AS STRING = "}"
+        IF NOT keyed THEN
+            closing = "]"
+            result.tag = "array"
+        END IF
+        SELF.Space()
+        IF SELF.Take(closing) THEN
+            RETURN result
+        END IF
+        WHILE SELF.pos < SELF.size
+            LET key AS STRING = ""
+            LET idx AS INTEGER = result.count
+            IF keyed THEN
+                LET name AS STRING OR Error = SELF.ReadString()
+                IF name IS Error THEN
+                    RETURN name
+                END IF
+                key = name
+                idx = 0
+                SELF.Space()
+                IF FindItem(result, key, idx) IS Value OR NOT SELF.Take(":") THEN
+                    RETURN SELF.Invalid()
+                END IF
+            END IF
+            LET item AS Value OR Error = SELF.ReadValue(level + 1)
+            IF item IS Error THEN
+                RETURN item
+            END IF
+            LET updatedValue AS Value OR Error = Updated(result, key, idx, item, "Parse")
+            IF updatedValue IS Error THEN
+                RETURN SELF.Invalid()
+            END IF
+            result = updatedValue
+            SELF.Space()
+            IF SELF.Take(closing) THEN
+                RETURN result
+            END IF
+            IF NOT SELF.Take(",") THEN
+                RETURN SELF.Invalid()
+            END IF
+            SELF.Space()
+        END WHILE
+        RETURN SELF.Invalid()
+    END FUNCTION
+
+    PRIVATE FUNCTION ReadValue(level AS INTEGER) AS Value OR Error
+        SELF.Space()
+        IF SELF.Take("{") THEN
+            RETURN SELF.Container(level, TRUE)
+        ELSE IF SELF.Take("[") THEN
+            RETURN SELF.Container(level, FALSE)
+        ELSE IF SELF.Peek() = "\"" THEN
+            LET content AS STRING OR Error = SELF.ReadString()
+            IF content IS Error THEN
+                RETURN content
+            END IF
+            LET item AS Value = Scalar("string")
+            item.content = content
+            item.cost = SIZEOF(content) + 1
+            RETURN item
+        END IF
+        LET word AS STRING = SELF.Peek()
+        IF word = "n" THEN
+            word = "null"
+        ELSE IF word = "t" THEN
+            word = "true"
+        ELSE IF word = "f" THEN
+            word = "false"
+        ELSE
+            RETURN SELF.ReadNumber()
+        END IF
+        FOR EACH ch IN word
+            IF NOT SELF.Take(ch) THEN
+                RETURN SELF.Invalid()
+            END IF
+        END FOR
+        IF word = "null" THEN
+            RETURN Scalar("null")
+        END IF
+        LET logical AS Value = Scalar("boolean")
+        logical.truth = word = "true"
+        RETURN logical
+    END FUNCTION
+
+    PUBLIC FUNCTION Decode() AS Value OR Error
+        LET result AS Value OR Error = SELF.ReadValue(0)
+        IF result IS Error THEN
+            RETURN result
+        END IF
+        SELF.Space()
+        IF SELF.pos <> SELF.size THEN
+            RETURN SELF.Invalid()
+        END IF
+        RETURN result
+    END FUNCTION
+END CLASS
+
 EXPORT CLASS Json
+    PRIVATE Live AS BOOLEAN = TRUE
+    PRIVATE body AS Value = NEW Value()
+
+    PRIVATE STATIC FUNCTION Wrap(item AS Value) AS Json
+        LET result AS Json = NEW Json()
+        result.body = item
+        RETURN result
+    END FUNCTION
+
+    PRIVATE FUNCTION ReadItem(key AS STRING, idx AS INTEGER, kind AS STRING, op AS STRING) AS Value OR Error
+        RequireLive(SELF.Live)
+        IF SELF.body.tag <> kind THEN
+            RETURN Failure(op, TYPE_MISMATCH)
+        END IF
+        LET item AS Value OR NULL = FindItem(SELF.body, key, idx)
+        IF item IS Value THEN
+            RETURN item
+        END IF
+        IF kind = "array" THEN
+            RETURN Failure(op, OUT_OF_RANGE)
+        END IF
+        RETURN Failure(op, NOT_FOUND)
+    END FUNCTION
+
+    PRIVATE FUNCTION CheckTarget(idx AS INTEGER, mode AS STRING, op AS STRING) AS VOID OR Error
+        RequireLive(SELF.Live)
+        IF mode = "object" THEN
+            IF SELF.body.tag <> "object" THEN
+                RETURN Failure(op, TYPE_MISMATCH)
+            END IF
+        ELSE
+            IF SELF.body.tag <> "array" THEN
+                RETURN Failure(op, TYPE_MISMATCH)
+            END IF
+            IF mode = "array" AND (idx < 0 OR idx >= SELF.body.count) THEN
+                RETURN Failure(op, OUT_OF_RANGE)
+            END IF
+        END IF
+        RETURN
+    END FUNCTION
+
+    PRIVATE FUNCTION WriteItem(key AS STRING, idx AS INTEGER, mode AS STRING, item AS Value, op AS STRING) AS VOID OR Error
+        LET checked AS VOID OR Error = SELF.CheckTarget(idx, mode, op)
+        IF checked IS Error THEN
+            RETURN checked
+        END IF
+        LET nextValue AS Value OR Error = Updated(SELF.body, key, idx, item, op)
+        IF nextValue IS Error THEN
+            RETURN nextValue
+        END IF
+        SELF.body = nextValue
+        RETURN
+    END FUNCTION
+
+    PRIVATE FUNCTION Transfer(key AS STRING, idx AS INTEGER, mode AS STRING, child AS Json, op AS STRING) AS VOID OR Error
+        RequireLive(SELF.Live)
+        RequireLive(child.Live)
+        IF SELF = child THEN
+            RETURN Failure(op, INVALID_ARGUMENT)
+        END IF
+        LET result AS VOID OR Error = SELF.WriteItem(key, idx, mode, child.body, op)
+        IF result IS Error THEN
+            RETURN result
+        END IF
+        child.Live = FALSE
+        child.body = NEW Value()
+        RETURN
+    END FUNCTION
+
     PUBLIC STATIC FUNCTION Parse(text AS STRING) AS Json OR Error
-        RETURN NEW Json()
+        IF SIZEOF(text) > MAX_TEXT THEN
+            RETURN NEW Error("BNJson", PARSE_FAILED, "BNJson.Json.Parse", ErrorMessage(PARSE_FAILED), STR(MAX_TEXT + 1))
+        END IF
+        LET reader AS Reader = NEW Reader(text)
+        LET item AS Value OR Error = reader.Decode()
+        IF item IS Error THEN
+            RETURN item
+        END IF
+        RETURN Json.Wrap(item)
     END FUNCTION
+
     PUBLIC STATIC FUNCTION Stringify(value AS Json) AS STRING OR Error
-        RETURN ""
+        RequireLive(value.Live)
+        LET writer AS Writer = NEW Writer()
+        IF NOT writer.Encode(value.body) THEN
+            RETURN Failure("Stringify", LIMIT)
+        END IF
+        RETURN writer.Finish()
     END FUNCTION
+
     PUBLIC STATIC FUNCTION Object() AS Json
         RETURN NEW Json()
     END FUNCTION
+
     PUBLIC STATIC FUNCTION Array() AS Json
-        RETURN NEW Json()
+        LET item AS Value = NEW Value()
+        item.tag = "array"
+        RETURN Json.Wrap(item)
     END FUNCTION
+
     PUBLIC STATIC FUNCTION Kind(doc AS Json) AS STRING
-        RETURN ""
+        RequireLive(doc.Live)
+        IF doc.body.tag = "integer" OR doc.body.tag = "float" THEN
+            RETURN "number"
+        END IF
+        RETURN doc.body.tag
     END FUNCTION
+
     PUBLIC STATIC FUNCTION Has(doc AS Json, key AS STRING) AS BOOLEAN
-        RETURN FALSE
+        RequireLive(doc.Live)
+        RETURN doc.body.tag = "object" AND FindItem(doc.body, key, 0) IS Value
     END FUNCTION
+
     PUBLIC STATIC FUNCTION Length(doc AS Json) AS INTEGER OR Error
-        RETURN 0
+        RequireLive(doc.Live)
+        IF doc.body.depth = 0 THEN
+            RETURN Failure("Length", TYPE_MISMATCH)
+        END IF
+        RETURN doc.body.count
     END FUNCTION
+
     PUBLIC STATIC FUNCTION Clone(doc AS Json) AS Json OR Error
-        RETURN NEW Json()
+        RequireLive(doc.Live)
+        RETURN Json.Wrap(doc.body)
     END FUNCTION
 
     PUBLIC STATIC FUNCTION SetString(doc AS Json, key AS STRING, value AS STRING) AS VOID OR Error
-        RETURN
+        LET checked AS VOID OR Error = doc.CheckTarget(0, "object", "SetString")
+        IF checked IS Error THEN
+            RETURN checked
+        END IF
+        IF SIZEOF(value) >= MAX_DOCUMENT THEN
+            RETURN Failure("SetString", LIMIT)
+        END IF
+        LET item AS Value = Scalar("string")
+        item.content = value
+        item.cost = SIZEOF(value) + 1
+        RETURN doc.WriteItem(key, 0, "object", item, "SetString")
     END FUNCTION
+
     PUBLIC STATIC FUNCTION SetInteger(doc AS Json, key AS STRING, value AS INT64) AS VOID OR Error
-        RETURN
+        LET item AS Value = Scalar("integer")
+        item.whole = value
+        RETURN doc.WriteItem(key, 0, "object", item, "SetInteger")
     END FUNCTION
+
     PUBLIC STATIC FUNCTION SetFloat(doc AS Json, key AS STRING, value AS FLOAT) AS VOID OR Error
-        RETURN
+        LET checked AS VOID OR Error = doc.CheckTarget(0, "object", "SetFloat")
+        IF checked IS Error THEN
+            RETURN checked
+        END IF
+        IF value IS NAN OR value IS INF OR -value IS INF THEN
+            RETURN Failure("SetFloat", INVALID_ARGUMENT)
+        END IF
+        LET item AS Value = Scalar("float")
+        item.realValue = value
+        RETURN doc.WriteItem(key, 0, "object", item, "SetFloat")
     END FUNCTION
+
     PUBLIC STATIC FUNCTION SetBoolean(doc AS Json, key AS STRING, value AS BOOLEAN) AS VOID OR Error
-        RETURN
+        LET item AS Value = Scalar("boolean")
+        item.truth = value
+        RETURN doc.WriteItem(key, 0, "object", item, "SetBoolean")
     END FUNCTION
+
     PUBLIC STATIC FUNCTION SetNull(doc AS Json, key AS STRING) AS VOID OR Error
-        RETURN
+        LET item AS Value = Scalar("null")
+        RETURN doc.WriteItem(key, 0, "object", item, "SetNull")
     END FUNCTION
-    // Moves `child` into `doc` under `key` and invalidates `child`.
+
     PUBLIC STATIC FUNCTION SetJson(doc AS Json, key AS STRING, child AS Json) AS VOID OR Error
-        RETURN
+        RETURN doc.Transfer(key, 0, "object", child, "SetJson")
     END FUNCTION
 
     PUBLIC STATIC FUNCTION GetString(doc AS Json, key AS STRING) AS STRING OR Error
-        RETURN ""
+        LET item AS Value OR Error = doc.ReadItem(key, 0, "object", "GetString")
+        IF item IS Error THEN
+            RETURN item
+        END IF
+        IF item.tag <> "string" THEN
+            RETURN Failure("GetString", TYPE_MISMATCH)
+        END IF
+        RETURN item.content
     END FUNCTION
+
     PUBLIC STATIC FUNCTION GetInteger(doc AS Json, key AS STRING) AS INT64 OR Error
-        RETURN 0
+        LET item AS Value OR Error = doc.ReadItem(key, 0, "object", "GetInteger")
+        IF item IS Error THEN
+            RETURN item
+        END IF
+        IF item.tag <> "integer" THEN
+            RETURN Failure("GetInteger", TYPE_MISMATCH)
+        END IF
+        RETURN item.whole
     END FUNCTION
+
     PUBLIC STATIC FUNCTION GetFloat(doc AS Json, key AS STRING) AS FLOAT OR Error
-        RETURN 0.0
+        LET item AS Value OR Error = doc.ReadItem(key, 0, "object", "GetFloat")
+        IF item IS Error THEN
+            RETURN item
+        END IF
+        RETURN NumberAsFloat(item, "GetFloat")
     END FUNCTION
+
     PUBLIC STATIC FUNCTION GetBoolean(doc AS Json, key AS STRING) AS BOOLEAN OR Error
-        RETURN FALSE
+        LET item AS Value OR Error = doc.ReadItem(key, 0, "object", "GetBoolean")
+        IF item IS Error THEN
+            RETURN item
+        END IF
+        IF item.tag <> "boolean" THEN
+            RETURN Failure("GetBoolean", TYPE_MISMATCH)
+        END IF
+        RETURN item.truth
     END FUNCTION
-    // Fresh handle to the nested value; caller RELEASE. Does not consume `doc`.
+
     PUBLIC STATIC FUNCTION GetJson(doc AS Json, key AS STRING) AS Json OR Error
-        RETURN NEW Json()
+        LET item AS Value OR Error = doc.ReadItem(key, 0, "object", "GetJson")
+        IF item IS Error THEN
+            RETURN item
+        END IF
+        RETURN Json.Wrap(item)
     END FUNCTION
 
     PUBLIC STATIC FUNCTION AppendString(arr AS Json, value AS STRING) AS VOID OR Error
-        RETURN
+        LET checked AS VOID OR Error = arr.CheckTarget(0, "append", "AppendString")
+        IF checked IS Error THEN
+            RETURN checked
+        END IF
+        IF SIZEOF(value) >= MAX_DOCUMENT THEN
+            RETURN Failure("AppendString", LIMIT)
+        END IF
+        LET item AS Value = Scalar("string")
+        item.content = value
+        item.cost = SIZEOF(value) + 1
+        RETURN arr.WriteItem("", arr.body.count, "append", item, "AppendString")
     END FUNCTION
+
     PUBLIC STATIC FUNCTION AppendInteger(arr AS Json, value AS INT64) AS VOID OR Error
-        RETURN
+        LET item AS Value = Scalar("integer")
+        item.whole = value
+        RETURN arr.WriteItem("", arr.body.count, "append", item, "AppendInteger")
     END FUNCTION
+
     PUBLIC STATIC FUNCTION AppendFloat(arr AS Json, value AS FLOAT) AS VOID OR Error
-        RETURN
+        LET checked AS VOID OR Error = arr.CheckTarget(0, "append", "AppendFloat")
+        IF checked IS Error THEN
+            RETURN checked
+        END IF
+        IF value IS NAN OR value IS INF OR -value IS INF THEN
+            RETURN Failure("AppendFloat", INVALID_ARGUMENT)
+        END IF
+        LET item AS Value = Scalar("float")
+        item.realValue = value
+        RETURN arr.WriteItem("", arr.body.count, "append", item, "AppendFloat")
     END FUNCTION
+
     PUBLIC STATIC FUNCTION AppendBoolean(arr AS Json, value AS BOOLEAN) AS VOID OR Error
-        RETURN
+        LET item AS Value = Scalar("boolean")
+        item.truth = value
+        RETURN arr.WriteItem("", arr.body.count, "append", item, "AppendBoolean")
     END FUNCTION
+
     PUBLIC STATIC FUNCTION AppendNull(arr AS Json) AS VOID OR Error
-        RETURN
+        LET item AS Value = Scalar("null")
+        RETURN arr.WriteItem("", arr.body.count, "append", item, "AppendNull")
     END FUNCTION
-    // Moves `child` onto the array and invalidates `child`.
+
     PUBLIC STATIC FUNCTION AppendJson(arr AS Json, child AS Json) AS VOID OR Error
-        RETURN
+        RETURN arr.Transfer("", arr.body.count, "append", child, "AppendJson")
     END FUNCTION
 
     PUBLIC STATIC FUNCTION GetStringAt(arr AS Json, index AS INTEGER) AS STRING OR Error
-        RETURN ""
+        LET item AS Value OR Error = arr.ReadItem("", index, "array", "GetStringAt")
+        IF item IS Error THEN
+            RETURN item
+        END IF
+        IF item.tag <> "string" THEN
+            RETURN Failure("GetStringAt", TYPE_MISMATCH)
+        END IF
+        RETURN item.content
     END FUNCTION
+
     PUBLIC STATIC FUNCTION GetIntegerAt(arr AS Json, index AS INTEGER) AS INT64 OR Error
-        RETURN 0
+        LET item AS Value OR Error = arr.ReadItem("", index, "array", "GetIntegerAt")
+        IF item IS Error THEN
+            RETURN item
+        END IF
+        IF item.tag <> "integer" THEN
+            RETURN Failure("GetIntegerAt", TYPE_MISMATCH)
+        END IF
+        RETURN item.whole
     END FUNCTION
+
     PUBLIC STATIC FUNCTION GetFloatAt(arr AS Json, index AS INTEGER) AS FLOAT OR Error
-        RETURN 0.0
+        LET item AS Value OR Error = arr.ReadItem("", index, "array", "GetFloatAt")
+        IF item IS Error THEN
+            RETURN item
+        END IF
+        RETURN NumberAsFloat(item, "GetFloatAt")
     END FUNCTION
+
     PUBLIC STATIC FUNCTION GetBooleanAt(arr AS Json, index AS INTEGER) AS BOOLEAN OR Error
-        RETURN FALSE
+        LET item AS Value OR Error = arr.ReadItem("", index, "array", "GetBooleanAt")
+        IF item IS Error THEN
+            RETURN item
+        END IF
+        IF item.tag <> "boolean" THEN
+            RETURN Failure("GetBooleanAt", TYPE_MISMATCH)
+        END IF
+        RETURN item.truth
     END FUNCTION
-    // Fresh handle to the element; caller RELEASE. Does not consume `arr`.
+
     PUBLIC STATIC FUNCTION GetJsonAt(arr AS Json, index AS INTEGER) AS Json OR Error
-        RETURN NEW Json()
+        LET item AS Value OR Error = arr.ReadItem("", index, "array", "GetJsonAt")
+        IF item IS Error THEN
+            RETURN item
+        END IF
+        RETURN Json.Wrap(item)
     END FUNCTION
 
     PUBLIC STATIC FUNCTION SetStringAt(arr AS Json, index AS INTEGER, value AS STRING) AS VOID OR Error
-        RETURN
+        LET checked AS VOID OR Error = arr.CheckTarget(index, "array", "SetStringAt")
+        IF checked IS Error THEN
+            RETURN checked
+        END IF
+        IF SIZEOF(value) >= MAX_DOCUMENT THEN
+            RETURN Failure("SetStringAt", LIMIT)
+        END IF
+        LET item AS Value = Scalar("string")
+        item.content = value
+        item.cost = SIZEOF(value) + 1
+        RETURN arr.WriteItem("", index, "array", item, "SetStringAt")
     END FUNCTION
+
     PUBLIC STATIC FUNCTION SetIntegerAt(arr AS Json, index AS INTEGER, value AS INT64) AS VOID OR Error
-        RETURN
+        LET item AS Value = Scalar("integer")
+        item.whole = value
+        RETURN arr.WriteItem("", index, "array", item, "SetIntegerAt")
     END FUNCTION
+
     PUBLIC STATIC FUNCTION SetFloatAt(arr AS Json, index AS INTEGER, value AS FLOAT) AS VOID OR Error
-        RETURN
+        LET checked AS VOID OR Error = arr.CheckTarget(index, "array", "SetFloatAt")
+        IF checked IS Error THEN
+            RETURN checked
+        END IF
+        IF value IS NAN OR value IS INF OR -value IS INF THEN
+            RETURN Failure("SetFloatAt", INVALID_ARGUMENT)
+        END IF
+        LET item AS Value = Scalar("float")
+        item.realValue = value
+        RETURN arr.WriteItem("", index, "array", item, "SetFloatAt")
     END FUNCTION
+
     PUBLIC STATIC FUNCTION SetBooleanAt(arr AS Json, index AS INTEGER, value AS BOOLEAN) AS VOID OR Error
-        RETURN
+        LET item AS Value = Scalar("boolean")
+        item.truth = value
+        RETURN arr.WriteItem("", index, "array", item, "SetBooleanAt")
     END FUNCTION
+
     PUBLIC STATIC FUNCTION SetNullAt(arr AS Json, index AS INTEGER) AS VOID OR Error
-        RETURN
+        LET item AS Value = Scalar("null")
+        RETURN arr.WriteItem("", index, "array", item, "SetNullAt")
     END FUNCTION
-    // Moves `child` into the array at `index` and invalidates `child`.
+
     PUBLIC STATIC FUNCTION SetJsonAt(arr AS Json, index AS INTEGER, child AS Json) AS VOID OR Error
-        RETURN
+        RETURN arr.Transfer("", index, "array", child, "SetJsonAt")
     END FUNCTION
 
     PUBLIC FUNCTION CONSTRUCTOR()

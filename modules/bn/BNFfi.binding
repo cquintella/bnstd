@@ -1,111 +1,59 @@
-# BNFfi binding descriptor: how each member of BNFfi.bn is served by the
-# native library. One record per line, fields separated by one tab.
-binding	1
+# BNFfi binding descriptor (binding 2, ABI 0).
+# All shapes, default symbols (`bn_ffi_<class>_<member>`) and handle
+# destructors are derived from BNFfi.bn. A member without an `Error`
+# alternative has a `stop` record, so a failure is never a value.
+binding	2
 abi	0
 archive	bn_ffi
 link	linux	library	dl
 
-handle	Int8	bn_rt_ffi_destroy
-handle	UInt8	bn_rt_ffi_destroy
-handle	Int16	bn_rt_ffi_destroy
-handle	UInt16	bn_rt_ffi_destroy
-handle	Int32	bn_rt_ffi_destroy
-handle	UInt32	bn_rt_ffi_destroy
-handle	Int64	bn_rt_ffi_destroy
-handle	UInt64	bn_rt_ffi_destroy
-handle	Int	bn_rt_ffi_destroy
-handle	UInt	bn_rt_ffi_destroy
-handle	Long	bn_rt_ffi_destroy
-handle	ULong	bn_rt_ffi_destroy
-handle	SizeT	bn_rt_ffi_destroy
-handle	Float	bn_rt_ffi_destroy
-handle	Double	bn_rt_ffi_destroy
-handle	Bool	bn_rt_ffi_destroy
-handle	String	bn_rt_ffi_destroy
-handle	Void	bn_rt_ffi_destroy
-handle	Handle	bn_rt_ffi_destroy
-handle	HandleResult	bn_rt_ffi_destroy
-handle	ByteArray	bn_rt_ffi_destroy
-handle	Int8Array	bn_rt_ffi_destroy
-handle	Int16Array	bn_rt_ffi_destroy
-handle	Int32Array	bn_rt_ffi_destroy
-handle	Int64Array	bn_rt_ffi_destroy
-handle	UInt16Array	bn_rt_ffi_destroy
-handle	UInt32Array	bn_rt_ffi_destroy
-handle	UInt64Array	bn_rt_ffi_destroy
-handle	FloatArray	bn_rt_ffi_destroy
-handle	DoubleArray	bn_rt_ffi_destroy
-handle	Args	bn_rt_ffi_destroy
-
-native	Int8.CONSTRUCTOR	bn_rt_ffi_int8_new	static	i32	handle
-native	Int8.Value	bn_rt_ffi_get_int8	self	-	i32
-native	UInt8.CONSTRUCTOR	bn_rt_ffi_uint8_new	static	i32	handle
-native	UInt8.Value	bn_rt_ffi_get_uint8	self	-	i32
-native	Int16.CONSTRUCTOR	bn_rt_ffi_int16_new	static	i32	handle
-native	Int16.Value	bn_rt_ffi_get_int16	self	-	i32
-native	UInt16.CONSTRUCTOR	bn_rt_ffi_uint16_new	static	i32	handle
-native	UInt16.Value	bn_rt_ffi_get_uint16	self	-	i32
-native	Int32.CONSTRUCTOR	bn_rt_ffi_int32_new	static	i32	handle
-native	Int32.Value	bn_rt_ffi_get_int32	self	-	i32
-native	UInt32.CONSTRUCTOR	bn_rt_ffi_uint32_new	static	i32	handle
-native	UInt32.Value	bn_rt_ffi_get_uint32	self	-	i32
-native	Int64.CONSTRUCTOR	bn_rt_ffi_int64_new	static	i64	handle
-native	Int64.Value	bn_rt_ffi_get_int64	self	-	i64
-native	UInt64.CONSTRUCTOR	bn_rt_ffi_uint64_new	static	i64	handle
-native	UInt64.Value	bn_rt_ffi_get_uint64	self	-	i64
-native	Int.CONSTRUCTOR	bn_rt_ffi_int_new	static	i32	handle
-native	Int.Value	bn_rt_ffi_get_int32	self	-	i32
-native	UInt.CONSTRUCTOR	bn_rt_ffi_uint_new	static	i32	handle
-native	UInt.Value	bn_rt_ffi_get_uint32	self	-	i32
-native	Long.CONSTRUCTOR	bn_rt_ffi_long_new	static	i64	handle
-native	Long.Value	bn_rt_ffi_get_int64	self	-	i64
-native	ULong.CONSTRUCTOR	bn_rt_ffi_ulong_new	static	i64	handle
-native	ULong.Value	bn_rt_ffi_get_uint64	self	-	i64
-native	SizeT.CONSTRUCTOR	bn_rt_ffi_sizet_new	static	i64	handle
-native	SizeT.Value	bn_rt_ffi_get_uint64	self	-	i64
-native	Float.CONSTRUCTOR	bn_rt_ffi_float_new	static	f64	handle
-native	Float.Value	bn_rt_ffi_get_float	self	-	f64
-native	Double.CONSTRUCTOR	bn_rt_ffi_double_new	static	f64	handle
-native	Double.Value	bn_rt_ffi_get_double	self	-	f64
-native	Bool.CONSTRUCTOR	bn_rt_ffi_bool_new	static	bool	handle
-native	Bool.Value	bn_rt_ffi_get_bool	self	-	bool
-native	String.CONSTRUCTOR	bn_rt_ffi_string_new	static	string	handle
-native	Void.CONSTRUCTOR	bn_rt_ffi_void_new	static	-	handle
-body	Handle.CONSTRUCTOR
-native	Handle.ReadString	bn_rt_ffi_handle_read_string	self	-	string|error
-native	HandleResult.CONSTRUCTOR	bn_rt_ffi_handle_result_new	static	-	handle
-native	HandleResult.Value	bn_rt_ffi_handle_result_value	self	-	handle
-native	ByteArray.CONSTRUCTOR	bn_rt_ffi_byte_array_new	static	vector	handle
-native	ByteArray.ReadFrom	bn_rt_ffi_array_read_from	self	handle	void|error
-native	ByteArray.WriteTo	bn_rt_ffi_array_write_to	self	handle	void|error
-native	Int8Array.CONSTRUCTOR	bn_rt_ffi_int8_array_new	static	vector	handle
-native	Int8Array.ReadFrom	bn_rt_ffi_array_read_from	self	handle	void|error
-native	Int8Array.WriteTo	bn_rt_ffi_array_write_to	self	handle	void|error
-native	Int16Array.CONSTRUCTOR	bn_rt_ffi_int16_array_new	static	vector	handle
-native	Int16Array.ReadFrom	bn_rt_ffi_array_read_from	self	handle	void|error
-native	Int16Array.WriteTo	bn_rt_ffi_array_write_to	self	handle	void|error
-native	Int32Array.CONSTRUCTOR	bn_rt_ffi_int32_array_new	static	vector	handle
-native	Int32Array.ReadFrom	bn_rt_ffi_array_read_from	self	handle	void|error
-native	Int32Array.WriteTo	bn_rt_ffi_array_write_to	self	handle	void|error
-native	Int64Array.CONSTRUCTOR	bn_rt_ffi_int64_array_new	static	vector	handle
-native	Int64Array.ReadFrom	bn_rt_ffi_array_read_from	self	handle	void|error
-native	Int64Array.WriteTo	bn_rt_ffi_array_write_to	self	handle	void|error
-native	UInt16Array.CONSTRUCTOR	bn_rt_ffi_uint16_array_new	static	vector	handle
-native	UInt16Array.ReadFrom	bn_rt_ffi_array_read_from	self	handle	void|error
-native	UInt16Array.WriteTo	bn_rt_ffi_array_write_to	self	handle	void|error
-native	UInt32Array.CONSTRUCTOR	bn_rt_ffi_uint32_array_new	static	vector	handle
-native	UInt32Array.ReadFrom	bn_rt_ffi_array_read_from	self	handle	void|error
-native	UInt32Array.WriteTo	bn_rt_ffi_array_write_to	self	handle	void|error
-native	UInt64Array.CONSTRUCTOR	bn_rt_ffi_uint64_array_new	static	vector	handle
-native	UInt64Array.ReadFrom	bn_rt_ffi_array_read_from	self	handle	void|error
-native	UInt64Array.WriteTo	bn_rt_ffi_array_write_to	self	handle	void|error
-native	FloatArray.CONSTRUCTOR	bn_rt_ffi_float_array_new	static	vector	handle
-native	FloatArray.ReadFrom	bn_rt_ffi_array_read_from	self	handle	void|error
-native	FloatArray.WriteTo	bn_rt_ffi_array_write_to	self	handle	void|error
-native	DoubleArray.CONSTRUCTOR	bn_rt_ffi_double_array_new	static	vector	handle
-native	DoubleArray.ReadFrom	bn_rt_ffi_array_read_from	self	handle	void|error
-native	DoubleArray.WriteTo	bn_rt_ffi_array_write_to	self	handle	void|error
-native	Args.CONSTRUCTOR	bn_rt_ffi_args_new	static	-	handle
-native	Args.Add	bn_rt_ffi_args_add	self	handle	void
-native	Args.Count	bn_rt_ffi_args_count	self	-	i32
-native	Call	bn_rt_ffi_call	static	string,string,handle,handle	void|error
+stop	Int8.CONSTRUCTOR
+stop	Int8.Value
+stop	UInt8.CONSTRUCTOR
+stop	UInt8.Value
+stop	Int16.CONSTRUCTOR
+stop	Int16.Value
+stop	UInt16.CONSTRUCTOR
+stop	UInt16.Value
+stop	Int32.CONSTRUCTOR
+stop	Int32.Value
+stop	UInt32.CONSTRUCTOR
+stop	UInt32.Value
+stop	Int64.CONSTRUCTOR
+stop	Int64.Value
+stop	UInt64.CONSTRUCTOR
+stop	UInt64.Value
+stop	Int.CONSTRUCTOR
+stop	Int.Value
+stop	UInt.CONSTRUCTOR
+stop	UInt.Value
+stop	Long.CONSTRUCTOR
+stop	Long.Value
+stop	ULong.CONSTRUCTOR
+stop	ULong.Value
+stop	SizeT.CONSTRUCTOR
+stop	SizeT.Value
+stop	Float.CONSTRUCTOR
+stop	Float.Value
+stop	Double.CONSTRUCTOR
+stop	Double.Value
+stop	Bool.CONSTRUCTOR
+stop	Bool.Value
+stop	String.CONSTRUCTOR
+stop	Void.CONSTRUCTOR
+stop	HandleResult.CONSTRUCTOR
+stop	HandleResult.IsNull
+stop	HandleResult.Pointer
+stop	ByteArray.CONSTRUCTOR
+stop	Int8Array.CONSTRUCTOR
+stop	Int16Array.CONSTRUCTOR
+stop	Int32Array.CONSTRUCTOR
+stop	Int64Array.CONSTRUCTOR
+stop	UInt16Array.CONSTRUCTOR
+stop	UInt32Array.CONSTRUCTOR
+stop	UInt64Array.CONSTRUCTOR
+stop	FloatArray.CONSTRUCTOR
+stop	DoubleArray.CONSTRUCTOR
+stop	Args.CONSTRUCTOR
+stop	Args.Add
+stop	Args.Count

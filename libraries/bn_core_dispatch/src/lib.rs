@@ -3,28 +3,27 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! `BNDispatch` core: queues, tickets, lifecycle state, and bounded worker pools.
+//! `BNDispatch` core: queues, tickets, their lifecycle, and bounded workers.
 //!
-//! One implementation shared by the interpreter provider (`bn_lib_dispatch`) and
-//! the native runtime (`bn_rt`).
+//! Locks are taken in one order, the queue's state before a ticket's, and no
+//! job runs or is dropped while either is held: a job belongs to whoever
+//! submitted it, and its end may release the queue itself.
 
 #![allow(clippy::missing_errors_doc)]
 #![allow(
-    clippy::panic,
-    clippy::expect_used,
-    clippy::string_slice,
     clippy::let_underscore_must_use,
     clippy::allow_attributes_without_reason,
     unreachable_pub,
     reason = "DEC-55 tier 3"
 )]
 
-use std::collections::HashMap;
-use std::sync::{Arc, Condvar, Mutex, Weak, mpsc};
+use crate::catalog::generated::dispatch as txt;
+use std::cell::Cell;
+use std::collections::VecDeque;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread::JoinHandle;
 use std::time::Instant;
-
-use ring::rand::{SecureRandom, SystemRandom};
 
 pub const PENDING: i32 = 0;
 pub(crate) const RUNNING: i32 = 1;
@@ -35,20 +34,42 @@ pub const CANCELLED: i32 = 4;
 pub mod codes {
     include!(concat!(env!("OUT_DIR"), "/module_constants.rs"));
 }
+pub mod catalog;
 pub mod error;
-pub use error::{DispatchFailure, auto_worker_count, deadline, worker_count};
+mod thread_budget;
+pub use error::{
+    DispatchFailure, auto_worker_count, barrier_parties, count, deadline, semaphore_permits,
+    worker_count,
+};
+use thread_budget::ThreadPermit;
 
 thread_local! {
-    /// Non-zero queue handle whose worker executes on this thread.
-    static CURRENT_QUEUE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-pub fn current_queue_handle() -> u64 {
-    CURRENT_QUEUE.with(std::cell::Cell::get)
+    /// The address of the queue whose worker this thread is, else 0. A worker
+    /// holds its queue's shared state, so no other queue can have the address.
+    static WORKER_OF: Cell<usize> = const { Cell::new(0) };
 }
 
 type Job = Box<dyn FnOnce() + Send>;
-type JobSender = mpsc::SyncSender<Job>;
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Waits on `wake` until `deadline`; `None` when it has passed.
+fn wait_until<'a, T>(
+    wake: &Condvar,
+    guard: MutexGuard<'a, T>,
+    deadline: Instant,
+) -> Option<MutexGuard<'a, T>> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return None;
+    }
+    let (guard, _) = wake
+        .wait_timeout(guard, remaining)
+        .unwrap_or_else(PoisonError::into_inner);
+    Some(guard)
+}
 
 #[derive(Clone)]
 pub struct Queue {
@@ -57,25 +78,258 @@ pub struct Queue {
 
 impl std::fmt::Debug for Queue {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Queue")
-            .field("id", &self.inner.id)
-            .field("workers", &self.inner.workers)
-            .finish_non_exhaustive()
+        f.debug_struct("Queue").finish_non_exhaustive()
     }
 }
 
+/// The holders' side of a queue: its last release ends the queue.
 struct QueueInner {
-    id: u64,
-    workers: usize,
+    shared: Arc<QueueShared>,
+    workers: Mutex<Vec<JoinHandle<()>>>,
+}
+
+/// What the workers and the tickets need of a queue. It owns no thread, so its
+/// last release may happen on a worker.
+struct QueueShared {
     state: Mutex<QueueState>,
-    wake: Condvar,
-    sender: Mutex<Option<JobSender>>,
-    worker_handles: Mutex<Vec<JoinHandle<()>>>,
+    /// A worker waits here for a job, or for the queue to close.
+    work: Condvar,
+    /// `join` and `close` wait here for the tasks and the workers to end.
+    idle: Condvar,
 }
 
 struct QueueState {
     closed: bool,
-    tickets: HashMap<u64, Arc<TicketInner>>,
+    /// The accepted jobs no worker took, oldest first.
+    pending: VecDeque<(Arc<TicketInner>, Job)>,
+    running: usize,
+    /// Workers that have not ended.
+    live_workers: usize,
+}
+
+impl QueueShared {
+    fn address(self: &Arc<Self>) -> usize {
+        Arc::as_ptr(self).addr()
+    }
+
+    /// Refuses new work and cancels what has not started. The caller drops the
+    /// jobs, with no lock held.
+    #[must_use]
+    fn cancel_all(&self) -> VecDeque<(Arc<TicketInner>, Job)> {
+        let mut state = locked(&self.state);
+        state.closed = true;
+        let pending = std::mem::take(&mut state.pending);
+        for (ticket, _) in &pending {
+            ticket.end(CANCELLED);
+        }
+        drop(state);
+        self.work.notify_all();
+        self.idle.notify_all();
+        pending
+    }
+
+    /// The next job, marked running; `None` once the queue is closed.
+    fn next_job(&self) -> Option<(Arc<TicketInner>, Job)> {
+        let mut state = locked(&self.state);
+        loop {
+            if let Some((ticket, job)) = state.pending.pop_front() {
+                locked(&ticket.state).status = RUNNING;
+                state.running += 1;
+                return Some((ticket, job));
+            }
+            if state.closed {
+                return None;
+            }
+            state = self
+                .work
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    fn work(self: &Arc<Self>) {
+        WORKER_OF.with(|queue| queue.set(self.address()));
+        while let Some((ticket, job)) = self.next_job() {
+            let ended = catch_unwind(AssertUnwindSafe(job));
+            ticket.end(if ended.is_ok() { COMPLETED } else { FAILED });
+            // Released first: it may be the last one, and `join` returns when
+            // no task runs.
+            drop(ticket);
+            locked(&self.state).running -= 1;
+            self.idle.notify_all();
+        }
+    }
+
+    /// Waits until `done` holds of the queue.
+    fn wait_for(
+        &self,
+        deadline: Instant,
+        timeout_ms: i128,
+        done: impl Fn(&QueueState) -> bool,
+    ) -> Result<(), DispatchFailure> {
+        let mut state = locked(&self.state);
+        while !done(&state) {
+            state = wait_until(&self.idle, state, deadline)
+                .ok_or(DispatchFailure::Timeout { ms: timeout_ms })?;
+        }
+        Ok(())
+    }
+}
+
+impl QueueState {
+    fn is_idle(&self) -> bool {
+        self.pending.is_empty() && self.running == 0
+    }
+}
+
+impl Queue {
+    /// A queue of `workers` threads, all of them started.
+    pub fn new(workers: i128) -> Result<Self, DispatchFailure> {
+        let count = worker_count(workers)?;
+        let permits = ThreadPermit::reserve(count)?;
+        let shared = Arc::new(QueueShared {
+            state: Mutex::new(QueueState {
+                closed: false,
+                pending: VecDeque::new(),
+                running: 0,
+                live_workers: 0,
+            }),
+            work: Condvar::new(),
+            idle: Condvar::new(),
+        });
+        // Dropping `queue` on a failure ends the workers already started.
+        let queue = Self {
+            inner: Arc::new(QueueInner {
+                shared: Arc::clone(&shared),
+                workers: Mutex::new(Vec::with_capacity(count)),
+            }),
+        };
+        for permit in permits {
+            let worker = Worker::enter(Arc::clone(&shared), permit);
+            let started = std::thread::Builder::new()
+                .name("bn-dispatch".into())
+                .spawn(move || worker.shared.work())
+                .map_err(|_| {
+                    DispatchFailure::Unavailable(txt::MSG_THE_SYSTEM_REFUSES_ANOTHER_THREAD)
+                })?;
+            locked(&queue.inner.workers).push(started);
+        }
+        Ok(queue)
+    }
+
+    /// Accepts `job`, which a worker runs after every job accepted before it
+    /// has started.
+    pub fn submit<F>(&self, job: F) -> Result<Ticket, DispatchFailure>
+    where
+        F: FnOnce() + Send + 'static,
+    {
+        let shared = &self.inner.shared;
+        let limit = bn_limits::dispatch_limits().pending_tickets_max;
+        let ticket = Arc::new(TicketInner {
+            state: Mutex::new(TicketState {
+                status: PENDING,
+                closed: false,
+            }),
+            wake: Condvar::new(),
+            queue: Arc::downgrade(shared),
+        });
+        let mut state = locked(&shared.state);
+        // `job` outlives the lock on a refusal: a parameter drops after a local.
+        if state.closed {
+            return Err(DispatchFailure::Closed("queue"));
+        }
+        if state.pending.len() >= limit {
+            return Err(DispatchFailure::Saturated { pending: limit });
+        }
+        state
+            .pending
+            .push_back((Arc::clone(&ticket), Box::new(job)));
+        drop(state);
+        shared.work.notify_one();
+        Ok(Ticket { inner: ticket })
+    }
+
+    pub fn join(&self, timeout_ms: i128) -> Result<(), DispatchFailure> {
+        let deadline = self.deadline_of_a_wait(timeout_ms)?;
+        self.inner
+            .shared
+            .wait_for(deadline, timeout_ms, QueueState::is_idle)
+    }
+
+    pub fn close(&self, timeout_ms: i128) -> Result<(), DispatchFailure> {
+        let deadline = self.deadline_of_a_wait(timeout_ms)?;
+        let shared = &self.inner.shared;
+        drop(shared.cancel_all());
+        shared.wait_for(deadline, timeout_ms, |state| state.live_workers == 0)?;
+        // They have left their loop, so each join is short.
+        let workers = std::mem::take(&mut *locked(&self.inner.workers));
+        for worker in workers {
+            let _ = worker.join();
+        }
+        Ok(())
+    }
+
+    /// A worker of this queue would wait for itself.
+    fn deadline_of_a_wait(&self, timeout_ms: i128) -> Result<Instant, DispatchFailure> {
+        if self.inner.is_own_worker() {
+            return Err(DispatchFailure::SelfWait);
+        }
+        deadline(timeout_ms)
+    }
+
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        locked(&self.inner.shared.state).closed
+    }
+}
+
+impl QueueInner {
+    fn is_own_worker(&self) -> bool {
+        WORKER_OF.with(Cell::get) == self.shared.address()
+    }
+}
+
+impl Drop for QueueInner {
+    /// The last release ends the queue as `close` does, without a limit on the
+    /// wait. On one of its own workers it joins no thread: that worker would
+    /// wait for itself, or for a task that waits for its ticket; the workers
+    /// end when they find the queue closed.
+    fn drop(&mut self) {
+        drop(self.shared.cancel_all());
+        let own_worker = self.is_own_worker();
+        let workers = std::mem::take(&mut *locked(&self.workers));
+        if own_worker {
+            return;
+        }
+        for worker in workers {
+            let _ = worker.join();
+        }
+    }
+}
+
+/// One worker thread, from before it starts until it ends or fails to start.
+struct Worker {
+    shared: Arc<QueueShared>,
+    permit: Option<ThreadPermit>,
+}
+
+impl Worker {
+    fn enter(shared: Arc<QueueShared>, permit: ThreadPermit) -> Self {
+        locked(&shared.state).live_workers += 1;
+        Self {
+            shared,
+            permit: Some(permit),
+        }
+    }
+}
+
+impl Drop for Worker {
+    /// The thread is given back before `close` can see that the worker ended.
+    fn drop(&mut self) {
+        self.permit = None;
+        locked(&self.shared.state).live_workers -= 1;
+        self.shared.idle.notify_all();
+    }
 }
 
 #[derive(Clone)]
@@ -86,382 +340,78 @@ pub struct Ticket {
 impl std::fmt::Debug for Ticket {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Ticket")
-            .field("id", &self.inner.id)
             .field("status", &self.status())
             .finish_non_exhaustive()
     }
 }
 
 struct TicketInner {
-    id: u64,
     state: Mutex<TicketState>,
     wake: Condvar,
-    queue_wake: Weak<QueueInner>,
+    queue: Weak<QueueShared>,
 }
 
 struct TicketState {
     status: i32,
-    error: Option<(i32, String)>,
     closed: bool,
-    task: String,
-    output: String,
 }
 
-impl Queue {
-    pub fn new(workers: i128, id: u64) -> Result<Self, DispatchFailure> {
-        let workers = worker_count(workers)?;
-        let (sender, receiver) =
-            mpsc::sync_channel::<Job>(bn_limits::dispatch_limits().pending_tickets_max);
-        let receiver = Arc::new(Mutex::new(receiver));
-        let mut worker_handles = Vec::with_capacity(workers);
-        for _ in 0..workers {
-            let receiver = Arc::clone(&receiver);
-            worker_handles.push(std::thread::spawn(move || {
-                CURRENT_QUEUE.with(|current| current.set(id));
-                loop {
-                    let job = receiver
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .recv();
-                    match job {
-                        Ok(job) => {
-                            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
-                        }
-                        Err(_) => break,
-                    }
-                }
-            }));
-        }
-        let inner = Arc::new(QueueInner {
-            id,
-            workers,
-            state: Mutex::new(QueueState {
-                closed: false,
-                tickets: HashMap::new(),
-            }),
-            wake: Condvar::new(),
-            sender: Mutex::new(Some(sender)),
-            worker_handles: Mutex::new(worker_handles),
-        });
-        Ok(Self { inner })
-    }
-
-    #[must_use]
-    pub fn id(&self) -> u64 {
-        self.inner.id
-    }
-
-    #[must_use]
-    pub fn workers(&self) -> usize {
-        self.inner.workers
-    }
-
-    pub fn tickets(&self) -> Vec<Ticket> {
-        self.inner
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .tickets
-            .values()
-            .cloned()
-            .map(|inner| Ticket { inner })
-            .collect()
-    }
-
-    pub fn submit(&self, task: String) -> Result<Ticket, DispatchFailure> {
-        self.submit_with(task, |_| {})
-    }
-
-    pub fn submit_with<F>(&self, task: String, job: F) -> Result<Ticket, DispatchFailure>
-    where
-        F: FnOnce(Ticket) + Send + 'static,
-    {
-        let mut state = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if state.closed {
-            return Err(DispatchFailure::Closed("queue"));
-        }
-        state.tickets.retain(|_, ticket| !ticket.is_terminal());
-        if state.tickets.len() >= bn_limits::dispatch_limits().pending_tickets_max {
-            return Err(saturated());
-        }
-        let id = next_ticket_id(&state.tickets)?;
-        let ticket = Arc::new(TicketInner {
-            id,
-            state: Mutex::new(TicketState {
-                status: PENDING,
-                error: None,
-                closed: false,
-                task,
-                output: String::new(),
-            }),
-            wake: Condvar::new(),
-            queue_wake: Arc::downgrade(&self.inner),
-        });
-        state.tickets.insert(id, Arc::clone(&ticket));
-        let public_ticket = Ticket {
-            inner: Arc::clone(&ticket),
-        };
-        let queued_ticket = public_ticket.clone();
-        let sender = self
-            .inner
-            .sender
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .cloned()
-            .ok_or(DispatchFailure::Closed("queue"))?;
-        let queued = sender.try_send(Box::new(move || {
-            if queued_ticket.mark_running().is_err() {
-                return;
-            }
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                job(queued_ticket.clone());
-            }));
-            if result.is_err() {
-                queued_ticket.mark_failed(1, "dispatch task panicked".into());
-            } else if queued_ticket.status() == RUNNING {
-                queued_ticket.mark_completed();
-            }
-        }));
-        if queued.is_err() {
-            state.tickets.remove(&id);
-            return Err(saturated());
-        }
-        self.inner.wake.notify_all();
-        Ok(public_ticket)
-    }
-
-    pub fn join(&self, timeout_ms: i128) -> Result<(), DispatchFailure> {
-        if self.is_worker_thread() {
-            return Err(DispatchFailure::SelfWait);
-        }
-        let deadline_instant = deadline(timeout_ms)?;
-        let mut state = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        loop {
-            if state.tickets.values().all(|ticket| ticket.is_terminal()) {
-                return Ok(());
-            }
-            let remaining = deadline_instant.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(DispatchFailure::Timeout { ms: timeout_ms });
-            }
-            (state, _) = self
-                .inner
-                .wake
-                .wait_timeout(state, remaining)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-        }
-    }
-
-    pub fn close(&self, timeout_ms: i128) -> Result<(), DispatchFailure> {
-        if self.is_worker_thread() {
-            return Err(DispatchFailure::SelfWait);
-        }
-        let deadline_instant = deadline(timeout_ms)?;
-        {
-            let mut state = self
-                .inner
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            state.closed = true;
-            for ticket in state.tickets.values() {
-                ticket.cancel_pending();
-            }
-        }
-        self.inner
-            .sender
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
-        self.inner.wake.notify_all();
-        loop {
-            let all_terminal = {
-                let state = self
-                    .inner
-                    .state
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                state.tickets.values().all(|ticket| ticket.is_terminal())
-            };
-            if all_terminal {
-                return self.join_workers_until(deadline_instant, timeout_ms);
-            }
-            let remaining = deadline_instant.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(DispatchFailure::Timeout { ms: timeout_ms });
-            }
-            let state = self
-                .inner
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let (_state, _) = self
-                .inner
-                .wake
-                .wait_timeout(state, remaining)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-        }
-    }
-
-    fn join_workers_until(
-        &self,
-        deadline_instant: Instant,
-        timeout_ms: i128,
-    ) -> Result<(), DispatchFailure> {
-        loop {
-            let all_finished = {
-                let workers = self
-                    .inner
-                    .worker_handles
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                workers.iter().all(JoinHandle::is_finished)
-            };
-            if all_finished {
-                let mut workers = self
-                    .inner
-                    .worker_handles
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                for worker in workers.drain(..) {
-                    let _ = worker.join();
-                }
-                return Ok(());
-            }
-            if deadline_instant
-                .saturating_duration_since(Instant::now())
-                .is_zero()
-            {
-                return Err(DispatchFailure::Timeout { ms: timeout_ms });
-            }
-            std::thread::yield_now();
-        }
-    }
-
-    pub(crate) fn is_worker_thread(&self) -> bool {
-        if CURRENT_QUEUE.with(std::cell::Cell::get) == self.inner.id && self.inner.id != 0 {
-            return true;
-        }
-        let current = std::thread::current().id();
-        let workers = self
-            .inner
-            .worker_handles
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        workers.iter().any(|worker| worker.thread().id() == current)
-    }
-
-    #[must_use]
-    pub fn is_closed(&self) -> bool {
-        self.inner
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .closed
-    }
-
-    #[cfg(test)]
-    fn workers_joined_for_test(&self) -> bool {
-        self.inner
-            .worker_handles
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_empty()
+impl TicketInner {
+    fn end(&self, status: i32) {
+        locked(&self.state).status = status;
+        self.wake.notify_all();
     }
 }
 
 impl Ticket {
     #[must_use]
-    pub fn id(&self) -> u64 {
-        self.inner.id
-    }
-
-    pub fn task(&self) -> Result<String, DispatchFailure> {
-        let state = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if state.closed {
-            return Err(DispatchFailure::Closed("ticket"));
-        }
-        Ok(state.task.clone())
-    }
-
-    #[must_use]
     pub fn status(&self) -> i32 {
-        let state = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.status
+        locked(&self.inner.state).status
     }
 
+    /// Waits for the end of the task: `Ok` when its job returned.
     pub fn wait(&self, timeout_ms: i128) -> Result<(), DispatchFailure> {
-        let deadline_instant = deadline(timeout_ms)?;
-        let mut state = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let deadline = deadline(timeout_ms)?;
+        let mut state = locked(&self.inner.state);
         loop {
             if state.closed {
                 return Err(DispatchFailure::Closed("ticket"));
             }
             match state.status {
                 COMPLETED => return Ok(()),
-                FAILED => return Err(task_failed(state.error.clone())),
+                FAILED => return Err(DispatchFailure::panicked()),
                 CANCELLED => return Err(DispatchFailure::Cancelled),
                 _ => {}
             }
-            let remaining = deadline_instant.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(DispatchFailure::Timeout { ms: timeout_ms });
-            }
-            (state, _) = self
-                .inner
-                .wake
-                .wait_timeout(state, remaining)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state = wait_until(&self.inner.wake, state, deadline)
+                .ok_or(DispatchFailure::Timeout { ms: timeout_ms })?;
         }
     }
 
+    /// Takes a pending job off its queue, which frees its place and what it
+    /// holds at once.
     pub fn cancel(&self) -> Result<bool, DispatchFailure> {
-        let mut state = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if state.closed {
+        let queue = self.inner.queue.upgrade();
+        let mut state = queue.as_ref().map(|queue| locked(&queue.state));
+        if locked(&self.inner.state).closed {
             return Err(DispatchFailure::Closed("ticket"));
         }
-        if state.status == PENDING {
-            state.status = CANCELLED;
-            self.inner.wake.notify_all();
-            self.inner.notify_queue();
-            return Ok(true);
+        let job = state.as_mut().and_then(|state| {
+            let place = state
+                .pending
+                .iter()
+                .position(|(ticket, _)| Arc::ptr_eq(ticket, &self.inner))?;
+            state.pending.remove(place)
+        });
+        if job.is_some() {
+            self.inner.end(CANCELLED);
         }
-        Ok(false)
-    }
-
-    #[must_use]
-    pub fn error(&self) -> Option<(i32, String)> {
-        let state = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.error.clone()
+        drop(state);
+        if let Some(queue) = &queue {
+            queue.idle.notify_all();
+        }
+        // The job goes last, with no lock held.
+        Ok(job.is_some())
     }
 
     #[must_use]
@@ -469,393 +419,19 @@ impl Ticket {
         matches!(self.status(), COMPLETED | FAILED | CANCELLED)
     }
 
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        locked(&self.inner.state).closed
+    }
+
+    /// Releases the ticket for its holders. The queue owns the task: a pending
+    /// one still runs, and `Queue::join` waits for it.
     pub fn close(&self) {
-        let mut state = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.closed = true;
-        state.task.clear();
-        state.output.clear();
+        locked(&self.inner.state).closed = true;
         self.inner.wake.notify_all();
-    }
-
-    pub(crate) fn mark_running(&self) -> Result<(), DispatchFailure> {
-        let mut state = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if state.closed || state.status != PENDING {
-            return Err(DispatchFailure::Closed("ticket"));
-        }
-        state.status = RUNNING;
-        Ok(())
-    }
-
-    pub fn mark_completed(&self) {
-        let mut state = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if state.status == RUNNING {
-            state.status = COMPLETED;
-            self.inner.wake.notify_all();
-            self.inner.notify_queue();
-        }
-    }
-
-    pub fn mark_failed(&self, code: i32, message: String) {
-        let mut state = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if state.status == RUNNING {
-            state.status = FAILED;
-            state.error = Some((code, message));
-            self.inner.wake.notify_all();
-            self.inner.notify_queue();
-        }
-    }
-
-    pub fn set_output(&self, output: String) -> Result<(), DispatchFailure> {
-        let max = bn_limits::dispatch_limits().output_max_bytes;
-        if output.len() > max {
-            return Err(DispatchFailure::OutOfRange {
-                what: "output length in bytes",
-                value: i128::try_from(output.len()).unwrap_or(i128::MAX),
-                min: 0,
-                max: i128::try_from(max).unwrap_or(i128::MAX),
-            });
-        }
-        self.inner
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .output = output;
-        Ok(())
-    }
-
-    pub fn take_output(&self) -> String {
-        std::mem::take(
-            &mut self
-                .inner
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .output,
-        )
-    }
-}
-
-impl TicketInner {
-    fn is_terminal(&self) -> bool {
-        let state = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.closed || matches!(state.status, COMPLETED | FAILED | CANCELLED)
-    }
-
-    fn cancel_pending(&self) {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if state.status == PENDING {
-            state.status = CANCELLED;
-            self.wake.notify_all();
-            self.notify_queue();
-        }
-    }
-
-    fn notify_queue(&self) {
-        if let Some(queue) = self.queue_wake.upgrade() {
-            queue.wake.notify_all();
-        }
-    }
-}
-
-impl Drop for QueueInner {
-    fn drop(&mut self) {
-        if let Ok(sender) = self.sender.get_mut() {
-            sender.take();
-        }
-        if let Ok(workers) = self.worker_handles.get_mut() {
-            for worker in workers.drain(..) {
-                let _ = worker.join();
-            }
-        }
-    }
-}
-
-fn next_ticket_id(tickets: &HashMap<u64, Arc<TicketInner>>) -> Result<u64, DispatchFailure> {
-    let random = SystemRandom::new();
-    let mut bytes = [0_u8; std::mem::size_of::<u64>()];
-    for _ in 0..8 {
-        random.fill(&mut bytes).map_err(|_| {
-            DispatchFailure::Unavailable("the system provides no entropy for ticket identifiers")
-        })?;
-        let id = (u64::from_ne_bytes(bytes) & 0x7fff_ffff).max(1);
-        if !tickets.contains_key(&id) {
-            return Ok(id);
-        }
-    }
-    Err(saturated())
-}
-
-fn task_failed(error: Option<(i32, String)>) -> DispatchFailure {
-    let (code, message) = error.unwrap_or((1, "the task failed".into()));
-    DispatchFailure::TaskFailed {
-        code: code.into(),
-        message,
-    }
-}
-
-fn saturated() -> DispatchFailure {
-    DispatchFailure::Saturated {
-        pending: bn_limits::dispatch_limits().pending_tickets_max,
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn queue_rejects_invalid_workers_and_tracks_ticket_lifecycle() {
-        assert!(Queue::new(0, 1).is_err());
-        let queue = Queue::new(2, 1).expect("valid queue");
-        let ticket = queue.submit("Work".into()).expect("ticket");
-        ticket.wait(1_000).expect("no-op task completes");
-        assert_eq!(ticket.status(), COMPLETED);
-        queue.close(1_000).expect("close queue");
-    }
-
-    #[test]
-    fn close_cancels_pending_tickets() {
-        let queue = Queue::new(1, 1).expect("valid queue");
-        let started = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let release = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let running = queue
-            .submit_with("Running".into(), {
-                let started = Arc::clone(&started);
-                let release = Arc::clone(&release);
-                move |_ticket| {
-                    started.store(true, std::sync::atomic::Ordering::Release);
-                    while !release.load(std::sync::atomic::Ordering::Acquire) {
-                        std::thread::yield_now();
-                    }
-                }
-            })
-            .expect("running ticket");
-        while !started.load(std::sync::atomic::Ordering::Acquire) {
-            std::thread::yield_now();
-        }
-        let pending = queue.submit("Pending".into()).expect("pending ticket");
-        assert!(queue.close(1).is_err());
-        assert_eq!(pending.status(), CANCELLED);
-        release.store(true, std::sync::atomic::Ordering::Release);
-        running.wait(1_000).expect("running task completes");
-        queue.close(1_000).expect("close after drain");
-    }
-
-    #[test]
-    fn ticket_rejects_output_above_registry_bound() {
-        let queue = Queue::new(1, 1).expect("valid queue");
-        let ticket = queue.submit("Work".into()).expect("ticket");
-        let maximum = bn_limits::dispatch_limits().output_max_bytes;
-
-        assert!(ticket.set_output("x".repeat(maximum + 1)).is_err());
-        assert_eq!(ticket.take_output(), "");
-    }
-
-    #[test]
-    fn queue_rejects_the_ticket_after_the_pending_bound() {
-        let queue = Queue::new(1, 1).expect("valid queue");
-        let release = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        for _ in 0..bn_limits::dispatch_limits().pending_tickets_max {
-            let release_for_job = Arc::clone(&release);
-            queue
-                .submit_with("Work".into(), move |_ticket| {
-                    while !release_for_job.load(std::sync::atomic::Ordering::Acquire) {
-                        std::thread::yield_now();
-                    }
-                })
-                .expect("within pending bound");
-        }
-        assert!(matches!(
-            queue.submit("Overflow".into()),
-            Err(DispatchFailure::Saturated { .. })
-        ));
-        release.store(true, std::sync::atomic::Ordering::Release);
-        queue.close(1_000).expect("close saturated queue");
-    }
-
-    #[test]
-    fn concurrent_queue_runs_two_jobs_at_once() {
-        let queue = Queue::new(2, 1).expect("valid queue");
-        let rendezvous = Arc::new(std::sync::Barrier::new(2));
-        for _ in 0..2 {
-            let rendezvous = Arc::clone(&rendezvous);
-            queue
-                .submit_with("Work".into(), move |ticket| {
-                    rendezvous.wait();
-                    ticket.mark_completed();
-                })
-                .expect("job within queue bound");
-        }
-        queue.join(1_000).expect("both workers rendezvous");
-    }
-
-    #[test]
-    fn panic_in_one_job_fails_its_ticket_and_keeps_worker_available() {
-        let queue = Queue::new(1, 1).expect("valid queue");
-        let failed = queue
-            .submit_with("Panic".into(), |_ticket| panic!("controlled task panic"))
-            .expect("panic task submission");
-        let completed = queue
-            .submit_with("Later".into(), |ticket| {
-                ticket.mark_completed();
-            })
-            .expect("later task submission");
-
-        assert!(matches!(
-            failed.wait(1_000),
-            Err(DispatchFailure::TaskFailed { code: 1, message }) if message.contains("panic")
-        ));
-        completed.wait(1_000).expect("later task survives panic");
-        queue.close(1_000).expect("close after panic");
-        assert!(queue.workers_joined_for_test());
-    }
-
-    #[test]
-    fn close_disconnects_and_joins_idle_workers() {
-        let queue = Queue::new(2, 1).expect("valid queue");
-        queue.close(1_000).expect("close idle workers");
-        assert!(queue.workers_joined_for_test());
-    }
-
-    #[test]
-    fn worker_cannot_join_or_close_its_own_queue() {
-        let queue = Queue::new(1, 1).expect("valid queue");
-        let result = Arc::new(std::sync::Mutex::new(None));
-        let ticket = queue
-            .submit_with("SelfClose".into(), {
-                let queue = queue.clone();
-                let result = Arc::clone(&result);
-                move |_ticket| {
-                    *result
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        Some(queue.close(100));
-                }
-            })
-            .expect("self-close ticket");
-        ticket.wait(1_000).expect("self-close task completes");
-        assert_eq!(
-            result
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take(),
-            Some(Err(DispatchFailure::SelfWait))
-        );
-        queue.close(1_000).expect("close after worker returns");
-    }
-
-    #[test]
-    fn ticket_ids_are_opaque_and_not_sequential() {
-        let queue = Queue::new(1, 1).expect("valid queue");
-        let first = queue.submit("First".into()).expect("first ticket");
-        first.wait(1_000).expect("first completes");
-        let second = queue.submit("Second".into()).expect("second ticket");
-        second.wait(1_000).expect("second completes");
-        assert_ne!(second.id(), first.id().wrapping_add(1));
-        queue.close(1_000).expect("close queue");
-    }
-
-    #[test]
-    fn close_deadline_does_not_claim_success_for_running_work() {
-        let queue = Queue::new(1, 1).expect("valid queue");
-        let started = Arc::new(std::sync::Barrier::new(2));
-        let release = Arc::new(std::sync::Barrier::new(2));
-        let started_by_job = Arc::clone(&started);
-        let release_for_job = Arc::clone(&release);
-        queue
-            .submit_with("Blocked".into(), move |ticket| {
-                started_by_job.wait();
-                release_for_job.wait();
-                ticket.mark_completed();
-            })
-            .expect("blocked task submission");
-        started.wait();
-
-        assert_eq!(queue.close(1), Err(DispatchFailure::Timeout { ms: 1 }));
-        assert!(!queue.workers_joined_for_test());
-        release.wait();
-        queue.close(1_000).expect("close after running task exits");
-        assert!(queue.workers_joined_for_test());
-    }
-
-    #[test]
-    fn cancelling_pending_ticket_prevents_user_code_from_running() {
-        let queue = Queue::new(1, 1).expect("valid queue");
-        let started = Arc::new(std::sync::Barrier::new(2));
-        let release = Arc::new(std::sync::Barrier::new(2));
-        let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let started_by_job = Arc::clone(&started);
-        let release_for_job = Arc::clone(&release);
-        queue
-            .submit_with("Blocker".into(), move |ticket| {
-                started_by_job.wait();
-                release_for_job.wait();
-                ticket.mark_completed();
-            })
-            .expect("blocker submission");
-        started.wait();
-        let ran_by_job = Arc::clone(&ran);
-        let cancelled = queue
-            .submit_with("Cancelled".into(), move |_ticket| {
-                ran_by_job.store(true, std::sync::atomic::Ordering::Release);
-            })
-            .expect("queued submission");
-
-        assert!(cancelled.cancel().expect("cancel pending task"));
-        release.wait();
-        queue.join(1_000).expect("cancelled queue joins");
-        assert!(!ran.load(std::sync::atomic::Ordering::Acquire));
-        assert_eq!(cancelled.status(), CANCELLED);
-        queue.close(1_000).expect("close after cancellation");
-    }
-
-    #[test]
-    fn completed_tickets_do_not_consume_future_pending_capacity() {
-        let queue = Queue::new(1, 1).expect("valid queue");
-        for _ in 0..(bn_limits::dispatch_limits().pending_tickets_max + 8) {
-            let ticket = queue
-                .submit_with("Short".into(), |_ticket| {})
-                .expect("terminal ticket can be replaced");
-            ticket.wait(1_000).expect("short task completes");
-        }
-        queue.close(1_000).expect("close after capacity reuse");
-    }
-
-    #[test]
-    fn closing_ticket_preserves_terminal_failure_diagnostic() {
-        let queue = Queue::new(1, 1).expect("valid queue");
-        let ticket = queue
-            .submit_with("Failure".into(), |_ticket| panic!("diagnostic panic"))
-            .expect("failure task submission");
-        let _ = ticket.wait(1_000);
-        ticket.close();
-        assert_eq!(ticket.status(), FAILED);
-        assert!(matches!(
-            ticket.error(),
-            Some((1, message)) if message.contains("panic")
-        ));
-        queue.close(1_000).expect("close after failure");
-    }
-}
+#[path = "lib_tests.rs"]
+mod tests;

@@ -269,7 +269,7 @@ FUNCTION Randomness() AS VOID
     ELSE
         Check("RandomPassword length", FALSE)
     END IF
-    LET nonce AS Crypto.Bytes OR Error = Crypto.GenerateNonce(Crypto.ALG_AES_GCM_256)
+    LET nonce AS Crypto.Bytes OR Error = Crypto.GenerateNonce(Crypto.Alg.AES_256_GCM)
     IF nonce IS Crypto.Bytes THEN
         Check("GenerateNonce for AES-GCM is 12 bytes", nonce.Length() = 12)
     ELSE
@@ -392,10 +392,10 @@ FUNCTION RawAead() AS VOID
     LET aad AS Crypto.Bytes = Crypto.FromText("header")
     LET plain AS Crypto.Bytes = Crypto.FromText("payload")
 
-    LET aesKey AS Crypto.Key OR Error = Crypto.GenerateKey(Crypto.ALG_AES_GCM_256)
-    LET aesNonce AS Crypto.Bytes OR Error = Crypto.GenerateNonce(Crypto.ALG_AES_GCM_256)
+    LET aesKey AS Crypto.Key OR Error = Crypto.GenerateKey(Crypto.Alg.AES_256_GCM)
+    LET aesNonce AS Crypto.Bytes OR Error = Crypto.GenerateNonce(Crypto.Alg.AES_256_GCM)
     IF aesKey IS Crypto.Key AND aesNonce IS Crypto.Bytes THEN
-        Check("GenerateKey AES-256 is 32 bytes", aesKey.Length() = 32 AND aesKey.Algorithm() = Crypto.ALG_AES_GCM_256)
+        Check("GenerateKey AES-256 is 32 bytes", aesKey.Length() = 32 AND aesKey.Algorithm() = Crypto.Alg.AES_256_GCM)
         LET ct AS Crypto.Bytes OR Error = Crypto.SealAesGcm(aesKey, aesNonce, plain, aad)
         IF ct IS Crypto.Bytes THEN
             LET opened AS Crypto.Bytes OR Error = Crypto.OpenAesGcm(aesKey, aesNonce, ct, aad)
@@ -417,8 +417,8 @@ FUNCTION RawAead() AS VOID
         Check("GenerateKey AES-256 is 32 bytes", FALSE)
     END IF
 
-    LET chachaKey AS Crypto.Key OR Error = Crypto.GenerateKey(Crypto.ALG_CHACHA20_POLY1305)
-    LET chachaNonce AS Crypto.Bytes OR Error = Crypto.GenerateNonce(Crypto.ALG_CHACHA20_POLY1305)
+    LET chachaKey AS Crypto.Key OR Error = Crypto.GenerateKey(Crypto.Alg.CHACHA20_POLY1305)
+    LET chachaNonce AS Crypto.Bytes OR Error = Crypto.GenerateNonce(Crypto.Alg.CHACHA20_POLY1305)
     IF chachaKey IS Crypto.Key AND chachaNonce IS Crypto.Bytes THEN
         LET ct2 AS Crypto.Bytes OR Error = Crypto.SealChaCha20(chachaKey, chachaNonce, plain, aad)
         IF ct2 IS Crypto.Bytes THEN
@@ -433,7 +433,7 @@ FUNCTION RawAead() AS VOID
         END IF
         chachaKey.Zeroize()
         Check("Key.Zeroize leaves no material", chachaKey.Length() = 0)
-        Check("Key.Algorithm survives Zeroize", chachaKey.Algorithm() = Crypto.ALG_CHACHA20_POLY1305)
+        Check("Key.Algorithm survives Zeroize", chachaKey.Algorithm() = Crypto.Alg.CHACHA20_POLY1305)
         LET afterZeroize AS Crypto.Bytes OR Error = Crypto.SealChaCha20(chachaKey, chachaNonce, plain, aad)
         Check("A zeroized Key cannot seal", afterZeroize IS Error)
     ELSE
@@ -456,7 +456,7 @@ FUNCTION Macs() AS VOID
     Check("VerifyMac refuses other data", NOT Crypto.VerifyMac(key, Crypto.FromText("massage"), tag))
 
     // The same key through the raw Key API gives the same HMAC.
-    LET rawKey AS Crypto.Key OR Error = Crypto.ImportKey(raw, Crypto.ALG_HMAC_SHA256)
+    LET rawKey AS Crypto.Key OR Error = Crypto.ImportKey(raw, Crypto.Alg.HMAC_SHA256)
     IF rawKey IS Crypto.Key THEN
         LET hmac AS Crypto.Bytes = Crypto.HmacSha256(rawKey, data)
         Check("HmacSha256 equals Mac for the same key", hmac.ToHex() = tag.ToHex())
@@ -611,7 +611,7 @@ FUNCTION KeyPairs() AS VOID
     ELSE
         Check("An X25519 key cannot sign: WRONG_KEY_TYPE", FALSE)
     END IF
-    LET bad AS Crypto.KeyPair OR Error = Crypto.NewKeyPairFor(Crypto.ALG_AES_GCM_256)
+    LET bad AS Crypto.KeyPair OR Error = Crypto.NewKeyPairFor(Crypto.Alg.AES_256_GCM)
     IF bad IS Error THEN
         Check("NewKeyPairFor a symmetric id is UNSUPPORTED_ALGORITHM", bad.Code = Crypto.UNSUPPORTED_ALGORITHM)
     ELSE
@@ -680,7 +680,7 @@ FUNCTION RawSignatures() AS VOID
         Check("Ed25519 (RFC 8032 test 1)", FALSE)
         RETURN
     END IF
-    LET key AS Crypto.Key OR Error = Crypto.ImportKey(seed, Crypto.ALG_ED25519)
+    LET key AS Crypto.Key OR Error = Crypto.ImportKey(seed, Crypto.Alg.ED25519)
     IF key IS Error THEN
         Check("Ed25519 (RFC 8032 test 1)", FALSE)
         RETURN
@@ -701,7 +701,7 @@ FUNCTION RawSignatures() AS VOID
         Check("Ed25519PublicKey (RFC 8032 test 1)", FALSE)
     END IF
 
-    LET p256Key AS Crypto.Key OR Error = Crypto.GenerateKey(Crypto.ALG_ECDSA_P256)
+    LET p256Key AS Crypto.Key OR Error = Crypto.GenerateKey(Crypto.Alg.ECDSA_P256)
     IF p256Key IS Crypto.Key THEN
         LET p256Public AS Crypto.Bytes OR Error = Crypto.EcdsaP256PublicKey(p256Key)
         LET p256Sig AS Crypto.Bytes OR Error = Crypto.EcdsaP256Sign(p256Key, Crypto.FromText("abc"))
@@ -718,7 +718,7 @@ END FUNCTION
 
 // --- 13. Post-quantum: ML-KEM-768 and ML-DSA-65 -------------------------------
 FUNCTION PostQuantum() AS VOID
-    LET kemSeed AS Crypto.Key OR Error = Crypto.GenerateKey(Crypto.ALG_ML_KEM_768)
+    LET kemSeed AS Crypto.Key OR Error = Crypto.GenerateKey(Crypto.Alg.ML_KEM_768)
     IF kemSeed IS Crypto.Key THEN
         LET pair AS Crypto.Bytes OR Error = Crypto.MlKemKeypair(kemSeed)
         IF pair IS Crypto.Bytes THEN
@@ -726,7 +726,7 @@ FUNCTION PostQuantum() AS VOID
             LET kemPublic AS Crypto.Bytes OR Error = Crypto.Slice(pair, 0, 1184)
             LET kemSecret AS Crypto.Bytes OR Error = Crypto.Slice(pair, 1184, 64)
             IF kemPublic IS Crypto.Bytes AND kemSecret IS Crypto.Bytes THEN
-                LET decapKey AS Crypto.Key OR Error = Crypto.ImportKey(kemSecret, Crypto.ALG_ML_KEM_768)
+                LET decapKey AS Crypto.Key OR Error = Crypto.ImportKey(kemSecret, Crypto.Alg.ML_KEM_768)
                 LET sealed AS Crypto.Bytes OR Error = Crypto.MlKemEncapsulate(kemPublic)
                 IF decapKey IS Crypto.Key AND sealed IS Crypto.Bytes THEN
                     // ciphertext (1088 bytes) || shared secret (32 bytes)
@@ -767,7 +767,7 @@ FUNCTION PostQuantum() AS VOID
         Check("ML-KEM (768) both sides agree", FALSE)
     END IF
 
-    LET dsaSeed AS Crypto.Key OR Error = Crypto.GenerateKey(Crypto.ALG_ML_DSA_65)
+    LET dsaSeed AS Crypto.Key OR Error = Crypto.GenerateKey(Crypto.Alg.ML_DSA_65)
     IF dsaSeed IS Crypto.Key THEN
         LET dsaPair AS Crypto.Bytes OR Error = Crypto.MlDsaKeypair(dsaSeed)
         IF dsaPair IS Crypto.Bytes THEN
@@ -846,8 +846,8 @@ FUNCTION ErrorCodes() AS VOID
         Check("INVALID_ARGUMENT: RandomBytes(-1)", FALSE)
     END IF
 
-    LET key AS Crypto.Key OR Error = Crypto.GenerateKey(Crypto.ALG_CHACHA20_POLY1305)
-    LET nonce AS Crypto.Bytes OR Error = Crypto.GenerateNonce(Crypto.ALG_CHACHA20_POLY1305)
+    LET key AS Crypto.Key OR Error = Crypto.GenerateKey(Crypto.Alg.CHACHA20_POLY1305)
+    LET nonce AS Crypto.Bytes OR Error = Crypto.GenerateNonce(Crypto.Alg.CHACHA20_POLY1305)
     IF key IS Crypto.Key AND nonce IS Crypto.Bytes THEN
         LET sealed AS Crypto.Bytes OR Error = Crypto.SealChaCha20(key, nonce, Crypto.FromText("x"), Crypto.FromText("a"))
         IF sealed IS Crypto.Bytes THEN

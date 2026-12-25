@@ -1,8 +1,8 @@
-# BNFfi Standard Library (0.6)
+# BNFfi Standard Library (0.7)
 
 ## Status
 
-Accepted 0.6 standard module. Normative companion contract for foreign C function invocation.
+Accepted 0.7 standard module. Normative companion contract for foreign C function invocation.
 
 ```basic
 IMPORT BNFfi AS C
@@ -114,8 +114,10 @@ The `library` parameter is resolved as follows:
 3. **Platform Logical Name:** Any other string is formatted according to host conventions (`lib<name>.so` on Linux, `lib<name>.dylib` on macOS, `<name>.dll` on Windows).
 4. **Search Locations (in precedence order):**
    * Directories specified via `--ffi-path <dir>` (CLI flag on `bni run`, repeatable, ordered).
-   * Directories specified in the `BN_LIBRARY_PATH` environment variable (platform path separator, empty entries ignored).
+   * Directories listed in `host.libraries.ffi_paths` of `bnconfig.toml`, in every execution mode ([0.7.md](https://github.com/cquintella/BasicNext/blob/main/language/0.7/0.7.md), "C library directories").
    * Host operating system dynamic library loader search paths.
+
+The directories of native providers (`host.libraries.native_roots`) are never searched, and `BN_LIBRARY_PATH` is not read. (BDFL decision, 2026-12-23.)
 
 Libraries are loaded once per process and never unloaded. C library initializers (`__attribute__((constructor))` or `DllMain`) execute at load time on the first `C.Call`. Neither `bni check`, `bni lsp`, nor `bnc` ever load libraries.
 

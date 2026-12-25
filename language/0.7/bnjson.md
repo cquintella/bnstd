@@ -19,8 +19,7 @@ IMPORT BNJson AS Json
 LET value AS Json.Json OR Error = Json.Json.Parse("{\"ok\":true}")
 ```
 
-The Rust provider supplies parsing and serialization through the bounded
-`Json.Json` type:
+The `Json.Json` type provides bounded parsing and serialization:
 
 - `Parse(text)` returns `Error` (`PARSE_FAILED`) for malformed JSON, invalid
   UTF-8, trailing input, control characters, invalid surrogate pairs, nesting
@@ -47,6 +46,25 @@ must import it explicitly when they use JSON functionality.
 A `Set*` / `Append*` that would push a document past depth 64 returns `Error`
 **at that call**, not later at `Stringify`.
 
+### Numeric conversions, ordering and document budget
+
+(BDFL decision, 2026-12-20)
+
+An integer token without a fraction or exponent must fit signed INT64 or
+Parse returns PARSE_FAILED. Fractional and exponent tokens are finite FLOAT
+values. GetInteger and GetIntegerAt accept only stored integers. GetFloat
+and GetFloatAt also accept integers exactly representable as FLOAT. Other
+numeric projections return TYPE_MISMATCH. Stringify preserves the numeric
+category and integer precision. Object member order is unspecified.
+
+Each document has a logical budget of 16 MiB. Charge one byte per JSON
+value (including the root) plus the UTF-8 bytes of decoded keys and string
+contents. Count each occurrence in each snapshot independently of physical
+sharing. A replacement removes the old value's charge before testing the
+new total. Exceeding the budget returns LIMIT without changing either
+operand. This accounting does not estimate heap use or override core
+allocation stops.
+
 ## DOM members
 
 Accessors are typed so the result type is visible at the call site. There is
@@ -70,10 +88,12 @@ Integer values in DOM storage and accessors (`SetInteger`, `GetInteger`, `Append
 
 ### Move semantics
 
-`SetJson` / `SetJsonAt` / `AppendJson` **consume** the child handle. Using it
-afterwards is `USE_AFTER_RELEASE` under `bni` (a diagnostic, not an `Error`
-value). Duplication is only via `Clone`. `GetJson` / `GetJsonAt` do **not**
-consume the parent.
+`SetJson`, `SetJsonAt` and `AppendJson` consume the child handle when the
+insertion succeeds (BDFL decision, 2026-12-20). Subsequent use through any
+alias of that handle stops with `USE_AFTER_RELEASE` on every backend. If
+insertion returns an `Error`, the destination remains unchanged and the
+child and its aliases remain usable. Use `Clone` for an explicit copy.
+`GetJson` and `GetJsonAt` leave the parent usable.
 
 ## Errors (0.6.2)
 

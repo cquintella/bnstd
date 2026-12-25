@@ -4,6 +4,7 @@
 error.file_not_found.message = database file not found: {path}
 error.access_denied.message = database access denied: {msg}
 error.policy_denied.message = execution policy denied database operation: {msg}
+error.statement_policy = this statement requests an operation outside the connection's file policy
 error.corrupt.message = database corruption detected: {msg}
 error.busy.message = database is busy: {msg}
 error.locked.message = database table or lock conflict: {msg}
@@ -29,9 +30,16 @@ error.utf8 = text is not valid UTF-8: {detail}
 
 needle.syntax_error = syntax error
 needle.unrecognized_token = unrecognized token
+needle.incomplete_input = incomplete input
 needle.no_such_table = no such table
 needle.no_such_column = no such column
 needle.no_such_index = no such index
+needle.no_such_view = no such view
+needle.too_many_columns = too many columns
+needle.too_many_terms = too many terms
+needle.too_many_sql_variables = too many sql variables
+needle.expression_tree_too_large = expression tree is too large
+needle.statement_too_long = statement too long
 
 error.concurrent_mutation = database file identity changed concurrently during open
 error.path_traversal = directory traversal (..) and null bytes are not permitted
@@ -50,3 +58,41 @@ sql.begin_immediate = BEGIN IMMEDIATE;
 # Messages moved out of Rust source (text-literal gate).
 msg.bnsqlite_connection_retain = BNSqlite.Connection.Retain
 msg.query_length_too_large = a query result length of {length} is more than a DataFrame can hold
+
+# Binding 2 (bnsqlite.md, "Statement Class", "DataFrame Mapping").
+error.cell_type = column {column} holds a {cell} cell, which its DataFrame column type does not accept
+error.duplicate_column = the result column {column} appears more than once; rename one with AS
+error.row_limit = a query result holds more than {max} rows
+error.builder_state = a result column was built out of order
+error.policy_read_only = the file policy does not allow writing this database
+error.parameter_position = parameter position {position} is outside the statement's {count} parameters
+error.parameter_unbound = parameter {position} is not bound
+sql.commit = COMMIT;
+sql.rollback = ROLLBACK;
+error.policy_refused_read = the host file policy does not allow reading {path}
+error.policy_refused_write = the host file policy does not allow writing {path}
+error.symbolic_link = the database path is a symbolic link, which is not followed
+
+# Names and messages of the library boundary.
+class.connection = BNSqlite.Connection
+class.rows = BNSqlite.Rows
+class.statement = BNSqlite.Statement
+op.connection.begin = BNSqlite.Connection.Begin
+op.connection.close = BNSqlite.Connection.Close
+op.connection.commit = BNSqlite.Connection.Commit
+op.connection.exec = BNSqlite.Connection.Exec
+op.connection.prepare = BNSqlite.Connection.Prepare
+op.connection.query = BNSqlite.Connection.Query
+op.connection.rollback = BNSqlite.Connection.Rollback
+op.open = BNSqlite.Open
+op.open_existing = BNSqlite.OpenExisting
+op.open_read_only = BNSqlite.OpenReadOnly
+op.statement.bind_boolean = BNSqlite.Statement.BindBoolean
+op.statement.bind_float = BNSqlite.Statement.BindFloat
+op.statement.bind_int64 = BNSqlite.Statement.BindInt64
+op.statement.bind_integer = BNSqlite.Statement.BindInteger
+op.statement.bind_null = BNSqlite.Statement.BindNull
+op.statement.bind_string = BNSqlite.Statement.BindString
+op.statement.exec = BNSqlite.Statement.Exec
+op.statement.query = BNSqlite.Statement.Query
+op.statement.reset = BNSqlite.Statement.Reset

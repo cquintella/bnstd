@@ -7,6 +7,7 @@
 
 #![allow(clippy::missing_errors_doc)]
 
+use crate::catalog::generated::dispatch as txt;
 use std::time::{Duration, Instant};
 
 /// Why a `BNDispatch` operation failed.
@@ -25,10 +26,15 @@ pub enum DispatchFailure {
     Closed(&'static str),
     /// The queue already holds `pending` pending tickets.
     Saturated { pending: usize },
+    /// The handle names no live object of this program or task.
+    NoObject,
     /// The ticket was cancelled before it ran.
     Cancelled,
     /// The worker returned `Error` `code` with `message`.
     TaskFailed { code: i64, message: String },
+    /// The worker ended without returning: `cause` names the run-time
+    /// diagnostic that ended it.
+    Interrupted { cause: String },
     /// `Group.Leave` with the count at 0.
     GroupUnderflow,
     /// `Semaphore.Release` with all `permits` available.
@@ -37,26 +43,39 @@ pub enum DispatchFailure {
     NotOwner,
     /// A queue joined or closed from one of its own workers.
     SelfWait,
+    /// The live queues of the program would have more than `max` threads.
+    ThreadLimit { max: usize },
     /// The system cannot provide what the operation needs (`reason`).
     Unavailable(&'static str),
+    /// The worker executed `STOP` (0.7.md, "`STOP`"); `message` names the stop code.
+    Stopped { message: String },
 }
 
 impl DispatchFailure {
+    /// The job of the task panicked instead of returning.
+    #[must_use]
+    pub fn panicked() -> Self {
+        Self::Interrupted {
+            cause: txt::MSG_THE_TASK_PANICKED.into(),
+        }
+    }
+
     #[must_use]
     pub const fn code(&self) -> i32 {
         use crate::codes as dispatch;
         match self {
             Self::OutOfRange { .. } => dispatch::INVALID_ARGUMENT,
             Self::Timeout { .. } => dispatch::TIMEOUT,
-            Self::Closed(_) => dispatch::CLOSED,
+            Self::Closed(_) | Self::NoObject => dispatch::CLOSED,
             Self::Saturated { .. } => dispatch::SATURATED,
             Self::Cancelled => dispatch::CANCELLED,
-            Self::TaskFailed { .. } => dispatch::TASK_FAILED,
+            Self::TaskFailed { .. } | Self::Interrupted { .. } => dispatch::TASK_FAILED,
             Self::GroupUnderflow
             | Self::ReleaseWithEveryPermit { .. }
             | Self::NotOwner
             | Self::SelfWait => dispatch::INVALID_STATE,
-            Self::Unavailable(_) => dispatch::UNAVAILABLE,
+            Self::ThreadLimit { .. } | Self::Unavailable(_) => dispatch::UNAVAILABLE,
+            Self::Stopped { .. } => dispatch::STOPPED,
         }
     }
 
@@ -66,14 +85,24 @@ impl DispatchFailure {
             Self::OutOfRange { what, value, .. } => format!("cannot use {value} as the {what}"),
             Self::Timeout { ms } => format!("timed out after {ms} ms"),
             Self::Closed(what) => format!("the {what} is closed"),
+            Self::NoObject => txt::MSG_THE_OBJECT_IS_CLOSED.into(),
             Self::Saturated { .. } => "cannot submit the task".into(),
             Self::Cancelled => "the task was cancelled".into(),
-            Self::TaskFailed { .. } => "the task failed".into(),
+            Self::TaskFailed { .. } | Self::Interrupted { .. } => "the task failed".into(),
             Self::GroupUnderflow => "cannot leave the group".into(),
             Self::ReleaseWithEveryPermit { .. } => "cannot release the semaphore".into(),
             Self::NotOwner => "cannot unlock the mutex".into(),
             Self::SelfWait => "cannot wait for the queue from its own worker".into(),
-            Self::Unavailable(_) => "the operation is not available".into(),
+            Self::ThreadLimit { .. } | Self::Unavailable(_) => {
+                "the operation is not available".into()
+            }
+            Self::Stopped { message } => {
+                if message.is_empty() {
+                    txt::MSG_THE_TASK_STOPPED.into()
+                } else {
+                    message.clone()
+                }
+            }
         }
     }
 
@@ -86,6 +115,7 @@ impl DispatchFailure {
             Self::Timeout { .. } => "the operation did not complete within its timeout".into(),
             Self::Closed("queue") => "a closed queue accepts no more work".into(),
             Self::Closed(what) => format!("the {what} was closed by Close"),
+            Self::NoObject => txt::MSG_THE_HANDLE_NAMES_NO_LIVE_OBJECT_HERE.into(),
             Self::Saturated { pending } => {
                 format!("the queue already holds {pending} pending tickets")
             }
@@ -93,6 +123,7 @@ impl DispatchFailure {
             Self::TaskFailed { code, message } => {
                 format!("the worker returned Error {code}: {message}")
             }
+            Self::Interrupted { cause } => cause.clone(),
             Self::GroupUnderflow => {
                 "the group count is already 0: each Leave needs an Enter".into()
             }
@@ -104,7 +135,9 @@ impl DispatchFailure {
             }
             Self::NotOwner => "only the task that locked the mutex can unlock it".into(),
             Self::SelfWait => "the worker would wait for itself".into(),
+            Self::ThreadLimit { max } => bn_catalog::format(txt::MSG_THREAD_LIMIT, &[("max", max)]),
             Self::Unavailable(reason) => (*reason).into(),
+            Self::Stopped { .. } => txt::MSG_THE_WORKER_EXECUTED_STOP.into(),
         }
     }
 }
@@ -124,7 +157,7 @@ pub fn deadline(timeout_ms: i128) -> Result<Instant, DispatchFailure> {
     Ok(Instant::now() + Duration::from_millis(u64::try_from(timeout_ms).unwrap_or_default()))
 }
 
-fn count(what: &'static str, value: i128, max: usize) -> Result<usize, DispatchFailure> {
+pub fn count(what: &'static str, value: i128, max: usize) -> Result<usize, DispatchFailure> {
     usize::try_from(value)
         .ok()
         .filter(|count| (1..=max).contains(count))
@@ -141,6 +174,22 @@ pub fn worker_count(value: i128) -> Result<usize, DispatchFailure> {
         "worker count",
         value,
         bn_limits::dispatch_limits().worker_count_max,
+    )
+}
+
+pub fn barrier_parties(value: i128) -> Result<usize, DispatchFailure> {
+    count(
+        txt::MSG_NUMBER_OF_BARRIER_PARTIES,
+        value,
+        bn_limits::dispatch_limits().worker_count_max,
+    )
+}
+
+pub fn semaphore_permits(value: i128) -> Result<usize, DispatchFailure> {
+    count(
+        txt::MSG_NUMBER_OF_SEMAPHORE_PERMITS,
+        value,
+        bn_limits::dispatch_limits().pending_tickets_max,
     )
 }
 

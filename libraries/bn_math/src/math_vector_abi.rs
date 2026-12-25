@@ -13,7 +13,7 @@
     reason = "C ABI callers own output slots"
 )]
 
-use bn_core_math::{LengthMismatch, Reduction, Statistic};
+use bn_core_math::{Element, LengthMismatch, Reduction, Statistic};
 use bn_provider_abi::abi_types::{BN_NULL_ARGUMENT, bn_ctx};
 use bn_provider_abi::host::{DIAG_VECTOR_LENGTH_MISMATCH, Outcome, export_or_na, record_stop};
 use bn_provider_abi::numeric::Typed;
@@ -84,6 +84,7 @@ pub extern "C" fn bn_math_mode(
     na: *mut u8,
 ) -> i32 {
     let body = move |ctx_ref: Option<&bn_ctx>| {
+        let ctx_ref = Some(ctx_ref.ok_or(BN_NULL_ARGUMENT)?);
         Ok(
             match statistic(ctx_ref, Statistic::Mode, (ptr, len, element))? {
                 Reduction::Float(value) => Some(value),
@@ -96,25 +97,25 @@ pub extern "C" fn bn_math_mode(
     unsafe { export_or_na(ctx, out, na, body) }
 }
 
-/// A reduction of the vector's `FLOAT` values read in place.
-#[allow(unsafe_code, reason = "C ABI: reads the host vector for one call")]
-fn floats_of(
-    (ptr, len, element): (*const u8, i32, i32),
-    reduction: impl FnOnce(Floats<'_>) -> f64,
-) -> Outcome<f64> {
-    // SAFETY: the host passes a readable vector for this call.
-    unsafe { read(ptr, len, element, |typed| Ok(reduction(Floats(typed)))) }
-}
-
 status_export!(bn_math_sum(ptr: *const u8, len: i32, element: i32) -> f64, |ctx| {
-    floats_of((ptr, len, element), |floats: Floats<'_>| {
-        bn_core_math::sum_values(floats)
-    })
+    // SAFETY: the host passes a readable vector for this call.
+    unsafe {
+        read(ptr, len, element, |typed| {
+            Ok(each_typed!(typed, elements => {
+                bn_core_math::sum_values(elements.map(Element::widen))
+            }))
+        })
+    }
 });
 status_export!(bn_math_product(ptr: *const u8, len: i32, element: i32) -> f64, |ctx| {
-    floats_of((ptr, len, element), |floats: Floats<'_>| {
-        bn_core_math::product_values(floats)
-    })
+    // SAFETY: the host passes a readable vector for this call.
+    unsafe {
+        read(ptr, len, element, |typed| {
+            Ok(each_typed!(typed, elements => {
+                bn_core_math::product_values(elements.map(Element::widen))
+            }))
+        })
+    }
 });
 
 /// `Quantile` of the vector at `probability`, R type 7 (`bnmath.md`).
@@ -134,20 +135,34 @@ status_export!(
 );
 
 /// A statistic of two vectors read in place; their lengths must agree.
+/// Fast-paths the common `Float64 × Float64` case to eliminate per-element enum
+/// dispatch inside the inner loop.
 #[allow(unsafe_code, reason = "C ABI: reads two host vectors for one call")]
-fn association<F>(
+fn association(
     ctx: Option<&bn_ctx>,
-    statistic: F,
+    kind: AssociationKind,
     x: (*const u8, i32, i32),
     y: (*const u8, i32, i32),
-) -> Outcome<f64>
-where
-    F: FnOnce(Floats<'_>, Floats<'_>) -> Result<f64, LengthMismatch>,
-{
+) -> Outcome<f64> {
     let pair = |x_typed: Typed<'_>| {
         let with_y = |y_typed: Typed<'_>| {
-            statistic(Floats(x_typed), Floats(y_typed))
-                .map_err(|LengthMismatch| record_stop(ctx, DIAG_VECTOR_LENGTH_MISMATCH))
+            let result = match (x_typed, y_typed) {
+                (Typed::Float64(xs), Typed::Float64(ys)) => match kind {
+                    AssociationKind::Covariance => bn_core_math::covariance_values(xs, ys),
+                    AssociationKind::Correlation => bn_core_math::correlation_values(xs, ys),
+                    AssociationKind::Dot => bn_core_math::dot_values(xs, ys),
+                },
+                (xs, ys) => match kind {
+                    AssociationKind::Covariance => {
+                        bn_core_math::covariance_values(Floats(xs), Floats(ys))
+                    }
+                    AssociationKind::Correlation => {
+                        bn_core_math::correlation_values(Floats(xs), Floats(ys))
+                    }
+                    AssociationKind::Dot => bn_core_math::dot_values(Floats(xs), Floats(ys)),
+                },
+            };
+            result.map_err(|LengthMismatch| record_stop(ctx, DIAG_VECTOR_LENGTH_MISMATCH))
         };
         // SAFETY: the host passes a readable vector for this call.
         unsafe { read(y.0, y.1, y.2, with_y) }
@@ -156,20 +171,15 @@ where
     unsafe { read(x.0, x.1, x.2, pair) }
 }
 
-fn covariance(x: Floats<'_>, y: Floats<'_>) -> Result<f64, LengthMismatch> {
-    bn_core_math::covariance_values(x, y)
-}
-
-fn correlation(x: Floats<'_>, y: Floats<'_>) -> Result<f64, LengthMismatch> {
-    bn_core_math::correlation_values(x, y)
-}
-
-fn dot(x: Floats<'_>, y: Floats<'_>) -> Result<f64, LengthMismatch> {
-    bn_core_math::dot_values(x, y)
+#[derive(Clone, Copy)]
+enum AssociationKind {
+    Covariance,
+    Correlation,
+    Dot,
 }
 
 macro_rules! association_export {
-    ($($export:ident => $statistic:ident;)*) => {$(
+    ($($export:ident => $kind:expr;)*) => {$(
         status_export!(
             $export(
                 x_ptr: *const u8,
@@ -179,13 +189,13 @@ macro_rules! association_export {
                 y_len: i32,
                 y_element: i32
             ) -> f64,
-            |ctx| association(ctx, $statistic, (x_ptr, x_len, x_element), (y_ptr, y_len, y_element))
+            |ctx| association(ctx, $kind, (x_ptr, x_len, x_element), (y_ptr, y_len, y_element))
         );
     )*};
 }
 
 association_export! {
-    bn_math_covariance => covariance;
-    bn_math_correlation => correlation;
-    bn_math_dot => dot;
+    bn_math_covariance => AssociationKind::Covariance;
+    bn_math_correlation => AssociationKind::Correlation;
+    bn_math_dot => AssociationKind::Dot;
 }

@@ -5,8 +5,10 @@
 
 //! Pure Rust core logic for Basic Next `BNFfi`.
 
+pub mod catalog;
 pub mod ffi;
 pub mod ffi_loader;
+mod load_once;
 
 #[cfg(test)]
 mod ffi_tests;

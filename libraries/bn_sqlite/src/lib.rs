@@ -1,44 +1,28 @@
-#![allow(clippy::not_unsafe_ptr_arg_deref)] // C ABI exports validate nullable out-pointers.
-#![allow(clippy::single_match_else)]
-#![allow(clippy::cast_precision_loss)]
-#![allow(clippy::missing_panics_doc)]
-#![allow(clippy::missing_errors_doc)]
-#![allow(clippy::must_use_candidate)]
 // Author: Carlos Quintella
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Basic Next `BNSqlite` standard library native runtime implementation.
+//! Isolated C ABI provider for `BNSqlite` on Basic Next ABI 0 (`binding 2`).
+//!
+//! At run time this crate depends only on `bn_core_sqlite` and
+//! `bn_provider_abi`, defining or importing zero `bn_rt_*` symbols.
+//! `Connection`, `Statement` and the module-private `Rows` are host ARC
+//! handles (`HOST.NativeHandle`); the file policy is the host's, asked
+//! through `path_authorize`, and the `DataFrame` of a query is built by
+//! `BNSqlite.bn` through the public `BNData` API.
 
-#![allow(
-    unreachable_pub,
-    clippy::allow_attributes_without_reason,
-    clippy::let_underscore_must_use,
-    clippy::string_slice,
-    clippy::expect_used,
-    clippy::panic,
-    reason = "DEC-55: native"
-)]
+use bn_provider_abi::abi_types;
 
-pub use bn_rt::*;
+mod handles;
+mod members;
+mod outcome;
 
-pub mod sqlite_abi;
-pub mod sqlite_error;
-pub use sqlite_abi::*;
+pub use abi_types::{bn_ctx, bn_host_v1, bn_library_info, bn_report};
+pub use handles::{
+    bn_sqlite_connection_destroy, bn_sqlite_rows_destroy, bn_sqlite_statement_destroy,
+};
+pub use members::*;
 
-/// Thunks generated from the BNSqlite descriptor by the core's shared
-/// generator: the calls `bni` makes into the exports above.
-pub mod thunks {
-    #![allow(unsafe_code, reason = "generated thunks for the exports of this crate")]
-    include!(concat!(env!("OUT_DIR"), "/sqlite_thunks.rs"));
-}
-
-/// The module name a program imports.
-pub const LIBRARY_NAME: &str = "BNSqlite";
-
-/// The descriptor path a host reports when a thunk does not match.
-pub const BINDING_PATH: &str = "modules/bn/BNSqlite.binding";
-
-/// The descriptor the thunks were generated from.
-pub const BINDING_TEXT: &str = include_str!("../../../modules/bn/BNSqlite.binding");
+include!(concat!(env!("OUT_DIR"), "/library_info.rs"));
+include!(concat!(env!("OUT_DIR"), "/signature_checks.rs"));

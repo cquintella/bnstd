@@ -8,7 +8,7 @@
 //! while waiting (moved from `bn_lib_web`; both backends use it).
 
 use super::ServerState;
-use super::server::StopPending;
+use super::server::{StopPending, locked};
 use crate::web_error::WebFailure;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 const DRAIN_RECHECK: Duration = Duration::from_millis(10);
 
 /// What a drain waits on: whatever it is waiting for (a connection, a handler
-/// task, a worker or the listener ending) calls [`DrainSignal::notify`]. The
+/// task or the listener ending) calls [`DrainSignal::notify`]. The
 /// generation counter means a notice sent between the drain's check and its
 /// wait is not lost.
 #[derive(Debug, Default)]
@@ -108,6 +108,35 @@ impl HandlerTasks {
     }
 }
 
+/// How far a server has gone in stopping. Each connection watches it and ends
+/// itself: a socket shut down from another thread does not wake the task that
+/// serves it on every system.
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+pub enum StopPhase {
+    #[default]
+    Serving,
+    /// `Stop` began: a connection writes the answers it owes, then ends.
+    Draining,
+    /// The time of `Stop` is over: every connection ends as it is.
+    Cutting,
+}
+
+/// Tells each connection of a server the [`StopPhase`].
+#[derive(Clone, Debug)]
+pub struct StopNotice(tokio::sync::watch::Receiver<StopPhase>);
+
+impl StopNotice {
+    pub(super) const fn new(phases: tokio::sync::watch::Receiver<StopPhase>) -> Self {
+        Self(phases)
+    }
+
+    /// Ends when the server reaches `phase`, or is gone.
+    pub async fn reached(mut self, phase: StopPhase) {
+        // An error says that the server is gone.
+        let _ = self.0.wait_for(|current| *current >= phase).await;
+    }
+}
+
 /// Calls [`DrainSignal::notify`] when dropped.
 #[derive(Debug)]
 pub struct DrainNotice(Arc<DrainSignal>);
@@ -119,7 +148,8 @@ impl Drop for DrainNotice {
 }
 
 /// Stops `state` and waits at most `timeout_ms` for its listener and
-/// connections; `close` also releases the server.
+/// connections; `close` also releases the server. The connections left at the
+/// deadline are cut.
 ///
 /// # Errors
 ///
@@ -131,14 +161,27 @@ pub fn drain_server(
     timeout_ms: i128,
     close: bool,
 ) -> Result<(), WebFailure> {
+    let drained = drain_within(state, timeout_ms, close);
+    if drained.is_err() {
+        let server = locked(state);
+        if server.is_stopping() {
+            server.cut_connections();
+        }
+    }
+    drained
+}
+
+fn drain_within(
+    state: &std::sync::Arc<std::sync::Mutex<ServerState>>,
+    timeout_ms: i128,
+    close: bool,
+) -> Result<(), WebFailure> {
     let timeout = std::time::Duration::from_millis(
         u64::try_from(timeout_ms).map_err(|_| super::server::stop_timeout_outside_bounds())?,
     );
     let deadline = std::time::Instant::now() + timeout;
     let (mut listener, signal) = {
-        let mut server = state
-            .lock()
-            .map_err(|_| WebFailure::ServerStateUnavailable)?;
+        let mut server = locked(state);
         server.begin_stop(timeout_ms)?;
         (server.take_listener(), server.drain_signal())
     };
@@ -146,20 +189,13 @@ pub fn drain_server(
         let seen = signal.generation();
         if handle.is_finished() {
             if handle.join().is_err() {
-                if let Ok(mut server) = state.lock() {
-                    server.mark_failed();
-                }
+                locked(state).mark_failed();
                 return Err(WebFailure::ListenerJoinFailed);
             }
             break;
         }
         if std::time::Instant::now() >= deadline {
-            let mut server = state
-                .lock()
-                .map_err(|_| WebFailure::ServerStateUnavailable)?;
-            server.install_listener(handle).map_err(|_| {
-                WebFailure::InvalidArgument("server listener is already installed".into())
-            })?;
+            locked(state).install_listener(handle);
             return Err(WebFailure::ListenerJoinTimeout);
         }
         signal.wait_for_change(seen, deadline);
@@ -168,38 +204,27 @@ pub fn drain_server(
     loop {
         let seen = signal.generation();
         let result = {
-            let mut server = state
-                .lock()
-                .map_err(|_| WebFailure::ServerStateUnavailable)?;
+            let mut server = locked(state);
             server.finish_stop()
         };
         match result {
             Ok(()) => {
-                let workers_finished = state
-                    .lock()
-                    .map_err(|_| WebFailure::ServerStateUnavailable)?
-                    .workers_finished();
-                if !workers_finished {
-                    if std::time::Instant::now() >= deadline {
-                        return Err(WebFailure::WorkerDrainTimeout);
+                let runtime = {
+                    let mut server = locked(state);
+                    if close {
+                        server.mark_closed();
                     }
-                    signal.wait_for_change(seen, deadline);
-                    continue;
-                }
-                if close {
-                    state
-                        .lock()
-                        .map_err(|_| WebFailure::ServerStateUnavailable)?
-                        .mark_closed();
-                }
+                    server.take_runtime()
+                };
+                // Its threads may still end a task that needs the state lock.
+                drop(runtime);
                 return Ok(());
             }
-            Err(StopPending::Connections) => {
+            Err(pending @ (StopPending::Connections | StopPending::Handlers)) => {
                 if std::time::Instant::now() >= deadline {
-                    return Err(StopPending::Connections.failure());
+                    return Err(pending.failure());
                 }
             }
-            Err(pending) => return Err(pending.failure()),
         }
         signal.wait_for_change(seen, deadline);
     }
@@ -217,21 +242,10 @@ mod tests {
     #[test]
     fn drain_server_times_out_without_holding_the_state_lock() {
         let state = Arc::new(Mutex::new(ServerState::new()));
-        let release = Arc::new(AtomicBool::new(false));
         {
             let mut server = state.lock().unwrap();
             server.start().unwrap();
             server.admit_connection().unwrap();
-        }
-        let worker_release = std::sync::Arc::clone(&release);
-        let worker = std::thread::spawn(move || {
-            while !worker_release.load(Ordering::Acquire) {
-                std::thread::yield_now();
-            }
-        });
-        {
-            let mut server = state.lock().unwrap();
-            server.track_connection_worker(worker);
         }
         let started = Instant::now();
         assert_eq!(
@@ -240,19 +254,8 @@ mod tests {
         );
         assert!(started.elapsed() < std::time::Duration::from_secs(1));
 
-        release.store(true, Ordering::Release);
         state.lock().unwrap().release_connection();
-        loop {
-            let finished = {
-                let mut server = state.lock().unwrap();
-                server.reap_finished_workers();
-                server.tracked_worker_count() == 0
-            };
-            if finished {
-                break;
-            }
-            std::thread::yield_now();
-        }
+        drain_server(&state, 1, false).unwrap();
     }
 
     #[test]
@@ -265,7 +268,7 @@ mod tests {
                 std::thread::yield_now();
             }
         });
-        state.lock().unwrap().install_listener(listener).unwrap();
+        state.lock().unwrap().install_listener(listener);
 
         assert_eq!(
             drain_server(&state, 1, false),
@@ -273,5 +276,50 @@ mod tests {
         );
         release.store(true, Ordering::Release);
         drain_server(&state, 1000, false).unwrap();
+    }
+
+    #[test]
+    fn drain_server_waits_for_active_handler_to_finish_before_deadline() {
+        let mut state = ServerState::new();
+        state.start().unwrap();
+        let tasks = state.active_handler_tasks();
+        tasks.begin();
+        let state = Arc::new(Mutex::new(state));
+
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(35));
+            tasks.end();
+        });
+
+        let started = Instant::now();
+        let outcome = drain_server(&state, 500, false);
+        releaser.join().unwrap();
+        assert!(
+            outcome.is_ok(),
+            "drain_server must wait for handler finishing before deadline: {outcome:?}"
+        );
+        assert!(
+            started.elapsed() >= std::time::Duration::from_millis(25),
+            "drain_server returned before active handler completed"
+        );
+    }
+
+    #[test]
+    fn drain_server_reports_timeout_only_after_deadline_with_stuck_handler() {
+        let mut state = ServerState::new();
+        state.start().unwrap();
+        let tasks = state.active_handler_tasks();
+        tasks.begin();
+        let state = Arc::new(Mutex::new(state));
+
+        let started = Instant::now();
+        let err = drain_server(&state, 50, false).unwrap_err();
+        assert_eq!(err.code(), crate::codes::TIMEOUT);
+        assert!(
+            started.elapsed() >= std::time::Duration::from_millis(40),
+            "drain_server gave up before deadline ({:?})",
+            started.elapsed()
+        );
+        tasks.end();
     }
 }

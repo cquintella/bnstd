@@ -71,10 +71,13 @@ EXPORT STRUCT Apache
     bytes AS INTEGER
     referrer AS STRING
     agent AS STRING
+    durationMs AS INTEGER
+    requestId AS STRING
+    headers AS STRING
 END STRUCT
 ```
 
-An unset field (`""`, `status <= 0`, or `bytes <= 0`) renders as `-` in Apache Combined Log Format.
+An unset field (`""`, `status <= 0`, or `bytes <= 0`) renders as `-` in Apache Combined Log Format. `durationMs`, `requestId` and `headers` never appear in an Apache line; a syslog record carries them as [access data](#access-data).
 
 ## Pure formatters
 
@@ -93,11 +96,11 @@ Each line has the form:
 <PRI>1 TIMESTAMP HOSTNAME APP-NAME - - - MSG
 ```
 
-- **`PRI`:** facility `user` (`1`) times `8` plus `level` clamped to `0..7` (`<8>`..`<15>`).
-- **`TIMESTAMP`:** valid canonical RFC 3339 timestamp without spaces (`T` separator at byte index 10, 4-digit year `0000..9999`, valid calendar date and time, `Z` or `±HH:MM` offset); otherwise `-`.
+- **`PRI`:** facility times `8` plus `level` clamped to `0..7`. The default facility is `user` (`1`), which gives `<8>` through `<15>`.
+- **`TIMESTAMP`:** valid RFC 5424 timestamp with an uppercase `T`, an uppercase `Z` or `±HH:MM` offset, a valid calendar date and time, and at most six fractional digits. Invalid inputs render as `-`.
 - **`HOSTNAME`:** `hostname` when 1 to 255 bytes of printable US-ASCII without spaces (`33..=126`); otherwise `-`.
 - **`APP-NAME`:** `appName` when 1 to 48 bytes of printable US-ASCII without spaces (`33..=126`); otherwise `-`.
-- **`PROCID`, `MSGID`, `STRUCTURED-DATA`:** always `-`.
+- **`PROCID`, `MSGID`, `STRUCTURED-DATA`:** `-` for ordinary records. See [Logging an Error](#logging-an-error) and [Access data](#access-data) for structured records.
 - **`MSG`:** `\n`, `\r`, and `\t` are replaced by a single space; any other control character (`0..=31`, `127`, or C1 `128..=159`) is replaced by `?`, ensuring every record is a single line with no trailing line terminator.
 
 ### `FORMAT_APACHE` (Apache Combined Log Format)
@@ -116,7 +119,7 @@ remote - - [dd/Mon/yyyy:HH:MM:SS +0000] "METHOD PATH PROTOCOL" status bytes "ref
 
 ### Line size limit
 
-Serialized lines are capped at `65,536` UTF-8 bytes, truncated safely on a Unicode scalar boundary so no formatter or destination allocates or transmits unbounded lines.
+Serialized lines are capped at `65,536` UTF-8 bytes, truncated at a Unicode scalar or escape boundary. Formatters stop emitting when the next scalar or escape would exceed the limit.
 
 ## `Logger` API
 
@@ -142,6 +145,8 @@ EXPORT CLASS Logger
     PUBLIC FUNCTION Debug(message AS STRING) AS VOID OR Error
     PUBLIC FUNCTION Access(request AS Apache) AS VOID OR Error
 
+    PUBLIC FUNCTION LogError(level AS INTEGER, failure AS Error) AS VOID OR Error
+    PUBLIC FUNCTION SetSyslogOptions(facility AS INTEGER, enterpriseNumber AS INTEGER, includeCause AS BOOLEAN) AS VOID OR Error
     PUBLIC FUNCTION SetLevel(minimum AS INTEGER) AS VOID
     PUBLIC FUNCTION Close() AS VOID OR Error
 
@@ -150,6 +155,24 @@ EXPORT CLASS Logger
     PUBLIC FUNCTION FilePath() AS STRING
 END CLASS
 ```
+
+### Logging an Error
+
+`LogError(level, failure)` writes `failure.Message` as the syslog message and uses the same filtering, destination and close behavior as `Log`. It is a no-op on Apache loggers. The MSGID joins the domain and decimal code with a dot. The domain portion replaces characters outside printable US-ASCII without spaces with underscores and is shortened to fit the 32-byte MSGID limit while preserving the code.
+
+`SetSyslogOptions(facility, enterpriseNumber, includeCause)` configures the logger (BDFL decision, 2026-12-21). Facility accepts `0..23` and applies to all syslog records from the logger. An enterprise number (PEN) greater than zero enables the private `[error@PEN ...]` element for `LogError`. PEN zero omits private structured data and is the default. Private parameters are `domain`, `code`, `operation` and, only when `includeCause` is true, `cause`. Cause is disabled by default. Invalid facility or a negative PEN returns a BNLog error with code 1 and operation `BNLog.Logger.SetSyslogOptions` and leaves the configuration intact.
+
+The private parameters replace control characters with `?` and escape `"`, `\\` and `]` with a backslash. Each encoded parameter value takes at most 1,024 UTF-8 bytes and ends on a complete scalar or escape. The record retains its valid structured header and uses the remaining record budget for the message. Error metadata comes from the caller and carries no claim about its provenance.
+
+### Access data
+
+`Access` on a syslog logger whose enterprise number (PEN) is greater than zero writes one private `[http@PEN ...]` element (BDFL decision, 2026-12-24). With PEN zero, or when no field below is set, the structured data is `-`. The parameters, in this order:
+
+- `duration_ms`: `durationMs` in decimal, when greater than zero;
+- `request_id`: `requestId`, when not empty;
+- `header`: one parameter for each nonempty line of `headers`, at most 32; the lines after them are not written. A line has the form `name: value` and lines are separated by a line feed.
+
+The values follow the encoding and the 1,024-byte limit of the parameters of `LogError`. `BNLog` writes what the caller gives: a caller omits a header whose value is a secret.
 
 ### Destinations
 
@@ -160,8 +183,8 @@ END CLASS
 
 ### Behavior and error propagation
 
-- **Pure-BN error model:** Basic Next 0.7 has no user-constructed `Error` (`NEW Error` is unavailable). File and network loggers propagate real `Error` values from `HOST.FileSystem` and `HOST.Net` (`FS.POLICY_DENIED`, `FS.IO_FAILED`, `FS.CLOSED`, `Net.POLICY_DENIED`, `Net.CONNECTION_REFUSED`, `Net.TIMEOUT`, `Net.CLOSED`, etc.).
+- **Error propagation:** File and network loggers propagate real `Error` values from `HOST.FileSystem` and `HOST.Net` (`FS.POLICY_DENIED`, `FS.IO_FAILED`, `FS.CLOSED`, `Net.POLICY_DENIED`, `Net.CONNECTION_REFUSED`, `Net.TIMEOUT`, `Net.CLOSED`, etc.).
 - **Level filtering:** `Log` and the level shorthands (`Emerg` .. `Debug`) emit when `clamped_level <= minimum`; `Access` emits when `Level.INFO <= minimum` (since the default minimum is `Level.INFO = 6`, `Access` emits by default).
-- **Format mismatch:** calling `Log` or a level shorthand (`Emerg` .. `Debug`) on a `FORMAT_APACHE` logger is a safe no-op (returns `VOID` without writing). Calling `Access` on a `FORMAT_SYSLOG` logger formats a syslog line at `Level.INFO` containing the Apache access summary (or on `FORMAT_APACHE` formats the Combined Log Format line).
+- **Format mismatch:** calling `Log` or a level shorthand (`Emerg` .. `Debug`) on a `FORMAT_APACHE` logger is a safe no-op (returns `VOID` without writing). Calling `Access` on a `FORMAT_SYSLOG` logger formats a syslog line at `Level.INFO` containing the Apache access summary and its [access data](#access-data) (or on `FORMAT_APACHE` formats the Combined Log Format line).
 - **`SetLevel(minimum)`:** clamps `minimum` to `0..7`.
 - **`Close()`:** idempotent. On a closed `ToPipe` logger, later writes are safe no-ops; on a closed `ToFile`, `ToSyslogUDP`, or `ToSyslogTCP` logger, later writes propagate the underlying `HOST.FileSystem` or `HOST.Net` `CLOSED` `Error` (and do not write).

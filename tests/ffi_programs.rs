@@ -26,6 +26,8 @@ use std::{
 mod support;
 use support::{TestDir, bni, compile_native, run};
 
+const MACOS_C_LIBRARY: &str = "libSystem.B.dylib";
+
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(30);
 
 fn shared_library_filename_for_os(base_name: &str, target_os: &str) -> String {
@@ -73,6 +75,13 @@ fn manifest_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
+/// A configuration whose C library directory is `directory`.
+fn ffi_configuration(directory: &TestDir) -> PathBuf {
+    let path = directory.join("bnconfig.toml");
+    std::fs::write(&path, "[host.libraries]\nffi_paths = [\".\"]\n").expect("write configuration");
+    path
+}
+
 #[test]
 fn ffi_full_suite_parity_on_both_backends() {
     let root = manifest_dir();
@@ -106,7 +115,7 @@ fn ffi_full_suite_parity_on_both_backends() {
     // 2. Compile and run under native compiler (bnc)
     let native_bin = compile_native(&bn_source, &temp_dir);
     let mut native_cmd = Command::new(&native_bin);
-    native_cmd.env("BN_LIBRARY_PATH", temp_dir.path());
+    native_cmd.env("BN_HOST_CONFIG", ffi_configuration(&temp_dir));
     let bnc_out = run(&mut native_cmd, None, PROCESS_TIMEOUT).expect("run compiled native binary");
     assert!(
         bnc_out.status.success(),
@@ -131,7 +140,15 @@ fn ffi_full_suite_parity_on_both_backends() {
 fn ffi_strlen_system_library_parity() {
     let root = manifest_dir();
     let temp_dir = TestDir::new("bnffi-strlen").expect("create test dir");
-    let bn_source = root.join("tests/ffi/test_strlen.bn");
+    // The program names the C library of macOS; each system has its own.
+    let program = fs::read_to_string(root.join("tests/ffi/test_strlen.bn"))
+        .expect("read test_strlen.bn")
+        .replace(
+            MACOS_C_LIBRARY,
+            bn_core_ffi::ffi_loader::system_c_library_name(),
+        );
+    let bn_source = temp_dir.join("test_strlen.bn");
+    fs::write(&bn_source, program).expect("write test_strlen.bn");
 
     // 1. bni run
     let mut bni_cmd = bni();
@@ -253,7 +270,7 @@ END FUNCTION
 
     let native_bin = compile_native(&file, &temp_dir);
     let mut native_cmd = Command::new(&native_bin);
-    native_cmd.env("BN_LIBRARY_PATH", temp_dir.path());
+    native_cmd.env("BN_HOST_CONFIG", ffi_configuration(&temp_dir));
     let bnc_out = run(&mut native_cmd, None, PROCESS_TIMEOUT).expect("run bnc");
     assert!(
         bnc_out.status.success(),

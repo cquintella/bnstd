@@ -7,23 +7,30 @@
 //! thread-local `bn_report` error reporting, and [`HostSink`] implementation
 //! for `BNLog` (both `staticlib` and `cdylib`).
 
+use crate::catalog::generated::provider as txt;
 use std::cell::RefCell;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::mem::{offset_of, size_of};
 use std::ptr;
 
 use crate::abi_types::{
-    ABI_VERSION, BN_NULL_ARGUMENT, BN_OK, BN_PANICKED, BN_STOP, BnArcRegister, BnArcRelease,
-    BnArcResolve, BnLibraryDestructor, BnStringBytes, BnStringNew, BnStringRelease,
-    HOST_STRING_MAX_BYTES, bn_ctx, bn_host_v1, host_table_has_slot,
+    ABI_VERSION, BN_NULL_ARGUMENT, BN_OK, BN_PANICKED, BN_STOP, BnAllows, BnArcRegister,
+    BnArcRelease, BnArcResolve, BnArcRetain, BnCopyAtEnd, BnCopyEndAction, BnFfiPath,
+    BnLibraryDestructor, BnProgramDirectory, BnSocketRelease, BnSocketReserve, BnStringBytes,
+    BnStringNew, BnStringRelease, HOST_STRING_MAX_BYTES, bn_ctx, bn_host_v1, host_table_has_slot,
+};
+use crate::host_slots::{
+    SLOT_ALLOWS, SLOT_ARC_REGISTER, SLOT_ARC_RELEASE, SLOT_ARC_RESOLVE, SLOT_ARC_RETAIN,
+    SLOT_COPY_AT_END, SLOT_FFI_PATH, SLOT_PROGRAM_DIRECTORY, SLOT_SOCKET_RELEASE,
+    SLOT_STRING_BYTES, SLOT_STRING_NEW, SLOT_STRING_RELEASE,
 };
 
-pub const DIAG_ALLOCATION_TOO_LARGE: &CStr = c"ALLOCATION_TOO_LARGE";
-pub const DIAG_FORMAT_OUT_OF_RANGE: &CStr = c"FORMAT_OUT_OF_RANGE";
-pub const DIAG_INDEX_OUT_OF_BOUNDS: &CStr = c"INDEX_OUT_OF_BOUNDS";
-pub const DIAG_LIBRARY_CONTRACT_BROKEN: &CStr = c"LIBRARY_CONTRACT_BROKEN";
-pub const DIAG_NUMERIC_OVERFLOW: &CStr = c"NUMERIC_OVERFLOW";
-pub const DIAG_VECTOR_LENGTH_MISMATCH: &CStr = c"VECTOR_LENGTH_MISMATCH";
+pub const DIAG_ALLOCATION_TOO_LARGE: &CStr = crate::c_text!(txt::DIAG_ALLOCATION_TOO_LARGE);
+pub const DIAG_FORMAT_OUT_OF_RANGE: &CStr = crate::c_text!(txt::DIAG_FORMAT_OUT_OF_RANGE);
+pub const DIAG_INDEX_OUT_OF_BOUNDS: &CStr = crate::c_text!(txt::DIAG_INDEX_OUT_OF_BOUNDS);
+pub const DIAG_LIBRARY_CONTRACT_BROKEN: &CStr = crate::c_text!(txt::DIAG_LIBRARY_CONTRACT_BROKEN);
+pub const DIAG_NUMERIC_OVERFLOW: &CStr = crate::c_text!(txt::DIAG_NUMERIC_OVERFLOW);
+pub const DIAG_VECTOR_LENGTH_MISMATCH: &CStr = crate::c_text!(txt::DIAG_VECTOR_LENGTH_MISMATCH);
 const EMPTY_CSTR: &CStr = c"";
 
 /// Runs the body of an `extern "C"` export and returns its status; a panic
@@ -64,14 +71,6 @@ pub unsafe fn write_handle_out(out: *mut u64, handle: u64) -> bool {
     true
 }
 
-const SLOT_ARC_REGISTER: usize = offset_of!(bn_host_v1, arc_register) + size_of::<BnArcRegister>();
-const SLOT_ARC_RESOLVE: usize = offset_of!(bn_host_v1, arc_resolve) + size_of::<BnArcResolve>();
-const SLOT_ARC_RELEASE: usize = offset_of!(bn_host_v1, arc_release) + size_of::<BnArcRelease>();
-const SLOT_STRING_BYTES: usize = offset_of!(bn_host_v1, string_bytes) + size_of::<BnStringBytes>();
-const SLOT_STRING_NEW: usize = offset_of!(bn_host_v1, string_new) + size_of::<BnStringNew>();
-const SLOT_STRING_RELEASE: usize =
-    offset_of!(bn_host_v1, string_release) + size_of::<BnStringRelease>();
-
 /// Validated non-null raw host table pointer and opaque host context for one
 /// ABI call. Keeping `host` as a raw pointer avoids materializing `&bn_host_v1`
 /// past `host.size`.
@@ -88,6 +87,14 @@ const MAX_REPORT_PAYLOAD_BYTES: usize = 4095;
 
 /// Validates `ctx` alignment, `abi_version`, and declared `size` via raw
 /// header reads before forming `&bn_ctx`.
+///
+/// # Safety
+///
+/// `ctx`, when non-null and aligned, must be readable for its 8-byte header
+/// (`abi_version`, `size`), and, when that header is valid, for the `size`
+/// bytes it declares for the whole lifetime `'a` the caller picks: the host
+/// keeps the context alive for one native call, and only
+/// [`with_validated_ctx`] calls this, scoping `'a` to that call.
 #[allow(
     unsafe_code,
     reason = "C ABI: validates bn_ctx header fields via raw pointer before dereferencing"
@@ -176,7 +183,8 @@ pub unsafe fn read_host_slot<F: Copy>(host: *const bn_host_v1, byte_offset: usiz
     const {
         assert!(
             size_of::<F>() == size_of::<*const c_void>(),
-            "host slot must be pointer-sized"
+            "{}",
+            txt::CHECK_SLOT_SIZE
         );
     }
     // SAFETY: caller verified `byte_offset + size_of::<F>()` is within `host`.
@@ -188,6 +196,26 @@ pub unsafe fn read_host_slot<F: Copy>(host: *const bn_host_v1, byte_offset: usiz
     }
     // SAFETY: `raw` is non-null and `slot_bytes` is aligned and readable for `F`.
     Some(unsafe { slot_bytes.cast::<F>().read() })
+}
+
+/// Checks whether the live host policy allows `capability` (e.g. `c"dispatch"`).
+/// Fails closed (`false`) if the host table is missing or its `allows` slot is NULL.
+#[allow(
+    unsafe_code,
+    reason = "C ABI: reads validated allows slot from bn_host_v1"
+)]
+#[must_use]
+pub fn host_allows(ctx: &bn_ctx, capability: &CStr) -> bool {
+    let Some(view) = host_view(ctx, SLOT_ALLOWS) else {
+        return false;
+    };
+    // SAFETY: `host_view` verified `allows` is within `view.host_size`.
+    let Some(allows) =
+        (unsafe { read_host_slot::<BnAllows>(view.host, offset_of!(bn_host_v1, allows)) })
+    else {
+        return false;
+    };
+    allows(view.host_context, capability.as_ptr()) == BN_OK
 }
 
 /// Failure while reading a host-owned string.
@@ -301,6 +329,30 @@ pub fn register_arc_payload<T>(
     Some(handle)
 }
 
+/// Adds one strong reference to the live host object `handle`. `false` when
+/// the object is no longer alive or the host has no such slot. The caller
+/// gives the reference back with [`release_arc_handle`].
+#[allow(
+    unsafe_code,
+    reason = "C ABI: reads validated arc_retain slot to keep a host object alive"
+)]
+#[must_use]
+pub fn retain_arc_handle(ctx: &bn_ctx, handle: u64) -> bool {
+    if handle == 0 {
+        return false;
+    }
+    let Some(view) = host_view(ctx, SLOT_ARC_RETAIN) else {
+        return false;
+    };
+    // SAFETY: `host_view` verified `host` is aligned and covers `SLOT_ARC_RETAIN`.
+    let Some(arc_retain): Option<BnArcRetain> =
+        (unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, arc_retain)) })
+    else {
+        return false;
+    };
+    arc_retain(view.host_context, handle) == BN_OK
+}
+
 /// Releases an ARC handle registered via [`register_arc_payload`] on cleanup
 /// paths so no handle or boxed payload can leak.
 #[allow(
@@ -358,9 +410,13 @@ pub fn destroy_arc_payload<T>(payload: *mut c_void) {
     if typed.is_null() || !typed.is_aligned() {
         return;
     }
-    // SAFETY: `payload` came from `Box::into_raw` in `register_arc_payload`,
-    // is non-null and aligned, and the host ARC invokes the destructor at most once.
-    drop(unsafe { Box::from_raw(typed) });
+    drop(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+        || {
+            // SAFETY: `payload` came from `Box::into_raw` in `register_arc_payload`,
+            // is non-null and aligned, and the host ARC invokes the destructor at most once.
+            drop(unsafe { Box::from_raw(typed) });
+        },
+    )));
 }
 
 // ---------------------------------------------------------------------------
@@ -368,6 +424,7 @@ pub fn destroy_arc_payload<T>(payload: *mut c_void) {
 // ---------------------------------------------------------------------------
 
 struct OwnedReport {
+    domain: Option<CString>,
     operation: CString,
     message: CString,
     cause: CString,
@@ -411,6 +468,7 @@ pub fn clear_report(ctx: Option<&bn_ctx>) {
             slot.operation = ptr::null_mut();
             slot.message = ptr::null_mut();
             slot.cause = ptr::null_mut();
+            slot.domain = ptr::null_mut();
         }
     }
     if LAST_REPORT
@@ -425,16 +483,42 @@ pub fn clear_report(ctx: Option<&bn_ctx>) {
     }
 }
 
-/// Records an error code and its three texts into `(*ctx).report` backed by
-/// this thread's [`LAST_REPORT`] storage. Never panics, even during TLS
-/// teardown or reentrant borrow.
+/// Records a failure of the library itself: its code and three texts. The host
+/// supplies the domain.
+#[must_use]
+pub fn record_error(
+    ctx: Option<&bn_ctx>,
+    code: i32,
+    operation: &str,
+    message: &str,
+    cause: &str,
+) -> i32 {
+    write_report(ctx, None, code, operation, message, cause)
+}
+
+/// Records an `Error` the library received and gives back unchanged, with the
+/// domain it already has (`error.md`, "Canonical domains").
+#[must_use]
+pub fn record_forwarded_error(
+    ctx: Option<&bn_ctx>,
+    domain: &str,
+    code: i32,
+    operation: &str,
+    message: &str,
+    cause: &str,
+) -> i32 {
+    write_report(ctx, Some(domain), code, operation, message, cause)
+}
+
+/// Writes `(*ctx).report`, backed by this thread's [`LAST_REPORT`] storage.
+/// Never panics, even during TLS teardown or reentrant borrow.
 #[allow(
     unsafe_code,
     reason = "C ABI: writes thread-local CString pointers into validated host bn_report"
 )]
-#[must_use]
-pub fn record_error(
+fn write_report(
     ctx: Option<&bn_ctx>,
+    domain: Option<&str>,
     code: i32,
     operation: &str,
     message: &str,
@@ -444,6 +528,7 @@ pub fn record_error(
         let report = ctx_ref.report;
         if !report.is_null() && report.is_aligned() {
             let owned = OwnedReport {
+                domain: domain.map(to_cstring_sanitized),
                 operation: to_cstring_sanitized(operation),
                 message: to_cstring_sanitized(message),
                 cause: to_cstring_sanitized(cause),
@@ -458,6 +543,10 @@ pub fn record_error(
                         slot.operation = stored.operation.as_ptr().cast_mut();
                         slot.message = stored.message.as_ptr().cast_mut();
                         slot.cause = stored.cause.as_ptr().cast_mut();
+                        slot.domain = stored
+                            .domain
+                            .as_ref()
+                            .map_or(ptr::null_mut(), |domain| domain.as_ptr().cast_mut());
                     }
                 })
                 .is_err()
@@ -529,6 +618,139 @@ pub fn release_host_string(ctx: &bn_ctx, value: *mut c_char) {
     let _ = release(view.host_context, value);
 }
 
+/// The host function that releases a `STRING`, kept past the call that gave
+/// `ctx`: a `STRING` may be released on any thread and with a null host
+/// context (`value-memory-abi.md`, "Library strings").
+#[derive(Clone, Copy, Debug)]
+pub struct StringRelease(BnStringRelease);
+
+impl StringRelease {
+    #[allow(unsafe_code, reason = "C ABI: reads a validated string_release slot")]
+    #[must_use]
+    pub fn of(ctx: &bn_ctx) -> Option<Self> {
+        let view = host_view(ctx, SLOT_STRING_RELEASE)?;
+        // SAFETY: the validated table covers the string_release slot.
+        unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, string_release)) }.map(Self)
+    }
+
+    /// Gives back one reference to `value`; null is accepted.
+    pub fn release(self, value: *mut c_char) {
+        if !value.is_null() {
+            let _ = (self.0)(ptr::null_mut(), value);
+        }
+    }
+}
+
+/// The id of the module copy that makes this call: the same for every call of
+/// one task, handler or program, and of no other. `None` from a host that
+/// gives none.
+#[must_use]
+pub fn module_copy(ctx: &bn_ctx) -> Option<u64> {
+    let id = u64::try_from(ctx.copy.addr()).ok()?;
+    (id != 0).then_some(id)
+}
+
+/// Runs `action(data)` when the module copy of this call ends; `false` when
+/// the host cannot promise it.
+#[allow(
+    unsafe_code,
+    reason = "C ABI: invokes a validated host copy_at_end slot"
+)]
+#[must_use]
+pub fn at_copy_end(ctx: &bn_ctx, action: BnCopyEndAction, data: u64) -> bool {
+    let Some(view) = host_view(ctx, SLOT_COPY_AT_END) else {
+        return false;
+    };
+    // SAFETY: `host_view` verified `host` is aligned and covers `SLOT_COPY_AT_END`.
+    let slot: Option<BnCopyAtEnd> =
+        unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, copy_at_end)) };
+    slot.is_some_and(|slot| slot(view.host_context, Some(action), data) == BN_OK)
+}
+
+/// The directory of the program (`bn_host_v1::program_directory`):
+/// `Some(None)` for a program with no file, `None` when the host cannot name it.
+#[allow(
+    unsafe_code,
+    reason = "C ABI: invokes a validated host program_directory slot"
+)]
+#[must_use]
+pub fn program_directory(ctx: &bn_ctx) -> Option<Option<std::path::PathBuf>> {
+    let view = host_view(ctx, SLOT_PROGRAM_DIRECTORY)?;
+    // SAFETY: `host_view` verified `host` is aligned and covers `SLOT_PROGRAM_DIRECTORY`.
+    let slot: BnProgramDirectory =
+        unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, program_directory)) }?;
+    let mut text: *mut c_char = ptr::null_mut();
+    if slot(view.host_context, &raw mut text) != BN_OK {
+        return None;
+    }
+    let directory = read_host_string(ctx, text).map(std::path::PathBuf::from);
+    release_host_string(ctx, text);
+    directory.map(|path| (!path.as_os_str().is_empty()).then_some(path))
+}
+
+/// The places of the process's socket quota (`socket_reserve` and
+/// `socket_release`), which outlive the call that gives them.
+#[derive(Clone, Copy, Debug)]
+pub struct SocketQuota {
+    reserve: BnSocketReserve,
+    release: BnSocketRelease,
+}
+
+impl SocketQuota {
+    /// `None` from a host without the slots.
+    #[allow(unsafe_code, reason = "C ABI: reads validated host socket quota slots")]
+    #[must_use]
+    pub fn of(ctx: &bn_ctx) -> Option<Self> {
+        let view = host_view(ctx, SLOT_SOCKET_RELEASE)?;
+        // SAFETY: `host_view` verified `host` is aligned and covers
+        // `SLOT_SOCKET_RELEASE`, past `socket_reserve`.
+        let reserve = unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, socket_reserve)) }?;
+        // SAFETY: as above.
+        let release = unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, socket_release)) }?;
+        Some(Self { reserve, release })
+    }
+
+    /// Takes a place; `false` when none is free.
+    #[must_use]
+    pub fn reserve(self) -> bool {
+        (self.reserve)(ptr::null_mut()) == BN_OK
+    }
+
+    /// Gives a place back.
+    pub fn release(self) {
+        let _ = (self.release)(ptr::null_mut());
+    }
+}
+
+/// The directories in which a library that loads C shared objects by name
+/// searches, in order (`bn_host_v1::ffi_path`). A host without the slot has
+/// none; `None` when the host cannot give one of them.
+#[allow(unsafe_code, reason = "C ABI: invokes a validated host ffi_path slot")]
+#[must_use]
+pub fn ffi_search_paths(ctx: &bn_ctx) -> Option<Vec<std::path::PathBuf>> {
+    let Some(view) = host_view(ctx, SLOT_FFI_PATH) else {
+        return Some(Vec::new());
+    };
+    // SAFETY: `host_view` verified `host` is aligned and covers `SLOT_FFI_PATH`.
+    let ffi_path: BnFfiPath =
+        unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, ffi_path)) }?;
+    let mut directories = Vec::new();
+    for index in 0..=u32::MAX {
+        let mut text: *mut c_char = ptr::null_mut();
+        if ffi_path(view.host_context, index, &raw mut text) != BN_OK {
+            return None;
+        }
+        let directory = read_host_string(ctx, text).map(std::path::PathBuf::from);
+        release_host_string(ctx, text);
+        let directory = directory?;
+        if directory.as_os_str().is_empty() {
+            break;
+        }
+        directories.push(directory);
+    }
+    Some(directories)
+}
+
 /// Records a `BN_STOP` diagnostic directly in `(*ctx).report` using static C
 /// string pointers so both `staticlib` and `cdylib` work without cross-binary
 /// report tables or memory leaks.
@@ -547,6 +769,7 @@ pub fn record_stop(ctx: Option<&bn_ctx>, diag_code: &'static CStr) -> i32 {
             slot.operation = EMPTY_CSTR.as_ptr().cast_mut();
             slot.message = diag_code.as_ptr().cast_mut();
             slot.cause = EMPTY_CSTR.as_ptr().cast_mut();
+            slot.domain = ptr::null_mut();
         }
     }
     BN_STOP
@@ -638,6 +861,26 @@ pub unsafe fn export_status(
     })
 }
 
+/// The protocol of an export with no result and no status (a `VOID` member
+/// without `OR Error` or a `stop` record, which cannot fail): the context
+/// validated and `body` run with panics contained. The member returns
+/// nothing, so the host reads no status and no report.
+///
+/// # Safety
+///
+/// `ctx` must be null or point to a `bn_ctx` readable for this call.
+#[allow(unsafe_code, reason = "C ABI: the shared export protocol")]
+pub unsafe fn export_void(
+    ctx: *const bn_ctx,
+    body: impl FnOnce(Option<&bn_ctx>) + std::panic::UnwindSafe,
+) {
+    let _ = guarded(|| {
+        // SAFETY: the caller makes `ctx` readable for this call.
+        unsafe { with_validated_ctx(ctx, body) };
+        BN_OK
+    });
+}
+
 /// The `NA` flag of a `T OR NA` result that carries `NA`.
 const NA_FLAG_SET: u8 = 1;
 
@@ -700,4 +943,53 @@ pub unsafe fn export_or_na<T: Copy + Default + std::panic::RefUnwindSafe>(
 ) -> i32 {
     // SAFETY: the caller upholds `export_or_na_with`'s contract.
     unsafe { export_or_na_with(ctx, out, na, T::default(), body) }
+}
+
+#[cfg(test)]
+#[allow(
+    unsafe_code,
+    reason = "test constructs zeroed bn_host_v1 and reads static CStr capability names"
+)]
+mod tests {
+    use super::*;
+
+    extern "C" fn allow_only_filesystem(_host: *mut c_void, capability: *const c_char) -> i32 {
+        if capability.is_null() {
+            return 1;
+        }
+        // SAFETY: test passes static NUL-terminated C strings.
+        let name = unsafe { CStr::from_ptr(capability) };
+        if name == c"FileSystem" { BN_OK } else { 1 }
+    }
+
+    #[test]
+    fn host_allows_treats_bn_ok_as_granted_and_nonzero_or_null_as_denied() {
+        let mut raw = std::mem::MaybeUninit::<bn_host_v1>::zeroed();
+        let host_ptr = raw.as_mut_ptr();
+        let header_ptr = host_ptr.cast::<u32>();
+        // SAFETY: `raw` is properly aligned for `bn_host_v1` and writable for its header.
+        unsafe { header_ptr.write(ABI_VERSION) };
+        // SAFETY: offset 1 (`u32`) is the `size` field inside `bn_host_v1`.
+        let size_ptr = unsafe { header_ptr.add(1) };
+        // SAFETY: `size_ptr` is aligned and writable inside `raw`.
+        unsafe { size_ptr.write(u32::try_from(size_of::<bn_host_v1>()).unwrap_or(0)) };
+
+        let ctx = bn_ctx {
+            abi_version: ABI_VERSION,
+            size: u32::try_from(size_of::<bn_ctx>()).unwrap_or(0),
+            host: raw.as_ptr(),
+            host_context: ptr::null_mut(),
+            copy: ptr::null_mut(),
+            report: ptr::null_mut(),
+        };
+        assert!(!host_allows(&ctx, c"FileSystem"));
+
+        // SAFETY: `allows` is a valid field offset of `bn_host_v1`.
+        let allows_slot = unsafe { &raw mut (*host_ptr).allows };
+        // SAFETY: `allows_slot` points to the aligned `allows` slot inside `raw`.
+        unsafe { allows_slot.write(allow_only_filesystem) };
+        assert!(host_allows(&ctx, c"FileSystem"));
+        assert!(!host_allows(&ctx, c"Console"));
+        assert!(!host_allows(&ctx, c"dispatch"));
+    }
 }

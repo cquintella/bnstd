@@ -1,21 +1,21 @@
-# BNSqlite binding descriptor: how each member of BNSqlite.bn is served by the
-# native library. One record per line, fields separated by one tab.
-binding	1
+# BNSqlite binding descriptor (binding 2): the native members and the
+# handle destructors are derived from BNSqlite.bn; only `stop` records,
+# for members without an OR Error result, are listed here.
+binding	2
 abi	0
 archive	bn_sqlite
+uses	FileSystem
 
-handle	Connection	bn_rt_sqlite_destroy
-
-body	Connection.CONSTRUCTOR
-native	Connection.Exec	bn_rt_sqlite_exec	self	string	void|error
-native	Connection.Query	bn_rt_sqlite_query	self	string	handle|error
-native	Connection.Begin	bn_rt_sqlite_begin	self	-	void|error
-native	Connection.Commit	bn_rt_sqlite_commit	self	-	void|error
-native	Connection.Rollback	bn_rt_sqlite_rollback	self	-	void|error
-native	Connection.Changes	bn_rt_sqlite_changes	self	-	i64
-native	Connection.LastInsertRowId	bn_rt_sqlite_last_insert_rowid	self	-	i64
-native	Connection.Close	bn_rt_sqlite_close	self	-	void|error
-
-native	Open	bn_rt_sqlite_open	static	string	handle|error
-native	OpenReadOnly	bn_rt_sqlite_open_read_only	static	string	handle|error
-native	OpenExisting	bn_rt_sqlite_open_existing	static	string	handle|error
+stop	Connection.CONSTRUCTOR
+stop	Connection.Changes
+stop	Connection.LastInsertRowId
+stop	Statement.CONSTRUCTOR
+stop	Rows.CONSTRUCTOR
+stop	Rows.RowCount
+stop	Rows.ColumnCount
+stop	Rows.ColumnName
+stop	Rows.ColumnKind
+stop	Rows.IsNull
+stop	Rows.Int64At
+stop	Rows.FloatAt
+stop	Rows.StringAt

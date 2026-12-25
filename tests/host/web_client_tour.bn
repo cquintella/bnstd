@@ -5,9 +5,8 @@
 
 // Calls every served member of BNWeb.Client, ClientReply, Headers, Query,
 // Fields and Form against the local echo server of
-// tests/programs/web_client_tour.rs, and prints one labelled line per call.
-// Arguments: the server base URL, a log file path, a file to upload, the
-// server port.
+// tests/web_programs/web_client_tour.rs, and prints one labelled line per call.
+// Arguments: the server base URL, a log file path, a file to upload.
 IMPORT BNWeb AS Web
 IMPORT BNLog AS Log
 IMPORT BNCrypto AS Crypto
@@ -28,6 +27,16 @@ FUNCTION Show(label AS STRING, reply AS Web.ClientReply OR Error) AS VOID
     END IF
 END FUNCTION
 
+FUNCTION ShowFile(label AS STRING, path AS STRING) AS VOID
+    LET file AS FS.File OR Error = FS.Open(path, FS.READ)
+    IF file IS Error THEN
+        PRINT label, "error", file.Message
+        RETURN
+    END IF
+    PRINT label, file.ReadAll()
+    file.Close()
+END FUNCTION
+
 // Only the status: a HEAD reply has no body, and what a decoded GET returns
 // as its body is not yet specified (Start calls ClientReply.BodyDecoded*).
 FUNCTION ShowStatus(label AS STRING, reply AS Web.ClientReply OR Error) AS VOID
@@ -39,15 +48,15 @@ FUNCTION ShowStatus(label AS STRING, reply AS Web.ClientReply OR Error) AS VOID
 END FUNCTION
 
 FUNCTION Start() AS INTEGER
-    IF LEN(HOST.Args) < 5 THEN
-        PRINT "usage: web_client_tour <base-url> <log-path> <upload-path> <port>"
+    IF LEN(HOST.Args) < 4 THEN
+        PRINT "usage: web_client_tour <base-url> <log-path> <upload-path>"
         RETURN 2
     END IF
     LET base AS STRING = HOST.Args[1]
 
     LET plain AS Web.Client = NEW Web.Client()
     PRINT "Client.CONSTRUCTOR", "ok"
-    LET made AS Log.Logger OR Error = Log.Logger.New("tour", "APACHE", HOST.Args[2])
+    LET made AS Log.Logger OR Error = Log.Logger.ToFile("tour", "localhost", Log.FORMAT_APACHE, HOST.Args[2])
     IF made IS Error THEN
         PRINT "logger", "error", made.Message
         RETURN 1
@@ -195,17 +204,42 @@ FUNCTION Start() AS INTEGER
     ELSE
         PRINT "Client.Request", old.Status()
     END IF
-    LET madePolicy AS Web.EgressPolicy OR Error = Web.EgressPolicy.New("http", "127.0.0.0/8", HOST.Args[4], 0, 10000)
-    IF madePolicy IS Error THEN
-        PRINT "Client.RequestWithPolicy", "policy error", madePolicy.Message
+
+    // Transfers between a file and the server.
+    LET target AS STRING = HOST.Args[3] + ".download"
+    LET decoded AS STRING = HOST.Args[3] + ".decoded"
+    Show("Client.PutFile", client.PutFile(base + "/verb", HOST.Args[3], "text/plain", LIMIT))
+    Show("Client.PutFileWithHeaders", client.PutFileWithHeaders(base + "/verb", HOST.Args[3], "text/plain", headers, LIMIT))
+    ShowStatus("Client.Download", client.Download(base + "/reply", target, LIMIT))
+    ShowStatus("Client.DownloadWithHeaders", client.DownloadWithHeaders(base + "/reply", target + "2", headers, LIMIT))
+    ShowStatus("Client.DownloadReplace", client.DownloadReplace(base + "/reply", target, LIMIT))
+    ShowStatus("Client.DownloadReplaceWithHeaders", client.DownloadReplaceWithHeaders(base + "/reply", target, headers, LIMIT))
+    ShowStatus("Client.DownloadDecoded", client.DownloadDecoded(base + "/gzip", decoded, LIMIT))
+    ShowStatus("Client.DownloadDecodedWithHeaders", client.DownloadDecodedWithHeaders(base + "/gzip", decoded + "2", headers, LIMIT))
+    // Nothing on disk yet, so the resumed transfer is the whole body.
+    ShowStatus("Client.DownloadResume", client.DownloadResume(base + "/reply", target + "3", LIMIT))
+    ShowStatus("Client.DownloadResumeWithHeaders", client.DownloadResumeWithHeaders(base + "/reply", target + "4", headers, LIMIT))
+    ShowFile("downloaded", target)
+    ShowFile("decoded", decoded)
+    ShowFile("resumed", target + "3")
+    LET unverified AS Web.Client OR Error = Web.Client.NewUnverified(logger)
+    IF unverified IS Error THEN
+        PRINT "Client.NewUnverified", "error", unverified.Message
     ELSE
-        LET viaPolicy AS Web.Response OR Error = client.RequestWithPolicy("GET", base + "/verb", "", madePolicy)
-        IF viaPolicy IS Error THEN
-            PRINT "Client.RequestWithPolicy", "error", viaPolicy.Code, viaPolicy.Message
-        ELSE
-            PRINT "Client.RequestWithPolicy", viaPolicy.Status()
-        END IF
+        Show("Client.NewUnverified", unverified.Get(base + "/verb", LIMIT))
     END IF
+
+    // Each configuration member, on a client that then makes a plain request.
+    LET configured AS Web.Client = NEW Web.Client()
+    LET jar AS Web.CookieJar = NEW Web.CookieJar()
+    LET trust AS Web.TLSClientConfig = NEW Web.TLSClientConfig()
+    LET proxy AS Web.Proxy = NEW Web.Proxy(base)
+    PRINT "Client.UseCookies", configured.UseCookies(jar) IS Error
+    PRINT "Client.UseTLS", configured.UseTLS(trust) IS Error
+    PRINT "Client.UseRetry", configured.UseRetry(Web.RetryPolicy.None()) IS Error
+    PRINT "Client.UseAddresses", configured.UseAddresses(Web.ADDRESS_IPV4) IS Error
+    Show("configured", configured.Get(base + "/verb", LIMIT))
+    PRINT "Client.UseProxy", configured.UseProxy(proxy) IS Error
 
     PRINT "Client.Close", client.Close() IS Error
     PRINT "plain client", plain.Close() IS Error

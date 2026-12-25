@@ -4,53 +4,132 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 use super::*;
-use std::fs;
+use std::fs::{self, File};
+
+/// Staged file wrapper for `bn_core_compress` unit tests: writes into a
+/// sibling `.stage` file and renames on commit, or removes the stage on
+/// discard.
+struct TestFile {
+    file: File,
+    stage: Option<(PathBuf, PathBuf)>,
+}
+
+impl Read for TestFile {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.file.read(buf)
+    }
+}
+
+impl Write for TestFile {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.file.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
+impl Seek for TestFile {
+    fn seek(&mut self, pos: io::SeekFrom) -> io::Result<u64> {
+        self.file.seek(pos)
+    }
+}
 
 /// Plain `std::fs` access that allows every path.
 struct Unrestricted;
 
 impl FileAccess for Unrestricted {
-    fn check(&self, _: &Path, _: bool) -> Result<(), String> {
+    type File = TestFile;
+
+    fn open_read(&self, path: &Path) -> io::Result<Self::File> {
+        Ok(TestFile {
+            file: File::open(path)?,
+            stage: None,
+        })
+    }
+
+    fn create_staged(&self, path: &Path, _replace: bool) -> io::Result<Self::File> {
+        let stage = path.with_extension("stage.tmp");
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&stage)?;
+        Ok(TestFile {
+            file,
+            stage: Some((stage, path.to_path_buf())),
+        })
+    }
+
+    fn commit_file(&self, file: Self::File) -> io::Result<()> {
+        let TestFile { file, stage } = file;
+        drop(file);
+        if let Some((stage, dest)) = stage {
+            fs::rename(stage, dest)?;
+        }
         Ok(())
     }
-    fn open_read(&self, path: &Path) -> io::Result<File> {
-        File::open(path)
+
+    fn discard_file(&self, file: Self::File) -> io::Result<()> {
+        let TestFile { file, stage } = file;
+        drop(file);
+        if let Some((stage, _)) = stage {
+            let _ = fs::remove_file(stage);
+        }
+        Ok(())
     }
-    fn create(&self, path: &Path) -> io::Result<File> {
-        File::create(path)
-    }
+
     fn create_dir_all(&self, path: &Path) -> io::Result<()> {
         fs::create_dir_all(path)
     }
-    fn remove_file(&self, path: &Path) -> io::Result<()> {
-        fs::remove_file(path)
-    }
+
     fn is_refusal(&self, _: &io::Error) -> bool {
         false
     }
 }
 
-/// A policy that allows nothing: no file is ever opened.
+/// A policy that allows nothing: every operation fails with `PermissionDenied`.
 struct DenyAll;
 
 impl FileAccess for DenyAll {
-    fn check(&self, _: &Path, _: bool) -> Result<(), String> {
-        Err("denied for the test".to_owned())
+    type File = TestFile;
+
+    fn open_read(&self, _: &Path) -> io::Result<Self::File> {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "denied for the test",
+        ))
     }
-    fn open_read(&self, _: &Path) -> io::Result<File> {
-        unreachable!("a denied path is never opened")
+
+    fn create_staged(&self, _: &Path, _: bool) -> io::Result<Self::File> {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "denied for the test",
+        ))
     }
-    fn create(&self, _: &Path) -> io::Result<File> {
-        unreachable!("a denied path is never created")
+
+    fn commit_file(&self, _: Self::File) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "denied for the test",
+        ))
     }
+
+    fn discard_file(&self, _: Self::File) -> io::Result<()> {
+        Ok(())
+    }
+
     fn create_dir_all(&self, _: &Path) -> io::Result<()> {
-        unreachable!("a denied directory is never created")
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "denied for the test",
+        ))
     }
-    fn remove_file(&self, _: &Path) -> io::Result<()> {
-        unreachable!("a denied path is never removed")
-    }
-    fn is_refusal(&self, _: &io::Error) -> bool {
-        false
+
+    fn is_refusal(&self, error: &io::Error) -> bool {
+        error.kind() == io::ErrorKind::PermissionDenied
     }
 }
 
@@ -114,7 +193,7 @@ fn zip_archive_create_and_extract() {
         archive
             .add_bytes("data.bin", &[1, 2, 3, 4, 5], false)
             .expect("add bytes");
-        archive.close().expect("close zip");
+        archive.close_with(&Unrestricted).expect("close zip");
     }
     let mut archive = ZipArchiveHandle::open(&zip_path, &Unrestricted).expect("open zip");
     assert_eq!(archive.entry_count().expect("count"), 3);
@@ -161,7 +240,7 @@ fn denied_paths_touch_nothing() {
             .map_err(|e| e.code),
         Err(CODE_POLICY_DENIED)
     );
-    writer.close().expect("close");
+    writer.close_with(&Unrestricted).expect("close");
 
     assert_eq!(
         ZipArchiveHandle::open(&zip_path, &DenyAll)
@@ -287,7 +366,7 @@ fn extraction_past_the_limit_removes_only_the_entry_that_passed_it() {
 
 #[test]
 fn closed_handle_rejects_every_operation() {
-    let mut handle = ZipArchiveHandle::closed();
+    let mut handle = ZipArchiveHandle::<TestFile>::closed();
     assert_eq!(
         handle.add_text("a", "b").map_err(|e| e.code),
         Err(CODE_INVALID_ARGUMENT)
@@ -296,5 +375,114 @@ fn closed_handle_rejects_every_operation() {
         handle.entry_count().map_err(|e| e.code),
         Err(CODE_INVALID_ARGUMENT)
     );
-    assert!(handle.close().is_ok());
+    assert!(handle.close_with(&Unrestricted).is_ok());
+}
+
+/// A stream that yields one chunk and then fails with a distinct I/O error
+/// (verifies `COMPRESS-STREAM-1` / `B369`: original read error is preserved
+/// and the staged archive is discarded on mid-stream read failure).
+struct FailingReader {
+    inner: io::Cursor<Vec<u8>>,
+    fail_after: usize,
+    read_so_far: usize,
+}
+
+impl Read for FailingReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.read_so_far >= self.fail_after {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "simulated mid-stream disk failure",
+            ));
+        }
+        let max = buf.len().min(self.fail_after - self.read_so_far);
+        let n = self.inner.read(&mut buf[..max])?;
+        self.read_so_far += n;
+        Ok(n)
+    }
+}
+
+impl Write for FailingReader {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.inner.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Seek for FailingReader {
+    fn seek(&mut self, pos: io::SeekFrom) -> io::Result<u64> {
+        self.inner.seek(pos)
+    }
+}
+
+struct MidStreamFailAccess {
+    discarded: std::sync::atomic::AtomicUsize,
+}
+
+impl FileAccess for MidStreamFailAccess {
+    type File = FailingReader;
+
+    fn open_read(&self, _: &Path) -> io::Result<Self::File> {
+        Ok(FailingReader {
+            inner: io::Cursor::new(vec![b'A'; STREAM_BUFFER_SIZE * 3]),
+            fail_after: STREAM_BUFFER_SIZE + 17,
+            read_so_far: 0,
+        })
+    }
+
+    fn create_staged(&self, _: &Path, _: bool) -> io::Result<Self::File> {
+        Ok(FailingReader {
+            inner: io::Cursor::new(Vec::new()),
+            fail_after: usize::MAX,
+            read_so_far: 0,
+        })
+    }
+
+    fn commit_file(&self, _: Self::File) -> io::Result<()> {
+        unreachable!("failed archive must never commit")
+    }
+
+    fn discard_file(&self, _: Self::File) -> io::Result<()> {
+        self.discarded
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn create_dir_all(&self, _: &Path) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn is_refusal(&self, _: &io::Error) -> bool {
+        false
+    }
+}
+
+#[test]
+fn add_file_read_failure_preserves_error_and_discards_staged_archive() {
+    let access = MidStreamFailAccess {
+        discarded: std::sync::atomic::AtomicUsize::new(0),
+    };
+    let mut archive = ZipArchiveHandle::create("out.zip", &access).expect("create");
+    let err = archive
+        .add_file("big.bin", "source.bin", &access)
+        .expect_err("mid-stream read error");
+    assert_eq!(err.code, CODE_IO_ERROR);
+    assert!(
+        err.cause.contains("simulated mid-stream disk failure"),
+        "original read error must be preserved, got: {}",
+        err.cause
+    );
+    // Both the input reader and the aborted staged archive were discarded.
+    assert_eq!(
+        access.discarded.load(std::sync::atomic::Ordering::SeqCst),
+        2
+    );
+    // Archive is now closed so subsequent writes fail cleanly.
+    assert_eq!(
+        archive.add_text("after.txt", "x").map_err(|e| e.code),
+        Err(CODE_INVALID_ARGUMENT)
+    );
 }

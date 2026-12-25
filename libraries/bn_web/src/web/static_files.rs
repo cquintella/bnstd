@@ -16,6 +16,8 @@
 
 use std::path::{Path, PathBuf};
 
+use bn_core_text::{civil, temporal};
+
 /// In-memory representation of static file content and timestamp.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StaticFileContent {
@@ -40,6 +42,9 @@ pub trait StaticFileOpener: Send + Sync {
         max_bytes: usize,
     ) -> Result<StaticFileContent, StaticFileError>;
 }
+
+/// What reads the files of a mount, shared with the threads that answer.
+pub type SharedOpener = std::sync::Arc<dyn StaticFileOpener>;
 
 /// A registered static mount point.
 #[derive(Clone, Debug)]
@@ -194,93 +199,60 @@ const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
+const SECOND_MS: u32 = 1_000;
+const DAY_SECONDS: u64 = 86_400;
+/// The last second HTTP can write: its year has four digits.
+const LAST_SECOND: u64 = 253_402_300_799;
+/// `DAYS` index of 1970-01-01, a Thursday.
+const EPOCH_WEEK_DAY: u64 = 4;
+
 /// Formats unix timestamp as RFC 7231 IMF-fixdate (e.g. `Sun, 06 Nov 1994 08:49:37 GMT`).
+/// A time after the year 9999 is written as its last second.
 #[must_use]
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_lossless,
-    clippy::cast_possible_wrap,
-    clippy::unreadable_literal
-)]
 pub(crate) fn format_http_date(secs_since_epoch: u64) -> String {
-    let mut days = (secs_since_epoch / 86400) as i64;
-    let day_secs = (secs_since_epoch % 86400) as u32;
-    let hour = day_secs / 3600;
-    let minute = (day_secs % 3600) / 60;
-    let second = day_secs % 60;
-
-    // Unix epoch 1970-01-01 was Thursday (index 4)
-    let wday = ((days + 4) % 7 + 7) % 7;
-
-    days += 719468;
-    let era = if days >= 0 { days } else { days - 146096 } / 146097;
-    let doe = (days - era * 146097) as u32;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let mut y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    if m <= 2 {
-        y += 1;
-    }
-
+    let seconds = secs_since_epoch.min(LAST_SECOND);
+    let days = seconds / DAY_SECONDS;
+    let week_day = DAYS
+        .iter()
+        .cycle()
+        .nth(usize::try_from((days + EPOCH_WEEK_DAY) % 7).unwrap_or_default())
+        .copied()
+        .unwrap_or_default();
+    // Both fit: `seconds` is at most the last second of the year 9999.
+    let date = civil::civil_from_days(i32::try_from(days).unwrap_or(i32::MAX));
+    let in_day = u32::try_from(seconds % DAY_SECONDS).unwrap_or_default();
+    let (hour, minute, second, _) = civil::civil_time(in_day * SECOND_MS);
+    let month = MONTHS
+        .iter()
+        .zip(1..)
+        .find_map(|(name, number)| (number == date.month).then_some(*name))
+        .unwrap_or_default();
     format!(
-        "{}, {:02} {} {:04} {:02}:{:02}:{:02} GMT",
-        DAYS[wday as usize],
-        d,
-        MONTHS[(m - 1) as usize],
-        y,
-        hour,
-        minute,
-        second
+        "{week_day}, {:02} {month} {:04} {hour:02}:{minute:02}:{second:02} GMT",
+        date.day, date.year
     )
 }
 
-/// Parses an RFC 7231 HTTP date string into seconds since epoch.
+/// Parses an RFC 7231 HTTP date string into seconds since epoch; `None` for a
+/// date or a time that does not exist.
 #[must_use]
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_lossless,
-    clippy::cast_possible_wrap,
-    clippy::unreadable_literal
-)]
 pub(crate) fn parse_http_date(s: &str) -> Option<u64> {
-    let s = s.trim();
-    // Sun, 06 Nov 1994 08:49:37 GMT
-    let parts: Vec<&str> = s.split_whitespace().collect();
-    if parts.len() != 6 || parts[5] != "GMT" {
+    let mut parts = s.split_whitespace();
+    let _week_day = parts.next()?;
+    let day = parts.next()?.parse().ok()?;
+    let name = parts.next()?;
+    let month = MONTHS
+        .iter()
+        .zip(1..)
+        .find_map(|(month, number)| (*month == name).then_some(number))?;
+    let year = parts.next()?.parse().ok()?;
+    let clock = parts.next()?;
+    if parts.next()? != "GMT" || parts.next().is_some() {
         return None;
     }
-    let day: u32 = parts[1].parse().ok()?;
-    let month_idx = MONTHS.iter().position(|&m| m == parts[2])? as u32 + 1;
-    let year: i64 = parts[3].parse().ok()?;
-    let time_parts: Vec<&str> = parts[4].split(':').collect();
-    if time_parts.len() != 3 {
-        return None;
-    }
-    let hour: u32 = time_parts[0].parse().ok()?;
-    let minute: u32 = time_parts[1].parse().ok()?;
-    let second: u32 = time_parts[2].parse().ok()?;
-
-    let mut y = year;
-    let m = month_idx;
-    if m <= 2 {
-        y -= 1;
-    }
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = (y - era * 400) as u32;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146097 + doe as i64 - 719468;
-    if days < 0 {
-        return None;
-    }
-    let total_secs =
-        (days as u64) * 86400 + (hour as u64) * 3600 + (minute as u64) * 60 + (second as u64);
-    Some(total_secs)
+    let days = u64::try_from(civil::days_from_civil(year, month, day)?).ok()?;
+    let millis = temporal::parse_hms(clock, false)?;
+    Some(days * DAY_SECONDS + u64::from(millis / SECOND_MS))
 }
 
 /// Outcome of serving a static file.

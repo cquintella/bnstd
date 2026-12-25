@@ -19,6 +19,35 @@ fn invalid(key: &str) -> WebFailure {
     WebFailure::InvalidUrl(crate::catalog::text(key).into())
 }
 
+/// Extracts `(remote_host, path_without_query_or_fragment)` from a client URL,
+/// stripping scheme, userinfo, query, and fragment so secrets never enter logs.
+#[must_use]
+pub fn sanitized_url_parts(url: &str) -> (String, String) {
+    let without_scheme = url
+        .split_once(SCHEME_SEPARATOR)
+        .map_or(url, |(_, rest)| rest);
+    let without_frag = without_scheme.split('#').next().unwrap_or("");
+    let without_query = without_frag.split('?').next().unwrap_or("");
+    let (authority, path) = match without_query.find('/') {
+        Some(idx) => {
+            let (a, p) = without_query.split_at(idx);
+            (a, if p.is_empty() { "/" } else { p })
+        }
+        None => (without_query, "/"),
+    };
+    let host_port = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, rest)| rest);
+    let host = if host_port.starts_with('[') {
+        host_port
+            .find(']')
+            .map_or(host_port, |end| &host_port[..=end])
+    } else {
+        host_port.split(':').next().unwrap_or(host_port)
+    };
+    (host.to_owned(), path.to_owned())
+}
+
 /// `http` or `https`: the only schemes a client sends to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Scheme {
@@ -27,6 +56,13 @@ pub enum Scheme {
 }
 
 impl Scheme {
+    /// The scheme `name` says, in any case (RFC 3986, section 3.1).
+    fn named(name: &str) -> Option<Self> {
+        [Self::Http, Self::Https]
+            .into_iter()
+            .find(|scheme| scheme.as_str().eq_ignore_ascii_case(name))
+    }
+
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -64,11 +100,7 @@ impl ClientUrl {
         let (scheme, rest) = url
             .split_once(SCHEME_SEPARATOR)
             .ok_or_else(|| invalid("client.url_authority_missing"))?;
-        let scheme = match scheme {
-            "http" => Scheme::Http,
-            "https" => Scheme::Https,
-            _ => return Err(invalid("client.url_scheme")),
-        };
+        let scheme = Scheme::named(scheme).ok_or_else(|| invalid("client.url_scheme"))?;
         if rest.is_empty() || rest.contains('#') {
             return Err(invalid("client.url_ambiguous"));
         }
@@ -95,35 +127,67 @@ impl ClientUrl {
         })
     }
 
-    /// The URL a redirect's `Location` names, relative to this one.
+    /// The URL a redirect's `Location` names, relative to this one (RFC 3986,
+    /// section 5.2), without its fragment.
     ///
     /// # Errors
     ///
-    /// `INVALID_ARGUMENT` for a `Location` with a fragment or a line break, or
-    /// one that resolves to an invalid URL.
+    /// `INVALID_ARGUMENT` for a `Location` with a line break, or one that
+    /// resolves to an invalid URL.
     pub fn resolve(&self, location: &str) -> Result<Self, WebFailure> {
-        if location.contains(['#', '\n', '\r']) {
+        if location.contains(['\n', '\r']) {
             return Err(invalid("client.redirect_location"));
         }
-        if location.starts_with("http://") || location.starts_with("https://") {
-            return Self::parse(location);
+        let reference = ascii_reference(location.split('#').next().unwrap_or(""));
+        if has_scheme(&reference) {
+            return Ok(Self::parse(&reference)?.without_dot_segments());
+        }
+        let scheme = self.scheme.as_str();
+        if let Some(network) = reference.strip_prefix("//") {
+            let named = Self::parse(&format!("{scheme}{SCHEME_SEPARATOR}{network}"))?;
+            return Ok(named.without_dot_segments());
         }
         let base_path = self.target.split('?').next().unwrap_or("/");
-        let target = if location.starts_with('/') {
-            location.to_owned()
-        } else if location.starts_with('?') {
-            format!("{base_path}{location}")
+        let target = if reference.is_empty() {
+            self.target.clone()
+        } else if reference.starts_with('/') {
+            reference
+        } else if reference.starts_with('?') {
+            format!("{base_path}{reference}")
         } else {
             let directory = base_path
                 .rsplit_once('/')
                 .map_or("", |(directory, _)| directory);
-            format!("{directory}/{location}")
+            format!("{directory}/{reference}")
         };
-        Self::parse(&format!(
-            "{}{SCHEME_SEPARATOR}{}{target}",
-            self.scheme.as_str(),
+        let resolved = Self::parse(&format!(
+            "{scheme}{SCHEME_SEPARATOR}{}{target}",
             self.authority
-        ))
+        ))?;
+        Ok(resolved.without_dot_segments())
+    }
+
+    /// This URL with the `.` and `..` segments of its path resolved (RFC 3986,
+    /// section 5.2.4). The query keeps its own.
+    fn without_dot_segments(mut self) -> Self {
+        let path = self.target.split('?').next().unwrap_or("/");
+        let query = &self.target[path.len()..];
+        let mut kept: Vec<&str> = Vec::new();
+        let mut segments = path.split('/').skip(1).peekable();
+        while let Some(segment) = segments.next() {
+            let is_dots = matches!(segment, "." | "..");
+            if segment == ".." {
+                kept.pop();
+            }
+            if !is_dots {
+                kept.push(segment);
+            } else if segments.peek().is_none() {
+                // A path that ends in dots names a directory.
+                kept.push("");
+            }
+        }
+        self.target = format!("/{}{query}", kept.join("/"));
+        self
     }
 
     #[must_use]
@@ -177,6 +241,9 @@ pub fn parse_authority(authority: &str, default_port: u16) -> Result<(String, u1
             .find(']')
             .ok_or_else(|| invalid("client.ipv6_authority"))?;
         let (address, suffix) = host.split_at(close);
+        if address.parse::<std::net::Ipv6Addr>().is_err() {
+            return Err(invalid("client.ipv6_authority"));
+        }
         let port = match suffix.get(1..).filter(|suffix| !suffix.is_empty()) {
             None => default_port,
             Some(suffix) => port_of(
@@ -195,4 +262,31 @@ pub fn parse_authority(authority: &str, default_port: u16) -> Result<(String, u1
         return Err(invalid("client.url_authority"));
     }
     Ok((host.to_owned(), port))
+}
+
+/// Whether `reference` starts with a scheme (RFC 3986, section 3.1).
+fn has_scheme(reference: &str) -> bool {
+    let end = reference.find([':', '/', '?']).unwrap_or(reference.len());
+    let (name, rest) = reference.split_at(end);
+    rest.starts_with(':')
+        && name.starts_with(|first: char| first.is_ascii_alphabetic())
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"+-.".contains(&byte))
+}
+
+/// `reference` with every byte outside ASCII percent-encoded: a request target
+/// holds ASCII only (RFC 3986, section 2.1).
+fn ascii_reference(reference: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(reference.len());
+    for byte in reference.bytes() {
+        if byte.is_ascii() {
+            out.push(char::from(byte));
+        } else {
+            // Writing to a `String` cannot fail.
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
 }

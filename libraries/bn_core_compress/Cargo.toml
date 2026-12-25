@@ -16,7 +16,7 @@ workspace = true
 [dependencies]
 bn_catalog = { path = "../../../basicnext/crates/bn_catalog" }
 flate2 = "1.0"
-zip = { version = "2.2", default-features = false, features = ["deflate"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 
 [build-dependencies]
 bn_catalog_build = { path = "../../../basicnext/crates/bn_catalog_build" }

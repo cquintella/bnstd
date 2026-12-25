@@ -9,7 +9,6 @@ fn main() -> ExitCode {
             lsp: bn_lsp::run_stdio,
             dap: bn_dap::run_stdio,
             libraries: bnstandardlibs::register,
-            program_entry: bnstandardlibs::program_entry,
         },
     )
 }

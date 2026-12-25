@@ -1,5 +1,4 @@
 IMPORT BNWeb AS Web
-IMPORT HOST.Net AS Net
 
 FUNCTION Start() AS VOID
     LET jar AS Web.CookieJar = NEW Web.CookieJar()
@@ -24,20 +23,4 @@ FUNCTION Start() AS VOID
     LET page AS Web.Scraper = NEW Web.Scraper("<title>BNWeb</title><div>Hello World</div>")
     PRINT page.Text("title"), page.Text("div")
 
-    LET acl AS Web.ACL = NEW Web.ACL()
-    LET cidr AS Net.CIDR OR Error = Net.CIDR.Parse("192.168.0.0/16")
-    IF cidr IS Error THEN
-        PRINT "cidr error"
-        RETURN
-    END IF
-    IF acl.Deny(cidr) IS Error THEN
-        PRINT "acl deny error"
-        RETURN
-    END IF
-    LET addr AS Net.Address OR Error = Net.Address.Parse("192.168.1.50")
-    IF addr IS Error THEN
-        PRINT "addr error"
-        RETURN
-    END IF
-    PRINT acl.Check(addr)
 END FUNCTION

@@ -19,10 +19,11 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 
 use bn_provider_abi::abi_types::{
-    BN_OK, HOST_ERR_ALREADY_EXISTS, HOST_ERR_BROKEN_PIPE, HOST_ERR_INVALID_INPUT, bn_ctx,
-    bn_host_v1, bn_report,
+    BN_OK, HOST_ERR_ALREADY_EXISTS, HOST_ERR_BROKEN_PIPE, HOST_ERR_INVALID_INPUT,
+    HOST_ERR_PERMISSION_DENIED, bn_host_v1,
 };
-use bn_provider_abi::host_file::{HostFileError, PrivateFile, ReadFile};
+use bn_provider_abi::host_file::{HostFileError, PrivateFile, ReadFile, authorize_path};
+use bn_provider_test::fake_host::{self, with_ctx};
 
 /// Serializes the tests: the recording host is process-wide.
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -36,7 +37,6 @@ static CREATE_STATUS: AtomicI32 = AtomicI32::new(BN_OK);
 
 const PRIVATE_HANDLE: u64 = 41;
 const READ_HANDLE: u64 = 42;
-const ABI_VERSION: u32 = 0;
 
 fn reset() {
     for counter in [&CREATED, &OPENED, &CLOSED, &DISCARDED, &WRITTEN] {
@@ -45,18 +45,6 @@ fn reset() {
     CREATE_STATUS.store(BN_OK, Ordering::SeqCst);
 }
 
-extern "C" fn allows(_: *mut c_void, _: *const c_char) -> i32 {
-    BN_OK
-}
-extern "C" fn console_write(_: *mut c_void, _: *const u8, _: i64) -> i32 {
-    BN_OK
-}
-extern "C" fn console_flush(_: *mut c_void) -> i32 {
-    BN_OK
-}
-extern "C" fn file_open_append(_: *mut c_void, _: *const c_char, _: *mut u64) -> i32 {
-    HOST_ERR_INVALID_INPUT
-}
 extern "C" fn file_write(_: *mut c_void, file: u64, _: *const u8, length: i64) -> i32 {
     // A panic must not cross the C boundary: a wrong handle is a refusal.
     if file != PRIVATE_HANDLE {
@@ -67,43 +55,6 @@ extern "C" fn file_write(_: *mut c_void, file: u64, _: *const u8, length: i64) -
 }
 extern "C" fn file_close(_: *mut c_void, _: u64) -> i32 {
     CLOSED.fetch_add(1, Ordering::SeqCst);
-    BN_OK
-}
-extern "C" fn timestamp_ms(_: *mut c_void) -> i64 {
-    0
-}
-extern "C" fn invoke(_: *mut c_void, _: u64, _: *const u64, _: i64) -> i32 {
-    HOST_ERR_INVALID_INPUT
-}
-extern "C" fn arc_register(
-    _: *mut c_void,
-    _: *const c_char,
-    _: *mut c_void,
-    _: Option<extern "C" fn(*mut c_void)>,
-) -> u64 {
-    0
-}
-extern "C" fn arc_resolve(_: *mut c_void, _: u64, _: *const c_char) -> *mut c_void {
-    std::ptr::null_mut()
-}
-extern "C" fn arc_retain(_: *mut c_void, _: u64) -> i32 {
-    -1
-}
-extern "C" fn arc_release(_: *mut c_void, _: u64) -> i32 {
-    -1
-}
-extern "C" fn string_bytes(
-    _: *mut c_void,
-    _: *const c_char,
-    _: *mut *const u8,
-    _: *mut u64,
-) -> i32 {
-    HOST_ERR_INVALID_INPUT
-}
-extern "C" fn string_new(_: *mut c_void, _: *const u8, _: i64, _: *mut *mut c_char) -> i32 {
-    HOST_ERR_INVALID_INPUT
-}
-extern "C" fn string_release(_: *mut c_void, _: *mut c_char) -> i32 {
     BN_OK
 }
 extern "C" fn file_open(_: *mut c_void, _: *const c_char, _: i32, out: *mut u64) -> i32 {
@@ -139,48 +90,37 @@ extern "C" fn file_discard(_: *mut c_void, file: u64) -> i32 {
     BN_OK
 }
 
+/// The `write` argument and the path `path_authorize` last received.
+static AUTHORIZED: Mutex<Option<(String, i32)>> = Mutex::new(None);
+
+/// Refuses `"denied.db"` and allows any other path.
+extern "C" fn path_authorize(_: *mut c_void, path: *const c_char, write: i32) -> i32 {
+    // SAFETY: the provider passes a NUL-terminated path for the call.
+    let path = unsafe { std::ffi::CStr::from_ptr(path) }
+        .to_string_lossy()
+        .into_owned();
+    let refused = path == "denied.db";
+    if let Ok(mut last) = AUTHORIZED.lock() {
+        *last = Some((path, write));
+    }
+    if refused {
+        HOST_ERR_PERMISSION_DENIED
+    } else {
+        BN_OK
+    }
+}
+
 fn table() -> bn_host_v1 {
     bn_host_v1 {
-        abi_version: ABI_VERSION,
-        size: u32::try_from(size_of::<bn_host_v1>()).expect("size"),
-        allows,
-        console_write,
-        console_flush,
-        file_open_append,
         file_write,
         file_close,
-        timestamp_ms,
-        invoke,
-        arc_register,
-        arc_resolve,
-        arc_retain,
-        arc_release,
-        string_bytes,
-        string_new,
-        string_release,
         file_open,
         file_read,
         file_create_private,
         file_discard,
+        path_authorize,
+        ..fake_host::table()
     }
-}
-
-fn with_ctx(host: &bn_host_v1, body: impl FnOnce(&bn_ctx)) {
-    let mut report = bn_report {
-        code: 0,
-        operation: std::ptr::null_mut(),
-        message: std::ptr::null_mut(),
-        cause: std::ptr::null_mut(),
-    };
-    let ctx = bn_ctx {
-        abi_version: ABI_VERSION,
-        size: u32::try_from(size_of::<bn_ctx>()).expect("size"),
-        host: std::ptr::from_ref(host),
-        host_context: std::ptr::null_mut(),
-        copy: std::ptr::null_mut(),
-        report: &raw mut report,
-    };
-    body(&ctx);
 }
 
 #[test]
@@ -271,4 +211,48 @@ fn a_table_without_the_private_slots_fails_closed() {
         );
     });
     assert_eq!(CREATED.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn authorize_path_passes_the_path_and_access_and_returns_the_host_answer() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    reset();
+    let host = table();
+    let last = || AUTHORIZED.lock().ok().and_then(|last| last.clone());
+    with_ctx(&host, |ctx| {
+        assert_eq!(authorize_path(ctx, "app.db", false), Ok(()));
+        assert_eq!(last(), Some(("app.db".to_string(), 0)));
+        assert_eq!(authorize_path(ctx, "app.db-journal", true), Ok(()));
+        assert_eq!(last(), Some(("app.db-journal".to_string(), 1)));
+        assert_eq!(
+            authorize_path(ctx, "denied.db", true),
+            Err(HostFileError(HOST_ERR_PERMISSION_DENIED))
+        );
+        // A path the host cannot receive never reaches it.
+        assert_eq!(
+            authorize_path(ctx, "bad\0path", false),
+            Err(HostFileError(HOST_ERR_INVALID_INPUT))
+        );
+    });
+    // Nothing is opened, created or held.
+    for counter in [&CREATED, &OPENED, &CLOSED, &DISCARDED] {
+        assert_eq!(counter.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[test]
+fn a_table_without_path_authorize_refuses_every_path() {
+    let _serial = SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut host = table();
+    host.size = u32::try_from(std::mem::offset_of!(bn_host_v1, path_authorize)).expect("size");
+    with_ctx(&host, |ctx| {
+        assert_eq!(
+            authorize_path(ctx, "app.db", false),
+            Err(HostFileError(HOST_ERR_INVALID_INPUT))
+        );
+    });
 }

@@ -19,7 +19,8 @@
 //! - every class with a `native` record has a `handle` record whose hooks
 //!   are counted-handle exports of the library.
 
-use crate::binding_table::{Export, exports, production_sources, split_top_level};
+use crate::binding_table::{CALLBACK_WORDS, Export, exports, macro_exports, production_sources};
+use bn_frontend::binding_resolve::{ParsedModule, resolve_binding_source};
 use bn_ir::binding::{
     AbiType, BindingTable, MemberBinding, NativeBinding, Receiver, ResultConvention,
 };
@@ -52,100 +53,38 @@ const OR_ERROR: &str = " OR Error";
 #[derive(Clone, Debug)]
 struct Declared {
     is_static: bool,
+    /// Whether it has no body, so the library implements it.
+    is_native: bool,
     parameters: Vec<String>,
     result: Option<String>,
 }
 
-/// `Class.Member` → declaration, for every `FUNCTION` of every `EXPORT CLASS`
-/// and every top-level `EXPORT FUNCTION`.
+/// `Class.Member` → declaration, for every function of the module: classes of any
+/// visibility and top-level functions, as the frontend reads them.
 fn declared_members(module: &str) -> BTreeMap<String, Declared> {
-    let mut found = BTreeMap::new();
-    let mut class: Option<String> = None;
-    for line in module.lines().map(str::trim) {
-        if let Some(name) = line.strip_prefix("EXPORT CLASS ") {
-            class = Some(name.trim().to_owned());
-            continue;
-        }
-        if line == "END CLASS" {
-            class = None;
-            continue;
-        }
-        if class.is_none() {
-            if let Some(rest) = line.strip_prefix("EXPORT FUNCTION ")
-                && let Some((name, after)) = rest.split_once('(')
-                && let Some((inside, tail)) = after.rsplit_once(')')
-            {
-                let parameters = split_top_level(inside)
-                    .iter()
-                    .map(|parameter| {
-                        parameter
-                            .split_once(" AS ")
-                            .map_or(parameter.as_str(), |(_, written)| written)
-                            .trim()
-                            .to_owned()
-                    })
-                    .collect();
-                let result = tail
-                    .trim()
-                    .strip_prefix("AS ")
-                    .map(|written| written.trim().to_owned());
-                found.insert(
-                    name.trim().to_owned(),
-                    Declared {
-                        is_static: true,
-                        parameters,
-                        result,
-                    },
-                );
-            }
-            continue;
-        }
-        let Some(class) = &class else { continue };
-        let rest = line.strip_prefix("PUBLIC ").unwrap_or(line);
-        let (is_static, rest) = match rest.strip_prefix("STATIC ") {
-            Some(rest) => (true, rest),
-            None => (false, rest),
-        };
-        let Some(rest) = rest.strip_prefix("FUNCTION ") else {
-            continue;
-        };
-        let Some((name, after)) = rest.split_once('(') else {
-            continue;
-        };
-        let Some((inside, tail)) = after.rsplit_once(')') else {
-            continue;
-        };
-        let parameters = split_top_level(inside)
-            .iter()
-            .map(|parameter| {
-                parameter
-                    .split_once(" AS ")
-                    .map_or(parameter.as_str(), |(_, written)| written)
-                    .trim()
-                    .to_owned()
-            })
-            .collect();
-        let result = tail
-            .trim()
-            .strip_prefix("AS ")
-            .map(|written| written.trim().to_owned());
-        found.insert(
-            format!("{class}.{}", name.trim()),
-            Declared {
-                is_static,
-                parameters,
-                result,
-            },
-        );
-    }
-    found
+    let parsed = ParsedModule::parse(module).expect("the module parses");
+    parsed
+        .signatures()
+        .map(|(member, signature)| {
+            (
+                member.to_owned(),
+                Declared {
+                    is_static: signature.is_static,
+                    is_native: signature.bodyless,
+                    parameters: signature.parameters.clone(),
+                    result: (!signature.full_result.is_empty())
+                        .then(|| signature.full_result.clone()),
+                },
+            )
+        })
+        .collect()
 }
 
 /// The descriptor word of a declared parameter or result type.
 fn type_word(written: &str) -> &'static str {
     match written {
-        "INTEGER" | "INT64" => "i64",
-        "INT32" => "i32",
+        "INT64" => "i64",
+        "INTEGER" | "INT32" => "i32",
         "FLOAT" | "FLOAT64" | "DOUBLE" => "f64",
         "BOOLEAN" => "bool",
         "STRING" => "string",
@@ -180,6 +119,7 @@ fn result_word(result: ResultConvention) -> String {
         ResultConvention::Void => "void".to_owned(),
         ResultConvention::Value(value) => value.word().to_owned(),
         ResultConvention::VoidOrError => "void|error".to_owned(),
+        ResultConvention::VoidOrStop => format!("void{STOP_SUFFIX}"),
         ResultConvention::ValueOrError(value) => format!("{}|error", value.word()),
         ResultConvention::ValueOrNa(value) => format!("{}|na", value.word()),
         ResultConvention::ValueOrNaOrError(value) => format!("{}|na|error", value.word()),
@@ -197,7 +137,7 @@ fn rust_inputs(word: &str) -> Vec<&'static str> {
         "string" | "address" => vec!["*const c_char"],
         "bytes" => vec!["*const u8", "i64"],
         "handle" => vec!["u64"],
-        "callback" => vec!["extern \"C\" fn(u64, u64)"],
+        "callback" => CALLBACK_WORDS.to_vec(),
         "endpoint" | "cidr" => vec!["*const c_char", "i32"],
         _ => vec!["?"],
     }
@@ -284,6 +224,16 @@ fn counted_hooks(sources: &[String]) -> BTreeSet<String> {
                 hooks.extend(names.iter().skip(1).map(|name| (*name).to_owned()));
             }
         }
+        // The handle macros name the destructor they export on a line of its own.
+        hooks.extend(
+            text.lines()
+                .map(|line| line.trim().trim_end_matches(','))
+                .filter(|line| {
+                    line.ends_with("_destroy")
+                        && line.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                })
+                .map(str::to_owned),
+        );
         for export in exports(text) {
             if export.name.ends_with("_retain")
                 || export.name.ends_with("_release")
@@ -343,7 +293,10 @@ fn repository_sources(
         descriptor: fs::read_to_string(descriptor_path)
             .unwrap_or_else(|error| panic!("{descriptor_path}: {error}")),
         allow,
-        exports: texts.iter().flat_map(|text| exports(text)).collect(),
+        exports: texts
+            .iter()
+            .flat_map(|text| exports(text).into_iter().chain(macro_exports(text)))
+            .collect(),
         hooks: counted_hooks(&texts),
         library_dir: library_dir.to_owned(),
         archive: archive.to_owned(),
@@ -351,17 +304,20 @@ fn repository_sources(
     }
 }
 
+/// The table the compiler works with: the descriptor completed with the
+/// members, shapes, symbols and destructors the module declares.
+pub(crate) fn resolved(module: &str, descriptor: &str) -> Result<BindingTable, String> {
+    let raw = BindingTable::parse(descriptor)
+        .map_err(|error| format!("line {}: {:?}", error.line, error.reason))?;
+    resolve_binding_source(module, raw)
+}
+
 /// The disagreements between descriptor, module and library; empty when the
 /// gate passes.
 fn problems(sources: &Sources) -> Vec<String> {
-    let table = match BindingTable::parse(&sources.descriptor) {
+    let table = match resolved(&sources.module, &sources.descriptor) {
         Ok(table) => table,
-        Err(error) => {
-            return vec![format!(
-                "{}: line {}: {:?}",
-                sources.descriptor_path, error.line, error.reason
-            )];
-        }
+        Err(reason) => return vec![format!("{}: {reason}", sources.descriptor_path)],
     };
     let mut found = Vec::new();
     if table.archive != sources.archive {
@@ -372,8 +328,8 @@ fn problems(sources: &Sources) -> Vec<String> {
     }
     let declared = declared_members(&sources.module);
     let gaps = native_gaps(&sources.allow);
-    for member in declared.keys() {
-        if table.member(member).is_none() && !gaps.contains(member) {
+    for (member, declaration) in &declared {
+        if declaration.is_native && table.member(member).is_none() && !gaps.contains(member) {
             found.push(format!(
                 "{member}: declared, no record and no bnc allow line"
             ));
@@ -460,7 +416,11 @@ fn native_problems(
     let result = result_word(native.result);
     let implied_result = result_word_of(member, declaration);
     // A `stop` member declares its plain value type: it returns no `Error`.
-    if result.strip_suffix(STOP_SUFFIX).unwrap_or(&result) != implied_result {
+    let value = result.strip_suffix(STOP_SUFFIX).unwrap_or(&result);
+    // An explicit record may return an `INTEGER` through an `i64`; the frontend
+    // admits that override, and the export is still checked against it below.
+    let widened = implied_result == "i32" && value == "i64";
+    if value != implied_result && !widened {
         found.push(format!(
             "{member}: result {result}, declared {implied_result}"
         ));
@@ -533,9 +493,9 @@ fn binding_table_bnweb_descriptor_agrees_with_module_and_library() {
         let path = entry.path();
         if path.extension().is_some_and(|ext| ext == "binding") {
             let content = fs::read_to_string(&path).expect("read content");
-            let table = BindingTable::parse(&content).unwrap_or_else(|err| {
-                panic!("{}: line {}: {:?}", path.display(), err.line, err.reason)
-            });
+            let module = fs::read_to_string(path.with_extension("bn")).expect("read module");
+            let table = resolved(&module, &content)
+                .unwrap_or_else(|reason| panic!("{}: {reason}", path.display()));
             assert!(
                 !table.archive.is_empty(),
                 "{}: missing archive",
@@ -550,15 +510,15 @@ fn binding_table_bnweb_descriptor_agrees_with_module_and_library() {
         }
     }
     assert!(
-        count >= 7,
-        "expected at least 7 descriptors (BNLog, BNWeb, BNCrypto, BNJson, BNCompress, BNSqlite, BNData), found {count}"
+        count >= 9,
+        "expected at least 9 descriptors, one per native library, found {count}"
     );
 }
 
 #[test]
 fn binding_table_bnweb_descriptor_records_every_served_member() {
     let sources = repository_sources(MODULE, DESCRIPTOR, LIBRARY, ARCHIVE, Some(SURFACE_ALLOW));
-    let table = BindingTable::parse(&sources.descriptor).expect("the descriptor reads");
+    let table = resolved(&sources.module, &sources.descriptor).expect("the descriptor reads");
     let served = table
         .members
         .values()
@@ -577,7 +537,8 @@ fn binding_table_a_planted_record_fails() {
     assert!(
         found
             .iter()
-            .any(|problem| problem.starts_with("Response.Planted: record for an undeclared")),
+            .any(|problem| problem
+                .contains("`Response.Planted`, which is not a bodyless native member")),
         "{found:?}"
     );
 }
@@ -586,15 +547,14 @@ fn binding_table_a_planted_record_fails() {
 fn binding_table_a_planted_declaration_fails() {
     let mut sources = repository_sources(MODULE, DESCRIPTOR, LIBRARY, ARCHIVE, Some(SURFACE_ALLOW));
     sources.module = sources.module.replacen(
-        "EXPORT CLASS Response\n",
-        "EXPORT CLASS Response\n    PUBLIC FUNCTION Planted() AS INTEGER\n        RETURN 0\n    END FUNCTION\n",
+        "EXPORT CLASS Response EXTENDS HOST.NativeHandle\n",
+        "EXPORT CLASS Response EXTENDS HOST.NativeHandle\n    PUBLIC FUNCTION Planted() AS INTEGER\n",
         1,
     );
     let found = problems(&sources);
     assert!(
-        found
-            .iter()
-            .any(|problem| problem.starts_with("Response.Planted: declared, no record")),
+        found.iter().any(|problem| problem
+            .starts_with("Response.Planted: bn_web_response_planted is not an export")),
         "{found:?}"
     );
 }

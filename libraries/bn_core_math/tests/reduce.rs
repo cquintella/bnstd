@@ -387,3 +387,78 @@ fn quantile_is_r_type_7_to_the_bit() {
     assert!(quantile_f64(&[], 0.5).is_nan());
     assert_eq!(quantile(&[10, 20, 30, 40, 50], 0.7), 38.0);
 }
+
+#[test]
+#[ignore = "run with --release -- --ignored --nocapture to measure order statistics"]
+fn benchmark_order_statistics_vs_full_sort() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    let n = 100_000usize;
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next_u64 = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let floats: Vec<f64> = (0..n)
+        .map(|_| f64::from((next_u64() & 0xffff_ffff) as u32) * 1e-3)
+        .collect();
+    let bytes: Vec<u8> = (0..n).map(|_| (next_u64() & 0xff) as u8).collect();
+    let shorts: Vec<i16> = (0..n).map(|_| (next_u64() & 0xffff) as i16).collect();
+
+    let iters = 50usize;
+
+    let t0 = Instant::now();
+    for _ in 0..iters {
+        let mut copy = floats.clone();
+        copy.sort_unstable_by(f64::total_cmp);
+        black_box(copy[n / 2 - 1].midpoint(copy[n / 2]));
+    }
+    let float_sort = t0.elapsed();
+
+    let t1 = Instant::now();
+    for _ in 0..iters {
+        black_box(bn_core_math::reduce_f64(Statistic::Median, &floats).expect("median"));
+    }
+    let float_select = t1.elapsed();
+
+    let t2 = Instant::now();
+    for _ in 0..iters {
+        let mut copy = bytes.clone();
+        copy.sort_unstable();
+        black_box(copy[n / 2]);
+    }
+    let byte_sort = t2.elapsed();
+
+    let t3 = Instant::now();
+    for _ in 0..iters {
+        black_box(
+            bn_core_math::reduce_elements(Statistic::Median, bytes.iter().copied())
+                .expect("u8 median"),
+        );
+    }
+    let byte_hist = t3.elapsed();
+
+    let t4 = Instant::now();
+    for _ in 0..iters {
+        let mut copy = shorts.clone();
+        copy.sort_unstable();
+        black_box(copy[n / 2]);
+    }
+    let short_sort = t4.elapsed();
+
+    let t5 = Instant::now();
+    for _ in 0..iters {
+        black_box(
+            bn_core_math::reduce_elements(Statistic::Median, shorts.iter().copied())
+                .expect("i16 median"),
+        );
+    }
+    let short_hist = t5.elapsed();
+
+    eprintln!(
+        "n={n} iters={iters}: f64 sort={float_sort:?} select={float_select:?} | u8 sort={byte_sort:?} hist={byte_hist:?} | i16 sort={short_sort:?} hist={short_hist:?}"
+    );
+}

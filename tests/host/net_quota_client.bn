@@ -10,12 +10,7 @@ IMPORT BNWeb AS Web
 FUNCTION Fill(endpoint AS Net.Endpoint, count AS INTEGER) AS VOID
     IF count = 0 THEN
         LET client AS Web.Client = NEW Web.Client()
-        LET policy AS Web.EgressPolicy OR Error = Web.EgressPolicy.New("http", "93.184.216.0/24", "80", 0, 1000)
-        IF policy IS Error THEN
-            PRINT "policy error"
-            RETURN
-        END IF
-        LET res AS Web.Response OR Error = client.RequestWithPolicy("GET", "http://93.184.216.34:80/", "", policy)
+        LET res AS Web.Response OR Error = client.Request("GET", "http://127.0.0.1:9/", "")
         IF res IS Error THEN
             PRINT "client limit:", res.Code = Web.LIMIT, res.Code
         ELSE

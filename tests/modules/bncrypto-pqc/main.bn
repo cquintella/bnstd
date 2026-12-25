@@ -11,7 +11,7 @@ IMPORT BNCrypto AS Crypto
 
 FUNCTION Start() AS VOID
     LET kemSeedRaw AS Crypto.Bytes = Crypto.FromText("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
-    LET kemSeedKey AS Crypto.Key OR Error = Crypto.ImportKey(kemSeedRaw, Crypto.ALG_ML_KEM_768)
+    LET kemSeedKey AS Crypto.Key OR Error = Crypto.ImportKey(kemSeedRaw, Crypto.Alg.ML_KEM_768)
     IF kemSeedKey IS Error THEN
         PRINT "kem-key-failed"
         RETURN
@@ -29,7 +29,7 @@ FUNCTION Start() AS VOID
             IF kemPrivate IS Error THEN
                 PRINT "kem-slice-failed"
             ELSE
-                LET kemKey AS Crypto.Key OR Error = Crypto.ImportKey(kemPrivate, Crypto.ALG_ML_KEM_768)
+                LET kemKey AS Crypto.Key OR Error = Crypto.ImportKey(kemPrivate, Crypto.Alg.ML_KEM_768)
                 IF kemKey IS Error THEN
                     PRINT "kem-key-failed"
                 ELSE
@@ -64,7 +64,7 @@ FUNCTION Start() AS VOID
     END IF
 
     LET dsaSeedRaw AS Crypto.Bytes = Crypto.FromText("0123456789abcdef0123456789abcdef")
-    LET dsaSeedKey AS Crypto.Key OR Error = Crypto.ImportKey(dsaSeedRaw, Crypto.ALG_ML_DSA_65)
+    LET dsaSeedKey AS Crypto.Key OR Error = Crypto.ImportKey(dsaSeedRaw, Crypto.Alg.ML_DSA_65)
     IF dsaSeedKey IS Error THEN
         PRINT "dsa-key-failed"
         RETURN

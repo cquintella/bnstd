@@ -1,0 +1,82 @@
+# Encrypted PKCS#8 keys written by OpenSSL 4.1.1, generated 2026-12-18 with:
+#   openssl genpkey -algorithm <ED25519|X25519|EC -pkeyopt ec_paramgen_curve:P-256> -out k.pem
+#   openssl pkcs8 -topk8 -in k.pem -v2 aes-256-cbc -scrypt -passout pass:bn-interop-pass            (scrypt N=2^14 r=8 p=1)
+#   openssl pkcs8 -topk8 -in k.pem -v2 aes-256-cbc -v2prf hmacWithSHA256 -passout pass:bn-interop-pass  (PBKDF2)
+#   openssl pkcs8 -topk8 -in k.pem -v2 aes-256-cbc -scrypt -scrypt_p 2 -passout pass:bn-interop-pass   (p=2, above the ceiling)
+#   openssl pkey -in k.pem -pubout
+# Password: bn-interop-pass. Records: <name> then the PEM, ended by a line holding only '.'.
+ed25519-scrypt
+-----BEGIN ENCRYPTED PRIVATE KEY-----
+MIGbMFcGCSqGSIb3DQEFDTBKMCkGCSsGAQQB2kcECzAcBBBHG/mORZd0KsRm139/
+nIVqAgJAAAIBCAIBATAdBglghkgBZQMEASoEECEueO9cPOhXwm5dVqgwRc0EQP60
+l8cYtxGgECUF8Q/C/5+0vrxt4erQCMEIWHlG5KHM/PwTXMJoxdPTjZN7ZhTaZQ5G
+0rz6eROuYBN+0CXbPP0=
+-----END ENCRYPTED PRIVATE KEY-----
+.
+ed25519-pbkdf2
+-----BEGIN ENCRYPTED PRIVATE KEY-----
+MIGjMF8GCSqGSIb3DQEFDTBSMDEGCSqGSIb3DQEFDDAkBBBzHb9qWxtgT48SOD6+
+1pRrAgIIADAMBggqhkiG9w0CCQUAMB0GCWCGSAFlAwQBKgQQO0/MIjrMPIs4Q1zp
+OSs+yARAeHj+OLtg9/G6lTJwE/DtnI51IKtXObI3f2z4nVLTLPlppn7Lv1Wmcr95
+vXTGbp53p81v9SB7/b23ZsP1MSL6jA==
+-----END ENCRYPTED PRIVATE KEY-----
+.
+ed25519-public
+-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAQV0HR88yRH/0kJTjXLGLvfmatuqKcJ880+1dFlphfSg=
+-----END PUBLIC KEY-----
+.
+x25519-scrypt
+-----BEGIN ENCRYPTED PRIVATE KEY-----
+MIGbMFcGCSqGSIb3DQEFDTBKMCkGCSsGAQQB2kcECzAcBBA04L7SfuIVtpULIH+Q
+6irFAgJAAAIBCAIBATAdBglghkgBZQMEASoEEM+YAA1l6ojgVF1bt0uYl0sEQJZk
+Z1SzEZ4b2cmyxYq6WdtVk4Aa1sbuCKewOMmTY5CJBNXKv+VPPJvbDuStuab5/q0Y
+D+ESu3LrLLiyM7gpanw=
+-----END ENCRYPTED PRIVATE KEY-----
+.
+x25519-pbkdf2
+-----BEGIN ENCRYPTED PRIVATE KEY-----
+MIGjMF8GCSqGSIb3DQEFDTBSMDEGCSqGSIb3DQEFDDAkBBAoS0taJhn30mjX1vZT
+xkilAgIIADAMBggqhkiG9w0CCQUAMB0GCWCGSAFlAwQBKgQQbUiMudWMztZQmK9R
+PapgRQRAIBFO0veIdfVU5/J8Y6UP/g7osx5GpS0tCn5Po8gXQZ82WZW5KNxA2shr
++yivzU/7/f7P/o8BHH7ISa6mZTbyUA==
+-----END ENCRYPTED PRIVATE KEY-----
+.
+x25519-public
+-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VuAyEAC9JXkt949noUDx9sMjhdtTyFD1byX6aS5CenpblGE3o=
+-----END PUBLIC KEY-----
+.
+p256-scrypt
+-----BEGIN ENCRYPTED PRIVATE KEY-----
+MIHsMFcGCSqGSIb3DQEFDTBKMCkGCSsGAQQB2kcECzAcBBBWBASx2boQkwagQ1q9
+qAokAgJAAAIBCAIBATAdBglghkgBZQMEASoEEDrBchuqKwjrHEFgXwpFwzcEgZD1
+EcQi8s3hdV180LLalOeiaBIzLfCBU/T2ZAwxS9nwM2oEeKJ6H3iUfhYPIuIuZ0Qn
+xGBuFqdT+oyYRy2BURumaMmWpXrDb4yUAXIgkNZljO6giEuNMBjjAcwwTzbjZXsw
+hObcLF40JzmEXO1Vk/ZBJ1ljL0wqeMV96zv1vmV5NoMCWzytQX+U1GhISd8xEOU=
+-----END ENCRYPTED PRIVATE KEY-----
+.
+p256-pbkdf2
+-----BEGIN ENCRYPTED PRIVATE KEY-----
+MIH0MF8GCSqGSIb3DQEFDTBSMDEGCSqGSIb3DQEFDDAkBBDbMGJtPioSbdIC9BU7
+YAIKAgIIADAMBggqhkiG9w0CCQUAMB0GCWCGSAFlAwQBKgQQzH4DYInjipnSlle/
+ETBnfwSBkIHkD8Gine9BeRX8hSnB93Kmq/8M/GhG50jNU57B5cSz7k0uC87A1Sbl
+6X8GF4fJRHuEnxRfM4GbaQQp4HIAMCav7FJO1N0D0pO1ks8EnbJKLbO7B/VDA9Nt
+FVPjpFU/yfKRI4bR2k3QtHyKoQb8KyqcJ2o86m0nksa557gpltrI6V4LJQGJ9mkN
+5Yr7nVYxYw==
+-----END ENCRYPTED PRIVATE KEY-----
+.
+p256-public
+-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEccveEhd3ookGxvLf9vu0vPu19djS
+JMDJNYEPkfYn4HLwA7ge/UY8WKbisosxNv+6vRcudWoVLOnS6IRuSyUgcA==
+-----END PUBLIC KEY-----
+.
+ed25519-scrypt-over-ceiling
+-----BEGIN ENCRYPTED PRIVATE KEY-----
+MIGbMFcGCSqGSIb3DQEFDTBKMCkGCSsGAQQB2kcECzAcBBCz9pqgfvg/lTanbPkB
+FHPlAgJAAAIBCAIBAjAdBglghkgBZQMEASoEEBBtx1X6ibUT2fN8Areks+8EQNhi
+lUktRr4zzGvgdOeULUH+ZMhJKVVPbs3UoypignBzpOEXwLEzT6zYARGQU7HcdxTJ
+CcoUW96atcR0mHmzytc=
+-----END ENCRYPTED PRIVATE KEY-----
+.

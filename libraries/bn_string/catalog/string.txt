@@ -1,0 +1,6 @@
+# BNString texts and contract names (bn_catalog: no message is hard-coded).
+# One `key = value` per line; `{name}` is filled by the code.
+
+# Names and messages of the library boundary.
+class.string = BNString.String
+class.tokenizer = BNString.Tokenizer

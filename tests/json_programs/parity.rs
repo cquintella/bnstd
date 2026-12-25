@@ -9,9 +9,7 @@ fn native_matches_interpreter(relative_path: &str) {
     dual_parity(relative_path, None);
 }
 
-/// `BNJson` failures carry the shared `bn_core_json` report on both
-/// backends (bnjson.md "Errors"); `Parse` of invalid text is an `Error`,
-/// not a stop, and reads that succeed keep their value.
+/// BNJson errors retain their codes and operation names across execution modes.
 #[test]
 fn json_errors_match_across_backends() {
     let path = "tests/host/json_errors.bn";
@@ -23,15 +21,15 @@ fn json_errors_match_across_backends() {
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "TRUE BNJson.Json.Parse cannot parse the text as JSON\n\
+        "TRUE BNJson.Json.Parse Invalid JSON input\n\
          pardal\n\
-         TRUE BNJson.Json.GetString no member \"age\"\n\
-         TRUE member \"n\" is not of type STRING the value there is a number\n\
-         TRUE BNJson.Json.GetIntegerAt the index must be at least 0 and less than the array length 1\n\
+         TRUE BNJson.Json.GetString JSON key not found\n\
+         TRUE JSON value type mismatch GetString\n\
+         TRUE BNJson.Json.GetIntegerAt GetIntegerAt\n\
          1\n\
-         TRUE BNJson.Json.Length the document is a number, not an object or array\n\
-         TRUE BNJson.Json.SetString only an object accepts this operation\n\
-         TRUE the document is an object, not an array\n\
+         TRUE BNJson.Json.Length JSON value type mismatch\n\
+         TRUE BNJson.Json.SetString SetString\n\
+         TRUE JSON value type mismatch\n\
          [1]\n"
     );
     native_matches_interpreter(path);

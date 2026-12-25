@@ -15,7 +15,8 @@
 //!
 //! What is scanned: `crates/*/src/**/*.rs` and `libraries/*/src/**/*.rs`, minus test code (`#[cfg(test)]`
 //! items and the files they name, `tests.rs`, `*_tests.rs`,
-//! `test_support.rs`) and `build.rs`. What counts:
+//! `test_support.rs`, the crate `bn_provider_test`, which only test targets
+//! link) and `build.rs`. What counts:
 //!
 //! - **identifier**: a contract name — `HOST` or `BN<Module>` with dotted
 //!   members (`HOST.Net.TCPStream.Read`, `BNWeb`), or an upper-case code
@@ -37,6 +38,10 @@ const LIST: &str = "tests/text_literals.list";
 
 /// Workspace folders whose `*/src` trees are production code.
 const SCAN_ROOTS: [&str; 1] = ["libraries"];
+
+/// The crate of shared test helpers: test code, as long as no library takes it
+/// as anything but a development dependency.
+const TEST_CRATE: &str = "bn_provider_test";
 
 /// Words that start an LLVM IR line or instruction.
 const LLVM_KEYWORDS: &[&str] = &[
@@ -461,8 +466,9 @@ fn production_literals() -> BTreeMap<(String, Kind, String), usize> {
     let mut files = Vec::new();
     for root in SCAN_ROOTS {
         for crate_dir in fs::read_dir(root).expect("source root directory") {
-            let source = crate_dir.expect("crate entry").path().join("src");
-            if source.is_dir() {
+            let crate_dir = crate_dir.expect("crate entry").path();
+            let source = crate_dir.join("src");
+            if source.is_dir() && !crate_dir.ends_with(TEST_CRATE) {
                 rust_sources(&source, &mut files);
             }
         }
@@ -510,6 +516,27 @@ fn line(path: &str, kind: Kind, text: &str) -> String {
         .replace('\n', "\\n")
         .replace('\t', "\\t");
     format!("{path}\t{}\t{text}", kind.name())
+}
+
+#[test]
+fn the_test_crate_is_only_a_development_dependency() {
+    let mut users = 0;
+    for crate_dir in fs::read_dir("libraries").expect("libraries") {
+        let manifest = crate_dir.expect("crate entry").path().join("Cargo.toml");
+        let Ok(text) = fs::read_to_string(&manifest) else {
+            continue;
+        };
+        let mut section = "";
+        for line in text.lines() {
+            if line.starts_with('[') {
+                section = line;
+            } else if line.starts_with(TEST_CRATE) {
+                assert_eq!(section, "[dev-dependencies]", "{}", manifest.display());
+                users += 1;
+            }
+        }
+    }
+    assert!(users > 0, "no library uses {TEST_CRATE}");
 }
 
 #[test]

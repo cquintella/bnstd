@@ -5,9 +5,11 @@
 External standard-library module (since 0.6.11). Source of truth:
 `modules/bn/BNCompress.bn`. The compression algorithms and archive parsers are
 **not** implemented in Basic Next source: they come from `bn_core_compress`
-(wrapping `flate2`, `miniz_oxide`, and `zip`) through the C ABI in `bn_rt::compress`
-and the interpreted adapter `bn_lib_compress`. Both backends (`bni` and `bnc`)
-execute identical implementations.
+(wrapping `flate2`, `miniz_oxide`, and `zip` 9.0.5+) served by the isolated
+`bn_compress` native provider (`binding 2`, ABI 0) through the host table
+(`file_open`, `file_read`, `file_write`, `file_seek`, `file_close`,
+`file_create_staged`, `file_discard`, `dir_create_all`). Both backends (`bni`
+and `bnc`, static and dynamic) execute identical implementations.
 
 ## Access
 

@@ -9,9 +9,11 @@
 //! sides only adapt it. Two signals:
 //! an identical window of six normalized lines, and an identical string
 //! literal of 24 characters or more, found on both sides. Test code is not
-//! scanned. `tests/shared_logic.allow` lists the accepted findings, each with
-//! its reason; it only shrinks: a finding not listed fails, and so does a
-//! listed one that no longer occurs.
+//! scanned. The accepted findings are those of the core's own
+//! `tests/shared_logic.allow`, each with its reason: a finding not listed
+//! fails. The core's duplication gate owns that list, which also names finding
+//! kinds this scan does not produce, so it alone checks for entries that no
+//! longer occur.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -255,21 +257,10 @@ fn no_rule_is_written_twice_across_the_backends() {
         .filter(|(key, _)| !allowed.contains(*key))
         .map(|((kind, key), place)| format!("{kind}\t{key}\t<reason>   # {place}"))
         .collect::<Vec<_>>();
-    let stale = allowed
-        .iter()
-        .filter(|key| !findings.contains_key(*key))
-        .map(|(kind, key)| format!("{kind}\t{key}"))
-        .collect::<Vec<_>>();
     assert!(
         new.is_empty(),
         "logic duplicated across the backends: move it to a shared core, or \
          list it in tests/shared_logic.allow with its reason:\n{}",
         new.join("\n")
-    );
-    assert!(
-        stale.is_empty(),
-        "tests/shared_logic.allow lists findings that no longer occur; remove \
-         them (the list only shrinks):\n{}",
-        stale.join("\n")
     );
 }

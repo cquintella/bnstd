@@ -3,12 +3,11 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-// BNCompress standard library module.
+// BNCompress standard library module (`binding 2`, ABI 0).
 //
-// [NATIVE BINDING BOUNDARY]
-// Compression algorithms and ZIP archive processing are supplied natively
-// by bn_core_compress over the C ABI, so the interpreter and compiled binaries
-// execute identical implementations without code duplication or drifting.
+// Compression algorithms and streaming ZIP archive processing are supplied
+// natively by `bn_compress` over the host ABI table without coupling to
+// `bn_rt` or `std::fs`.
 
 EXPORT CONST OK AS INTEGER = 0
 EXPORT CONST INVALID_ARGUMENT AS INTEGER = 1
@@ -19,103 +18,138 @@ EXPORT CONST ZIP_SLIP AS INTEGER = 5
 EXPORT CONST POLICY_DENIED AS INTEGER = 6
 EXPORT CONST LIMIT_EXCEEDED AS INTEGER = 7
 
-EXPORT CLASS Bytes
+EXPORT CLASS Bytes EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
-    END FUNCTION
     PUBLIC FUNCTION Length() AS INTEGER
-        RETURN 0
-    END FUNCTION
     PUBLIC FUNCTION ToHex() AS STRING
-        RETURN ""
-    END FUNCTION
     PUBLIC FUNCTION ToText() AS STRING OR Error
-        RETURN ""
-    END FUNCTION
 END CLASS
 
+// Module-private host ARC handle holding the streaming ZIP state.
+// `ZipArchive` wraps it so `DESTRUCTOR()` runs with a live `bn_ctx` on final
+// release, flushing the central directory and freeing the host file handle.
+CLASS RawZip EXTENDS HOST.NativeHandle
+    PUBLIC FUNCTION CONSTRUCTOR()
+END CLASS
+
+FUNCTION NativeZipCreate(path AS STRING) AS RawZip OR Error
+FUNCTION NativeZipOpen(path AS STRING) AS RawZip OR Error
+FUNCTION NativeZipAddFile(raw AS RawZip, entryName AS STRING, diskPath AS STRING) AS VOID OR Error
+FUNCTION NativeZipAddText(raw AS RawZip, entryName AS STRING, content AS STRING) AS VOID OR Error
+FUNCTION NativeZipAddStoredText(raw AS RawZip, entryName AS STRING, content AS STRING) AS VOID OR Error
+FUNCTION NativeZipAddBytes(raw AS RawZip, entryName AS STRING, data AS Bytes) AS VOID OR Error
+FUNCTION NativeZipAddStoredBytes(raw AS RawZip, entryName AS STRING, data AS Bytes) AS VOID OR Error
+FUNCTION NativeZipExtractAll(raw AS RawZip, destinationDir AS STRING) AS VOID OR Error
+FUNCTION NativeZipExtractFile(raw AS RawZip, entryName AS STRING, diskPath AS STRING) AS VOID OR Error
+FUNCTION NativeZipExtractText(raw AS RawZip, entryName AS STRING) AS STRING OR Error
+FUNCTION NativeZipExtractBytes(raw AS RawZip, entryName AS STRING) AS Bytes OR Error
+FUNCTION NativeZipEntryCount(raw AS RawZip) AS INTEGER
+FUNCTION NativeZipEntryName(raw AS RawZip, index AS INTEGER) AS STRING OR Error
+FUNCTION NativeZipClose(raw AS RawZip) AS VOID OR Error
+FUNCTION NativeZipCloseQuiet(raw AS RawZip) AS VOID
+
 EXPORT CLASS ZipArchive
+    PRIVATE raw AS RawZip OR NULL = NULL
+
     PUBLIC FUNCTION CONSTRUCTOR()
     END FUNCTION
+
+    PUBLIC FUNCTION DESTRUCTOR()
+        LET r AS RawZip OR NULL = SELF.raw
+        IF r IS RawZip THEN
+            NativeZipCloseQuiet(r)
+            SELF.raw = NULL
+        END IF
+    END FUNCTION
+
     PUBLIC STATIC FUNCTION Create(path AS STRING) AS ZipArchive OR Error
-        RETURN NEW ZipArchive()
+        LET opened AS RawZip OR Error = NativeZipCreate(path)
+        IF opened IS Error THEN
+            RETURN opened
+        END IF
+        LET archive AS ZipArchive = NEW ZipArchive()
+        archive.raw = opened
+        RETURN archive
     END FUNCTION
+
     PUBLIC STATIC FUNCTION Open(path AS STRING) AS ZipArchive OR Error
-        RETURN NEW ZipArchive()
+        LET opened AS RawZip OR Error = NativeZipOpen(path)
+        IF opened IS Error THEN
+            RETURN opened
+        END IF
+        LET archive AS ZipArchive = NEW ZipArchive()
+        archive.raw = opened
+        RETURN archive
     END FUNCTION
+
+    PRIVATE FUNCTION ActiveRaw() AS RawZip
+        LET r AS RawZip OR NULL = SELF.raw
+        IF r IS RawZip THEN
+            RETURN r
+        END IF
+        RETURN NEW RawZip()
+    END FUNCTION
+
     PUBLIC FUNCTION AddFile(entryName AS STRING, diskPath AS STRING) AS VOID OR Error
-        RETURN
+        RETURN NativeZipAddFile(SELF.ActiveRaw(), entryName, diskPath)
     END FUNCTION
+
     PUBLIC FUNCTION AddText(entryName AS STRING, content AS STRING) AS VOID OR Error
-        RETURN
+        RETURN NativeZipAddText(SELF.ActiveRaw(), entryName, content)
     END FUNCTION
+
     PUBLIC FUNCTION AddStoredText(entryName AS STRING, content AS STRING) AS VOID OR Error
-        RETURN
+        RETURN NativeZipAddStoredText(SELF.ActiveRaw(), entryName, content)
     END FUNCTION
+
     PUBLIC FUNCTION AddBytes(entryName AS STRING, data AS Bytes) AS VOID OR Error
-        RETURN
+        RETURN NativeZipAddBytes(SELF.ActiveRaw(), entryName, data)
     END FUNCTION
+
     PUBLIC FUNCTION AddStoredBytes(entryName AS STRING, data AS Bytes) AS VOID OR Error
-        RETURN
+        RETURN NativeZipAddStoredBytes(SELF.ActiveRaw(), entryName, data)
     END FUNCTION
+
     PUBLIC FUNCTION ExtractAll(destinationDir AS STRING) AS VOID OR Error
-        RETURN
+        RETURN NativeZipExtractAll(SELF.ActiveRaw(), destinationDir)
     END FUNCTION
+
     PUBLIC FUNCTION ExtractFile(entryName AS STRING, diskPath AS STRING) AS VOID OR Error
-        RETURN
+        RETURN NativeZipExtractFile(SELF.ActiveRaw(), entryName, diskPath)
     END FUNCTION
+
     PUBLIC FUNCTION ExtractText(entryName AS STRING) AS STRING OR Error
-        RETURN ""
+        RETURN NativeZipExtractText(SELF.ActiveRaw(), entryName)
     END FUNCTION
+
     PUBLIC FUNCTION ExtractBytes(entryName AS STRING) AS Bytes OR Error
-        RETURN NEW Bytes()
+        RETURN NativeZipExtractBytes(SELF.ActiveRaw(), entryName)
     END FUNCTION
+
     PUBLIC FUNCTION EntryCount() AS INTEGER
-        RETURN 0
+        RETURN NativeZipEntryCount(SELF.ActiveRaw())
     END FUNCTION
+
     PUBLIC FUNCTION EntryName(index AS INTEGER) AS STRING OR Error
-        RETURN ""
+        RETURN NativeZipEntryName(SELF.ActiveRaw(), index)
     END FUNCTION
+
     PUBLIC FUNCTION Close() AS VOID OR Error
+        LET r AS RawZip OR NULL = SELF.raw
+        IF r IS RawZip THEN
+            RETURN NativeZipClose(r)
+        END IF
         RETURN
     END FUNCTION
 END CLASS
 
 EXPORT FUNCTION FromText(text AS STRING) AS Bytes
-    RETURN NEW Bytes()
-END FUNCTION
-
 EXPORT FUNCTION FromHex(hex AS STRING) AS Bytes OR Error
-    RETURN NEW Bytes()
-END FUNCTION
-
 EXPORT FUNCTION Deflate(data AS Bytes) AS Bytes OR Error
-    RETURN NEW Bytes()
-END FUNCTION
-
 EXPORT FUNCTION Inflate(data AS Bytes) AS Bytes OR Error
-    RETURN NEW Bytes()
-END FUNCTION
-
 EXPORT FUNCTION Gzip(data AS Bytes) AS Bytes OR Error
-    RETURN NEW Bytes()
-END FUNCTION
-
 EXPORT FUNCTION Gunzip(data AS Bytes) AS Bytes OR Error
-    RETURN NEW Bytes()
-END FUNCTION
-
 EXPORT FUNCTION DeflateText(text AS STRING) AS Bytes OR Error
-    RETURN NEW Bytes()
-END FUNCTION
-
 EXPORT FUNCTION InflateText(data AS Bytes) AS STRING OR Error
-    RETURN ""
-END FUNCTION
-
 EXPORT FUNCTION GzipText(text AS STRING) AS Bytes OR Error
-    RETURN NEW Bytes()
-END FUNCTION
-
 EXPORT FUNCTION GunzipText(data AS Bytes) AS STRING OR Error
-    RETURN ""
-END FUNCTION

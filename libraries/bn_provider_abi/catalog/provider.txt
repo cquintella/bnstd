@@ -1,0 +1,16 @@
+# provider ABI texts and contract names (bn_catalog: no message is hard-coded).
+# One `key = value` per line; `{name}` is filled by the code.
+
+# Names and messages of the library boundary.
+class.bytes = BNCrypto.Bytes
+class.queue = BNDispatch.Queue
+diag.allocation_too_large = ALLOCATION_TOO_LARGE
+diag.format_out_of_range = FORMAT_OUT_OF_RANGE
+diag.index_out_of_bounds = INDEX_OUT_OF_BOUNDS
+diag.library_contract_broken = LIBRARY_CONTRACT_BROKEN
+diag.numeric_overflow = NUMERIC_OVERFLOW
+diag.vector_length_mismatch = VECTOR_LENGTH_MISMATCH
+
+# Compile-time checks.
+check.text_length = the array has another length than the text
+check.slot_size = host slot must be pointer-sized

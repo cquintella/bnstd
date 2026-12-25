@@ -13,12 +13,14 @@
 
 //! Dynamic library and symbol resolution for `BNFfi`.
 
-use std::collections::{HashMap, hash_map::Entry};
+use std::collections::HashMap;
 use std::ffi::{CString, c_void};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use libloading::Library;
+
+use crate::load_once::LoadOnce;
 
 use super::ffi::{
     ERROR_INVALID_ARGUMENT, ERROR_LIBRARY_LOAD_FAILED, ERROR_LIBRARY_NOT_FOUND,
@@ -31,42 +33,16 @@ struct LibraryKey {
     ffi_paths: Vec<PathBuf>,
 }
 
-type LibraryCache = Arc<Mutex<HashMap<LibraryKey, Arc<Library>>>>;
 type SymbolCache = Arc<Mutex<HashMap<(usize, String), usize>>>;
-
-fn libraries_map() -> &'static Mutex<HashMap<LibraryKey, Arc<Library>>> {
-    static LIBRARIES: OnceLock<LibraryCache> = OnceLock::new();
-    LIBRARIES.get_or_init(|| Arc::new(Mutex::new(HashMap::new())))
-}
 
 fn symbols_map() -> &'static Mutex<HashMap<(usize, String), usize>> {
     static SYMBOLS: OnceLock<SymbolCache> = OnceLock::new();
     SYMBOLS.get_or_init(|| Arc::new(Mutex::new(HashMap::new())))
 }
 
-/// Inserts `loaded` into the library cache under `key`. If another thread
-/// concurrently inserted an entry for `key`, `loaded` is forgotten so that
-/// `dlclose` / `FreeLibrary` is never invoked (`bnffi.md` §2: libraries are
-/// loaded once per process and never unloaded).
-#[expect(
-    clippy::mem_forget,
-    reason = "bnffi.md, section 2: a loaded library is never unloaded, so a duplicate load must not run dlclose"
-)]
-fn cache_loaded_library(key: LibraryKey, loaded: Library) -> Arc<Library> {
-    let mut cache = libraries_map()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    match cache.entry(key) {
-        Entry::Occupied(entry) => {
-            std::mem::forget(loaded);
-            Arc::clone(entry.get())
-        }
-        Entry::Vacant(entry) => {
-            let arc = Arc::new(loaded);
-            entry.insert(Arc::clone(&arc));
-            arc
-        }
-    }
+fn libraries() -> &'static LoadOnce<LibraryKey, Library> {
+    static LIBRARIES: OnceLock<LoadOnce<LibraryKey, Library>> = OnceLock::new();
+    LIBRARIES.get_or_init(LoadOnce::default)
 }
 
 /// Resolves and returns a dynamically loaded library by name or path.
@@ -74,9 +50,8 @@ fn cache_loaded_library(key: LibraryKey, loaded: Library) -> Arc<Library> {
 /// Precedence order:
 /// 1. Direct path if name contains `/` or `\`
 /// 2. Given exact filename if name contains `.`
-/// 3. Search `--ffi-path` directories (if supplied)
-/// 4. Search `BN_LIBRARY_PATH` directories
-/// 5. System loader search path
+/// 3. Search `ffi_paths`, in order
+/// 4. System loader search path
 pub fn resolve_library(name: &str, ffi_paths: &[PathBuf]) -> Result<Arc<Library>, FfiError> {
     if name.is_empty() || name.contains('\0') {
         return Err(FfiError::new(
@@ -90,52 +65,34 @@ pub fn resolve_library(name: &str, ffi_paths: &[PathBuf]) -> Result<Arc<Library>
         ffi_paths: ffi_paths.to_vec(),
     };
 
-    {
-        let cache = libraries_map()
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if let Some(lib) = cache.get(&key) {
-            return Ok(Arc::clone(lib));
-        }
-    }
+    libraries().get_or_load(&key, || load_library(name, ffi_paths))
+}
 
+/// Finds and loads `name`; [`resolve_library`] runs it once per key.
+fn load_library(name: &str, ffi_paths: &[PathBuf]) -> Result<Library, FfiError> {
     let is_direct_path = name.contains('/') || name.contains('\\');
     if is_direct_path {
         let path = Path::new(name);
-        return load_single_path(key, path);
+        return load_single_path(path);
     }
 
     let filename = format_library_filename_for_os(name, std::env::consts::OS);
 
     let mut tried_locations: Vec<String> = Vec::new();
 
-    // 1. Search `--ffi-path` directories.
+    // 1. Search the directories the host gives.
     for dir in ffi_paths {
         let candidate = dir.join(&filename);
         tried_locations.push(candidate.display().to_string());
         if candidate.is_file() {
-            return load_single_path(key, &candidate);
+            return load_single_path(&candidate);
         }
     }
 
-    // 2. Search `BN_LIBRARY_PATH` directories.
-    if let Ok(val) = std::env::var("BN_LIBRARY_PATH") {
-        for part in std::env::split_paths(&val) {
-            if part.as_os_str().is_empty() {
-                continue;
-            }
-            let candidate = part.join(&filename);
-            tried_locations.push(candidate.display().to_string());
-            if candidate.is_file() {
-                return load_single_path(key, &candidate);
-            }
-        }
-    }
-
-    // 3. System loader search path.
+    // 2. System loader search path.
     tried_locations.push(format!("system loader: {filename}"));
     match load_from_system(&filename) {
-        Ok(loaded) => Ok(cache_loaded_library(key, loaded)),
+        Ok(loaded) => Ok(loaded),
         Err(err) => {
             let msg = format!(
                 "library '{}' not found; tried: {}",
@@ -180,7 +137,7 @@ pub fn system_c_library_name() -> &'static str {
     system_c_library_name_for_os(std::env::consts::OS)
 }
 
-fn load_single_path(key: LibraryKey, path: &Path) -> Result<Arc<Library>, FfiError> {
+fn load_single_path(path: &Path) -> Result<Library, FfiError> {
     if !path.exists() {
         return Err(FfiError::new(
             ERROR_LIBRARY_NOT_FOUND,
@@ -193,7 +150,7 @@ fn load_single_path(key: LibraryKey, path: &Path) -> Result<Arc<Library>, FfiErr
     let lib_result = unsafe { Library::new(path) };
 
     match lib_result {
-        Ok(loaded) => Ok(cache_loaded_library(key, loaded)),
+        Ok(loaded) => Ok(loaded),
         Err(e) => Err(FfiError::with_cause(
             ERROR_LIBRARY_LOAD_FAILED,
             format!("failed to load library at {}: {e}", path.display()),

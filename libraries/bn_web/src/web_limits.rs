@@ -26,6 +26,20 @@ pub struct WebLimits {
     pub max_target_bytes: usize,
     pub max_body_bytes: usize,
     pub max_response_body_bytes: usize,
+    /// Bytes of request bodies one server holds at a time.
+    pub bodies_in_flight_bytes: usize,
+    /// Bytes of answer bodies one server holds until its clients take them.
+    pub answers_in_flight_bytes: usize,
+    /// Fields, parameters, cookies or entries of one input.
+    pub input_items: usize,
+    /// Levels of nested elements in one document.
+    pub input_nesting: usize,
+    /// Cookies a jar keeps for one domain.
+    pub cookies_per_domain: usize,
+    /// Cookies a jar keeps.
+    pub cookies_per_jar: usize,
+    /// The longest a cookie lasts.
+    pub cookie_age_seconds: u64,
     pub tls_handshake_ms: u64,
     pub tls_handshake_max_ms: u64,
     pub header_read_ms: u64,
@@ -94,6 +108,12 @@ fn parse_registry(text: &str) -> Option<WebLimits> {
         pairs.get(&full)?.parse::<u64>().ok()
     };
 
+    // A limit a host may lower and never raise.
+    let lowered = |sec: &str, key: &str| -> Option<usize> {
+        let value = get_usize(sec, &format!("{key}_default"))?;
+        (value <= get_usize(sec, &format!("{key}_max"))?).then_some(value)
+    };
+
     let limits = WebLimits {
         active_connections: get_usize("connections", "active_default")?,
         active_connections_max: get_usize("connections", "active_max")?,
@@ -109,6 +129,13 @@ fn parse_registry(text: &str) -> Option<WebLimits> {
         max_target_bytes: get_usize("http", "max_target_bytes_default")?,
         max_body_bytes: get_usize("http", "max_body_bytes_default")?,
         max_response_body_bytes: get_usize("http", "max_response_body_bytes_default")?,
+        bodies_in_flight_bytes: lowered("http", "bodies_in_flight_bytes")?,
+        answers_in_flight_bytes: lowered("http", "answers_in_flight_bytes")?,
+        input_items: lowered("input", "items")?,
+        input_nesting: lowered("input", "nesting")?,
+        cookies_per_domain: lowered("cookies", "per_domain")?,
+        cookies_per_jar: lowered("cookies", "per_jar")?,
+        cookie_age_seconds: get_u64("cookies", "age_seconds_max")?,
         tls_handshake_ms: get_u64("timeouts_ms", "tls_handshake_default")?,
         tls_handshake_max_ms: get_u64("timeouts_ms", "tls_handshake_max")?,
         header_read_ms: get_u64("timeouts_ms", "header_read_default")?,

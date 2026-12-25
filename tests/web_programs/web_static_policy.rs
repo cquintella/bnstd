@@ -42,8 +42,11 @@ FUNCTION Start() AS VOID
     LET server AS Web.Server = NEW Web.Server()
     LET inside AS VOID OR Error = server.Static(\"/in\", HOST.Args[1])
     LET outside AS VOID OR Error = server.Static(\"/out\", HOST.Args[2])
-    IF inside IS Error OR outside IS Error THEN
+    IF inside IS Error THEN
         STOP 3
+    END IF
+    IF outside IS Error THEN
+        PRINT \"outside refused at the mount\"
     END IF
     LET started AS VOID OR Error = server.Start(endpoint)
     IF started IS Error THEN
@@ -131,7 +134,11 @@ fn a_static_mount_refuses_a_fifo_and_paths_outside_the_read_root() {
     }
     assert!(public.starts_with("HTTP/1.1 200"), "{public}");
     assert!(public.ends_with(PUBLIC), "{public}");
-    assert!(secret.starts_with("HTTP/1.1 403"), "{secret}");
+    // The mount is refused (bnweb.md, "Static directories"), so nothing is served.
+    assert!(
+        secret.starts_with("HTTP/1.1 403") || secret.starts_with("HTTP/1.1 404"),
+        "{secret}"
+    );
     assert!(!secret.contains(SECRET), "{secret}");
 }
 
@@ -201,6 +208,10 @@ fn a_static_mount_refuses_a_fifo_and_paths_outside_the_read_root_on_bnc() {
     }
     assert!(public.starts_with("HTTP/1.1 200"), "{public}");
     assert!(public.ends_with(PUBLIC), "{public}");
-    assert!(secret.starts_with("HTTP/1.1 403"), "{secret}");
+    // The mount is refused (bnweb.md, "Static directories"), so nothing is served.
+    assert!(
+        secret.starts_with("HTTP/1.1 403") || secret.starts_with("HTTP/1.1 404"),
+        "{secret}"
+    );
     assert!(!secret.contains(SECRET), "{secret}");
 }

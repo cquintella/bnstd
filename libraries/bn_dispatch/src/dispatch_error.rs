@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! `BNDispatch` `Error`s (`language/0.6/bndispatch.md` "Errors"), one producer
+//! `BNDispatch` `Error`s (`language/0.7/bndispatch.md`, "Errors"), one producer
 //! for both backends: the interpreter turns a [`DispatchFailure`] into an
 //! `Error` value, the C ABI records it for the emitted code.
 

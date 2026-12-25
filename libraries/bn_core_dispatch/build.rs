@@ -10,5 +10,6 @@
 fn main() {
     let manifest =
         std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("manifest dir"));
+    bn_catalog_build::generate(&manifest.join("catalog"));
     bn_catalog_build::generate_module_constants(&manifest.join("../../modules/bn/BNDispatch.bn"));
 }

@@ -7,6 +7,25 @@ use std::{fs, path::Path, process::Command};
 mod support;
 
 #[test]
+fn an_empty_destination_is_rejected_before_archive_lookup() {
+    let library = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let output = Command::new(support::bash_program())
+        .current_dir(library)
+        .env("CARGO_TARGET_DIR", library.join("modules"))
+        .arg("scripts/stage-home.sh")
+        .arg(library.join("../basicnext"))
+        .arg("")
+        .output()
+        .expect("run staging");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .starts_with("Invalid standard library staging destination:"),
+        "staging should reject the empty destination before checking archives"
+    );
+}
+
+#[test]
 fn private_tmpdir_has_zero_new_files_after_green_build_and_run() {
     let private_tmp = support::TestDir::new("private-tmp").expect("create private tmp");
     let work = support::TestDir::new("private-tmp-work").expect("create work dir");

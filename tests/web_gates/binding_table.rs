@@ -68,6 +68,16 @@ const OUT_PARAMETERS: [&str; 5] = [
     "*mut u64",
     "*mut *mut c_char",
 ];
+/// A Basic Next function the library calls back, as the host passes it: the
+/// function, its context, the destructor of the context and the bound arguments
+/// with their count.
+pub(crate) const CALLBACK_WORDS: [&str; 5] = [
+    "Option<BnCallbackFn>",
+    "*mut c_void",
+    "BnCallbackDropFn",
+    "*const BnCallbackValue",
+    "u32",
+];
 /// Inputs a callback receives.
 const CALLBACK_INPUTS: [&str; 6] = SCALAR_INPUTS;
 
@@ -246,6 +256,49 @@ pub(crate) fn exports(source: &str) -> Vec<Export> {
     found
 }
 
+/// The macros that write one export each, `name(arguments) -> value`: the export
+/// takes the context first, returns a status, and the value goes through a last
+/// out-parameter.
+const MEMBER_MACROS: [&str; 4] = [
+    "\nmember!(",
+    "\nstop_member!(",
+    "\nvoid_member!(",
+    "\nvoid_stop_member!(",
+];
+
+/// Every export a source text writes through [`MEMBER_MACROS`].
+pub(crate) fn macro_exports(source: &str) -> Vec<Export> {
+    let mut found = Vec::new();
+    for macro_name in MEMBER_MACROS {
+        for (at, _) in source.match_indices(macro_name) {
+            let item = &source[at + macro_name.len()..];
+            let Some(open) = item.find('(') else {
+                continue;
+            };
+            let Some((inside, after)) = balanced(item, open) else {
+                continue;
+            };
+            let mut parameters = vec!["*const bn_ctx".to_owned()];
+            parameters.extend(
+                split_top_level(inside)
+                    .iter()
+                    .map(|parameter| parameter_type(parameter)),
+            );
+            if let Some(value) = after.trim_start().strip_prefix("->") {
+                let end = value.find(',').unwrap_or(value.len());
+                parameters.push(format!("*mut {}", squeeze(&value[..end])));
+            }
+            found.push(Export {
+                name: item[..open].trim().to_owned(),
+                parameters,
+                result: STATUS_RESULT.to_owned(),
+                c_abi: true,
+            });
+        }
+    }
+    found
+}
+
 /// Whether a callback type takes inputs of the convention and returns
 /// nothing.
 fn is_callback(written: &str) -> bool {
@@ -283,6 +336,10 @@ fn broken_rule(export: &Export) -> Option<Rule> {
     };
     let mut index = 0;
     while index < inputs.len() {
+        if inputs[index..].starts_with(&CALLBACK_WORDS.map(str::to_owned)) {
+            index += CALLBACK_WORDS.len();
+            continue;
+        }
         let input = inputs[index].as_str();
         if REGION_INPUTS.contains(&input) {
             if inputs.get(index + 1).map(String::as_str) != Some(REGION_LENGTH) {
@@ -334,7 +391,7 @@ fn violations(directory: &str) -> (Vec<String>, usize) {
     let mut scanned = 0;
     for file in files {
         let text = fs::read_to_string(&file).expect("read a source");
-        for export in exports(&text) {
+        for export in exports(&text).into_iter().chain(macro_exports(&text)) {
             scanned += 1;
             if let Some(rule) = broken_rule(&export) {
                 found.push(format!(
