@@ -3,6 +3,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+use bn_provider_test::loopback::free_port_if_allowed;
+
 use super::support::*;
 use std::{
     fs,
@@ -248,13 +250,9 @@ END FUNCTION
 
 #[test]
 fn bnweb_start_serves_registered_bn_handler_over_http() {
-    let probe = match std::net::TcpListener::bind("127.0.0.1:0") {
-        Ok(listener) => listener,
-        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return,
-        Err(error) => panic!("bind BNWeb bridge probe: {error}"),
+    let Some(port) = free_port_if_allowed() else {
+        return;
     };
-    let port = probe.local_addr().expect("probe address").port();
-    drop(probe);
     let source = format!(
         r#"IMPORT BNWeb AS Web
 IMPORT HOST.Net AS Net
@@ -431,13 +429,9 @@ END FUNCTION
 #[test]
 #[allow(clippy::too_many_lines)]
 fn bnweb_network_request_correlates_response_id_with_log_record() {
-    let probe = match std::net::TcpListener::bind("127.0.0.1:0") {
-        Ok(listener) => listener,
-        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return,
-        Err(error) => panic!("bind BNWeb probe: {error}"),
+    let Some(port) = free_port_if_allowed() else {
+        return;
     };
-    let port = probe.local_addr().expect("probe address").port();
-    drop(probe);
     let dir = TestDir::new("bnweb-network-access").expect("create test dir");
     let log_path = dir.join("bnweb-network-log.jsonl");
     let source = format!(
@@ -729,13 +723,9 @@ fn bnweb_server_static_requires_filesystem_and_serves_files() {
     let out = denied.stdout;
     assert_eq!(String::from_utf8_lossy(&out), "TRUE\n");
 
-    let probe = match std::net::TcpListener::bind("127.0.0.1:0") {
-        Ok(listener) => listener,
-        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return,
-        Err(error) => panic!("bind static probe: {error}"),
+    let Some(port) = free_port_if_allowed() else {
+        return;
     };
-    let port = probe.local_addr().expect("probe address").port();
-    drop(probe);
 
     let temp_dir = TestDir::new("bnweb-rt-static").expect("create temp dir");
     fs::write(temp_dir.join("index.html"), "<html>hello bnweb</html>").unwrap();

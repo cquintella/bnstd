@@ -14,17 +14,12 @@
 )]
 
 use std::fs;
-use std::net::TcpListener;
 use std::path::PathBuf;
 
+use bn_provider_test::loopback::free_port;
 use bn_provider_test::{Provider, ScratchDir, assert_outputs, run_bni};
 
 const WEB: Provider = Provider::new("bn_web").with_companions(&["bn_crypto", "bn_dispatch"]);
-
-fn free_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral loopback port");
-    listener.local_addr().expect("local_addr").port()
-}
 
 #[test]
 fn bn_web_manifest_and_descriptor_are_isolated_binding_2() {

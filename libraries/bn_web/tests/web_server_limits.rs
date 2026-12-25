@@ -18,6 +18,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
 
+use bn_provider_test::loopback::free_port;
 use bn_provider_test::{Provider, ScratchDir, assert_outputs};
 
 const WEB: Provider = Provider::new("bn_web").with_companions(&["bn_crypto", "bn_dispatch"]);
@@ -28,11 +29,6 @@ const BODY_READ_MS: u64 = 60_000;
 const ANSWER_LIMIT: Duration = Duration::from_secs(20);
 /// Requests in a row that pass any burst here, whatever is refilled meanwhile.
 const PAST_BURST: usize = 60;
-
-fn free_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind a loopback port");
-    listener.local_addr().expect("local address").port()
-}
 
 /// The head of the answer to `request`, or why there was none in time.
 fn ask(port: u16, request: &str) -> String {

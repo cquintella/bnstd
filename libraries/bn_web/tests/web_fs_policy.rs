@@ -15,17 +15,12 @@
 )]
 
 use std::fs;
-use std::net::TcpListener;
 use std::process::Command;
 
+use bn_provider_test::loopback::free_port;
 use bn_provider_test::{Provider, ScratchDir, assert_outputs, bni_bin};
 
 const WEB: Provider = Provider::new("bn_web").with_companions(&["bn_crypto", "bn_dispatch"]);
-
-fn free_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral loopback port");
-    listener.local_addr().expect("local_addr").port()
-}
 
 fn escape_bn_string(path: &std::path::Path) -> String {
     path.to_string_lossy()

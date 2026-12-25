@@ -15,6 +15,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use bn_provider_test::loopback::free_port;
 use bn_provider_test::{Provider, ScratchDir, assert_outputs};
 
 const WEB: Provider = Provider::new("bn_web").with_companions(&["bn_crypto", "bn_dispatch"]);
@@ -179,10 +180,7 @@ fn every_default_at_the_boundary_says_why() {
 #[test]
 fn a_session_of_a_request_answers_its_identifier() {
     let label = "web-entry-session";
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a free loopback port")
-        .port();
+    let port = free_port();
     let dir = ScratchDir::new(label);
     let program = format!(
         r#"IMPORT BNWeb AS Web

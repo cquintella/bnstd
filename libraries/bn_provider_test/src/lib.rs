@@ -16,6 +16,7 @@
 
 pub mod fake_host;
 pub mod hostile;
+pub mod loopback;
 
 use std::collections::HashMap;
 use std::fs;
