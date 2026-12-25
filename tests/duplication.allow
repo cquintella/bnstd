@@ -28,7 +28,6 @@ extern-c	string_release: bn_provider_test|bn_rt	the fake host of the provider te
 function	cause: libraries/bn_core_sqlite/src/error.rs|libraries/bn_web/src/web_error.rs	shape only: a match over each enum's own variants, no shared rule
 function	io_error_from_host_status: basicnext/crates/bn_abi/src/lib.rs|libraries/bn_provider_abi/src/abi_types.rs	layout copy checked against bn_abi by the ABI tests: bn_abi also imports host symbols a provider cannot link
 function	name: basicnext/crates/bn_rt/src/file_error.rs|libraries/bn_core_math/src/reduce.rs	shape only: a match over each enum's own variants, no shared rule
-literal	ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/	the proxy header has its own base64 encoder: to move to one owner
 literal	C ABI callers own output slots	the reason of a lint exception, not a text of the program
 literal	C ABI callers own the argument and out-slot pointers	the reason of a lint exception, not a text of the program
 literal	C ABI exported symbol reached by symbol name	the reason of a lint exception, not a text of the program
@@ -46,13 +45,3 @@ repr-c	bn_library_info: bn_abi|bn_provider_abi	layout copy checked against bn_ab
 repr-c	bn_report: bn_abi|bn_provider_abi	layout copy checked against bn_abi by the ABI tests: bn_abi also imports host symbols a provider cannot link
 window	basicnext/crates/bn_abi/src/callback.rs|libraries/bn_provider_abi/src/abi_types.rs (3)	layout copy checked against bn_abi by the ABI tests: bn_abi also imports host symbols a provider cannot link
 window	basicnext/crates/bn_abi/src/lib.rs|libraries/bn_provider_abi/src/abi_types.rs (28)	layout copy checked against bn_abi by the ABI tests: bn_abi also imports host symbols a provider cannot link
-window	libraries/bn_compress/src/outcome.rs|libraries/bn_crypto/src/outcome.rs (3)	each library converts its own failure or handles: the plumbing is to move to bn_provider_abi
-window	libraries/bn_compress/src/outcome.rs|libraries/bn_sqlite/src/outcome.rs (10)	each library converts its own failure or handles: the plumbing is to move to bn_provider_abi
-window	libraries/bn_core_compress/src/catalog.rs|libraries/bn_core_crypto/src/catalog.rs (3)	each library reads its own generated catalog: the lookup is to move to one owner
-window	libraries/bn_core_compress/src/catalog.rs|libraries/bn_core_data/src/catalog.rs (3)	each library reads its own generated catalog: the lookup is to move to one owner
-window	libraries/bn_core_compress/src/catalog.rs|libraries/bn_core_sqlite/src/catalog.rs (3)	each library reads its own generated catalog: the lookup is to move to one owner
-window	libraries/bn_core_crypto/src/catalog.rs|libraries/bn_core_data/src/catalog.rs (3)	each library reads its own generated catalog: the lookup is to move to one owner
-window	libraries/bn_core_crypto/src/catalog.rs|libraries/bn_core_sqlite/src/catalog.rs (3)	each library reads its own generated catalog: the lookup is to move to one owner
-window	libraries/bn_core_data/src/catalog.rs|libraries/bn_core_sqlite/src/catalog.rs (3)	each library reads its own generated catalog: the lookup is to move to one owner
-window	libraries/bn_crypto/src/handles.rs|libraries/bn_sqlite/src/handles.rs (6)	each library converts its own failure or handles: the plumbing is to move to bn_provider_abi
-window	libraries/bn_crypto/src/outcome.rs|libraries/bn_sqlite/src/outcome.rs (3)	each library converts its own failure or handles: the plumbing is to move to bn_provider_abi

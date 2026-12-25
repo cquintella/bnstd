@@ -12,8 +12,7 @@ use std::sync::Arc;
 
 use bn_core_sqlite::{ConnectionState, PreparedStatement, QueryRows};
 use bn_provider_abi::abi_types::bn_ctx;
-use bn_provider_abi::arc::{ArcClass, publish_arc, with_arc};
-use bn_provider_abi::define_arc_class;
+use bn_provider_abi::{define_arc_class, define_handle_access};
 
 use crate::outcome::{Done, Fail};
 
@@ -33,21 +32,7 @@ define_arc_class!(
     bn_sqlite_rows_destroy
 );
 
-/// Registers `value` with the host ARC and returns its handle.
-pub(crate) fn publish<T: ArcClass>(ctx: &bn_ctx, value: T) -> Done<u64> {
-    publish_arc(ctx, value).ok_or_else(Fail::contract)
-}
-
-/// Runs `operation` on the payload of `handle`. A dead handle, one of
-/// another class, or a payload whose earlier call panicked mid-change is a
-/// broken contract.
-pub(crate) fn with<T: ArcClass, R>(
-    ctx: &bn_ctx,
-    handle: u64,
-    operation: impl FnOnce(&mut T) -> Done<R>,
-) -> Done<R> {
-    with_arc(ctx, handle, Fail::contract, operation)
-}
+define_handle_access!();
 
 /// The shared state of the `Connection` handle.
 pub(crate) fn connection(ctx: &bn_ctx, handle: u64) -> Done<Arc<ConnectionState>> {

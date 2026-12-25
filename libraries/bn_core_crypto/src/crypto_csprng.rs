@@ -62,39 +62,10 @@ pub fn random_int(min: i64, max: i64) -> Result<i64, CryptoFailure> {
     }
 }
 
-const BASE64URL_CHARS: &[u8; 64] =
-    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-
 /// Encodes `bytes` as an unpadded URL-safe base64 string (RFC 4648 §5).
 #[must_use]
 pub fn encode_base64url_unpadded(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity((bytes.len() * 4).div_ceil(3));
-    let (chunks, rem) = bytes.as_chunks::<3>();
-    for chunk in chunks {
-        let b0 = chunk[0];
-        let b1 = chunk[1];
-        let b2 = chunk[2];
-        out.push(BASE64URL_CHARS[(b0 >> 2) as usize] as char);
-        out.push(BASE64URL_CHARS[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
-        out.push(BASE64URL_CHARS[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char);
-        out.push(BASE64URL_CHARS[(b2 & 0x3f) as usize] as char);
-    }
-    match rem.len() {
-        1 => {
-            let b0 = rem[0];
-            out.push(BASE64URL_CHARS[(b0 >> 2) as usize] as char);
-            out.push(BASE64URL_CHARS[((b0 & 0x03) << 4) as usize] as char);
-        }
-        2 => {
-            let b0 = rem[0];
-            let b1 = rem[1];
-            out.push(BASE64URL_CHARS[(b0 >> 2) as usize] as char);
-            out.push(BASE64URL_CHARS[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
-            out.push(BASE64URL_CHARS[((b1 & 0x0f) << 2) as usize] as char);
-        }
-        _ => {}
-    }
-    out
+    bn_core_string::base64::encode_url_unpadded(bytes)
 }
 
 /// Decodes a URL-safe base64 string (RFC 4648 §5), ignoring trailing padding `=`.

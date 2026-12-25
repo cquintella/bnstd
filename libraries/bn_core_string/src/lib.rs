@@ -11,6 +11,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod base64;
 mod case_mapping;
 mod number_parse;
 mod string_value;
