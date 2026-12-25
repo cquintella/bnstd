@@ -75,9 +75,9 @@ impl FileIdentity {
                 .open(path)
                 .ok()?;
             let mut info = ByHandleFileInformation::default();
-            // SAFETY: Calling Win32 GetFileInformationByHandle with valid raw handle
-            // and pointer to ByHandleFileInformation struct.
-            let ret = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+            // SAFETY: `file` is open during the call, so its handle is valid, and
+            // `info` is a local with the layout of the Win32 structure.
+            let ret = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut info) };
             if ret == 0 {
                 return None;
             }
