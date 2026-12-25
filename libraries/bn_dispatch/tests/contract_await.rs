@@ -548,7 +548,7 @@ END FUNCTION",
     );
 }
 
-/// Contract: `AWAIT ticket(timeoutMs)`
+/// Contract: `ticket.Wait(timeoutMs)`, `AWAIT ticket(timeoutMs)`
 #[test]
 fn an_await_followed_by_as_names_the_result_of_its_ticket() {
     holds(
