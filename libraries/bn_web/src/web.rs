@@ -786,7 +786,7 @@ pub use listener::spawn_listener_thread;
 pub(crate) mod policy_opener;
 mod seats;
 pub use seats::Seat;
-pub(crate) use seats::{Heard, Overdue, Patience, Served};
+pub(crate) use seats::{Heard, Overdue, Patience, Served, Unsent};
 mod server;
 pub mod sessions;
 pub(crate) mod static_files;

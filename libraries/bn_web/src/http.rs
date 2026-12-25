@@ -5,7 +5,7 @@ use std::{
     task::Poll,
 };
 
-use http_body_util::{BodyExt, Full};
+use http_body_util::BodyExt;
 use hyper::{Request, Response, StatusCode, body::Bytes, service::service_fn};
 use hyper_util::{
     rt::{TokioExecutor, TokioIo, TokioTimer},
@@ -167,11 +167,6 @@ fn peer_of(stream: &TcpStream) -> Option<std::net::IpAddr> {
     Some(endpoint.address().as_std())
 }
 
-fn body_length(response: &Response<Full<Bytes>>) -> usize {
-    let exact = hyper::body::Body::size_hint(response.body()).exact();
-    usize::try_from(exact.unwrap_or(0)).unwrap_or(0)
-}
-
 /// What ends a connection that Hyper serves.
 type ServeError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -284,6 +279,7 @@ where
             serial_gate: server.serial_gate(),
             running: server.active_handler_tasks(),
             stop_notice: server.stop_notice(),
+            reading: tokio::sync::Mutex::default(),
         })
     };
     let stop_notice = requests.stop_notice.clone();
@@ -303,10 +299,7 @@ where
         let served = requests
             .seat
             .asked(request.version() == hyper::Version::HTTP_2);
-        async move {
-            let response = requests.answer(request).await;
-            Ok::<_, Infallible>(response.map(|body| answer::Answer::new(body, served)))
-        }
+        async move { Ok::<_, Infallible>(requests.answer(request, served).await) }
     });
     let mut connection = std::pin::pin!(builder.serve_connection(io, service));
     let served = until_over(
@@ -327,7 +320,7 @@ where
         .map_err(connection_failure)
 }
 
-fn apply_default_security_headers(response: &mut Response<Full<Bytes>>, secure_transport: bool) {
+fn apply_default_security_headers<B>(response: &mut Response<B>, secure_transport: bool) {
     response.headers_mut().insert(
         "x-content-type-options",
         hyper::header::HeaderValue::from_static("nosniff"),
@@ -341,7 +334,7 @@ fn apply_default_security_headers(response: &mut Response<Full<Bytes>>, secure_t
 }
 
 /// Told to a request that `Stop` finds waiting for its turn or its body.
-fn server_stopping() -> Response<Full<Bytes>> {
+fn server_stopping() -> Response<Bytes> {
     response(
         StatusCode::SERVICE_UNAVAILABLE,
         crate::catalog::text("server.stopping"),
@@ -395,7 +388,7 @@ async fn serve_mount(
     request: crate::web::Request,
     max_body_bytes: usize,
     opener: crate::web::SharedOpener,
-) -> Response<Full<Bytes>> {
+) -> Response<Bytes> {
     let served = tokio::task::spawn_blocking(move || {
         let condition = |name: &str| {
             let values = request.header(name).ok()?;
@@ -423,7 +416,7 @@ async fn serve_mount(
 fn finish_handler_response(
     request: &crate::web::Request,
     mut application_response: crate::web::Response,
-) -> Response<Full<Bytes>> {
+) -> Response<Bytes> {
     if let Some(session) = &request.session
         && session.apply(&mut application_response).is_err()
     {
@@ -455,7 +448,7 @@ async fn run_serially(
     deadline: tokio::time::Instant,
     serial_gate: &std::sync::Arc<tokio::sync::Semaphore>,
     active_handler_tasks: &std::sync::Arc<crate::web::HandlerTasks>,
-) -> Response<Full<Bytes>> {
+) -> Response<Bytes> {
     let record = |timed_out: bool| {
         crate::web::locked(state).record_request_failure(timed_out);
     };
@@ -531,7 +524,7 @@ async fn run_on_queue(
     state: &Arc<Mutex<ServerState>>,
     deadline: tokio::time::Instant,
     active_handler_tasks: &std::sync::Arc<crate::web::HandlerTasks>,
-) -> Response<Full<Bytes>> {
+) -> Response<Bytes> {
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let task_request = request.clone();
     // Counted until the task ends or is dropped unrun, so `Stop` waits for it.
@@ -584,7 +577,7 @@ async fn run_on_queue(
 }
 
 /// What the server answers itself.
-fn own_answer(answer: OwnAnswer) -> Response<Full<Bytes>> {
+fn own_answer(answer: OwnAnswer) -> Response<Bytes> {
     let mut written = crate::web::Response::new();
     if answer.write_to(&mut written).is_err() {
         return response(
@@ -595,13 +588,13 @@ fn own_answer(answer: OwnAnswer) -> Response<Full<Bytes>> {
     response_from_web(written)
 }
 
-fn response_from_web(web_response: crate::web::Response) -> Response<Full<Bytes>> {
+fn response_from_web(web_response: crate::web::Response) -> Response<Bytes> {
     let mut builder = Response::builder().status(web_response.status);
     for (name, value) in web_response.headers {
         builder = builder.header(name, value);
     }
     builder
-        .body(Full::new(Bytes::from(web_response.body)))
+        .body(Bytes::from(web_response.body))
         .unwrap_or_else(|_| {
             response(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -610,12 +603,12 @@ fn response_from_web(web_response: crate::web::Response) -> Response<Full<Bytes>
         })
 }
 
-fn response(status: StatusCode, body: &str) -> Response<Full<Bytes>> {
+fn response(status: StatusCode, body: &str) -> Response<Bytes> {
     Response::builder()
         .status(status)
         .header("content-length", body.len())
-        .body(Full::new(Bytes::copy_from_slice(body.as_bytes())))
-        .unwrap_or_else(|_| Response::new(Full::new(Bytes::new())))
+        .body(Bytes::copy_from_slice(body.as_bytes()))
+        .unwrap_or_else(|_| Response::new(Bytes::new()))
 }
 
 mod answer;

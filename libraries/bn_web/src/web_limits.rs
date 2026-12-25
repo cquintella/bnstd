@@ -28,6 +28,8 @@ pub struct WebLimits {
     pub max_response_body_bytes: usize,
     /// Bytes of request bodies one server holds at a time.
     pub bodies_in_flight_bytes: usize,
+    /// Bytes of answer bodies one server holds until its clients take them.
+    pub answers_in_flight_bytes: usize,
     /// Fields, parameters, cookies or entries of one input.
     pub input_items: usize,
     /// Levels of nested elements in one document.
@@ -128,6 +130,7 @@ fn parse_registry(text: &str) -> Option<WebLimits> {
         max_body_bytes: get_usize("http", "max_body_bytes_default")?,
         max_response_body_bytes: get_usize("http", "max_response_body_bytes_default")?,
         bodies_in_flight_bytes: lowered("http", "bodies_in_flight_bytes")?,
+        answers_in_flight_bytes: lowered("http", "answers_in_flight_bytes")?,
         input_items: lowered("input", "items")?,
         input_nesting: lowered("input", "nesting")?,
         cookies_per_domain: lowered("cookies", "per_domain")?,

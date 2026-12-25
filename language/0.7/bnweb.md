@@ -247,6 +247,13 @@ that say "now". A request counts the same over the network and by
 | `Server.AverageRequestDurationMs() AS INTEGER` | That total divided by `CompletedRequests`, rounded down; `0` before the first |
 | `Server.MaxRequestDurationMs() AS INTEGER` | The longest of them |
 
+A server holds at most 128 MiB of answer bodies its clients did not take yet (BDFL
+decision, 2026-12-25). An answer that passes the limit closes a connection with
+more than one answer waiting: the one whose client went longest without taking a
+part of them, and then the next, until the rest fits. Only HTTP/2 has several
+answers on one connection. A connection with a single one is never closed for
+this, so the total may pass the limit by one answer per connection.
+
 ### Static directories
 
 `Server.Static(prefix, directory)` serves the files of `directory` under

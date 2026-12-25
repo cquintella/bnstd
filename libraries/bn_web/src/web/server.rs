@@ -254,6 +254,8 @@ pub struct ServerState {
     runtime: Option<super::listener::ServerRuntime>,
     /// The bytes of the request bodies this server holds.
     bodies: bn_provider_abi::budget::SharedBytes,
+    /// The most bytes of answers this server holds until its clients take them.
+    pub(super) answers_limit: usize,
     /// One permit: without a queue, handlers run one at a time
     /// (`bnweb.md`, "Server lifecycle").
     serial_gate: std::sync::Arc<tokio::sync::Semaphore>,
@@ -314,6 +316,7 @@ impl ServerState {
             bodies: bn_provider_abi::budget::SharedBytes::new(
                 crate::web_limits().bodies_in_flight_bytes,
             ),
+            answers_limit: crate::web_limits().answers_in_flight_bytes,
             serial_gate: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
             active_handler_tasks: std::sync::Arc::new(super::HandlerTasks::new(
                 std::sync::Arc::clone(&drain_signal),
@@ -545,6 +548,20 @@ impl ServerState {
         }
         self.admit_connection().ok()?;
         Some(self.seats.add())
+    }
+    /// Holds an answer of `bytes` for the client of `seat` until it is sent. Past
+    /// the limit, connections with several answers waiting are closed; `None` when
+    /// that of `seat` is closed.
+    pub(crate) fn hold_answer(
+        &mut self,
+        seat: &std::sync::Arc<super::seats::Seat>,
+        bytes: usize,
+    ) -> Option<super::seats::Unsent> {
+        let held = seat.hold(bytes)?;
+        while self.seats.unsent_bytes() > self.answers_limit && self.seats.close_most_stalled() {
+            self.release_connection();
+        }
+        (!seat.is_closed()).then_some(held)
     }
     /// Gives a place back, unless another connection already has it.
     pub(super) fn leave_seat(&mut self, seat: &std::sync::Arc<super::seats::Seat>) {

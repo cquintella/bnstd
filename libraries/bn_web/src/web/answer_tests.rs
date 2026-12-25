@@ -122,3 +122,119 @@ fn the_start_of_a_next_request_does_not_cut_the_answer_being_sent() {
     };
     a_late_reader_gets_the_whole_answer(options, b"G");
 }
+
+/// One HTTP/2 frame (RFC 9113, section 4.1).
+fn frame(kind: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
+    let length = u32::try_from(payload.len()).unwrap().to_be_bytes();
+    let mut frame = length[1..].to_vec();
+    frame.extend_from_slice(&[kind, flags]);
+    frame.extend_from_slice(&stream.to_be_bytes());
+    frame.extend_from_slice(payload);
+    frame
+}
+
+const DATA: u8 = 0;
+const HEADERS: u8 = 1;
+const SETTINGS: u8 = 4;
+const WINDOW_UPDATE: u8 = 8;
+/// `END_STREAM` and `END_HEADERS`.
+const WHOLE_REQUEST: u8 = 0x5;
+/// `SETTINGS_INITIAL_WINDOW_SIZE`: the bytes a stream may send at first.
+const INITIAL_WINDOW: u16 = 4;
+
+fn stream_window(bytes: u32) -> Vec<u8> {
+    let setting = [&INITIAL_WINDOW.to_be_bytes()[..], &bytes.to_be_bytes()[..]].concat();
+    frame(SETTINGS, 0, 0, &setting)
+}
+
+const SIZE: usize = 256 * 1024;
+
+/// A server that holds four answers of `SIZE` for its clients.
+fn small_limit() -> Large {
+    let server = Large::start(SIZE, ServerOptions::default());
+    server.state.lock().unwrap().answers_limit = 4 * SIZE;
+    server
+}
+
+/// An HTTP/2 connection that asks `requests` times and takes no body yet.
+fn ask_over_http2(server: &Large, requests: u32) -> TcpStream {
+    let mut client = server.connect();
+    let mut asked = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec();
+    asked.extend(stream_window(0));
+    // `:method GET`, `:scheme http`, `:path /`, then `:authority localhost`.
+    let head = [&[0x82, 0x86, 0x84, 0x41, 9][..], b"localhost"].concat();
+    for request in 0..requests {
+        asked.extend(frame(HEADERS, WHOLE_REQUEST, request * 2 + 1, &head));
+    }
+    // At once: the server may close the connection after some of them.
+    client.write_all(&asked).unwrap();
+    client
+}
+
+#[test]
+fn an_http2_client_that_takes_no_answer_is_closed_at_the_limit() {
+    let server = small_limit();
+    let mut greedy = ask_over_http2(&server, 20);
+    // Ends with the connection, by its end or an error.
+    let ended = std::io::copy(&mut greedy, &mut std::io::sink());
+    let timed_out = |error: &std::io::Error| {
+        use std::io::ErrorKind::{TimedOut, WouldBlock};
+        matches!(error.kind(), TimedOut | WouldBlock)
+    };
+    assert!(
+        !ended.as_ref().is_err_and(timed_out),
+        "still open: {ended:?}"
+    );
+    // The others are served.
+    let mut client = server.connect();
+    client.write_all(REQUEST).unwrap();
+    assert_eq!(body_bytes(&mut client, SIZE), SIZE);
+    server.stop();
+}
+
+#[test]
+fn an_http2_client_under_the_limit_gets_every_answer() {
+    const REQUESTS: u32 = 4;
+    let server = small_limit();
+    let mut client = ask_over_http2(&server, REQUESTS);
+    for _ in 0..REQUESTS {
+        server.made.recv().unwrap();
+    }
+    client.write_all(&stream_window(1 << 20)).unwrap();
+    let more = (1_u32 << 30).to_be_bytes();
+    client
+        .write_all(&frame(WINDOW_UPDATE, 0, 0, &more))
+        .unwrap();
+    let mut bodies = 0;
+    let mut head = [0_u8; 9];
+    while bodies < SIZE * REQUESTS as usize {
+        client.read_exact(&mut head).unwrap();
+        let length = u32::from_be_bytes([0, head[0], head[1], head[2]]) as usize;
+        client.read_exact(&mut vec![0; length]).unwrap();
+        if head[3] == DATA {
+            bodies += length;
+        }
+    }
+    drop(client);
+    server.stop();
+}
+
+#[test]
+fn downloads_past_the_limit_are_all_served_whole() {
+    const CLIENTS: usize = 12;
+    let size = 4 * 1024 * 1024;
+    let server = Large::start(size, ServerOptions::default());
+    server.state.lock().unwrap().answers_limit = size;
+    let mut clients: Vec<_> = (0..CLIENTS).map(|_| server.connect()).collect();
+    for client in &mut clients {
+        client.write_all(REQUEST).unwrap();
+    }
+    // Every answer is made before the first client reads.
+    for _ in 0..CLIENTS {
+        server.made.recv().unwrap();
+    }
+    for client in &mut clients {
+        assert_eq!(body_bytes(client, size), size);
+    }
+    server.stop();
+}

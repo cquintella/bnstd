@@ -10,14 +10,16 @@
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
 
-use http_body_util::Full;
 use hyper::{Request, Response, StatusCode, body::Bytes};
 
+use super::answer::Answer;
 use super::{
-    BodyRefusal, Handler, apply_default_security_headers, body_length, own_answer, read_body,
-    response, run_on_queue, run_serially, serve_mount, server_stopping,
+    BodyRefusal, Handler, apply_default_security_headers, own_answer, read_body, response,
+    run_on_queue, run_serially, serve_mount, server_stopping,
 };
-use crate::web::{InProgress, OwnAnswer, RouteOutcome, Seat, ServerState, StopPhase};
+use crate::web::{
+    InProgress, OwnAnswer, RouteOutcome, Seat, Served, ServerState, StopPhase, Unsent,
+};
 use crate::web_error::WebFailure;
 
 /// What answers the requests of one connection.
@@ -33,10 +35,12 @@ pub(super) struct Requests {
     pub(super) serial_gate: Arc<tokio::sync::Semaphore>,
     pub(super) running: Arc<crate::web::HandlerTasks>,
     pub(super) stop_notice: crate::web::StopNotice,
+    /// Held while a file is read for this connection.
+    pub(super) reading: tokio::sync::Mutex<()>,
 }
 
 /// The answer the server gives in place of the handler's.
-type Refusal = Box<Response<Full<Bytes>>>;
+type Refusal = Box<Response<Bytes>>;
 
 fn refusal(status: StatusCode, key: &str) -> Refusal {
     Box::new(response(status, crate::catalog::text(key)))
@@ -51,11 +55,13 @@ struct Whole {
 }
 
 impl Requests {
-    /// The answer to `request`, with the headers every answer carries, logged.
+    /// The answer to `request`, with the headers every answer carries, logged;
+    /// `served` ends when it is sent.
     pub(super) async fn answer(
         &self,
         request: Request<hyper::body::Incoming>,
-    ) -> Response<Full<Bytes>> {
+        served: Served,
+    ) -> Response<Answer> {
         let started = std::time::Instant::now();
         let request_id = crate::web_state::new_request_id(&crate::web_state::SystemEntropy).ok();
         let method = request.method().as_str().to_string();
@@ -67,10 +73,10 @@ impl Requests {
         let remote = self
             .peer
             .map_or_else(|| "-".to_owned(), |addr| addr.to_string());
-        let mut response = self
-            .respond(request)
-            .await
-            .unwrap_or_else(|refusal| *refusal);
+        let (mut response, unsent) = match self.respond(request).await {
+            Ok((response, unsent)) => (response, Some(unsent)),
+            Err(refusal) => (*refusal, None),
+        };
         // An identifier has hexadecimal digits only, so it is always a header.
         if let Some(value) = request_id
             .as_deref()
@@ -80,7 +86,7 @@ impl Requests {
         }
         apply_default_security_headers(&mut response, self.is_secure);
         let status = response.status().as_u16();
-        let body_bytes = body_length(&response);
+        let body_bytes = response.body().len();
         crate::web::locked(&self.state).log_access(crate::web::AccessLogRecord {
             remote,
             method,
@@ -92,13 +98,13 @@ impl Requests {
             request_id: request_id.unwrap_or_default(),
             ..crate::web::AccessLogRecord::default()
         });
-        response
+        response.map(|body| Answer::new(body, served, unsent))
     }
 
     async fn respond(
         &self,
         request: Request<hyper::body::Incoming>,
-    ) -> Result<Response<Full<Bytes>>, Refusal> {
+    ) -> Result<(Response<Bytes>, Unsent), Refusal> {
         let (head, body) = request.into_parts();
         let peer = self.admit(&head)?;
         let (body, share) = self.receive(body).await?;
@@ -109,10 +115,24 @@ impl Requests {
         let (mut request, target) = self.web_request(peer, Whole { head, body, share })?;
         let (_in_progress, unrouted) = self.route(&mut request)?;
         self.begin_session(&mut request)?;
-        Ok(match unrouted {
-            None => self.run(request).await,
-            Some(unrouted) => self.serve_file(request, target, unrouted).await,
-        })
+        let Some(unrouted) = unrouted else {
+            let response = self.run(request).await;
+            return self.hold(response);
+        };
+        // One file at a time for each connection, held before the next is read, so
+        // the files being read count in the limit too.
+        let _reading = self.reading.lock().await;
+        let response = self.serve_file(request, target, unrouted).await;
+        self.hold(response)
+    }
+
+    /// `response`, its body counted until the client took it.
+    fn hold(&self, response: Response<Bytes>) -> Result<(Response<Bytes>, Unsent), Refusal> {
+        let bytes = response.body().len();
+        let unsent = crate::web::locked(&self.state).hold_answer(&self.seat, bytes);
+        unsent
+            .map(|unsent| (response, unsent))
+            .ok_or_else(|| Box::new(server_stopping()))
     }
 
     /// The address the request came from, once its client and its head are within
@@ -263,7 +283,7 @@ impl Requests {
     }
 
     /// The answer of the handler.
-    async fn run(&self, request: crate::web::Request) -> Response<Full<Bytes>> {
+    async fn run(&self, request: crate::web::Request) -> Response<Bytes> {
         let Some(handler) = self.handler.clone() else {
             return response(StatusCode::OK, "");
         };
@@ -296,7 +316,7 @@ impl Requests {
         request: crate::web::Request,
         target: String,
         unrouted: OwnAnswer,
-    ) -> Response<Full<Bytes>> {
+    ) -> Response<Bytes> {
         let mounted = crate::web::locked(&self.state)
             .match_static_mount(request.target.path.as_str())
             .map(|(mount, subpath, opener)| {

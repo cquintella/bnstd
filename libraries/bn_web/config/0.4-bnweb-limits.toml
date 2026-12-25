@@ -21,6 +21,8 @@ max_body_bytes_default = 8388608
 max_response_body_bytes_default = 8388608
 bodies_in_flight_bytes_default = 134217728
 bodies_in_flight_bytes_max = 134217728
+answers_in_flight_bytes_default = 134217728
+answers_in_flight_bytes_max = 134217728
 
 [input]
 items_default = 1000

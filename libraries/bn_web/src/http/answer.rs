@@ -3,42 +3,64 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! The body of an answer, which tells when the socket of the client took all of it.
+//! The body of an answer, which tells when the client took each part of it.
 
 use std::convert::Infallible;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use http_body_util::Full;
 use hyper::body::{Body, Bytes, Frame, SizeHint};
 
-use crate::web::Served;
+use crate::web::{Served, Unsent};
 
-/// The body of one answer. Its request is served until the last byte left, not
-/// when the answer is made: a slow reader is no idle client.
+/// The bytes sent between two looks at whether the client takes them.
+const PART_BYTES: usize = 64 * 1024;
+
+/// What ends when the last byte of an answer left, not when the answer is made:
+/// a slow reader is no idle client, and its answer still takes memory.
+struct Sent {
+    _served: Served,
+    /// `None` for an answer of the server's own, which is a short text.
+    unsent: Option<Unsent>,
+}
+
+/// The body of one answer.
 pub(super) struct Answer {
-    body: Full<Bytes>,
-    served: Option<Served>,
+    left: Bytes,
+    sent: Arc<Sent>,
 }
 
 impl Answer {
-    pub(super) const fn new(body: Full<Bytes>, served: Served) -> Self {
+    pub(super) fn new(body: Bytes, served: Served, unsent: Option<Unsent>) -> Self {
+        let sent = Sent {
+            _served: served,
+            unsent,
+        };
         Self {
-            body,
-            served: Some(served),
+            left: body,
+            sent: Arc::new(sent),
         }
     }
 }
 
-/// Bytes being sent; Hyper drops them once they are written.
-struct Sending {
+/// A part being sent; Hyper drops it once it is written.
+struct Part {
     bytes: Bytes,
-    _served: Option<Served>,
+    sent: Arc<Sent>,
 }
 
-impl AsRef<[u8]> for Sending {
+impl AsRef<[u8]> for Part {
     fn as_ref(&self) -> &[u8] {
         &self.bytes
+    }
+}
+
+impl Drop for Part {
+    fn drop(&mut self) {
+        if let Some(unsent) = &self.sent.unsent {
+            unsent.took_part();
+        }
     }
 }
 
@@ -48,25 +70,24 @@ impl Body for Answer {
 
     fn poll_frame(
         mut self: Pin<&mut Self>,
-        context: &mut Context<'_>,
+        _context: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
-        let frame = Pin::new(&mut self.body).poll_frame(context);
-        // `Full` gives its bytes in one frame, so that frame takes the guard.
-        frame.map_ok(|frame| {
-            frame.map_data(|bytes| {
-                Bytes::from_owner(Sending {
-                    bytes,
-                    _served: self.served.take(),
-                })
-            })
-        })
+        if self.left.is_empty() {
+            return Poll::Ready(None);
+        }
+        let length = self.left.len().min(PART_BYTES);
+        let part = Part {
+            bytes: self.left.split_to(length),
+            sent: Arc::clone(&self.sent),
+        };
+        Poll::Ready(Some(Ok(Frame::data(Bytes::from_owner(part)))))
     }
 
     fn is_end_stream(&self) -> bool {
-        self.body.is_end_stream()
+        self.left.is_empty()
     }
 
     fn size_hint(&self) -> SizeHint {
-        self.body.size_hint()
+        SizeHint::with_exact(u64::try_from(self.left.len()).unwrap_or(u64::MAX))
     }
 }

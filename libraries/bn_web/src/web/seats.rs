@@ -55,6 +55,12 @@ struct SeatState {
     answering: usize,
     /// When the client last sent or took a byte, or got its last answer.
     heard_at: Instant,
+    /// The answers whose bodies the client did not take whole yet.
+    unsent: usize,
+    /// The bytes of those bodies.
+    unsent_bytes: usize,
+    /// When the client last took a part of them, or the first of them was made.
+    took_at: Instant,
     /// The place went to another connection.
     is_closed: bool,
 }
@@ -76,6 +82,9 @@ impl Default for Seat {
                 has_asked: false,
                 answering: 0,
                 heard_at: Instant::now(),
+                unsent: 0,
+                unsent_bytes: 0,
+                took_at: Instant::now(),
                 is_closed: false,
             }),
             closed: tokio::sync::Notify::new(),
@@ -168,6 +177,40 @@ impl Seat {
         true
     }
 
+    pub(super) fn is_closed(&self) -> bool {
+        self.state().is_closed
+    }
+
+    /// Holds an answer of `bytes` until it is sent; `None` when the place is gone.
+    pub(super) fn hold(self: &Arc<Self>, bytes: usize) -> Option<Unsent> {
+        let mut state = self.state();
+        if state.is_closed {
+            return None;
+        }
+        if state.unsent == 0 {
+            state.took_at = Instant::now();
+        }
+        state.unsent += 1;
+        state.unsent_bytes += bytes;
+        Some(Unsent {
+            seat: Arc::clone(self),
+            bytes,
+        })
+    }
+
+    /// Since when the client takes nothing of the answers that wait for it;
+    /// `None` unless there are several.
+    fn stalled_since(&self) -> Option<Instant> {
+        let state = self.state();
+        (state.unsent > 1).then_some(state.took_at)
+    }
+
+    /// Ends the connection, whatever it is owed.
+    fn cut(&self) {
+        self.state().is_closed = true;
+        self.closed.notify_one();
+    }
+
     /// Ends when the place goes to another connection.
     pub(super) async fn closed(&self) {
         self.closed.notified().await;
@@ -211,6 +254,27 @@ impl Drop for Answering {
     }
 }
 
+/// The body of one answer, until the client took all of it.
+pub(crate) struct Unsent {
+    seat: Arc<Seat>,
+    bytes: usize,
+}
+
+impl Unsent {
+    /// The client took a part of the body.
+    pub(crate) fn took_part(&self) {
+        self.seat.state().took_at = Instant::now();
+    }
+}
+
+impl Drop for Unsent {
+    fn drop(&mut self) {
+        let mut state = self.seat.state();
+        state.unsent -= 1;
+        state.unsent_bytes -= self.bytes;
+    }
+}
+
 /// The places in use of one server.
 #[derive(Debug, Default)]
 pub(super) struct Seats(Vec<Arc<Seat>>);
@@ -226,6 +290,27 @@ impl Seats {
     pub(super) fn remove(&mut self, seat: &Arc<Seat>) -> bool {
         let place = self.0.iter().position(|used| Arc::ptr_eq(used, seat));
         place.map(|place| self.0.swap_remove(place)).is_some()
+    }
+
+    /// The bytes of the answers that wait for their clients.
+    pub(super) fn unsent_bytes(&self) -> usize {
+        self.0.iter().map(|seat| seat.state().unsent_bytes).sum()
+    }
+
+    /// Ends the connection with several answers waiting whose client went longest
+    /// without taking a part of them; `false` when there is none.
+    pub(super) fn close_most_stalled(&mut self) -> bool {
+        let stalled = self
+            .0
+            .iter()
+            .enumerate()
+            .filter_map(|(place, seat)| Some((seat.stalled_since()?, place)))
+            .min();
+        let Some((_, place)) = stalled else {
+            return false;
+        };
+        self.0.swap_remove(place).cut();
+        true
     }
 
     /// Ends the connection that waits longest for its client; `false` when the
@@ -347,5 +432,25 @@ mod tests {
         assert!(seats.close_longest_waiting());
         assert!(seat.answering().is_none(), "the place is gone");
         assert!(!seats.remove(&Arc::clone(&seat)));
+    }
+
+    #[test]
+    fn the_client_that_takes_nothing_of_several_answers_loses_its_place_first() {
+        let mut seats = Seats::default();
+        let (one, stalled, taking) = (seats.add(), seats.add(), seats.add());
+        let hold = |seat: &Arc<super::Seat>| seat.hold(10).expect("the place is not gone");
+        let single = hold(&one);
+        let _stalled = (hold(&stalled), hold(&stalled));
+        let taken = (hold(&taking), hold(&taking));
+        taken.0.took_part();
+        assert_eq!(seats.unsent_bytes(), 50);
+        assert!(seats.close_most_stalled());
+        assert!(stalled.is_closed() && stalled.hold(10).is_none());
+        assert_eq!(seats.unsent_bytes(), 30, "its answers are not counted");
+        drop(taken.0);
+        assert!(!seats.close_most_stalled(), "one answer each");
+        assert!(!one.is_closed() && !taking.is_closed());
+        drop(single);
+        assert_eq!(seats.unsent_bytes(), 10);
     }
 }
