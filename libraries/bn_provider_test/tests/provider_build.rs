@@ -15,12 +15,20 @@ use std::time::SystemTime;
 
 use bn_provider_test::{Provider, bnstd_profile_dir};
 
-/// When each library file directly in `folder` was written.
+const PACKAGES: [&str; 3] = ["bn_crypto", "bn_dispatch", "bn_web"];
+
+/// When each file of [`PACKAGES`] directly in `folder` was written. The other
+/// files there say nothing: the check an editor runs on save writes them too.
 fn libraries(folder: &Path) -> BTreeMap<PathBuf, SystemTime> {
     std::fs::read_dir(folder)
         .expect("read the build folder")
         .map(|entry| entry.expect("an entry").path())
-        .filter(|path| path.is_file() && path.to_string_lossy().contains("bn_"))
+        .filter(|path| {
+            path.file_stem().is_some_and(|stem| {
+                let stem = stem.to_string_lossy();
+                PACKAGES.contains(&stem.trim_start_matches("lib"))
+            })
+        })
         .map(|path| {
             let written = path.metadata().and_then(|data| data.modified());
             (path, written.expect("when it was written"))
@@ -32,7 +40,7 @@ fn libraries(folder: &Path) -> BTreeMap<PathBuf, SystemTime> {
 fn a_provider_is_built_outside_the_folder_of_the_running_tests() {
     let running = bnstd_profile_dir();
     let before = libraries(&running);
-    for package in ["bn_crypto", "bn_dispatch", "bn_web", "bn_crypto"] {
+    for package in PACKAGES.into_iter().chain([PACKAGES[0]]) {
         let (archive, shared) = Provider::new(package).ensure_built();
         for file in [archive, shared] {
             assert_ne!(

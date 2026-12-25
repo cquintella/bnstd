@@ -87,12 +87,16 @@ pub fn set_owner_only_mode(path: &Path) {
     }
 }
 
+/// The root of this repository, spelled as Cargo spells it. `canonicalize`
+/// would give `\\?\C:\...` on Windows, and Cargo builds a library again when the
+/// path of its source changes spelling.
 #[must_use]
 pub fn bnstd_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+    let package = Path::new(env!("CARGO_MANIFEST_DIR"));
+    package
+        .ancestors()
+        .nth(2)
+        .map_or_else(|| package.join("../.."), Path::to_path_buf)
 }
 
 #[must_use]
