@@ -11,7 +11,6 @@ fn native_matches_interpreter(relative_path: &str) {
 }
 
 #[test]
-#[ignore = "slow sqlite tour (>10s in debug); run with --ignored"]
 fn sqlite_example_tour_matches_across_backends() {
     let path = "examples/sqlite.bn";
     let full_path = workspace_root().join(path);
