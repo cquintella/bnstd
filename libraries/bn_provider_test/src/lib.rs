@@ -18,16 +18,13 @@ pub mod fake_host;
 pub mod hostile;
 pub mod loopback;
 
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
-static BUILT_ARTIFACTS: OnceLock<Mutex<HashMap<&'static str, (PathBuf, PathBuf)>>> =
-    OnceLock::new();
 
 /// A scratch directory, private to the user, removed when dropped.
 #[derive(Debug)]
@@ -158,6 +155,52 @@ pub fn bn_rt_archive() -> PathBuf {
 #[must_use]
 pub fn dyn_target_dir() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+}
+
+/// Builds every library once per test process and returns the folder of the
+/// results.
+///
+/// The folder is not that of the running `cargo test`, whose files the rest of
+/// the run still needs, and the set of packages is always the same: Cargo
+/// chooses the features of a dependency by the set, so another one would build
+/// the same files again.
+fn built_libraries() -> &'static Path {
+    static FOLDER: OnceLock<PathBuf> = OnceLock::new();
+    FOLDER.get_or_init(|| {
+        let running = bnstd_profile_dir();
+        let target = running.parent().unwrap_or(&running).join("providers");
+        let release = running.ends_with("release");
+        let mut build = Command::new("cargo");
+        build
+            .args(["build", "--locked", "--workspace", "--lib"])
+            .args(["--exclude", "bn_std", "--exclude", "bn_provider_test"])
+            .arg("--manifest-path")
+            .arg(bnstd_root().join("Cargo.toml"))
+            .arg("--target-dir")
+            .arg(&target)
+            // No test debugs a library; without this the folder is several
+            // times larger.
+            .env("CARGO_PROFILE_DEV_DEBUG", "0");
+        // `cargo test` describes the package under test to its programs; a build
+        // script that reads these would run again for every package.
+        for (name, _) in std::env::vars_os() {
+            let text = name.to_string_lossy();
+            if text == "OUT_DIR"
+                || text.starts_with("CARGO_MANIFEST_")
+                || text.starts_with("CARGO_PKG_")
+            {
+                build.env_remove(&name);
+            }
+        }
+        if release {
+            build.arg("--release");
+        }
+        assert!(
+            build.status().is_ok_and(|status| status.success()),
+            "cargo build of the libraries failed"
+        );
+        target.join(if release { "release" } else { "debug" })
+    })
 }
 
 /// Runs `source` with `bni`, the module path set to bnstd's modules and the
@@ -295,45 +338,16 @@ impl Provider {
         }
     }
 
-    /// Builds the provider once per test process and returns its static
+    /// Builds the provider, with every other library, and returns its static
     /// archive and shared object.
     #[must_use]
     pub fn ensure_built(self) -> (PathBuf, PathBuf) {
-        let cache = BUILT_ARTIFACTS.get_or_init(|| Mutex::new(HashMap::new()));
-        let mut built = cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(artifacts) = built.get(self.package) {
-            return artifacts.clone();
+        let folder = built_libraries();
+        let static_lib = folder.join(self.static_lib_name());
+        let shared_lib = folder.join(self.shared_lib_name());
+        for library in [&static_lib, &shared_lib] {
+            assert!(library.is_file(), "library missing: {}", library.display());
         }
-        let profile = bnstd_profile_dir();
-        let static_lib = profile.join(self.static_lib_name());
-        let shared_lib = profile.join(self.shared_lib_name());
-        let mut cmd = Command::new("cargo");
-        cmd.arg("build")
-            .arg("--manifest-path")
-            .arg(bnstd_root().join("Cargo.toml"))
-            .arg("-p")
-            .arg(self.package);
-        if profile.ends_with("release") {
-            cmd.arg("--release");
-        }
-        assert!(
-            cmd.status().is_ok_and(|s| s.success()),
-            "cargo build -p {} failed",
-            self.package
-        );
-        assert!(
-            static_lib.is_file(),
-            "static library missing: {}",
-            static_lib.display()
-        );
-        assert!(
-            shared_lib.is_file(),
-            "shared library missing: {}",
-            shared_lib.display()
-        );
-        built.insert(self.package, (static_lib.clone(), shared_lib.clone()));
         (static_lib, shared_lib)
     }
 

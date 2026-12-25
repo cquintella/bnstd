@@ -59,56 +59,6 @@ fn bnstd_root() -> PathBuf {
         .unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
 }
 
-fn target_profile_dir() -> PathBuf {
-    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::new());
-    exe.parent()
-        .and_then(Path::parent)
-        .map_or_else(|| bnstd_root().join("target/debug"), Path::to_path_buf)
-}
-
-fn shared_lib_name() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "libbn_string.dylib"
-    } else if cfg!(windows) {
-        "bn_string.dll"
-    } else {
-        "libbn_string.so"
-    }
-}
-
-fn static_lib_name() -> &'static str {
-    if cfg!(windows) {
-        "bn_string.lib"
-    } else {
-        "libbn_string.a"
-    }
-}
-
-fn ensure_artifacts_built(profile_dir: &Path) -> (PathBuf, PathBuf) {
-    let (static_lib, shared_lib) = harness::ensure_bn_string_built();
-    assert_eq!(
-        static_lib,
-        profile_dir.join(static_lib_name()),
-        "static artifact profile"
-    );
-    assert_eq!(
-        shared_lib,
-        profile_dir.join(shared_lib_name()),
-        "shared artifact profile"
-    );
-    assert!(
-        static_lib.is_file(),
-        "static archive missing at {}",
-        static_lib.display()
-    );
-    assert!(
-        shared_lib.is_file(),
-        "shared object missing at {}",
-        shared_lib.display()
-    );
-    (static_lib, shared_lib)
-}
-
 #[test]
 fn runtime_manifests_stay_isolated_from_basicnext_internals() {
     let root = bnstd_root();
@@ -204,8 +154,7 @@ fn coff_output(path: &Path, option: &str) -> String {
 
 #[test]
 fn str_test_1_built_artifacts_have_zero_bn_rt_symbols_and_all_exports() {
-    let profile = target_profile_dir();
-    let (static_lib, shared_lib) = ensure_artifacts_built(&profile);
+    let (static_lib, shared_lib) = harness::ensure_bn_string_built();
 
     {
         for (label, path, is_archive) in [
