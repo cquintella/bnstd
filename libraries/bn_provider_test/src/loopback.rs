@@ -46,11 +46,12 @@ pub fn free_port_if_allowed() -> Option<u16> {
     panic!("other programs inherited {TRIES} loopback ports in a row");
 }
 
-/// Whether a program inherited the closed probe of `port`. Apple systems mark a
-/// socket close-on-exec after they create it, so a program another thread starts
-/// between the two keeps the probe listening while it lives. That copy exists
-/// before the probe is closed: one try tells. The other systems create the socket
-/// already marked, and Windows takes two seconds to refuse a connection.
+/// Whether a program inherited the closed probe of `port`. A program another
+/// thread starts holds a copy of every socket until it runs its own code; on
+/// Apple systems, which mark a socket close-on-exec after they create it, it may
+/// keep the copy while it lives. The copy exists before the probe is closed: one
+/// try tells. Windows inherits no such copy, and takes two seconds to refuse a
+/// connection.
 fn still_listening(port: u16) -> bool {
-    cfg!(target_vendor = "apple") && TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_ok()
+    cfg!(unix) && TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_ok()
 }

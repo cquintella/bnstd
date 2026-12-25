@@ -3,9 +3,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! A port a test chose is free even while other threads start programs: on
-//! Apple systems a program that starts at the wrong moment inherits the socket
-//! that found the port, and keeps it listening.
+//! A port a test chose is free even while other threads start programs: a
+//! program holds a copy of the socket that found the port until it runs its own
+//! code, and on Apple systems it may keep that copy listening.
 
 #![cfg(unix)]
 #![allow(clippy::expect_used, clippy::panic, reason = "integration test")]
