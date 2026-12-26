@@ -85,6 +85,125 @@ EXPORT FUNCTION RadToDegree(radians AS FLOAT) AS FLOAT
     RETURN radians * (180.0 / Pi)
 END FUNCTION
 
+// The numerical derivative (bnmath.md, "Numerical derivative"): quotients of
+// a decreasing step, improved by Richardson extrapolation. Only + - * / are
+// used, so the result has the same bits everywhere whenever f does.
+EXPORT STRUCT DerivativeOptions
+    atol AS FLOAT = 0.0
+    // 2 to the power -26, the square root of the binary64 epsilon.
+    rtol AS FLOAT = 0.00000001490116119384765625
+    maxiter AS INTEGER = 10
+    initialStep AS FLOAT = 0.5
+    stepFactor AS FLOAT = 2.0
+    direction AS INTEGER = 0
+END STRUCT
+
+EXPORT STRUCT DerivativeResult
+    df AS FLOAT
+    error AS FLOAT
+    status AS INTEGER
+    nit AS INTEGER
+    nfev AS INTEGER
+END STRUCT
+
+CONST DerivativeConverged AS INTEGER = 0
+CONST DerivativeErrorGrew AS INTEGER = -1
+CONST DerivativeIterationLimit AS INTEGER = -2
+CONST DerivativeNotFinite AS INTEGER = -3
+// An error this many times the previous one ends the search.
+CONST DerivativeErrorGrowth AS FLOAT = 10.0
+// The terms of the error the extrapolation removes at most.
+CONST DerivativeLastColumn AS INTEGER = 9
+
+FUNCTION DerivativeOptionsValid(options AS DerivativeOptions) AS BOOLEAN
+    // A comparison with NAN is FALSE, so NAN is outside every domain.
+    LET tolerances AS BOOLEAN = options.atol >= 0.0 AND options.atol < INF AND options.rtol >= 0.0 AND options.rtol < INF
+    LET steps AS BOOLEAN = options.initialStep > 0.0 AND options.initialStep < INF AND options.stepFactor > 1.0 AND options.stepFactor < INF
+    RETURN tolerances AND steps AND options.maxiter >= 1
+END FUNCTION
+
+FUNCTION DerivativeMagnitude(value AS FLOAT) AS FLOAT
+    IF value < 0.0 THEN
+        RETURN -value
+    END IF
+    RETURN value
+END FUNCTION
+
+EXPORT FUNCTION Derivative(f AS FUNCTION(FLOAT) AS FLOAT, x AS FLOAT) AS DerivativeResult
+    LET options AS DerivativeOptions
+    RETURN DerivativeWith(f, x, options)
+END FUNCTION
+
+EXPORT FUNCTION DerivativeWith(f AS FUNCTION(FLOAT) AS FLOAT, x AS FLOAT, options AS DerivativeOptions) AS DerivativeResult
+    LET result AS DerivativeResult = [NAN, NAN, DerivativeNotFinite, 0, 0]
+    IF NOT DerivativeOptionsValid(options) THEN
+        RETURN result
+    END IF
+    // The error of a central quotient has only the even powers of the step.
+    LET ratio AS FLOAT = options.stepFactor
+    LET center AS FLOAT = 0.0
+    IF options.direction = 0 THEN
+        ratio = options.stepFactor * options.stepFactor
+    ELSE
+        center = f(x)
+        result.nfev = 1
+    END IF
+    LET row AS FLOAT[10]
+    LET step AS FLOAT = options.initialStep
+    WHILE result.nit < options.maxiter
+        // Divided by the distance between the points as they were rounded.
+        LET high AS FLOAT = x + step
+        LET low AS FLOAT = x - step
+        LET estimate AS FLOAT = 0.0
+        IF options.direction = 0 THEN
+            estimate = (f(high) - f(low)) / (high - low)
+            result.nfev += 2
+        ELSE IF options.direction > 0 THEN
+            estimate = (f(high) - center) / (high - x)
+            result.nfev += 1
+        ELSE
+            estimate = (center - f(low)) / (x - low)
+            result.nfev += 1
+        END IF
+        LET column AS INTEGER = 0
+        LET power AS FLOAT = ratio
+        WHILE column < result.nit AND column < DerivativeLastColumn
+            LET previous AS FLOAT = row[column]
+            row[column] = estimate
+            estimate = estimate + (estimate - previous) / (power - 1.0)
+            power = power * ratio
+            column += 1
+        END WHILE
+        row[column] = estimate
+        result.nit += 1
+        // The difference of an infinity or a NAN with itself is NAN.
+        IF estimate - estimate <> 0.0 THEN
+            result.df = estimate
+            result.error = NAN
+            result.status = DerivativeNotFinite
+            RETURN result
+        END IF
+        IF result.nit > 1 THEN
+            LET change AS FLOAT = DerivativeMagnitude(estimate - result.df)
+            IF change <= options.atol + options.rtol * DerivativeMagnitude(estimate) THEN
+                result.df = estimate
+                result.error = change
+                result.status = DerivativeConverged
+                RETURN result
+            END IF
+            IF result.nit > 2 AND change > result.error * DerivativeErrorGrowth THEN
+                result.status = DerivativeErrorGrew
+                RETURN result
+            END IF
+            result.error = change
+        END IF
+        result.df = estimate
+        step = step / options.stepFactor
+    END WHILE
+    result.status = DerivativeIterationLimit
+    RETURN result
+END FUNCTION
+
 EXPORT FUNCTION SQRT(value AS FLOAT) AS FLOAT
 EXPORT FUNCTION HYPOT(x AS FLOAT, y AS FLOAT) AS FLOAT
 EXPORT FUNCTION FMA(a AS FLOAT, b AS FLOAT, c AS FLOAT) AS FLOAT
@@ -108,6 +227,134 @@ EXPORT FUNCTION Correlation(x AS FLOAT[], y AS FLOAT[]) AS FLOAT
 EXPORT FUNCTION Sum(values AS FLOAT[]) AS FLOAT
 EXPORT FUNCTION Product(values AS FLOAT[]) AS FLOAT
 EXPORT FUNCTION Dot(x AS FLOAT[], y AS FLOAT[]) AS FLOAT
+EXPORT FUNCTION Norm(values AS FLOAT[]) AS FLOAT
+EXPORT FUNCTION CosineSimilarity(x AS FLOAT[], y AS FLOAT[]) AS FLOAT
+EXPORT FUNCTION EuclideanDistance(x AS FLOAT[], y AS FLOAT[]) AS FLOAT
+EXPORT FUNCTION Tanh(x AS FLOAT) AS FLOAT
+EXPORT FUNCTION Sigmoid(x AS FLOAT) AS FLOAT
+EXPORT FUNCTION Erf(x AS FLOAT) AS FLOAT
+EXPORT FUNCTION Gelu(x AS FLOAT) AS FLOAT
+EXPORT FUNCTION LogSumExp(values AS FLOAT[]) AS FLOAT
+// `EXP` is the exponential of the platform; this one has the same bits everywhere.
+FUNCTION Exponential(x AS FLOAT) AS FLOAT
+
+EXPORT FUNCTION Softmax(values AS FLOAT[]) AS POINTER TO FLOAT[]
+    LET size AS INTEGER = LEN(values)
+    LET weights AS POINTER TO FLOAT[] = NEW FLOAT[size]
+    LET largest AS FLOAT = -INF
+    FOR i AS INTEGER = 0 TO size - 1
+        largest = MAX(largest, values[i])
+    END FOR
+    FOR i AS INTEGER = 0 TO size - 1
+        weights[i] = Exponential(values[i] - largest)
+    END FOR
+    LET total AS FLOAT = Sum(weights)
+    FOR i AS INTEGER = 0 TO size - 1
+        weights[i] = weights[i] / total
+    END FOR
+    RETURN weights
+END FUNCTION
+
+// Each check returns 1 or stops the program with VECTOR_LENGTH_MISMATCH.
+FUNCTION MatMulSizes(left AS INTEGER, right AS INTEGER, rows AS INTEGER, inner AS INTEGER, columns AS INTEGER) AS INTEGER
+FUNCTION MeanPoolSizes(values AS INTEGER, mask AS INTEGER, rows AS INTEGER, columns AS INTEGER) AS INTEGER
+FUNCTION LayerNormSizes(values AS INTEGER, gain AS INTEGER, bias AS INTEGER, rows AS INTEGER, columns AS INTEGER) AS INTEGER
+// work holds a matrix with LEN(results) rows and, after it, a vector as wide:
+// results receives the Dot of each row with the vector.
+FUNCTION MultiplyRows(work AS FLOAT[], results AS POINTER TO FLOAT[]) AS INTEGER
+
+EXPORT FUNCTION MatMul(left AS FLOAT[], right AS FLOAT[], rows AS INTEGER, inner AS INTEGER, columns AS INTEGER) AS POINTER TO FLOAT[]
+    MatMulSizes(LEN(left), LEN(right), rows, inner, columns)
+    LET product AS POINTER TO FLOAT[] = NEW FLOAT[rows * columns]
+    // With a size 0 the vectors do not bound the other sizes.
+    IF LEN(product) = 0 THEN
+        RETURN product
+    END IF
+    // One call for each column: a call for each element would copy the matrix
+    // that many times.
+    LET size AS INTEGER = rows * inner
+    LET work AS POINTER TO FLOAT[] = NEW FLOAT[size + inner]
+    FOR i AS INTEGER = 0 TO size - 1
+        work[i] = left[i]
+    END FOR
+    LET results AS POINTER TO FLOAT[] = NEW FLOAT[rows]
+    FOR column AS INTEGER = 0 TO columns - 1
+        FOR i AS INTEGER = 0 TO inner - 1
+            work[size + i] = right[i * columns + column]
+        END FOR
+        MultiplyRows(work, results)
+        FOR row AS INTEGER = 0 TO rows - 1
+            product[row * columns + column] = results[row]
+        END FOR
+    END FOR
+    RETURN product
+END FUNCTION
+
+EXPORT FUNCTION MeanPool(values AS FLOAT[], mask AS BOOLEAN[], rows AS INTEGER, columns AS INTEGER) AS POINTER TO FLOAT[]
+    MeanPoolSizes(LEN(values), LEN(mask), rows, columns)
+    LET included AS INTEGER = 0
+    FOR row AS INTEGER = 0 TO rows - 1
+        IF mask[row] THEN
+            included += 1
+        END IF
+    END FOR
+    LET pooled AS POINTER TO FLOAT[] = NEW FLOAT[columns]
+    LET kept AS POINTER TO FLOAT[] = NEW FLOAT[included]
+    FOR column AS INTEGER = 0 TO columns - 1
+        LET next AS INTEGER = 0
+        FOR row AS INTEGER = 0 TO rows - 1
+            IF mask[row] THEN
+                kept[next] = values[row * columns + column]
+                next += 1
+            END IF
+        END FOR
+        pooled[column] = MEAN(kept)
+    END FOR
+    RETURN pooled
+END FUNCTION
+
+EXPORT FUNCTION LayerNorm(values AS FLOAT[], gain AS FLOAT[], bias AS FLOAT[], rows AS INTEGER, columns AS INTEGER, epsilon AS FLOAT) AS POINTER TO FLOAT[]
+    LayerNormSizes(LEN(values), LEN(gain), LEN(bias), rows, columns)
+    LET normalized AS POINTER TO FLOAT[] = NEW FLOAT[LEN(values)]
+    IF LEN(values) = 0 THEN
+        RETURN normalized
+    END IF
+    LET line AS POINTER TO FLOAT[] = NEW FLOAT[columns]
+    FOR row AS INTEGER = 0 TO rows - 1
+        LET start AS INTEGER = row * columns
+        FOR column AS INTEGER = 0 TO columns - 1
+            line[column] = values[start + column]
+        END FOR
+        LET mean AS FLOAT = MEAN(line)
+        LET deviation AS FLOAT = SQRT(PVariance(line) + epsilon)
+        FOR column AS INTEGER = 0 TO columns - 1
+            normalized[start + column] = (line[column] - mean) / deviation * gain[column] + bias[column]
+        END FOR
+    END FOR
+    RETURN normalized
+END FUNCTION
+
+EXPORT FUNCTION Normalize(values AS FLOAT[]) AS POINTER TO FLOAT[]
+    LET size AS INTEGER = LEN(values)
+    LET unit AS POINTER TO FLOAT[] = NEW FLOAT[size]
+    LET largest AS FLOAT = 0.0
+    FOR i AS INTEGER = 0 TO size - 1
+        largest = MAX(largest, ABS(values[i]))
+    END FOR
+    IF largest = 0.0 THEN
+        RETURN unit
+    END IF
+    // Divided by the largest first: the norm of the original may overflow.
+    FOR i AS INTEGER = 0 TO size - 1
+        unit[i] = values[i] / largest
+    END FOR
+    LET length AS FLOAT = Norm(unit)
+    FOR i AS INTEGER = 0 TO size - 1
+        unit[i] = unit[i] / length
+    END FOR
+    RETURN unit
+END FUNCTION
+
 EXPORT FUNCTION StudentT(t AS FLOAT, df AS FLOAT) AS FLOAT
 EXPORT FUNCTION StudentTPvalue(t AS FLOAT, df AS FLOAT) AS FLOAT
 EXPORT FUNCTION StudentTQuantile(p AS FLOAT, df AS FLOAT) AS FLOAT

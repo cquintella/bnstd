@@ -107,6 +107,26 @@ status_export!(bn_math_sum(ptr: *const u8, len: i32, element: i32) -> f64, |ctx|
         })
     }
 });
+status_export!(bn_math_norm(ptr: *const u8, len: i32, element: i32) -> f64, |ctx| {
+    // SAFETY: the host passes a readable vector for this call.
+    unsafe {
+        read(ptr, len, element, |typed| {
+            Ok(each_typed!(typed, elements => {
+                bn_core_math::norm_values(elements.map(Element::widen))
+            }))
+        })
+    }
+});
+status_export!(bn_math_log_sum_exp(ptr: *const u8, len: i32, element: i32) -> f64, |ctx| {
+    // SAFETY: the host passes a readable vector for this call.
+    unsafe {
+        read(ptr, len, element, |typed| {
+            Ok(each_typed!(typed, elements => {
+                bn_core_math::log_sum_exp_values(elements.map(Element::widen))
+            }))
+        })
+    }
+});
 status_export!(bn_math_product(ptr: *const u8, len: i32, element: i32) -> f64, |ctx| {
     // SAFETY: the host passes a readable vector for this call.
     unsafe {
@@ -151,6 +171,8 @@ fn association(
                     AssociationKind::Covariance => bn_core_math::covariance_values(xs, ys),
                     AssociationKind::Correlation => bn_core_math::correlation_values(xs, ys),
                     AssociationKind::Dot => bn_core_math::dot_values(xs, ys),
+                    AssociationKind::Cosine => bn_core_math::cosine_similarity_values(xs, ys),
+                    AssociationKind::Distance => bn_core_math::euclidean_distance_values(xs, ys),
                 },
                 (xs, ys) => match kind {
                     AssociationKind::Covariance => {
@@ -160,6 +182,12 @@ fn association(
                         bn_core_math::correlation_values(Floats(xs), Floats(ys))
                     }
                     AssociationKind::Dot => bn_core_math::dot_values(Floats(xs), Floats(ys)),
+                    AssociationKind::Cosine => {
+                        bn_core_math::cosine_similarity_values(Floats(xs), Floats(ys))
+                    }
+                    AssociationKind::Distance => {
+                        bn_core_math::euclidean_distance_values(Floats(xs), Floats(ys))
+                    }
                 },
             };
             result.map_err(|LengthMismatch| record_stop(ctx, DIAG_VECTOR_LENGTH_MISMATCH))
@@ -176,6 +204,8 @@ enum AssociationKind {
     Covariance,
     Correlation,
     Dot,
+    Cosine,
+    Distance,
 }
 
 macro_rules! association_export {
@@ -198,4 +228,6 @@ association_export! {
     bn_math_covariance => AssociationKind::Covariance;
     bn_math_correlation => AssociationKind::Correlation;
     bn_math_dot => AssociationKind::Dot;
+    bn_math_cosine_similarity => AssociationKind::Cosine;
+    bn_math_euclidean_distance => AssociationKind::Distance;
 }

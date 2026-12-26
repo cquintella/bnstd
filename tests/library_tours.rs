@@ -17,9 +17,10 @@ use std::process::Command;
 
 const EXAMPLES: &str = "examples";
 /// The programs of `examples` and the file whose test runs each one.
-const TESTED: [(&str, &str); 9] = [
+const TESTED: [(&str, &str); 10] = [
     ("bncrypto_tour.bn", "tests/crypto_programs/crypto_tour.rs"),
     ("bnlog_tour.bn", "tests/library_tours.rs"),
+    ("bnmath_embedding.bn", "libraries/bn_math/tests/layers.rs"),
     ("bnmath_tour.bn", "libraries/bn_math/tests/parity.rs"),
     ("bnpallet_console_tour.bn", "tests/library_tours.rs"),
     ("bnstring_tour.bn", "libraries/bn_string/tests/parity.rs"),

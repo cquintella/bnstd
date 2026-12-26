@@ -43,9 +43,22 @@ const REQUIRED_EXPORTS: &[&str] = &[
     "bn_math_totimestamp",
     "bn_math_toweekday",
     "bn_math_trunc",
+    "bn_math_erf",
+    "bn_math_exponential",
+    "bn_math_log_sum_exp",
+    "bn_math_layer_norm_sizes",
+    "bn_math_multiply_rows",
+    "bn_math_mat_mul_sizes",
+    "bn_math_mean_pool_sizes",
+    "bn_math_gelu",
+    "bn_math_sigmoid",
+    "bn_math_tanh",
     "bn_math_correlation",
     "bn_math_covariance",
+    "bn_math_cosine_similarity",
     "bn_math_dot",
+    "bn_math_euclidean_distance",
+    "bn_math_norm",
     "bn_math_kurtosis",
     "bn_math_mean",
     "bn_math_median",
@@ -130,9 +143,14 @@ fn runtime_manifests_stay_isolated_from_basicnext_internals() {
     let root = harness::bnstd_root();
     let core_manifest = fs::read_to_string(root.join("libraries/bn_core_math/Cargo.toml"))
         .unwrap_or_else(|e| unreachable!("read bn_core_math/Cargo.toml: {e}"));
-    assert!(
-        !core_manifest.contains("basicnext"),
-        "bn_core_math must not depend on basicnext"
+    let core_dependencies: Vec<&str> = core_manifest
+        .lines()
+        .filter(|line| line.contains("basicnext"))
+        .collect();
+    assert_eq!(
+        core_dependencies,
+        [r#"bn_core_text = { path = "../../../basicnext/crates/bn_core_text" }"#],
+        "bn_core_math may depend only on the owner of civil time"
     );
     let core_lib = fs::read_to_string(root.join("libraries/bn_core_math/src/lib.rs"))
         .unwrap_or_else(|e| unreachable!("read bn_core_math/src/lib.rs: {e}"));

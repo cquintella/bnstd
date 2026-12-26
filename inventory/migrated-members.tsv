@@ -517,7 +517,24 @@ BNMath	EXPORT FUNCTION COS(value AS FLOAT) AS FLOAT	bnstandardlibs	native-curren
 BNMath	EXPORT FUNCTION Correlation(x AS FLOAT[], y AS FLOAT[]) AS FLOAT	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNMath	EXPORT FUNCTION Covariance(x AS FLOAT[], y AS FLOAT[]) AS FLOAT	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNMath	EXPORT FUNCTION DegreeToRad(degrees AS FLOAT) AS FLOAT	bnstandardlibs	BN	Basic Next body in the module
+BNMath	EXPORT STRUCT DerivativeOptions	bnstandardlibs	declaration	value type declared in the module
+BNMath	EXPORT STRUCT DerivativeResult	bnstandardlibs	declaration	value type declared in the module
+BNMath	EXPORT FUNCTION Derivative(f AS FUNCTION(FLOAT) AS FLOAT, x AS FLOAT) AS DerivativeResult	bnstandardlibs	BN	Basic Next body in the module
+BNMath	EXPORT FUNCTION DerivativeWith(f AS FUNCTION(FLOAT) AS FLOAT, x AS FLOAT, options AS DerivativeOptions) AS DerivativeResult	bnstandardlibs	BN	Basic Next body in the module
 BNMath	EXPORT FUNCTION Dot(x AS FLOAT[], y AS FLOAT[]) AS FLOAT	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNMath	EXPORT FUNCTION Norm(values AS FLOAT[]) AS FLOAT	bnstandardlibs	native-current	Native member of the provider
+BNMath	EXPORT FUNCTION CosineSimilarity(x AS FLOAT[], y AS FLOAT[]) AS FLOAT	bnstandardlibs	native-current	Native member of the provider
+BNMath	EXPORT FUNCTION EuclideanDistance(x AS FLOAT[], y AS FLOAT[]) AS FLOAT	bnstandardlibs	native-current	Native member of the provider
+BNMath	EXPORT FUNCTION Normalize(values AS FLOAT[]) AS POINTER TO FLOAT[]	bnstandardlibs	BN	Basic Next body in the module
+BNMath	EXPORT FUNCTION LogSumExp(values AS FLOAT[]) AS FLOAT	bnstandardlibs	native-current	Native member of the provider
+BNMath	EXPORT FUNCTION Softmax(values AS FLOAT[]) AS POINTER TO FLOAT[]	bnstandardlibs	BN	Basic Next body in the module
+BNMath	EXPORT FUNCTION MatMul(left AS FLOAT[], right AS FLOAT[], rows AS INTEGER, inner AS INTEGER, columns AS INTEGER) AS POINTER TO FLOAT[]	bnstandardlibs	BN	Basic Next body in the module
+BNMath	EXPORT FUNCTION MeanPool(values AS FLOAT[], mask AS BOOLEAN[], rows AS INTEGER, columns AS INTEGER) AS POINTER TO FLOAT[]	bnstandardlibs	BN	Basic Next body in the module
+BNMath	EXPORT FUNCTION LayerNorm(values AS FLOAT[], gain AS FLOAT[], bias AS FLOAT[], rows AS INTEGER, columns AS INTEGER, epsilon AS FLOAT) AS POINTER TO FLOAT[]	bnstandardlibs	BN	Basic Next body in the module
+BNMath	EXPORT FUNCTION Tanh(x AS FLOAT) AS FLOAT	bnstandardlibs	native-current	Native member of the provider
+BNMath	EXPORT FUNCTION Sigmoid(x AS FLOAT) AS FLOAT	bnstandardlibs	native-current	Native member of the provider
+BNMath	EXPORT FUNCTION Erf(x AS FLOAT) AS FLOAT	bnstandardlibs	native-current	Native member of the provider
+BNMath	EXPORT FUNCTION Gelu(x AS FLOAT) AS FLOAT	bnstandardlibs	native-current	Native member of the provider
 BNMath	EXPORT FUNCTION EXP(value AS FLOAT) AS FLOAT	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNMath	EXPORT FUNCTION FLOOR(value AS FLOAT) AS FLOAT	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNMath	EXPORT FUNCTION FMA(a AS FLOAT, b AS FLOAT, c AS FLOAT) AS FLOAT	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration

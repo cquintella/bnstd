@@ -140,6 +140,71 @@ propagates, infinities keep their sign, and a zero keeps its sign.
 `DegreeToRad(180.0)` is `BNMath.Pi` and `RadToDegree(BNMath.Pi)` is `180.0`.
 
 
+### Numerical derivative (0.7.7)
+
+Decided (BDFL decision, 2026-12-25): the derivative of a function at a point
+is computed numerically and answers what `scipy.differentiate.derivative`
+answers: the value, an estimate of its error, how the search ended, and what
+it cost.
+
+| Member | Kind and result |
+| --- | --- |
+| `BNMath.Derivative(f, x)` | Method, `(f AS FUNCTION(FLOAT) AS FLOAT, x AS FLOAT) AS DerivativeResult`: the derivative of `f` at `x`, with the default options. |
+| `BNMath.DerivativeWith(f, x, options)` | Method; the same with a `DerivativeOptions`. |
+| `BNMath.DerivativeResult` | `STRUCT`: `df`, `error` (`FLOAT`), `status`, `nit`, `nfev` (`INTEGER`). |
+| `BNMath.DerivativeOptions` | `STRUCT`; its fields and their defaults are below. |
+
+| Option | Default | Meaning and domain |
+| --- | --- | --- |
+| `atol` | `0.0` | Absolute tolerance; finite, not negative. |
+| `rtol` | `2^-26` | Relative tolerance; finite, not negative. The default is the square root of the binary64 epsilon. |
+| `maxiter` | `10` | The most iterations; at least `1`. |
+| `initialStep` | `0.5` | The step of the first iteration; finite, positive. |
+| `stepFactor` | `2.0` | What each iteration divides the step by; finite, above `1`. |
+| `direction` | `0` | `0` looks at both sides of `x`; a positive number only at `x` and above; a negative one only at `x` and below. |
+
+| `status` | Meaning |
+| --- | --- |
+| `0` | Converged: `error <= atol + rtol * |df|`. |
+| `-1` | The error estimate became more than ten times the previous one. `df` and `error` are those of the iteration before. |
+| `-2` | `maxiter` iterations did not converge. `df` and `error` are the last ones. |
+| `-3` | A value was not finite, or an option is outside its domain. |
+
+**Method.** Iteration `i`, from 0, takes `h = initialStep / stepFactor^i`,
+divided step by step, and the difference quotient of `f`: with both sides,
+`(f(x + h) − f(x − h)) / ((x + h) − (x − h))`; with one side,
+`(f(x + h) − f(x)) / ((x + h) − x)` or its mirror. The divisor is the distance
+between the two points as they were rounded. Richardson extrapolation then
+removes one term of the error for each earlier iteration, up to nine:
+`T = T + (T − P) / (r^k − 1)` for `k = 1, 2, …`, where `P` is the value of
+the previous iteration in the same column and `r` is `stepFactor²` with both
+sides and `stepFactor` with one. The last `T` is `df`, and `error` is its
+distance from the `df` of the iteration before; the first iteration has no
+error, `NAN`. `nit` counts the iterations and `nfev` the calls of `f`: two
+for each iteration with both sides, or one for each and one for `f(x)`.
+
+Only `+`, `−`, `×` and `÷` are used, each correctly rounded, so the result
+has the same bits on every platform and backend whenever `f` does. The last
+digits are not those of SciPy, which uses other weights.
+
+**What the result does not say.**
+
+- `error` is an estimate, not a bound.
+- With both sides, a corner is not seen: the derivative of `|x|` at `0` is
+  `0.0` with status `0`, because the two sides cancel. Compare the two
+  directions to find one.
+- A step that a pole or a jump lies within gives a wrong quotient; a smaller
+  `initialStep` avoids it.
+- Where `x` is so large that `x + h` rounds to `x`, the quotient is `0 / 0`:
+  the status is `-3`, and a larger `initialStep` is needed. The default step
+  is lost from about `x = 2^52`.
+
+`f` is called as any function: a run-time error in it stops the program. When
+a quotient is `NAN` or infinite, `df` is that value, `error` is `NAN` and the
+status is `-3`; so is a finite quotient whose extrapolation overflows. An
+option outside its domain (`NAN` included) gives `df` and `error` `NAN`,
+status `-3`, and `nit` and `nfev` `0`: `f` was not called.
+
 ## Stable compound functions
 
 | Function | Signature and result |
@@ -165,6 +230,10 @@ functions do not read a clock:
 | `BNMath.TODATE(timestamp)` | `TIMESTAMP` to UTC `DATE`. A timestamp outside the years 0001 through 9999 raises `FORMAT_OUT_OF_RANGE` (BDFL decision, 2026-11-20). |
 | `BNMath.TOTIME(timestamp)` | `TIMESTAMP` to UTC `TIME`. A timestamp outside the years 0001 through 9999 raises `FORMAT_OUT_OF_RANGE` (BDFL decision, 2026-11-20). |
 | `BNMath.TOTIMESTAMP(date, time)` | UTC `DATE` and `TIME` to `TIMESTAMP`. |
+
+The hour, the weekday and the date of a timestamp are those of the civil
+calendar of Basic Next: `BNMath` reads them from the core and keeps no
+calendar of its own (BDFL decision, 2026-12-25).
 
 Negative timestamps use Euclidean day division, so instants before the Unix
 epoch produce the corresponding UTC hour and weekday. The full parse, format,
@@ -447,6 +516,132 @@ gives `NAN`, and one sign of infinity gives that infinity. Otherwise the
 products are summed as `Sum`. `Dot([MAX_FLOAT, MAX_FLOAT], [1.0, -1.0])`
 is `0.0`. `Dot([1e308, 1e308], [1e308, -1e308])` is `NAN`: each product
 overflows, even though the true sum is finite.
+
+### Vectors of an embedding (0.7.7)
+
+`BNMath.Norm(values)`, `BNMath.CosineSimilarity(x, y)`,
+`BNMath.EuclideanDistance(x, y)` and `BNMath.Normalize(values)`
+(BDFL decision, 2026-12-25).
+
+| Function | Meaning |
+| --- | --- |
+| `BNMath.Norm(values)` | The square root of the sum of the squares. An empty vector is `0.0`. |
+| `BNMath.CosineSimilarity(x, y)` | `Dot(x, y) / (Norm(x) · Norm(y))`, always in `[-1.0, 1.0]`. |
+| `BNMath.EuclideanDistance(x, y)` | `Norm` of the differences `x[i] − y[i]`. |
+| `BNMath.Normalize(values)` | A new `POINTER TO FLOAT[]` of the same length, `values[i] / Norm(values)`. |
+
+The first three take any numeric vector or region, each element read as
+`FLOAT`, as in `Dot`, and return `FLOAT`. `Normalize` takes a `FLOAT` vector
+or region only: another element type is a `TYPE_MISMATCH`. It does not
+change its argument.
+
+The vector is scaled by its largest magnitude before its squares are summed,
+so no square overflows or is lost: `Norm([3e200, 4e200])` is about `5e200`.
+`Norm` is `INF` only with an infinity or a norm past the `FLOAT` range. The
+sums are compensated as in `Sum`, and only `+`, `−`, `×`, `÷` and `SQRT` are
+used, so the four give the same bits on every platform and on both backends.
+
+`Norm(Normalize(values))` is within `1e-15` of `1.0`. `Normalize` of a zero
+vector gives zeros, and of an empty vector an empty region.
+
+Any `NAN` gives `NAN`; in `Normalize`, every element is then `NAN`. An
+infinity makes `Norm` `INF`, and `CosineSimilarity` and every element of
+`Normalize` `NAN`. `EuclideanDistance` is `INF` with an infinity, and `NAN`
+when both vectors have the same infinity at one position.
+`CosineSimilarity` is `NAN` when either vector is zero or empty.
+
+`CosineSimilarity` and `EuclideanDistance` stop the program with
+`VECTOR_LENGTH_MISMATCH` when the lengths differ.
+
+### Activation functions (0.7.7)
+
+`BNMath.Tanh(x)`, `BNMath.Sigmoid(x)`, `BNMath.Erf(x)` and `BNMath.Gelu(x)`
+(BDFL decision, 2026-12-25). The argument and the result are
+`FLOAT`; another numeric type needs an explicit conversion.
+
+| Function | Meaning |
+| --- | --- |
+| `BNMath.Tanh(x)` | The hyperbolic tangent, `(e^2x − 1) / (e^2x + 1)`. |
+| `BNMath.Sigmoid(x)` | The logistic function, `1 / (1 + e^−x)`. |
+| `BNMath.Erf(x)` | The error function, `2 / √π` times the integral of `e^−t²` from `0` to `x`. |
+| `BNMath.Gelu(x)` | `x · (1 + Erf(x / √2)) / 2`, the Gaussian error linear unit. |
+
+The four use only `+`, `−`, `×`, `÷` and `SQRT`, with the exponential that
+Student's t uses, so they give the same bits on every platform and on both
+backends. `BNMath.EXP` is another function: it is the exponential of the
+platform, and its last bit may differ between platforms.
+
+`Tanh` and `Sigmoid` are within one unit in the last place of the exact
+value. `Erf` is within `1e-15` of it, and `Gelu` within `1e-15` times the
+larger of `1` and the magnitude of `x`.
+
+| `x` | `Tanh` | `Sigmoid` | `Erf` | `Gelu` |
+| --- | --- | --- | --- | --- |
+| `INF` | `1.0` | `1.0` | `1.0` | `INF` |
+| `-INF` | `-1.0` | `0.0` | `-1.0` | `-0.0` |
+| `0.0` | `0.0` | `0.5` | `0.0` | `0.0` |
+| `-0.0` | `-0.0` | `0.5` | `-0.0` | `-0.0` |
+| `NAN` | `NAN` | `NAN` | `NAN` | `NAN` |
+
+No argument overflows: `Sigmoid(-800)` is `0.0` and `Tanh(800)` is `1.0`.
+
+### Softmax (0.7.7)
+
+`BNMath.Softmax(values)` and `BNMath.LogSumExp(values)`
+(BDFL decision, 2026-12-25).
+
+| Function | Meaning |
+| --- | --- |
+| `BNMath.Softmax(values)` | A new `POINTER TO FLOAT[]` of the same length: `e^values[i]` divided by the sum of every `e^values[j]`. |
+| `BNMath.LogSumExp(values)` | The natural logarithm of the sum of every `e^values[i]`, a `FLOAT`. |
+
+`Softmax` takes a `FLOAT` vector or region and does not change it.
+`LogSumExp` takes any numeric vector or region, each element read as `FLOAT`.
+
+The largest value is subtracted from each one before the exponential, so
+none overflows: `Softmax([1000, 1000])` is `[0.5, 0.5]`, and
+`LogSumExp([-1000, -1000])` is `-1000` plus the logarithm of `2`. A weight too
+small for `FLOAT` is `0.0`. The sum of the weights is within `1e-15` of `1.0`.
+Both use the exponential of the activation functions and give the same bits
+on every platform and on both backends.
+
+| Values | `Softmax` | `LogSumExp` |
+| --- | --- | --- |
+| Empty | An empty region | `-INF` |
+| A `NAN` among them | Every weight is `NAN` | `NAN` |
+| An `INF`, no `NAN` | Every weight is `NAN` | `INF` |
+| `-INF` beside a finite value | `0.0` for the `-INF` | As if it were absent |
+| Only `-INF` | Every weight is `NAN` | `-INF` |
+
+### Layers of a model (0.7.7)
+
+`BNMath.MatMul`, `BNMath.MeanPool` and `BNMath.LayerNorm`
+(BDFL decision, 2026-12-25) are enough, with `Softmax` and `Gelu`, to compute
+an embedding with weights already trained; the example
+`examples/bnmath_embedding.bn` does it.
+
+A matrix of `rows` by `columns` is a `FLOAT` vector or region that holds one
+row after another: the element of row `r` and column `c`, both from `0`, is at
+`r * columns + c`. Each function returns a new `POINTER TO FLOAT[]` and does
+not change its arguments.
+
+| Function | Result |
+| --- | --- |
+| `BNMath.MatMul(left, right, rows, inner, columns)` | `rows` by `columns`: the product of `left`, `rows` by `inner`, and `right`, `inner` by `columns`. |
+| `BNMath.MeanPool(values, mask, rows, columns)` | `columns` elements: `MEAN` of each column of `values`, only over the rows whose `BOOLEAN` in `mask` is `TRUE`. |
+| `BNMath.LayerNorm(values, gain, bias, rows, columns, epsilon)` | `rows` by `columns`: each element is `(x − mean) / SQRT(variance + epsilon) · gain[c] + bias[c]`, with `MEAN` and `PVariance` of its own row. |
+
+Each element of `MatMul` is the `Dot` of a row and a column, with the
+compensated sum and the special values of `Dot`; with `inner` `0` it is `0.0`.
+A row that the mask of `MeanPool` excludes is not read, whatever it holds;
+when it excludes every row, each mean is `NAN`. A row of `LayerNorm` whose
+elements are equal gives `bias` with a positive `epsilon` and `NAN` with `0.0`.
+The three give the same bits on every platform and on both backends.
+
+The program stops with `VECTOR_LENGTH_MISMATCH` when a size is negative or
+does not match its vector: `rows * inner` and `inner * columns` for `MatMul`;
+`rows * columns` and, for the mask, `rows` in `MeanPool`; `rows * columns` and,
+for `gain` and `bias`, `columns` in `LayerNorm`.
 
 ### Student's t (0.6.11)
 

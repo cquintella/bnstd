@@ -23,7 +23,7 @@ const MAX_EXACT_SCALE_EXPONENT: i32 = 1022;
 
 /// Exact power-of-two exponent bringing `values` into normal magnitude without
 /// rounding, or `0` when all values already sit in `[2^-250, 2^250]` (or zero).
-fn axis_scale_exponent(values: impl Values) -> i32 {
+pub(crate) fn axis_scale_exponent(values: impl Values) -> i32 {
     let max_abs = values.fold(0.0_f64, |acc, v| acc.max(v.abs()));
     if max_abs == 0.0 || !max_abs.is_finite() {
         return 0;
@@ -40,7 +40,7 @@ fn axis_scale_exponent(values: impl Values) -> i32 {
 }
 
 /// Restores `value` after scaling `x` by `2^exp_x` and `y` by `2^exp_y`.
-fn unscale_product(value: f64, exp_x: i32, exp_y: i32) -> f64 {
+pub(crate) fn unscale_product(value: f64, exp_x: i32, exp_y: i32) -> f64 {
     let restore = -(exp_x + exp_y);
     if restore == 0 {
         return value;
