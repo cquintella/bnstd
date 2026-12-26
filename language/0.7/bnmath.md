@@ -231,6 +231,10 @@ functions do not read a clock:
 | `BNMath.TOTIME(timestamp)` | `TIMESTAMP` to UTC `TIME`. A timestamp outside the years 0001 through 9999 raises `FORMAT_OUT_OF_RANGE` (BDFL decision, 2026-11-20). |
 | `BNMath.TOTIMESTAMP(date, time)` | UTC `DATE` and `TIME` to `TIMESTAMP`. |
 
+The hour, the weekday and the date of a timestamp are those of the civil
+calendar of Basic Next: `BNMath` reads them from the core and keeps no
+calendar of its own (BDFL decision, 2026-12-25).
+
 Negative timestamps use Euclidean day division, so instants before the Unix
 epoch produce the corresponding UTC hour and weekday. The full parse, format,
 and temporal-type contract is in [Temporal standard library 0.1](https://github.com/cquintella/BasicNext/blob/main/language/0.7/temporal.md).
