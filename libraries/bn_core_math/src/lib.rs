@@ -17,9 +17,11 @@
     reason = "DEC-55 tier 3"
 )]
 
+pub mod activation;
 pub mod algebra;
 pub mod association;
 pub(crate) mod binary64;
+pub(crate) mod elementary;
 pub mod embedding;
 pub mod reduce;
 pub mod sample;
@@ -27,6 +29,7 @@ pub(crate) mod scalar;
 pub(crate) mod shape;
 pub mod student;
 
+pub use activation::{error_function, gelu, sigmoid, tanh};
 pub use algebra::{dot, dot_values, product, product_values, sum, sum_values};
 pub use association::{
     LengthMismatch, correlation, correlation_values, covariance, covariance_values,

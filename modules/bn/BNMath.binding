@@ -59,6 +59,10 @@ stop	ABS_UINT32
 stop	ABS_UINT64
 stop	ACOS
 stop	Norm
+stop	Erf
+stop	Gelu
+stop	Sigmoid
+stop	Tanh
 stop	ASIN
 stop	ATAN
 stop	ATAN2

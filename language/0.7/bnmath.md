@@ -549,6 +549,38 @@ when both vectors have the same infinity at one position.
 `CosineSimilarity` and `EuclideanDistance` stop the program with
 `VECTOR_LENGTH_MISMATCH` when the lengths differ.
 
+### Activation functions (0.7.7)
+
+`BNMath.Tanh(x)`, `BNMath.Sigmoid(x)`, `BNMath.Erf(x)` and `BNMath.Gelu(x)`
+(BDFL decision, 2026-12-25). The argument and the result are
+`FLOAT`; another numeric type needs an explicit conversion.
+
+| Function | Meaning |
+| --- | --- |
+| `BNMath.Tanh(x)` | The hyperbolic tangent, `(e^2x − 1) / (e^2x + 1)`. |
+| `BNMath.Sigmoid(x)` | The logistic function, `1 / (1 + e^−x)`. |
+| `BNMath.Erf(x)` | The error function, `2 / √π` times the integral of `e^−t²` from `0` to `x`. |
+| `BNMath.Gelu(x)` | `x · (1 + Erf(x / √2)) / 2`, the Gaussian error linear unit. |
+
+The four use only `+`, `−`, `×`, `÷` and `SQRT`, with the exponential that
+Student's t uses, so they give the same bits on every platform and on both
+backends. `BNMath.EXP` is another function: it is the exponential of the
+platform, and its last bit may differ between platforms.
+
+`Tanh` and `Sigmoid` are within one unit in the last place of the exact
+value. `Erf` is within `1e-15` of it, and `Gelu` within `1e-15` times the
+larger of `1` and the magnitude of `x`.
+
+| `x` | `Tanh` | `Sigmoid` | `Erf` | `Gelu` |
+| --- | --- | --- | --- | --- |
+| `INF` | `1.0` | `1.0` | `1.0` | `INF` |
+| `-INF` | `-1.0` | `0.0` | `-1.0` | `-0.0` |
+| `0.0` | `0.0` | `0.5` | `0.0` | `0.0` |
+| `-0.0` | `-0.0` | `0.5` | `-0.0` | `-0.0` |
+| `NAN` | `NAN` | `NAN` | `NAN` | `NAN` |
+
+No argument overflows: `Sigmoid(-800)` is `0.0` and `Tanh(800)` is `1.0`.
+
 ### Student's t (0.6.11)
 
 `BNMath.StudentT(t, df)`, `BNMath.StudentTPvalue(t, df)` and

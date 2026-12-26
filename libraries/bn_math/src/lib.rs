@@ -44,11 +44,12 @@ pub use abi_types::{bn_ctx, bn_host_v1, bn_library_info, bn_report};
 
 pub use math_abi::{
     bn_math_abs, bn_math_acos, bn_math_asin, bn_math_atan, bn_math_atan2, bn_math_ceil,
-    bn_math_cos, bn_math_exp, bn_math_floor, bn_math_fma, bn_math_hypot, bn_math_log, bn_math_log2,
-    bn_math_log10, bn_math_max, bn_math_min, bn_math_pow, bn_math_round, bn_math_sign, bn_math_sin,
-    bn_math_sqrt, bn_math_student_t, bn_math_student_t_pvalue, bn_math_student_t_quantile,
-    bn_math_tan, bn_math_todate, bn_math_tohour, bn_math_totime, bn_math_totimestamp,
-    bn_math_toweekday, bn_math_trunc,
+    bn_math_cos, bn_math_erf, bn_math_exp, bn_math_floor, bn_math_fma, bn_math_gelu, bn_math_hypot,
+    bn_math_log, bn_math_log2, bn_math_log10, bn_math_max, bn_math_min, bn_math_pow, bn_math_round,
+    bn_math_sigmoid, bn_math_sign, bn_math_sin, bn_math_sqrt, bn_math_student_t,
+    bn_math_student_t_pvalue, bn_math_student_t_quantile, bn_math_tan, bn_math_tanh,
+    bn_math_todate, bn_math_tohour, bn_math_totime, bn_math_totimestamp, bn_math_toweekday,
+    bn_math_trunc,
 };
 pub use math_vector_abi::{
     bn_math_correlation, bn_math_cosine_similarity, bn_math_covariance, bn_math_dot,
