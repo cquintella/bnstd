@@ -2,7 +2,8 @@
 # All shapes, default symbols (`bn_math_<member>`) and pure-BN body members
 # (`Gcd`, `Lcm`, `DegreeToRad`, `RadToDegree`, `DegreeToRad_FLOAT32`,
 # `RadToDegree_FLOAT32`, `Derivative`, `DerivativeWith`,
-# `Normalize`) are derived from BNMath.bn; only `stop` contracts
+# `Normalize`, `Softmax`, `MatMul`, `MeanPool`,
+# `LayerNorm`) are derived from BNMath.bn; only `stop` contracts
 # are declared below. Every native member has one, so each crosses with a
 # status and a failure is never a value.
 binding	2
@@ -16,6 +17,10 @@ stop	Correlation	VECTOR_LENGTH_MISMATCH
 stop	Dot	VECTOR_LENGTH_MISMATCH
 stop	CosineSimilarity	VECTOR_LENGTH_MISMATCH
 stop	EuclideanDistance	VECTOR_LENGTH_MISMATCH
+stop	MatMulSizes	VECTOR_LENGTH_MISMATCH
+stop	MultiplyRows	VECTOR_LENGTH_MISMATCH
+stop	MeanPoolSizes	VECTOR_LENGTH_MISMATCH
+stop	LayerNormSizes	VECTOR_LENGTH_MISMATCH
 stop	ABS_INT8	NUMERIC_OVERFLOW
 stop	ABS_INT16	NUMERIC_OVERFLOW
 stop	ABS_INT32	NUMERIC_OVERFLOW
@@ -60,6 +65,8 @@ stop	ABS_UINT64
 stop	ACOS
 stop	Norm
 stop	Erf
+stop	Exponential
+stop	LogSumExp
 stop	Gelu
 stop	Sigmoid
 stop	Tanh

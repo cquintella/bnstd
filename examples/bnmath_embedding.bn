@@ -1,0 +1,86 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+// The embedding of a sentence, computed with weights already trained: one
+// step of attention, a residual sum, a normalization, a small network, the
+// mean of the tokens and a vector of norm 1. The weights here are small and
+// fixed; a real model reads them from a file.
+
+IMPORT BNMath AS Math
+
+CONST Tokens AS INTEGER = 3
+CONST Width AS INTEGER = 2
+
+// The matrix with its rows as columns.
+FUNCTION Transpose(values AS FLOAT[], rows AS INTEGER, columns AS INTEGER) AS POINTER TO FLOAT[]
+    LET turned AS POINTER TO FLOAT[] = NEW FLOAT[rows * columns]
+    FOR row AS INTEGER = 0 TO rows - 1
+        FOR column AS INTEGER = 0 TO columns - 1
+            turned[column * rows + row] = values[row * columns + column]
+        END FOR
+    END FOR
+    RETURN turned
+END FUNCTION
+
+// How much each token looks at each other token: one Softmax for each row.
+// A token that the mask excludes gets no weight.
+FUNCTION AttentionWeights(scores AS FLOAT[], mask AS BOOLEAN[]) AS POINTER TO FLOAT[]
+    LET weights AS POINTER TO FLOAT[] = NEW FLOAT[Tokens * Tokens]
+    LET line AS POINTER TO FLOAT[] = NEW FLOAT[Tokens]
+    LET scale AS FLOAT = Math.SQRT(Width AS FLOAT)
+    FOR row AS INTEGER = 0 TO Tokens - 1
+        FOR column AS INTEGER = 0 TO Tokens - 1
+            line[column] = -INF
+            IF mask[column] THEN
+                line[column] = scores[row * Tokens + column] / scale
+            END IF
+        END FOR
+        LET shares AS POINTER TO FLOAT[] = Math.Softmax(line)
+        FOR column AS INTEGER = 0 TO Tokens - 1
+            weights[row * Tokens + column] = shares[column]
+        END FOR
+    END FOR
+    RETURN weights
+END FUNCTION
+
+FUNCTION Embed(tokens AS FLOAT[], mask AS BOOLEAN[]) AS POINTER TO FLOAT[]
+    LET queryWeights AS FLOAT[4] = [1.0, 0.5, -0.5, 1.0]
+    LET keyWeights AS FLOAT[4] = [0.5, 1.0, 1.0, -0.5]
+    LET valueWeights AS FLOAT[4] = [1.0, 0.0, 0.25, 1.0]
+    LET queries AS POINTER TO FLOAT[] = Math.MatMul(tokens, queryWeights, Tokens, Width, Width)
+    LET keys AS POINTER TO FLOAT[] = Math.MatMul(tokens, keyWeights, Tokens, Width, Width)
+    LET contents AS POINTER TO FLOAT[] = Math.MatMul(tokens, valueWeights, Tokens, Width, Width)
+
+    LET scores AS POINTER TO FLOAT[] = Math.MatMul(queries, Transpose(keys, Tokens, Width), Tokens, Width, Tokens)
+    LET attended AS POINTER TO FLOAT[] = Math.MatMul(AttentionWeights(scores, mask), contents, Tokens, Tokens, Width)
+    FOR i AS INTEGER = 0 TO LEN(attended) - 1
+        attended[i] = attended[i] + tokens[i]
+    END FOR
+
+    LET gain AS FLOAT[2] = [1.0, 0.5]
+    LET bias AS FLOAT[2] = [0.25, 0.5]
+    LET normalized AS POINTER TO FLOAT[] = Math.LayerNorm(attended, gain, bias, Tokens, Width, 0.00001)
+
+    LET networkWeights AS FLOAT[4] = [0.5, -1.0, 1.0, 0.5]
+    LET hidden AS POINTER TO FLOAT[] = Math.MatMul(normalized, networkWeights, Tokens, Width, Width)
+    FOR i AS INTEGER = 0 TO LEN(hidden) - 1
+        hidden[i] = normalized[i] + Math.Gelu(hidden[i])
+    END FOR
+    RETURN Math.Normalize(Math.MeanPool(hidden, mask, Tokens, Width))
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    // Three positions of two numbers each; the last one is padding.
+    LET first AS FLOAT[6] = [0.2, 0.9, 1.5, -0.3, 9.0, 9.0]
+    LET second AS FLOAT[6] = [0.3, 0.8, 1.4, -0.2, -5.0, 7.0]
+    LET mask AS BOOLEAN[3] = [TRUE, TRUE, FALSE]
+
+    LET one AS POINTER TO FLOAT[] = Embed(first, mask)
+    LET other AS POINTER TO FLOAT[] = Embed(second, mask)
+    PRINT "first:  ", one[0], one[1]
+    PRINT "second: ", other[0], other[1]
+    PRINT "norm:   ", Math.ROUND(Math.Norm(one), 12)
+    PRINT "cosine: ", Math.CosineSimilarity(one, other)
+END FUNCTION

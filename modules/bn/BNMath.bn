@@ -234,6 +234,98 @@ EXPORT FUNCTION Tanh(x AS FLOAT) AS FLOAT
 EXPORT FUNCTION Sigmoid(x AS FLOAT) AS FLOAT
 EXPORT FUNCTION Erf(x AS FLOAT) AS FLOAT
 EXPORT FUNCTION Gelu(x AS FLOAT) AS FLOAT
+EXPORT FUNCTION LogSumExp(values AS FLOAT[]) AS FLOAT
+// `EXP` is the exponential of the platform; this one has the same bits everywhere.
+FUNCTION Exponential(x AS FLOAT) AS FLOAT
+
+EXPORT FUNCTION Softmax(values AS FLOAT[]) AS POINTER TO FLOAT[]
+    LET size AS INTEGER = LEN(values)
+    LET weights AS POINTER TO FLOAT[] = NEW FLOAT[size]
+    LET largest AS FLOAT = -INF
+    FOR i AS INTEGER = 0 TO size - 1
+        largest = MAX(largest, values[i])
+    END FOR
+    FOR i AS INTEGER = 0 TO size - 1
+        weights[i] = Exponential(values[i] - largest)
+    END FOR
+    LET total AS FLOAT = Sum(weights)
+    FOR i AS INTEGER = 0 TO size - 1
+        weights[i] = weights[i] / total
+    END FOR
+    RETURN weights
+END FUNCTION
+
+// Each check returns 1 or stops the program with VECTOR_LENGTH_MISMATCH.
+FUNCTION MatMulSizes(left AS INTEGER, right AS INTEGER, rows AS INTEGER, inner AS INTEGER, columns AS INTEGER) AS INTEGER
+FUNCTION MeanPoolSizes(values AS INTEGER, mask AS INTEGER, rows AS INTEGER, columns AS INTEGER) AS INTEGER
+FUNCTION LayerNormSizes(values AS INTEGER, gain AS INTEGER, bias AS INTEGER, rows AS INTEGER, columns AS INTEGER) AS INTEGER
+// work holds a matrix with LEN(results) rows and, after it, a vector as wide:
+// results receives the Dot of each row with the vector.
+FUNCTION MultiplyRows(work AS FLOAT[], results AS POINTER TO FLOAT[]) AS INTEGER
+
+EXPORT FUNCTION MatMul(left AS FLOAT[], right AS FLOAT[], rows AS INTEGER, inner AS INTEGER, columns AS INTEGER) AS POINTER TO FLOAT[]
+    MatMulSizes(LEN(left), LEN(right), rows, inner, columns)
+    LET product AS POINTER TO FLOAT[] = NEW FLOAT[rows * columns]
+    // One call for each column: a call for each element would copy the matrix
+    // that many times.
+    LET size AS INTEGER = rows * inner
+    LET work AS POINTER TO FLOAT[] = NEW FLOAT[size + inner]
+    FOR i AS INTEGER = 0 TO size - 1
+        work[i] = left[i]
+    END FOR
+    LET results AS POINTER TO FLOAT[] = NEW FLOAT[rows]
+    FOR column AS INTEGER = 0 TO columns - 1
+        FOR i AS INTEGER = 0 TO inner - 1
+            work[size + i] = right[i * columns + column]
+        END FOR
+        MultiplyRows(work, results)
+        FOR row AS INTEGER = 0 TO rows - 1
+            product[row * columns + column] = results[row]
+        END FOR
+    END FOR
+    RETURN product
+END FUNCTION
+
+EXPORT FUNCTION MeanPool(values AS FLOAT[], mask AS BOOLEAN[], rows AS INTEGER, columns AS INTEGER) AS POINTER TO FLOAT[]
+    MeanPoolSizes(LEN(values), LEN(mask), rows, columns)
+    LET included AS INTEGER = 0
+    FOR row AS INTEGER = 0 TO rows - 1
+        IF mask[row] THEN
+            included += 1
+        END IF
+    END FOR
+    LET pooled AS POINTER TO FLOAT[] = NEW FLOAT[columns]
+    LET kept AS POINTER TO FLOAT[] = NEW FLOAT[included]
+    FOR column AS INTEGER = 0 TO columns - 1
+        LET next AS INTEGER = 0
+        FOR row AS INTEGER = 0 TO rows - 1
+            IF mask[row] THEN
+                kept[next] = values[row * columns + column]
+                next += 1
+            END IF
+        END FOR
+        pooled[column] = MEAN(kept)
+    END FOR
+    RETURN pooled
+END FUNCTION
+
+EXPORT FUNCTION LayerNorm(values AS FLOAT[], gain AS FLOAT[], bias AS FLOAT[], rows AS INTEGER, columns AS INTEGER, epsilon AS FLOAT) AS POINTER TO FLOAT[]
+    LayerNormSizes(LEN(values), LEN(gain), LEN(bias), rows, columns)
+    LET normalized AS POINTER TO FLOAT[] = NEW FLOAT[LEN(values)]
+    LET line AS POINTER TO FLOAT[] = NEW FLOAT[columns]
+    FOR row AS INTEGER = 0 TO rows - 1
+        LET start AS INTEGER = row * columns
+        FOR column AS INTEGER = 0 TO columns - 1
+            line[column] = values[start + column]
+        END FOR
+        LET mean AS FLOAT = MEAN(line)
+        LET deviation AS FLOAT = SQRT(PVariance(line) + epsilon)
+        FOR column AS INTEGER = 0 TO columns - 1
+            normalized[start + column] = (line[column] - mean) / deviation * gain[column] + bias[column]
+        END FOR
+    END FOR
+    RETURN normalized
+END FUNCTION
 
 EXPORT FUNCTION Normalize(values AS FLOAT[]) AS POINTER TO FLOAT[]
     LET size AS INTEGER = LEN(values)

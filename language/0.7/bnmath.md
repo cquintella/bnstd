@@ -581,6 +581,64 @@ larger of `1` and the magnitude of `x`.
 
 No argument overflows: `Sigmoid(-800)` is `0.0` and `Tanh(800)` is `1.0`.
 
+### Softmax (0.7.7)
+
+`BNMath.Softmax(values)` and `BNMath.LogSumExp(values)`
+(BDFL decision, 2026-12-25).
+
+| Function | Meaning |
+| --- | --- |
+| `BNMath.Softmax(values)` | A new `POINTER TO FLOAT[]` of the same length: `e^values[i]` divided by the sum of every `e^values[j]`. |
+| `BNMath.LogSumExp(values)` | The natural logarithm of the sum of every `e^values[i]`, a `FLOAT`. |
+
+`Softmax` takes a `FLOAT` vector or region and does not change it.
+`LogSumExp` takes any numeric vector or region, each element read as `FLOAT`.
+
+The largest value is subtracted from each one before the exponential, so
+none overflows: `Softmax([1000, 1000])` is `[0.5, 0.5]`, and
+`LogSumExp([-1000, -1000])` is `-1000` plus the logarithm of `2`. A weight too
+small for `FLOAT` is `0.0`. The sum of the weights is within `1e-15` of `1.0`.
+Both use the exponential of the activation functions and give the same bits
+on every platform and on both backends.
+
+| Values | `Softmax` | `LogSumExp` |
+| --- | --- | --- |
+| Empty | An empty region | `-INF` |
+| A `NAN` among them | Every weight is `NAN` | `NAN` |
+| An `INF`, no `NAN` | Every weight is `NAN` | `INF` |
+| `-INF` beside a finite value | `0.0` for the `-INF` | As if it were absent |
+| Only `-INF` | Every weight is `NAN` | `-INF` |
+
+### Layers of a model (0.7.7)
+
+`BNMath.MatMul`, `BNMath.MeanPool` and `BNMath.LayerNorm`
+(BDFL decision, 2026-12-25) are enough, with `Softmax` and `Gelu`, to compute
+an embedding with weights already trained; the example
+`examples/bnmath_embedding.bn` does it.
+
+A matrix of `rows` by `columns` is a `FLOAT` vector or region that holds one
+row after another: the element of row `r` and column `c`, both from `0`, is at
+`r * columns + c`. Each function returns a new `POINTER TO FLOAT[]` and does
+not change its arguments.
+
+| Function | Result |
+| --- | --- |
+| `BNMath.MatMul(left, right, rows, inner, columns)` | `rows` by `columns`: the product of `left`, `rows` by `inner`, and `right`, `inner` by `columns`. |
+| `BNMath.MeanPool(values, mask, rows, columns)` | `columns` elements: `MEAN` of each column of `values`, only over the rows whose `BOOLEAN` in `mask` is `TRUE`. |
+| `BNMath.LayerNorm(values, gain, bias, rows, columns, epsilon)` | `rows` by `columns`: each element is `(x − mean) / SQRT(variance + epsilon) · gain[c] + bias[c]`, with `MEAN` and `PVariance` of its own row. |
+
+Each element of `MatMul` is the `Dot` of a row and a column, with the
+compensated sum and the special values of `Dot`; with `inner` `0` it is `0.0`.
+A row that the mask of `MeanPool` excludes is not read, whatever it holds;
+when it excludes every row, each mean is `NAN`. A row of `LayerNorm` whose
+elements are equal gives `bias` with a positive `epsilon` and `NAN` with `0.0`.
+The three give the same bits on every platform and on both backends.
+
+The program stops with `VECTOR_LENGTH_MISMATCH` when a size is negative or
+does not match its vector: `rows * inner` and `inner * columns` for `MatMul`;
+`rows * columns` and, for the mask, `rows` in `MeanPool`; `rows * columns` and,
+for `gain` and `bias`, `columns` in `LayerNorm`.
+
 ### Student's t (0.6.11)
 
 `BNMath.StudentT(t, df)`, `BNMath.StudentTPvalue(t, df)` and

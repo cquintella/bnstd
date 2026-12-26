@@ -117,6 +117,16 @@ status_export!(bn_math_norm(ptr: *const u8, len: i32, element: i32) -> f64, |ctx
         })
     }
 });
+status_export!(bn_math_log_sum_exp(ptr: *const u8, len: i32, element: i32) -> f64, |ctx| {
+    // SAFETY: the host passes a readable vector for this call.
+    unsafe {
+        read(ptr, len, element, |typed| {
+            Ok(each_typed!(typed, elements => {
+                bn_core_math::log_sum_exp_values(elements.map(Element::widen))
+            }))
+        })
+    }
+});
 status_export!(bn_math_product(ptr: *const u8, len: i32, element: i32) -> f64, |ctx| {
     // SAFETY: the host passes a readable vector for this call.
     unsafe {

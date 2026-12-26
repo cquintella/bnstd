@@ -35,8 +35,10 @@ fn a_length_mismatch_explains_the_two_vectors_in_the_three_modes() {
         assert!(fs::write(&main, program).is_ok(), "write main.bn");
         let (bni, fixed, dynamic) = MATH.run_three_modes_in(&dir, &label, &main);
         let expected = [
-            format!("= cause: BNMath.{member} needs two vectors of the same length"),
-            "= help: pass two vectors of the same length".to_owned(),
+            format!(
+                "= cause: BNMath.{member} needs vectors of the same length, or of the sizes given with them"
+            ),
+            "= help: pass vectors of the same length, or of the sizes given with them".to_owned(),
         ];
         for (mode, output) in [
             ("bni", &bni),

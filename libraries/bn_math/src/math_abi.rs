@@ -52,6 +52,7 @@ unary_f64! {
     bn_math_sigmoid => bn_core_math::sigmoid;
     bn_math_erf => bn_core_math::error_function;
     bn_math_gelu => bn_core_math::gelu;
+    bn_math_exponential => bn_core_math::exponential;
     bn_math_log => f64::ln;
     bn_math_log10 => f64::log10;
     bn_math_log2 => f64::log2;

@@ -6,7 +6,11 @@
 //! `BNMath.Tanh`, `Sigmoid`, `Erf` and `Gelu` (bnmath.md, "Activation
 //! functions"), with the same bits on every platform.
 
-use crate::elementary::{add_wide, div_wide, erf, erfc, exp_wide, rounded, sub_wide, wide};
+use crate::binary64::CompensatedSum;
+use crate::elementary::{
+    add_wide, div_wide, erf, erfc, exp, exp_wide, ln, rounded, sub_wide, wide,
+};
+use crate::sample::Values;
 
 /// Below this magnitude `tanh x` rounds to `x`: the next term is `x³ / 3`.
 const TANH_IDENTITY: f64 = 1.0e-8;
@@ -62,4 +66,31 @@ pub fn gelu(value: f64) -> f64 {
         1.0 + erf(argument)
     };
     value * (0.5 * weight)
+}
+
+/// The exponential made of `+ − × ÷` only, for `Softmax`.
+#[must_use]
+pub fn exponential(value: f64) -> f64 {
+    exp(value)
+}
+
+/// `ln Σ e^x`, with the largest value taken out first. An empty vector is
+/// `-INF`, the logarithm of zero.
+#[must_use]
+pub fn log_sum_exp_values(values: impl Values) -> f64 {
+    let mut largest = f64::NEG_INFINITY;
+    for value in values.clone() {
+        if value.is_nan() {
+            return f64::NAN;
+        }
+        largest = largest.max(value);
+    }
+    if largest.is_infinite() {
+        return largest;
+    }
+    let mut powers = CompensatedSum::new();
+    for value in values {
+        powers.add(exp(value - largest));
+    }
+    largest + ln(powers.total())
 }

@@ -143,6 +143,11 @@ impl<T: Native> Iterator for Elements<'_, T> {
         self.bytes.next().map(|bytes| T::decode(*bytes))
     }
 
+    /// Skips without decoding, so a column of a matrix is read in its own length.
+    fn nth(&mut self, count: usize) -> Option<T> {
+        self.bytes.nth(count).map(|bytes| T::decode(*bytes))
+    }
+
     fn size_hint(&self) -> (usize, Option<usize>) {
         self.bytes.size_hint()
     }
