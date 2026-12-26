@@ -128,3 +128,20 @@ fn the_embedding_example_prints_the_same_vector_in_three_modes() {
     let outputs = MATH.run_three_modes("embedding-example", &example);
     assert_outputs("embedding-example", outputs, EMBEDDING);
 }
+
+/// A shape with a zero may have any other size, and its vector is empty: the
+/// work must follow the result, not that size.
+#[test]
+fn an_empty_result_costs_nothing_whatever_the_other_sizes() {
+    let program = r"IMPORT BNMath AS Math
+
+FUNCTION Start() AS VOID
+    LET none AS FLOAT[0] = []
+    PRINT LEN(Math.MatMul(none, none, 0, 0, 2147483647))
+    PRINT LEN(Math.MatMul(none, none, 0, 2147483647, 0))
+    PRINT LEN(Math.MatMul(none, none, 2147483647, 0, 0))
+    PRINT LEN(Math.LayerNorm(none, none, none, 2147483647, 0, 0.0))
+END FUNCTION
+";
+    MATH.assert_three_way_parity("layers-empty", program, "0\n0\n0\n0\n");
+}

@@ -266,6 +266,10 @@ FUNCTION MultiplyRows(work AS FLOAT[], results AS POINTER TO FLOAT[]) AS INTEGER
 EXPORT FUNCTION MatMul(left AS FLOAT[], right AS FLOAT[], rows AS INTEGER, inner AS INTEGER, columns AS INTEGER) AS POINTER TO FLOAT[]
     MatMulSizes(LEN(left), LEN(right), rows, inner, columns)
     LET product AS POINTER TO FLOAT[] = NEW FLOAT[rows * columns]
+    // With a size 0 the vectors do not bound the other sizes.
+    IF LEN(product) = 0 THEN
+        RETURN product
+    END IF
     // One call for each column: a call for each element would copy the matrix
     // that many times.
     LET size AS INTEGER = rows * inner
@@ -312,6 +316,9 @@ END FUNCTION
 EXPORT FUNCTION LayerNorm(values AS FLOAT[], gain AS FLOAT[], bias AS FLOAT[], rows AS INTEGER, columns AS INTEGER, epsilon AS FLOAT) AS POINTER TO FLOAT[]
     LayerNormSizes(LEN(values), LEN(gain), LEN(bias), rows, columns)
     LET normalized AS POINTER TO FLOAT[] = NEW FLOAT[LEN(values)]
+    IF LEN(values) = 0 THEN
+        RETURN normalized
+    END IF
     LET line AS POINTER TO FLOAT[] = NEW FLOAT[columns]
     FOR row AS INTEGER = 0 TO rows - 1
         LET start AS INTEGER = row * columns
