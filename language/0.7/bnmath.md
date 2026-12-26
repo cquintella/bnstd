@@ -513,6 +513,42 @@ products are summed as `Sum`. `Dot([MAX_FLOAT, MAX_FLOAT], [1.0, -1.0])`
 is `0.0`. `Dot([1e308, 1e308], [1e308, -1e308])` is `NAN`: each product
 overflows, even though the true sum is finite.
 
+### Vectors of an embedding (0.7.7)
+
+`BNMath.Norm(values)`, `BNMath.CosineSimilarity(x, y)`,
+`BNMath.EuclideanDistance(x, y)` and `BNMath.Normalize(values)`
+(BDFL decision, 2026-12-25).
+
+| Function | Meaning |
+| --- | --- |
+| `BNMath.Norm(values)` | The square root of the sum of the squares. An empty vector is `0.0`. |
+| `BNMath.CosineSimilarity(x, y)` | `Dot(x, y) / (Norm(x) · Norm(y))`, always in `[-1.0, 1.0]`. |
+| `BNMath.EuclideanDistance(x, y)` | `Norm` of the differences `x[i] − y[i]`. |
+| `BNMath.Normalize(values)` | A new `POINTER TO FLOAT[]` of the same length, `values[i] / Norm(values)`. |
+
+The first three take any numeric vector or region, each element read as
+`FLOAT`, as in `Dot`, and return `FLOAT`. `Normalize` takes a `FLOAT` vector
+or region only: another element type is a `TYPE_MISMATCH`. It does not
+change its argument.
+
+The vector is scaled by its largest magnitude before its squares are summed,
+so no square overflows or is lost: `Norm([3e200, 4e200])` is about `5e200`.
+`Norm` is `INF` only with an infinity or a norm past the `FLOAT` range. The
+sums are compensated as in `Sum`, and only `+`, `−`, `×`, `÷` and `SQRT` are
+used, so the four give the same bits on every platform and on both backends.
+
+`Norm(Normalize(values))` is within `1e-15` of `1.0`. `Normalize` of a zero
+vector gives zeros, and of an empty vector an empty region.
+
+Any `NAN` gives `NAN`; in `Normalize`, every element is then `NAN`. An
+infinity makes `Norm` `INF`, and `CosineSimilarity` and every element of
+`Normalize` `NAN`. `EuclideanDistance` is `INF` with an infinity, and `NAN`
+when both vectors have the same infinity at one position.
+`CosineSimilarity` is `NAN` when either vector is zero or empty.
+
+`CosineSimilarity` and `EuclideanDistance` stop the program with
+`VECTOR_LENGTH_MISMATCH` when the lengths differ.
+
 ### Student's t (0.6.11)
 
 `BNMath.StudentT(t, df)`, `BNMath.StudentTPvalue(t, df)` and

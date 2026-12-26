@@ -51,10 +51,11 @@ pub use math_abi::{
     bn_math_toweekday, bn_math_trunc,
 };
 pub use math_vector_abi::{
-    bn_math_correlation, bn_math_covariance, bn_math_dot, bn_math_kurtosis, bn_math_mean,
-    bn_math_median, bn_math_mode, bn_math_p_kurtosis, bn_math_p_skewness, bn_math_p_stdev,
-    bn_math_p_variance, bn_math_product, bn_math_quantile, bn_math_quartile1, bn_math_quartile3,
-    bn_math_range, bn_math_skewness, bn_math_stdev, bn_math_sum, bn_math_variance,
+    bn_math_correlation, bn_math_cosine_similarity, bn_math_covariance, bn_math_dot,
+    bn_math_euclidean_distance, bn_math_kurtosis, bn_math_mean, bn_math_median, bn_math_mode,
+    bn_math_norm, bn_math_p_kurtosis, bn_math_p_skewness, bn_math_p_stdev, bn_math_p_variance,
+    bn_math_product, bn_math_quantile, bn_math_quartile1, bn_math_quartile3, bn_math_range,
+    bn_math_skewness, bn_math_stdev, bn_math_sum, bn_math_variance,
 };
 pub use typed_abi::{
     bn_math_abs_byte, bn_math_abs_float32, bn_math_abs_float64, bn_math_abs_int8,

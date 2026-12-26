@@ -227,6 +227,31 @@ EXPORT FUNCTION Correlation(x AS FLOAT[], y AS FLOAT[]) AS FLOAT
 EXPORT FUNCTION Sum(values AS FLOAT[]) AS FLOAT
 EXPORT FUNCTION Product(values AS FLOAT[]) AS FLOAT
 EXPORT FUNCTION Dot(x AS FLOAT[], y AS FLOAT[]) AS FLOAT
+EXPORT FUNCTION Norm(values AS FLOAT[]) AS FLOAT
+EXPORT FUNCTION CosineSimilarity(x AS FLOAT[], y AS FLOAT[]) AS FLOAT
+EXPORT FUNCTION EuclideanDistance(x AS FLOAT[], y AS FLOAT[]) AS FLOAT
+
+EXPORT FUNCTION Normalize(values AS FLOAT[]) AS POINTER TO FLOAT[]
+    LET size AS INTEGER = LEN(values)
+    LET unit AS POINTER TO FLOAT[] = NEW FLOAT[size]
+    LET largest AS FLOAT = 0.0
+    FOR i AS INTEGER = 0 TO size - 1
+        largest = MAX(largest, ABS(values[i]))
+    END FOR
+    IF largest = 0.0 THEN
+        RETURN unit
+    END IF
+    // Divided by the largest first: the norm of the original may overflow.
+    FOR i AS INTEGER = 0 TO size - 1
+        unit[i] = values[i] / largest
+    END FOR
+    LET length AS FLOAT = Norm(unit)
+    FOR i AS INTEGER = 0 TO size - 1
+        unit[i] = unit[i] / length
+    END FOR
+    RETURN unit
+END FUNCTION
+
 EXPORT FUNCTION StudentT(t AS FLOAT, df AS FLOAT) AS FLOAT
 EXPORT FUNCTION StudentTPvalue(t AS FLOAT, df AS FLOAT) AS FLOAT
 EXPORT FUNCTION StudentTQuantile(p AS FLOAT, df AS FLOAT) AS FLOAT

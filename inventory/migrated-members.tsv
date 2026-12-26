@@ -522,6 +522,10 @@ BNMath	EXPORT STRUCT DerivativeResult	bnstandardlibs	declaration	value type decl
 BNMath	EXPORT FUNCTION Derivative(f AS FUNCTION(FLOAT) AS FLOAT, x AS FLOAT) AS DerivativeResult	bnstandardlibs	BN	Basic Next body in the module
 BNMath	EXPORT FUNCTION DerivativeWith(f AS FUNCTION(FLOAT) AS FLOAT, x AS FLOAT, options AS DerivativeOptions) AS DerivativeResult	bnstandardlibs	BN	Basic Next body in the module
 BNMath	EXPORT FUNCTION Dot(x AS FLOAT[], y AS FLOAT[]) AS FLOAT	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNMath	EXPORT FUNCTION Norm(values AS FLOAT[]) AS FLOAT	bnstandardlibs	native-current	Native member of the provider
+BNMath	EXPORT FUNCTION CosineSimilarity(x AS FLOAT[], y AS FLOAT[]) AS FLOAT	bnstandardlibs	native-current	Native member of the provider
+BNMath	EXPORT FUNCTION EuclideanDistance(x AS FLOAT[], y AS FLOAT[]) AS FLOAT	bnstandardlibs	native-current	Native member of the provider
+BNMath	EXPORT FUNCTION Normalize(values AS FLOAT[]) AS POINTER TO FLOAT[]	bnstandardlibs	BN	Basic Next body in the module
 BNMath	EXPORT FUNCTION EXP(value AS FLOAT) AS FLOAT	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNMath	EXPORT FUNCTION FLOOR(value AS FLOAT) AS FLOAT	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNMath	EXPORT FUNCTION FMA(a AS FLOAT, b AS FLOAT, c AS FLOAT) AS FLOAT	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
