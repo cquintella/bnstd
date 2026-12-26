@@ -85,6 +85,125 @@ EXPORT FUNCTION RadToDegree(radians AS FLOAT) AS FLOAT
     RETURN radians * (180.0 / Pi)
 END FUNCTION
 
+// The numerical derivative (bnmath.md, "Numerical derivative"): quotients of
+// a decreasing step, improved by Richardson extrapolation. Only + - * / are
+// used, so the result has the same bits everywhere whenever f does.
+EXPORT STRUCT DerivativeOptions
+    atol AS FLOAT = 0.0
+    // 2 to the power -26, the square root of the binary64 epsilon.
+    rtol AS FLOAT = 0.00000001490116119384765625
+    maxiter AS INTEGER = 10
+    initialStep AS FLOAT = 0.5
+    stepFactor AS FLOAT = 2.0
+    direction AS INTEGER = 0
+END STRUCT
+
+EXPORT STRUCT DerivativeResult
+    df AS FLOAT
+    error AS FLOAT
+    status AS INTEGER
+    nit AS INTEGER
+    nfev AS INTEGER
+END STRUCT
+
+CONST DerivativeConverged AS INTEGER = 0
+CONST DerivativeErrorGrew AS INTEGER = -1
+CONST DerivativeIterationLimit AS INTEGER = -2
+CONST DerivativeNotFinite AS INTEGER = -3
+// An error this many times the previous one ends the search.
+CONST DerivativeErrorGrowth AS FLOAT = 10.0
+// The terms of the error the extrapolation removes at most.
+CONST DerivativeLastColumn AS INTEGER = 9
+
+FUNCTION DerivativeOptionsValid(options AS DerivativeOptions) AS BOOLEAN
+    // A comparison with NAN is FALSE, so NAN is outside every domain.
+    LET tolerances AS BOOLEAN = options.atol >= 0.0 AND options.atol < INF AND options.rtol >= 0.0 AND options.rtol < INF
+    LET steps AS BOOLEAN = options.initialStep > 0.0 AND options.initialStep < INF AND options.stepFactor > 1.0 AND options.stepFactor < INF
+    RETURN tolerances AND steps AND options.maxiter >= 1
+END FUNCTION
+
+FUNCTION DerivativeMagnitude(value AS FLOAT) AS FLOAT
+    IF value < 0.0 THEN
+        RETURN -value
+    END IF
+    RETURN value
+END FUNCTION
+
+EXPORT FUNCTION Derivative(f AS FUNCTION(FLOAT) AS FLOAT, x AS FLOAT) AS DerivativeResult
+    LET options AS DerivativeOptions
+    RETURN DerivativeWith(f, x, options)
+END FUNCTION
+
+EXPORT FUNCTION DerivativeWith(f AS FUNCTION(FLOAT) AS FLOAT, x AS FLOAT, options AS DerivativeOptions) AS DerivativeResult
+    LET result AS DerivativeResult = [NAN, NAN, DerivativeNotFinite, 0, 0]
+    IF NOT DerivativeOptionsValid(options) THEN
+        RETURN result
+    END IF
+    // The error of a central quotient has only the even powers of the step.
+    LET ratio AS FLOAT = options.stepFactor
+    LET center AS FLOAT = 0.0
+    IF options.direction = 0 THEN
+        ratio = options.stepFactor * options.stepFactor
+    ELSE
+        center = f(x)
+        result.nfev = 1
+    END IF
+    LET row AS FLOAT[10]
+    LET step AS FLOAT = options.initialStep
+    WHILE result.nit < options.maxiter
+        // Divided by the distance between the points as they were rounded.
+        LET high AS FLOAT = x + step
+        LET low AS FLOAT = x - step
+        LET estimate AS FLOAT = 0.0
+        IF options.direction = 0 THEN
+            estimate = (f(high) - f(low)) / (high - low)
+            result.nfev += 2
+        ELSE IF options.direction > 0 THEN
+            estimate = (f(high) - center) / (high - x)
+            result.nfev += 1
+        ELSE
+            estimate = (center - f(low)) / (x - low)
+            result.nfev += 1
+        END IF
+        LET column AS INTEGER = 0
+        LET power AS FLOAT = ratio
+        WHILE column < result.nit AND column < DerivativeLastColumn
+            LET previous AS FLOAT = row[column]
+            row[column] = estimate
+            estimate = estimate + (estimate - previous) / (power - 1.0)
+            power = power * ratio
+            column += 1
+        END WHILE
+        row[column] = estimate
+        result.nit += 1
+        // The difference of an infinity or a NAN with itself is NAN.
+        IF estimate - estimate <> 0.0 THEN
+            result.df = estimate
+            result.error = NAN
+            result.status = DerivativeNotFinite
+            RETURN result
+        END IF
+        IF result.nit > 1 THEN
+            LET change AS FLOAT = DerivativeMagnitude(estimate - result.df)
+            IF change <= options.atol + options.rtol * DerivativeMagnitude(estimate) THEN
+                result.df = estimate
+                result.error = change
+                result.status = DerivativeConverged
+                RETURN result
+            END IF
+            IF result.nit > 2 AND change > result.error * DerivativeErrorGrowth THEN
+                result.status = DerivativeErrorGrew
+                RETURN result
+            END IF
+            result.error = change
+        END IF
+        result.df = estimate
+        step = step / options.stepFactor
+    END WHILE
+    result.status = DerivativeIterationLimit
+    RETURN result
+END FUNCTION
+
 EXPORT FUNCTION SQRT(value AS FLOAT) AS FLOAT
 EXPORT FUNCTION HYPOT(x AS FLOAT, y AS FLOAT) AS FLOAT
 EXPORT FUNCTION FMA(a AS FLOAT, b AS FLOAT, c AS FLOAT) AS FLOAT

@@ -140,6 +140,71 @@ propagates, infinities keep their sign, and a zero keeps its sign.
 `DegreeToRad(180.0)` is `BNMath.Pi` and `RadToDegree(BNMath.Pi)` is `180.0`.
 
 
+### Numerical derivative (0.7.7)
+
+Decided (BDFL decision, 2026-12-25): the derivative of a function at a point
+is computed numerically and answers what `scipy.differentiate.derivative`
+answers: the value, an estimate of its error, how the search ended, and what
+it cost.
+
+| Member | Kind and result |
+| --- | --- |
+| `BNMath.Derivative(f, x)` | Method, `(f AS FUNCTION(FLOAT) AS FLOAT, x AS FLOAT) AS DerivativeResult`: the derivative of `f` at `x`, with the default options. |
+| `BNMath.DerivativeWith(f, x, options)` | Method; the same with a `DerivativeOptions`. |
+| `BNMath.DerivativeResult` | `STRUCT`: `df`, `error` (`FLOAT`), `status`, `nit`, `nfev` (`INTEGER`). |
+| `BNMath.DerivativeOptions` | `STRUCT`; its fields and their defaults are below. |
+
+| Option | Default | Meaning and domain |
+| --- | --- | --- |
+| `atol` | `0.0` | Absolute tolerance; finite, not negative. |
+| `rtol` | `2^-26` | Relative tolerance; finite, not negative. The default is the square root of the binary64 epsilon. |
+| `maxiter` | `10` | The most iterations; at least `1`. |
+| `initialStep` | `0.5` | The step of the first iteration; finite, positive. |
+| `stepFactor` | `2.0` | What each iteration divides the step by; finite, above `1`. |
+| `direction` | `0` | `0` looks at both sides of `x`; a positive number only at `x` and above; a negative one only at `x` and below. |
+
+| `status` | Meaning |
+| --- | --- |
+| `0` | Converged: `error <= atol + rtol * |df|`. |
+| `-1` | The error estimate became more than ten times the previous one. `df` and `error` are those of the iteration before. |
+| `-2` | `maxiter` iterations did not converge. `df` and `error` are the last ones. |
+| `-3` | A value was not finite, or an option is outside its domain. |
+
+**Method.** Iteration `i`, from 0, takes `h = initialStep / stepFactor^i`,
+divided step by step, and the difference quotient of `f`: with both sides,
+`(f(x + h) − f(x − h)) / ((x + h) − (x − h))`; with one side,
+`(f(x + h) − f(x)) / ((x + h) − x)` or its mirror. The divisor is the distance
+between the two points as they were rounded. Richardson extrapolation then
+removes one term of the error for each earlier iteration, up to nine:
+`T = T + (T − P) / (r^k − 1)` for `k = 1, 2, …`, where `P` is the value of
+the previous iteration in the same column and `r` is `stepFactor²` with both
+sides and `stepFactor` with one. The last `T` is `df`, and `error` is its
+distance from the `df` of the iteration before; the first iteration has no
+error, `NAN`. `nit` counts the iterations and `nfev` the calls of `f`: two
+for each iteration with both sides, or one for each and one for `f(x)`.
+
+Only `+`, `−`, `×` and `÷` are used, each correctly rounded, so the result
+has the same bits on every platform and backend whenever `f` does. The last
+digits are not those of SciPy, which uses other weights.
+
+**What the result does not say.**
+
+- `error` is an estimate, not a bound.
+- With both sides, a corner is not seen: the derivative of `|x|` at `0` is
+  `0.0` with status `0`, because the two sides cancel. Compare the two
+  directions to find one.
+- A step that a pole or a jump lies within gives a wrong quotient; a smaller
+  `initialStep` avoids it.
+- Where `x` is so large that `x + h` rounds to `x`, the quotient is `0 / 0`:
+  the status is `-3`, and a larger `initialStep` is needed. The default step
+  is lost from about `x = 2^52`.
+
+`f` is called as any function: a run-time error in it stops the program. When
+a quotient is `NAN` or infinite, `df` is that value, `error` is `NAN` and the
+status is `-3`; so is a finite quotient whose extrapolation overflows. An
+option outside its domain (`NAN` included) gives `df` and `error` `NAN`,
+status `-3`, and `nit` and `nfev` `0`: `f` was not called.
+
 ## Stable compound functions
 
 | Function | Signature and result |

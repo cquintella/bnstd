@@ -1,7 +1,7 @@
 # BNMath binding descriptor (binding 2, ABI 0).
 # All shapes, default symbols (`bn_math_<member>`) and pure-BN body members
 # (`Gcd`, `Lcm`, `DegreeToRad`, `RadToDegree`, `DegreeToRad_FLOAT32`,
-# `RadToDegree_FLOAT32`) are derived from BNMath.bn; only `stop` contracts
+# `RadToDegree_FLOAT32`, `Derivative`, `DerivativeWith`) are derived from BNMath.bn; only `stop` contracts
 # are declared below. Every native member has one, so each crosses with a
 # status and a failure is never a value.
 binding	2

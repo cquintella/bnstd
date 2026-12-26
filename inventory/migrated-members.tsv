@@ -517,6 +517,10 @@ BNMath	EXPORT FUNCTION COS(value AS FLOAT) AS FLOAT	bnstandardlibs	native-curren
 BNMath	EXPORT FUNCTION Correlation(x AS FLOAT[], y AS FLOAT[]) AS FLOAT	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNMath	EXPORT FUNCTION Covariance(x AS FLOAT[], y AS FLOAT[]) AS FLOAT	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNMath	EXPORT FUNCTION DegreeToRad(degrees AS FLOAT) AS FLOAT	bnstandardlibs	BN	Basic Next body in the module
+BNMath	EXPORT STRUCT DerivativeOptions	bnstandardlibs	declaration	value type declared in the module
+BNMath	EXPORT STRUCT DerivativeResult	bnstandardlibs	declaration	value type declared in the module
+BNMath	EXPORT FUNCTION Derivative(f AS FUNCTION(FLOAT) AS FLOAT, x AS FLOAT) AS DerivativeResult	bnstandardlibs	BN	Basic Next body in the module
+BNMath	EXPORT FUNCTION DerivativeWith(f AS FUNCTION(FLOAT) AS FLOAT, x AS FLOAT, options AS DerivativeOptions) AS DerivativeResult	bnstandardlibs	BN	Basic Next body in the module
 BNMath	EXPORT FUNCTION Dot(x AS FLOAT[], y AS FLOAT[]) AS FLOAT	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNMath	EXPORT FUNCTION EXP(value AS FLOAT) AS FLOAT	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNMath	EXPORT FUNCTION FLOOR(value AS FLOAT) AS FLOAT	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
