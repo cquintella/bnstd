@@ -34,6 +34,10 @@ FUNCTION CheckFloat(label AS STRING, expected AS FLOAT, got AS FLOAT) AS VOID
     END IF
 END FUNCTION
 
+FUNCTION Cube(x AS FLOAT) AS FLOAT
+    RETURN x * x * x
+END FUNCTION
+
 FUNCTION Start() AS VOID
     // Core conversions pair with BNMath calculations.
     CheckFloat("VAL(\" 3.14\")", 3.14, VAL(" 3.14"))
@@ -72,6 +76,20 @@ FUNCTION Start() AS VOID
     ELSE
         PRINT "FAIL  MODE(samples) returned NA"
     END IF
+
+    // The derivative of a function, from its values.
+    LET slope AS Math.DerivativeResult = Math.Derivative(Cube, 2.0)
+    CheckFloat("Derivative(Cube, 2.0)", 12.0, Math.ROUND(slope.df, 6))
+
+    // Vectors as embeddings, and the functions of a neural network.
+    LET east AS FLOAT[2] = [3.0, 0.0]
+    LET north AS FLOAT[2] = [0.0, 4.0]
+    CheckFloat("Norm(north)", 4.0, Math.Norm(north))
+    CheckFloat("CosineSimilarity(east, north)", 0.0, Math.CosineSimilarity(east, north))
+    CheckFloat("EuclideanDistance(east, north)", 5.0, Math.EuclideanDistance(east, north))
+    CheckFloat("Sigmoid(0.0)", 0.5, Math.Sigmoid(0.0))
+    LET shares AS POINTER TO FLOAT[] = Math.Softmax([1.0, 1.0])
+    CheckFloat("Softmax([1, 1])[0]", 0.5, shares[0])
 
     // Limits and temporal extraction.
     CheckInteger("Limits.MAX_INTEGER", 2147483647, Math.Limits.MAX_INTEGER)
