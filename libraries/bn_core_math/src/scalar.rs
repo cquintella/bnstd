@@ -25,57 +25,16 @@ pub fn imax(left: i64, right: i64) -> i64 {
     left.max(right)
 }
 
-#[must_use]
-pub fn tohour(milliseconds: i64) -> i32 {
-    i32::try_from(milliseconds.div_euclid(3_600_000).rem_euclid(24)).unwrap_or(0)
-}
-
-#[must_use]
-pub fn toweekday(milliseconds: i64) -> i32 {
-    let days = milliseconds.div_euclid(86_400_000);
-    i32::try_from((days + 3).rem_euclid(7) + 1).unwrap_or(4)
-}
-
-const DAY_MS: i128 = 86_400_000;
-const MIN_YEAR: i32 = 1;
-const MAX_YEAR: i32 = 9999;
-
-fn civil_year_from_days(days: i32) -> i32 {
-    let z = i64::from(days) + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 }.div_euclid(146_097);
-    let doe = u32::try_from(z - era * 146_097).unwrap_or(0);
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let year = i64::from(yoe) + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let month_prime = (5 * doy + 2) / 153;
-    let month = if month_prime < 10 {
-        month_prime + 3
-    } else {
-        month_prime - 9
-    };
-    i32::try_from(year + i64::from(month <= 2)).unwrap_or(i32::MAX)
-}
-
-/// Splits a `TIMESTAMP` (UTC ms since 1970-01-01) into `(days_since_epoch, ms_since_midnight)`.
-/// Returns `None` outside proleptic Gregorian years `0001..=9999`.
-#[must_use]
-pub fn civil_split(timestamp: i64) -> Option<(i32, u32)> {
-    let timestamp = i128::from(timestamp);
-    let days = i32::try_from(timestamp.div_euclid(DAY_MS)).ok()?;
-    let millis = u32::try_from(timestamp.rem_euclid(DAY_MS)).ok()?;
-    (MIN_YEAR..=MAX_YEAR)
-        .contains(&civil_year_from_days(days))
-        .then_some((days, millis))
-}
-
-/// Combines a `DATE` (days since 1970-01-01) and `TIME` (ms since midnight) into a `TIMESTAMP`.
-#[must_use]
-pub fn civil_totimestamp(days: i32, millis: i32) -> i64 {
-    let millis = u32::try_from(millis).unwrap_or(0);
-    (i128::from(days) * DAY_MS + i128::from(millis))
-        .try_into()
-        .unwrap_or(0)
-}
+/// `BNMath.TOHOUR`: the UTC hour of a `TIMESTAMP`. Civil time has one owner,
+/// `bn_core_text::civil`; this and the conversions below only name its rules.
+pub use bn_core_text::civil::hour as tohour;
+/// `BNMath.TOWEEKDAY`: the ISO 8601 weekday of a `TIMESTAMP`, Monday is 1.
+pub use bn_core_text::civil::iso_weekday as toweekday;
+/// `BNMath.TODATE` and `BNMath.TOTIME`: the day count and the milliseconds since
+/// midnight of a `TIMESTAMP`; `None` outside the civil range.
+pub use bn_core_text::civil::split as civil_split;
+/// `BNMath.TOTIMESTAMP`: the instant of a day count and a time of day, in UTC.
+pub use bn_core_text::civil::totimestamp as civil_totimestamp;
 
 #[must_use]
 pub fn fsign(value: f64) -> f64 {
