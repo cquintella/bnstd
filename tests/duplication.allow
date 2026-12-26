@@ -33,7 +33,6 @@ literal	C ABI callers own the argument and out-slot pointers	the reason of a lin
 literal	C ABI exported symbol reached by symbol name	the reason of a lint exception, not a text of the program
 literal	C ABI exports validate raw pointers and follow ABI-0 conventions	the reason of a lint exception, not a text of the program
 literal	takes the unlocked copy so it is erased as soon as it is locked	the reason of a lint exception, not a text of the program
-owner	civil calendar: libraries/bn_core_math/src/scalar.rs	to move to bn_core_text, the owner of the calendar
 repr-c	BnCallbackBytes: bn_abi|bn_provider_abi	layout copy checked against bn_abi by the ABI tests: bn_abi also imports host symbols a provider cannot link
 repr-c	BnCallbackError: bn_abi|bn_provider_abi	layout copy checked against bn_abi by the ABI tests: bn_abi also imports host symbols a provider cannot link
 repr-c	BnCallbackPayload: bn_abi|bn_provider_abi	layout copy checked against bn_abi by the ABI tests: bn_abi also imports host symbols a provider cannot link
