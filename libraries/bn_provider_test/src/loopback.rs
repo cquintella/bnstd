@@ -7,11 +7,25 @@
 
 use std::io::ErrorKind;
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::ops::Range;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+/// Where a port is chosen: below the ports the system assigns to a connection or
+/// to a listener that asks for any, which begin at 32768 on Linux and at 49152 on
+/// macOS and Windows. A port from there may go to another program between the
+/// test that chose it and the server that opens it.
+const PORTS: Range<u32> = 20_000..32_000;
+
+/// Separates the ports of test programs that run at the same time.
+const PROCESS_STEP: u32 = 211;
 
 /// How many ports are tried before the host is taken to be broken.
 const TRIES: usize = 100;
 
-/// A loopback port nobody listens on.
+/// The ports this process took.
+static TAKEN: AtomicU32 = AtomicU32::new(0);
+
+/// A loopback port nobody listens on, another one at each call.
 ///
 /// # Panics
 ///
@@ -28,22 +42,31 @@ pub fn free_port() -> u16 {
 /// When this host gives no loopback port for another reason.
 #[must_use]
 pub fn free_port_if_allowed() -> Option<u16> {
+    match TcpListener::bind((Ipv4Addr::LOCALHOST, 0)) {
+        Ok(_) => {}
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => return None,
+        Err(error) => panic!("bind a loopback port: {error}"),
+    }
     for _ in 0..TRIES {
-        let probe = match TcpListener::bind((Ipv4Addr::LOCALHOST, 0)) {
-            Ok(probe) => probe,
-            Err(error) if error.kind() == ErrorKind::PermissionDenied => return None,
-            Err(error) => panic!("bind a loopback port: {error}"),
+        let port = next_port();
+        // Another program may listen there, or the system may keep it.
+        let Ok(probe) = TcpListener::bind((Ipv4Addr::LOCALHOST, port)) else {
+            continue;
         };
-        let port = probe
-            .local_addr()
-            .unwrap_or_else(|error| panic!("read the port of the probe: {error}"))
-            .port();
         drop(probe);
         if !still_listening(port) {
             return Some(port);
         }
     }
-    panic!("other programs inherited {TRIES} loopback ports in a row");
+    panic!("{TRIES} loopback ports in a row are in use");
+}
+
+/// The next port of this process: no two calls give the same one before the
+/// range ends.
+fn next_port() -> u16 {
+    let first = std::process::id().wrapping_mul(PROCESS_STEP);
+    let at = first.wrapping_add(TAKEN.fetch_add(1, Ordering::Relaxed)) % (PORTS.end - PORTS.start);
+    u16::try_from(PORTS.start + at).unwrap_or_else(|_| unreachable!("the range holds ports only"))
 }
 
 /// Whether a program inherited the closed probe of `port`. A program another
