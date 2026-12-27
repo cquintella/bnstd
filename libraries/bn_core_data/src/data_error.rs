@@ -68,6 +68,10 @@ pub enum DataFailure {
     UnterminatedQuotedField,
     /// Unparsable CSV / invalid format.
     InvalidFormat(String),
+    /// A `size` or `overlap` that gives no pieces of a text.
+    InvalidChunkSize { size: i32, overlap: i32 },
+    /// The table of the pieces of a text passes its limits.
+    ChunksTooLarge { cells: usize, bytes: usize },
     /// The working copy of a column statistic could not be allocated.
     AllocationTooLarge { column: String, statistic: String },
 }
@@ -86,6 +90,7 @@ impl DataFailure {
             | Self::RowCountsDiffer { .. }
             | Self::ColumnLayoutsDiffer
             | Self::DuplicateColumn(_)
+            | Self::InvalidChunkSize { .. }
             | Self::EmptyNumericColumn => data::INVALID_ARGUMENT,
 
             Self::ColumnNotFound(_) | Self::KeyColumnNotFound { .. } => data::NOT_FOUND,
@@ -106,7 +111,9 @@ impl DataFailure {
                 data::INVALID_FORMAT
             }
 
-            Self::AllocationTooLarge { .. } => data::ALLOCATION_TOO_LARGE,
+            Self::AllocationTooLarge { .. } | Self::ChunksTooLarge { .. } => {
+                data::ALLOCATION_TOO_LARGE
+            }
         }
     }
 
@@ -183,6 +190,11 @@ impl DataFailure {
             }
             Self::UnterminatedQuotedField => "unterminated quoted field in CSV".into(),
             Self::InvalidFormat(reason) => format!("invalid CSV format: {reason}"),
+            Self::InvalidChunkSize { size, overlap } => crate::catalog::fill(
+                "chunks.sizes.message",
+                &[("size", size), ("overlap", overlap)],
+            ),
+            Self::ChunksTooLarge { .. } => crate::catalog::text("chunks.limit.message").into(),
             Self::AllocationTooLarge { column, statistic } => crate::catalog::fill(
                 "statistic.allocation.message",
                 &[("statistic", statistic), ("column", column)],
@@ -251,6 +263,10 @@ impl DataFailure {
             }
             Self::UnterminatedQuotedField => {
                 "quoted fields in CSV must have a closing quote".into()
+            }
+            Self::InvalidChunkSize { .. } => crate::catalog::text("chunks.sizes.cause").into(),
+            Self::ChunksTooLarge { cells, bytes } => {
+                crate::catalog::fill("chunks.limit.cause", &[("cells", cells), ("bytes", bytes)])
             }
             Self::AllocationTooLarge { .. } => {
                 crate::catalog::text("statistic.allocation.cause").into()

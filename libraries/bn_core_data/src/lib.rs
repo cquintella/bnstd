@@ -37,7 +37,7 @@ pub use data_error::DataFailure;
 pub use dataframe::{
     CellKind, ConvertedCell, DataFrameColumn, DataFrameJoin, DataFrameJoinConfig,
     DataFrameResource, DataProvider, FillCells, StandardDataProvider, add_dataframe_column,
-    append_columns, append_rows, column_name, conversion_failed, convert_cell,
+    append_columns, append_rows, chunk_text, column_name, conversion_failed, convert_cell,
     convert_dataframe_column, copy_dataframe_column, copy_integer_element, count_not_available,
     dataframe_reduce_column, drop_not_available, fill_not_available, first_duplicate_column,
     frame_from_csv_rows, get_dataframe_cell, join_dataframes, parse_csv, select_dataframe,

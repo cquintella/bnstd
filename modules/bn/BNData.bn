@@ -104,6 +104,10 @@ EXPORT CLASS DataFrame EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION Slice(startRow AS INTEGER, rowCount AS INTEGER, startCol AS INTEGER, colCount AS INTEGER) AS DataFrame OR Error
 END CLASS
 
+// The pieces of a text, as BNString.Chunker cuts them, in the columns source,
+// position and text.
+EXPORT FUNCTION Chunks(source AS STRING, text AS STRING, size AS INTEGER, overlap AS INTEGER) AS DataFrame OR Error
+
 FUNCTION NativeCheckSeparator(separator AS STRING) AS VOID OR Error
 FUNCTION NativeParseCSV(text AS STRING, hasHeader AS BOOLEAN, separator AS STRING) AS DataFrame OR Error
 FUNCTION NativeFormatCSV(table AS DataFrame, writeHeader AS BOOLEAN, separator AS STRING) AS STRING OR Error

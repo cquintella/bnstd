@@ -741,6 +741,17 @@ member!(
     }
 );
 
+// --- Pieces of a text ---------------------------------------------------------
+
+member!(
+    bn_data_chunks(source: *const c_char, body: *const c_char, size: i32, overlap: i32) -> u64,
+    txt::OP_CHUNKS,
+    |ctx| {
+        let pieces = bn_core_data::chunk_text(text(ctx, source)?, text(ctx, body)?, size, overlap)?;
+        publish(ctx, pieces)
+    }
+);
+
 // --- CSV (the I/O itself runs in BN, over FS.File) -----------------------------
 
 const READ_CSV: Operation = txt::OP_READ_CSV;

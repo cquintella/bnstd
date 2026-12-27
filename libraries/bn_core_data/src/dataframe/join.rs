@@ -11,9 +11,9 @@ use super::{DataFrameColumn, DataFrameResource};
 use crate::JoinKeySource;
 use crate::data_error::DataFailure;
 
-/// Maximum number of output cells a join may materialize before failing with
+/// Maximum number of output cells a join or `Chunks` may materialize before failing with
 /// `DataFailure::AllocationTooLarge`.
-const MAX_JOIN_CELLS: usize = 16 * 1024 * 1024;
+pub(super) const MAX_OUTPUT_CELLS: usize = 16 * 1024 * 1024;
 
 /// Sentinel for the end of a flat hash-index row chain.
 const NO_NEXT: usize = usize::MAX;
@@ -98,7 +98,7 @@ fn add_output_row(
     let cells = next_total
         .checked_mul(output_cols)
         .ok_or_else(|| join_allocation_error(key_column))?;
-    if next_total > i32::MAX as usize || cells > MAX_JOIN_CELLS {
+    if next_total > i32::MAX as usize || cells > MAX_OUTPUT_CELLS {
         return Err(join_allocation_error(key_column));
     }
     *total = next_total;

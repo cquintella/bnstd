@@ -276,6 +276,7 @@ dependencies = [
  "bn_catalog",
  "bn_catalog_build",
  "bn_core_math",
+ "bn_core_string",
  "bn_core_text",
 ]
 
@@ -412,6 +413,7 @@ version = "0.6.14"
 dependencies = [
  "bn_core_data",
  "bn_core_math",
+ "bn_core_string",
  "bn_ir",
  "bn_provider_abi",
  "bn_provider_test",

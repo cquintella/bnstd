@@ -131,6 +131,14 @@ fn assert_rules(text: &str, size: i32, overlap: i32) {
         joined.extend(piece.chars().skip(kept));
     }
     assert_eq!(joined, text, "{label}");
+    let fewest = sizes(size, i32::try_from(overlap).unwrap_or_default());
+    let fewest = fewest.fewest_pieces(text.chars().count());
+    let no_end = !text.contains([' ', '\n']);
+    assert!(fewest <= found.len(), "{label}: at least {fewest}");
+    assert!(
+        !no_end || fewest == found.len(),
+        "{label}: exactly {fewest}"
+    );
 }
 
 #[test]

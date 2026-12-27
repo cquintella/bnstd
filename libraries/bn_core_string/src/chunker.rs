@@ -29,6 +29,21 @@ impl ChunkSize {
         let overlap = usize::try_from(overlap).ok()?;
         (overlap < size).then_some(Self { size, overlap })
     }
+
+    /// The characters each piece after the first repeats.
+    #[must_use]
+    pub const fn overlap(self) -> usize {
+        self.overlap
+    }
+
+    /// The fewest pieces a text of `characters` can have: each one full.
+    #[must_use]
+    pub const fn fewest_pieces(self, characters: usize) -> usize {
+        if characters <= self.size {
+            return if characters == 0 { 0 } else { 1 };
+        }
+        (characters - self.overlap).div_ceil(self.size - self.overlap)
+    }
 }
 
 /// Where a piece begins, in bytes and in characters.

@@ -5,9 +5,11 @@
 //! Runtime-owned CSV parsing used by the `BNData` provider.
 
 mod checked;
+mod chunks;
 mod join;
 mod na;
 pub use checked::{frame_from_csv_rows, slice_dataframe};
+pub use chunks::chunk_text;
 pub use join::{DataFrameJoin, DataFrameJoinConfig, join_dataframes};
 pub use na::{
     CellKind, FillCells, count_not_available, drop_not_available, fill_not_available,

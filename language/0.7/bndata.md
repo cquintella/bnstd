@@ -127,6 +127,39 @@ An integer cell holds a 64-bit value: `GetInt64` reads any integer cell, and
 
 There is no `df[i, j]` syntax.
 
+## Pieces of a text
+
+A search over documents works on pieces of each text. `Chunks` gives them as a
+table, with where each came from (BDFL decision, 2026-12-26):
+
+```basic
+LET pieces AS Data.DataFrame OR Error = Data.Chunks("rules.txt", "One rule. Another rule. The end.", 20, 4)
+```
+
+| `source` | `position` | `text` |
+| --- | ---: | --- |
+| `rules.txt` | 0 | `One rule. ` |
+| `rules.txt` | 6 | `le. Another rule. ` |
+| `rules.txt` | 20 | `le. The end.` |
+
+| Function | Meaning |
+| --- | --- |
+| `Data.Chunks(source AS STRING, text AS STRING, size AS INTEGER, overlap AS INTEGER) AS Data.DataFrame OR Error` | One row for each piece of `text`, in order. |
+
+The columns are `source` (`STRING`, the argument, equal in every row),
+`position` (`INTEGER`, the 0-based index in `text` of the first character of the
+piece) and `text` (`STRING`, the piece). The pieces and their positions are
+those of `Chunker` for the same `text`, `size` and `overlap`, whose contract is
+[`BNString`](bnstring.md). The pieces of several texts are put together with
+`AppendRows`.
+
+- `size < 1`, `overlap < 0` or `overlap >= size` is `Data.INVALID_ARGUMENT`.
+- An empty `text` gives the three columns and no row.
+- A table of more than 16,777,216 cells, the limit of a join, or whose `source`
+  and `text` cells hold more than 268,435,456 bytes (16 times the largest
+  `STRING`) is `Data.ALLOCATION_TOO_LARGE`. An `overlap` close to `size` repeats
+  almost the whole text in each row and reaches it.
+
 ## Column conversion
 
 These methods replace an existing **string** column in place. They do not
@@ -241,10 +274,10 @@ Every function and method in `BNData` that returns `T OR Error` yields an
 
 | Constant | Value | When |
 | --- | ---: | --- |
-| `Data.INVALID_ARGUMENT` | 1 | An invalid CSV separator; a negative slice bound; a destination of another length; column length mismatch; row counts differ; duplicate column name or label |
+| `Data.INVALID_ARGUMENT` | 1 | An invalid CSV separator; a `size` or `overlap` of `Chunks` outside its limits; a negative slice bound; a destination of another length; column length mismatch; row counts differ; duplicate column name or label |
 | `Data.NOT_FOUND` | 2 | A column name that does not exist |
 | `Data.TYPE_MISMATCH` | 3 | A column of another type (or NA where none is allowed); a failed column conversion; column types differ |
 | `Data.OUT_OF_RANGE` | 4 | A row or column index outside the frame |
 | `Data.IO_FAILED` | 5 | Reading or writing the CSV file failed (the FS `Error` keeps its own code in `Cause`) |
 | `Data.INVALID_FORMAT` | 6 | Ragged rows or unparsable CSV |
-| `Data.ALLOCATION_TOO_LARGE` | 7 | A column statistic whose working copy cannot be allocated ("Statistics on a column") |
+| `Data.ALLOCATION_TOO_LARGE` | 7 | A column statistic whose working copy cannot be allocated ("Statistics on a column"); a table of `Chunks` above its limits ("Pieces of a text") |
