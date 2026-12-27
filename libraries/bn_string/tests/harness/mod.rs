@@ -135,7 +135,14 @@ pub(crate) fn build_c_provider(directory: &Path, members: &str) -> (PathBuf, Pat
     let archiver = std::env::var("AR").unwrap_or_else(|_| "llvm-ar".to_owned());
     let include = basicnext_root().join("target/debug");
     let object = directory.join("provider.o");
-    let archive = directory.join(static_lib_name());
+    // Linking a DLL writes an import library with the name of the archive beside
+    // it, so the archive has a folder of its own.
+    let archive_dir = directory.join("archive");
+    assert!(
+        fs::create_dir(&archive_dir).is_ok(),
+        "create the archive folder"
+    );
+    let archive = archive_dir.join(static_lib_name());
     let shared = directory.join(shared_lib_name());
     let compile = |mode: &str, output: &Path| {
         let mut command = Command::new(&compiler);
