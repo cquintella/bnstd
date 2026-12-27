@@ -289,6 +289,11 @@ pub fn join_dataframes<T: Clone + JoinKeySource>(
             side: "right",
         });
     };
+    for key in [&left.columns[left_key], &right.columns[right_key]] {
+        if key.vector_size.is_some() {
+            return Err(DataFailure::VectorColumn(key.name.clone()));
+        }
+    }
     if let Some(dup) = right
         .columns
         .iter()

@@ -107,6 +107,7 @@ pub fn append_rows<T: Clone>(
                 column: column.name.clone(),
             });
         }
+        column.vector_size = joined_vector_size(column, other, is_not_available)?;
         column.values.extend(other.values.clone());
     }
     Ok(DataFrameResource { columns })
@@ -308,6 +309,57 @@ fn find_column<'a, T>(
         .ok_or_else(|| DataFailure::ColumnNotFound(name.to_owned()))
 }
 
+/// The column `name`, which must not hold vectors.
+fn find_single_values<'a, T>(
+    frame: &'a DataFrameResource<T>,
+    name: &str,
+) -> Result<&'a DataFrameColumn<T>, DataFailure> {
+    let column = find_column(frame, name)?;
+    if column.vector_size.is_some() {
+        return Err(DataFailure::VectorColumn(name.to_owned()));
+    }
+    Ok(column)
+}
+
+/// Refuses a frame with a vector column, for an operation on every cell.
+///
+/// # Errors
+///
+/// `VectorColumn` naming the first one.
+pub fn require_single_values<T>(frame: &DataFrameResource<T>) -> Result<(), DataFailure> {
+    match frame
+        .columns
+        .iter()
+        .find(|column| column.vector_size.is_some())
+    {
+        Some(column) => Err(DataFailure::VectorColumn(column.name.clone())),
+        None => Ok(()),
+    }
+}
+
+/// The vector size of the column that has the rows of `left` and `right`. A
+/// column without a value takes the type of the other.
+fn joined_vector_size<T>(
+    left: &DataFrameColumn<T>,
+    right: &DataFrameColumn<T>,
+    is_not_available: fn(&T) -> bool,
+) -> Result<Option<usize>, DataFailure> {
+    let has_no_value = |column: &DataFrameColumn<T>| column.values.iter().all(is_not_available);
+    match (left.vector_size, right.vector_size) {
+        (one, other) if one == other => Ok(one),
+        (Some(left_size), Some(right_size)) => Err(DataFailure::VectorSizesDiffer {
+            column: left.name.clone(),
+            left: left_size,
+            right: right_size,
+        }),
+        (size @ Some(_), None) if has_no_value(right) => Ok(size),
+        (None, size @ Some(_)) if has_no_value(left) => Ok(size),
+        _ => Err(DataFailure::ColumnTypesDiffer {
+            column: left.name.clone(),
+        }),
+    }
+}
+
 /// Returns the name of the column at the specified 0-based index.
 ///
 /// # Errors
@@ -334,13 +386,7 @@ pub fn get_dataframe_cell<'a, T>(
     column_name: &str,
     row: usize,
 ) -> Result<&'a T, DataFailure> {
-    let Some(column) = frame
-        .columns
-        .iter()
-        .find(|column| column.name == column_name)
-    else {
-        return Err(DataFailure::ColumnNotFound(column_name.to_string()));
-    };
+    let column = find_single_values(frame, column_name)?;
     column
         .values
         .get(row)
@@ -360,6 +406,7 @@ pub fn convert_dataframe_column<T>(
     column_name: &str,
     mut converter: impl FnMut(&T) -> Result<T, DataFailure>,
 ) -> Result<(), DataFailure> {
+    find_single_values(frame, column_name)?;
     let Some(column) = frame
         .columns
         .iter_mut()
@@ -388,13 +435,7 @@ pub fn zscore_column<T: Clone>(
     from_f64: impl Fn(f64) -> T,
     not_available: &T,
 ) -> Result<DataFrameResource<T>, DataFailure> {
-    let Some(column) = frame
-        .columns
-        .iter()
-        .find(|column| column.name == column_name)
-    else {
-        return Err(DataFailure::ColumnNotFound(column_name.to_string()));
-    };
+    let column = find_single_values(frame, column_name)?;
     let mut numeric = Vec::new();
     numeric
         .try_reserve_exact(column.values.len())
@@ -461,13 +502,7 @@ pub fn dataframe_reduce_column<T>(
     to_f64: impl Fn(&T) -> Result<Option<f64>, DataFailure>,
 ) -> Result<bn_core_math::Reduction, DataFailure> {
     use bn_core_math::{Reduction, Statistic};
-    let Some(column) = frame
-        .columns
-        .iter()
-        .find(|column| column.name == column_name)
-    else {
-        return Err(DataFailure::ColumnNotFound(column_name.to_string()));
-    };
+    let column = find_single_values(frame, column_name)?;
     let mut numeric = Vec::new();
     numeric
         .try_reserve_exact(column.values.len())
@@ -544,13 +579,7 @@ pub fn copy_dataframe_column<T, U>(
     target_len: usize,
     mut adapter: impl FnMut(&T) -> Result<U, DataFailure>,
 ) -> Result<Vec<U>, DataFailure> {
-    let Some(column) = frame
-        .columns
-        .iter()
-        .find(|column| column.name == column_name)
-    else {
-        return Err(DataFailure::ColumnNotFound(column_name.to_string()));
-    };
+    let column = find_single_values(frame, column_name)?;
     if target_len != column.values.len() {
         return Err(DataFailure::DestinationLengthMismatch {
             expected: column.values.len(),

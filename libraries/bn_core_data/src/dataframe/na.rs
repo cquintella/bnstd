@@ -7,7 +7,7 @@
 //! (bndata.md, "Missing values"). One rule for
 //! both backends; each passes how its cells read and are made.
 
-use super::{DataFrameColumn, DataFrameResource, find_column};
+use super::{DataFrameColumn, DataFrameResource, find_column, find_single_values};
 use crate::data_error::DataFailure;
 
 /// What a cell holds, as far as missing values are concerned.
@@ -95,7 +95,7 @@ pub fn fill_not_available<T: Clone>(
     value: f64,
     cells: &FillCells<T>,
 ) -> Result<(), DataFailure> {
-    let column = find_column(frame, name)?;
+    let column = find_single_values(frame, name)?;
     let kinds = column
         .values
         .iter()

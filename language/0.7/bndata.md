@@ -193,6 +193,15 @@ each value and little more.
 The size belongs to the column: it stays when the table has no row, and when
 every row is `NA`.
 
+The other operations treat a vector as one cell (BDFL decision, 2026-12-26):
+
+| Operation | A vector column |
+| --- | --- |
+| `Select`, `Slice`, `AppendColumns`, `DropNA`, the joins | Keeps its vectors and its size. A row that a join leaves without a partner is `NA`. |
+| `AppendRows` | Keeps the vectors of both tables. Two sizes, or vectors and single values, are `Data.TYPE_MISMATCH`; a column with no value but `NA` takes the type of the other. |
+| `CountNA`, `SetNA`, `SetLabel`, `ColumnName`, `RowCount`, `ColumnCount` | As for any column. |
+| The key of a join, `WriteCSV`, `Transpose`, `FillNA`, `ConvertToInteger`, `ConvertToFloat`, the statistics and `ZScore`, `CopyIntegerColumn`, `CopyFloatColumn`, and `GetString`, `GetInteger`, `GetInt64`, `GetFloat`, `GetBoolean`, also of a row that is `NA` | `Data.TYPE_MISMATCH`, which names the column. `WriteCSV` writes nothing. |
+
 ## Column conversion
 
 These methods replace an existing **string** column in place. They do not

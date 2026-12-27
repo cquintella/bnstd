@@ -790,6 +790,7 @@ member!(
     op!("Transpose"),
     |ctx| {
         let flipped = with_frame(ctx, frame, |source| {
+            bn_core_data::require_single_values(source)?;
             Ok(bn_core_data::transpose_dataframe(source, csv::render_value, |value| {
                 StoredValue::String(value.into_bytes())
             }))
@@ -838,6 +839,7 @@ member!(
     |ctx| {
         let separator = csv::separator(text(ctx, separator)?)?;
         let output = with_frame(ctx, table, |source| {
+            bn_core_data::require_single_values(source)?;
             Ok(csv::format(source, write_header != 0, separator))
         })?;
         host_text(ctx, &output)

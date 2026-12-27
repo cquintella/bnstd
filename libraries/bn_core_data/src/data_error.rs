@@ -82,6 +82,14 @@ pub enum DataFailure {
     VectorDestinationMismatch { size: usize, got: usize },
     /// A vector operation on a column of single values.
     NotVectorColumn(String),
+    /// An operation on single values and a column of vectors.
+    VectorColumn(String),
+    /// Rows appended to vectors of another size.
+    VectorSizesDiffer {
+        column: String,
+        left: usize,
+        right: usize,
+    },
     /// A copy of a vector that is `NA`.
     MissingVector { column: String, row: i32 },
     /// The values of a vector column could not be allocated.
@@ -122,6 +130,8 @@ impl DataFailure {
             | Self::ColumnTypesDiffer { .. }
             | Self::ContainsNa(_)
             | Self::NotVectorColumn(_)
+            | Self::VectorColumn(_)
+            | Self::VectorSizesDiffer { .. }
             | Self::MissingVector { .. }
             | Self::NonNumericColumn(_) => data::TYPE_MISMATCH,
 
@@ -235,6 +245,17 @@ impl DataFailure {
             Self::NotVectorColumn(name) => {
                 crate::catalog::fill("column.not_vector.message", &[("name", name)])
             }
+            Self::VectorColumn(name) => {
+                crate::catalog::fill("column.vector.message", &[("name", name)])
+            }
+            Self::VectorSizesDiffer {
+                column,
+                left,
+                right,
+            } => crate::catalog::fill(
+                "vector.sizes_differ.message",
+                &[("column", column), ("left", left), ("right", right)],
+            ),
             Self::MissingVector { column, row } => crate::catalog::fill(
                 "vector.missing.message",
                 &[("row", row), ("column", column)],
@@ -323,6 +344,10 @@ impl DataFailure {
                 crate::catalog::text("vector.destination.cause").into()
             }
             Self::NotVectorColumn(_) => crate::catalog::text("column.not_vector.cause").into(),
+            Self::VectorColumn(_) => crate::catalog::text("column.vector.cause").into(),
+            Self::VectorSizesDiffer { .. } => {
+                crate::catalog::text("vector.sizes_differ.cause").into()
+            }
             Self::MissingVector { .. } => crate::catalog::text("vector.missing.cause").into(),
             Self::VectorsTooLarge(_) => crate::catalog::text("vector.allocation.cause").into(),
             Self::InvalidChunkSize { .. } => crate::catalog::text("chunks.sizes.cause").into(),
