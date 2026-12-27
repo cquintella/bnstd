@@ -49,6 +49,7 @@ const REQUIRED_EXPORTS: &[&str] = &[
     "bn_string_tokenizer_destroy",
     "bn_string_tokenizer_new",
     "bn_string_tokenizer_reset",
+    "bn_string_tokenizer_native_has_next",
     "bn_string_tokenizer_native_next",
 ];
 

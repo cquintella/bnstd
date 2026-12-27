@@ -48,12 +48,13 @@ EXPORT CLASS Tokenizer EXTENDS HOST.NativeHandle
 
     PUBLIC FUNCTION Reset() AS VOID
 
-    PRIVATE FUNCTION NativeNext() AS STRING OR NA OR Error
+    PRIVATE FUNCTION NativeHasNext() AS BOOLEAN
+    PRIVATE FUNCTION NativeNext() AS STRING
 
+    // The end is tested first, so a failure of NativeNext is never EOF.
     PUBLIC FUNCTION Next() AS STRING OR EOF
-        LET item AS STRING OR NA OR Error = SELF.NativeNext()
-        IF item IS STRING THEN
-            RETURN item
+        IF SELF.NativeHasNext() THEN
+            RETURN SELF.NativeNext()
         END IF
         RETURN EOF
     END FUNCTION
@@ -67,15 +68,15 @@ EXPORT CLASS String EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION ToLower() AS String
     PUBLIC FUNCTION ToUpper() AS String
 
-    PRIVATE FUNCTION NativeCharAt(i AS INTEGER) AS STRING OR NA OR Error
+    PRIVATE FUNCTION NativeCharAt(i AS INTEGER) AS STRING
 
-    // One Unicode scalar at i as STRING length 1; NULL if out of range.
-    PUBLIC FUNCTION CharAt(i AS INTEGER) AS STRING OR NULL
-        LET ch AS STRING OR NA OR Error = SELF.NativeCharAt(i)
-        IF ch IS STRING THEN
-            RETURN ch
+    // One Unicode scalar at i as STRING length 1.
+    PUBLIC FUNCTION CharAt(i AS INTEGER) AS STRING
+        IF i < 0 OR i >= SELF.Len() THEN
+            // Stops with INDEX_OUT_OF_BOUNDS, naming i and the length.
+            RETURN SELF.ToString()[i]
         END IF
-        RETURN NULL
+        RETURN SELF.NativeCharAt(i)
     END FUNCTION
 
     PUBLIC FUNCTION Concat(other AS STRING) AS String

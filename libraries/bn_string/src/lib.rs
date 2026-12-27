@@ -27,7 +27,8 @@ pub use ffi::{
     bn_string_string_native_tokenizer, bn_string_string_new, bn_string_string_to_lower,
     bn_string_string_to_string, bn_string_string_to_upper, bn_string_string_trim,
     bn_string_to_lower, bn_string_to_upper, bn_string_tokenizer_destroy,
-    bn_string_tokenizer_native_next, bn_string_tokenizer_new, bn_string_tokenizer_reset,
+    bn_string_tokenizer_native_has_next, bn_string_tokenizer_native_next, bn_string_tokenizer_new,
+    bn_string_tokenizer_reset,
 };
 
 include!(concat!(env!("OUT_DIR"), "/library_info.rs"));

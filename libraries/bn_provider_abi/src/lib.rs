@@ -16,5 +16,6 @@ pub mod host_file;
 mod host_slots;
 pub mod member;
 pub mod numeric;
+mod report;
 pub mod shared_bytes;
 pub mod shared_queue;

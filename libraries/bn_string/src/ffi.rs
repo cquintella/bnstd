@@ -20,14 +20,14 @@ use std::sync::{Mutex, PoisonError};
 
 use bn_core_string::{CaseMapping, ParsedNumber, StringValue, TokenizerState, parse_number};
 use bn_provider_abi::member::MemberFailure;
-use bn_provider_abi::{na_member, stop_member, void_stop_member};
+use bn_provider_abi::{stop_member, void_stop_member};
 
-use crate::abi_types::{BnLibraryDestructor, bn_ctx};
+use crate::abi_types::{BnLibraryDestructor, HOST_STRING_MAX_BYTES, bn_ctx};
 use crate::catalog::generated::string as txt;
 use crate::host::{
-    DIAG_ALLOCATION_TOO_LARGE, DIAG_LIBRARY_CONTRACT_BROKEN, HostStringFailure, alloc_host_string,
-    destroy_arc_payload, read_host_string_checked, record_stop, register_arc_payload,
-    release_host_string, resolve_arc_ref,
+    DIAG_ALLOCATION_TOO_LARGE, DIAG_LIBRARY_CONTRACT_BROKEN, HostStringFailure,
+    alloc_host_text_checked, destroy_arc_payload, read_host_string_checked, record_stop,
+    register_arc_payload, release_host_string, resolve_arc_ref,
 };
 
 /// Qualified ARC class name for `BNString.String`.
@@ -64,7 +64,7 @@ impl MemberFailure for Fail {
         Self::Contract
     }
 
-    /// `CharAt` and `Next` stop as every other member does (`bnstring.md`).
+    /// No member of `BNString` returns an `Error`.
     fn report(self, ctx: Option<&bn_ctx>, _operation: &str) -> i32 {
         self.stop(ctx)
     }
@@ -78,15 +78,21 @@ impl MemberFailure for Fail {
     }
 }
 
+impl From<HostStringFailure> for Fail {
+    fn from(failure: HostStringFailure) -> Self {
+        match failure {
+            HostStringFailure::TooLarge => Self::TooLarge,
+            HostStringFailure::Contract => Self::Contract,
+        }
+    }
+}
+
 fn text(ctx: &bn_ctx, text: *const c_char) -> Done<&str> {
-    read_host_string_checked(ctx, text).map_err(|failure| match failure {
-        HostStringFailure::TooLarge => Fail::TooLarge,
-        HostStringFailure::Contract => Fail::Contract,
-    })
+    Ok(read_host_string_checked(ctx, text)?)
 }
 
 fn host_text(ctx: &bn_ctx, text: &str) -> Done<*mut c_char> {
-    alloc_host_string(ctx, text).ok_or(Fail::Contract)
+    Ok(alloc_host_text_checked(ctx, text, HOST_STRING_MAX_BYTES)?)
 }
 
 fn string(ctx: &bn_ctx, handle: u64) -> Done<&StringValue> {
@@ -233,15 +239,13 @@ stop_member!(bn_string_string_to_upper(handle: u64) -> u64, |ctx| {
     new_string(ctx, string(ctx, handle)?.map_case(CaseMapping::Upper))
 });
 
-na_member!(
+// The module asks only for an index inside the text.
+stop_member!(
     bn_string_string_native_char_at(handle: u64, index: i32) -> *mut c_char,
-    txt::CLASS_STRING,
     |ctx| {
-        let Some(scalar) = string(ctx, handle)?.char_at(index) else {
-            return Ok(None);
-        };
+        let scalar = string(ctx, handle)?.char_at(index).ok_or(Fail::Contract)?;
         let mut utf8 = [0_u8; char::MAX.len_utf8()];
-        host_text(ctx, scalar.encode_utf8(&mut utf8)).map(Some)
+        host_text(ctx, scalar.encode_utf8(&mut utf8))
     }
 );
 
@@ -315,34 +319,37 @@ void_stop_member!(bn_string_tokenizer_reset(handle: u64), |ctx| {
     Ok(())
 });
 
-/// The next token; the cursor moves only once the host holds its text.
-fn next_token(ctx: &bn_ctx, state: &Mutex<TokenizerState>) -> Done<Option<*mut c_char>> {
+stop_member!(bn_string_tokenizer_native_has_next(handle: u64) -> i32, |ctx| {
+    let state = tokenizer(ctx, handle)?;
+    let has_next = state.lock().unwrap_or_else(PoisonError::into_inner).has_next();
+    Ok(has_next.into())
+});
+
+/// The next token; the cursor moves only once the host holds its text. The
+/// module asks for one only when a field is left.
+fn next_token(ctx: &bn_ctx, state: &Mutex<TokenizerState>) -> Done<*mut c_char> {
     for _ in 0..TOKEN_COMMIT_RETRIES {
         let preview = state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .preview();
-        let Some(preview) = preview else {
-            return Ok(None);
-        };
+        let preview = preview.ok_or(Fail::Contract)?;
         let token = host_text(ctx, preview.text().ok_or(Fail::Contract)?)?;
         let committed = state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .commit(&preview);
         if committed {
-            return Ok(Some(token));
+            return Ok(token);
         }
         release_host_string(ctx, token);
     }
     Err(Fail::Contract)
 }
 
-na_member!(
-    bn_string_tokenizer_native_next(handle: u64) -> *mut c_char,
-    txt::CLASS_TOKENIZER,
-    |ctx| next_token(ctx, tokenizer(ctx, handle)?)
-);
+stop_member!(bn_string_tokenizer_native_next(handle: u64) -> *mut c_char, |ctx| {
+    next_token(ctx, tokenizer(ctx, handle)?)
+});
 
 #[cfg(test)]
 #[path = "ffi_tests.rs"]

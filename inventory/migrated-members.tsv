@@ -811,7 +811,7 @@ BNString	EXPORT FUNCTION ToNumber(text AS STRING) AS INTEGER OR INT64 OR FLOAT O
 BNString	EXPORT FUNCTION ToUpper(text AS STRING) AS STRING	bnstandardlibs	native-current	ABI 0 module function in bn_string
 BNString	PUBLIC FUNCTION CONSTRUCTOR(s AS STRING)	bnstandardlibs	native-current	ABI 0 constructor in bn_string
 BNString	PUBLIC FUNCTION CONSTRUCTOR(text AS STRING, sep AS STRING)	bnstandardlibs	native-current	ABI 0 constructor in bn_string
-BNString	PUBLIC FUNCTION CharAt(i AS INTEGER) AS STRING OR NULL	bnstandardlibs	BN	BN body backed by the native ABI 0 provider
+BNString	PUBLIC FUNCTION CharAt(i AS INTEGER) AS STRING	bnstandardlibs	BN	BN body backed by the native ABI 0 provider
 BNString	PUBLIC FUNCTION Concat(other AS STRING) AS String	bnstandardlibs	native-current	ABI 0 member in bn_string
 BNString	PUBLIC FUNCTION Contains(needle AS STRING) AS BOOLEAN	bnstandardlibs	native-current	ABI 0 member in bn_string
 BNString	PUBLIC FUNCTION IndexOf(needle AS STRING) AS INTEGER OR NA	bnstandardlibs	BN	BN body backed by the native ABI 0 provider

@@ -5,9 +5,8 @@
 Official standard library module (`modules/bn/BNString.bn` and
 `modules/bn/BNString.binding` in the `bnstd` repository). Implemented on the
 Basic Next 0.7 native library ABI (`binding 2`, `EXTENDS HOST.NativeHandle`,
-`bn_host_v1` string and ARC services, isolated from `bn_rt`) with no changes to
-existing method signatures (BDFL decision, 2026-12-07). Primary `STRING`
-remains unchanged.
+`bn_host_v1` string and ARC services, isolated from `bn_rt`) (BDFL decision,
+2026-12-07). Primary `STRING` remains unchanged.
 
 `ToLower` / `ToUpper` (module functions and `S.String` methods) use **Unicode
 case mapping** (Rust `str::to_lowercase` /
@@ -21,11 +20,14 @@ functions `ToLower` and `ToUpper`) enforce the host
 string allocation bound (`16 MiB`) and stop the program at the call site with
 `ALLOCATION_TOO_LARGE` when exceeded (BDFL decision, 2026-12-07).
 
-`CharAt` returns `NULL` only for an out-of-bounds scalar index. `Next`
-returns `EOF` only after the tokenizer has no more fields. A native provider
-failure in either operation stops execution at the call with the applicable
-diagnostic; it never becomes `NULL` or `EOF`. If creating a token fails, the
-tokenizer cursor remains at that token (BDFL decision, 2026-12-10).
+`CharAt` outside the text (a negative index, or one from the length on) stops
+the program at the call with `INDEX_OUT_OF_BOUNDS`, which names the index and
+the length, as `s[i]` does; it has no `NULL` result (BDFL decision,
+2026-12-26). `Next` returns `EOF` only after the tokenizer has no more fields.
+A native provider failure in either operation stops execution at the call with
+the applicable diagnostic, `ALLOCATION_TOO_LARGE` when the host refuses the
+text; it never becomes a value. If creating a token fails, the tokenizer cursor
+remains at that token (BDFL decision, 2026-12-10).
 
 Nothing here replaces core `STRING` indexing/`LEN`, core `VAL`, or core `STR`.
 
@@ -88,7 +90,7 @@ when leading/trailing whitespace should be ignored):
 | `IsEmpty() AS BOOLEAN` | `TRUE` exactly when the stored string has no Unicode scalar values |
 | `ToLower() AS S.String` | Unicode lowercase (renamed from `LowCaps`, BDFL decision, 2026-12-10) |
 | `ToUpper() AS S.String` | Unicode uppercase (renamed from `HiCaps`, BDFL decision, 2026-12-10) |
-| `CharAt(i AS INTEGER) AS STRING OR NULL` | One scalar at 0-based `i`, or `NULL` if OOB |
+| `CharAt(i AS INTEGER) AS STRING` | One scalar at 0-based `i`; stops with `INDEX_OUT_OF_BOUNDS` outside the text |
 | `Concat(other AS STRING) AS S.String` | New `S.String` with `value + other` |
 | `Contains(needle AS STRING) AS BOOLEAN` | Substring test (`""` is always `TRUE`) |
 | `IndexOf(needle AS STRING) AS INTEGER OR NA` | First 0-based scalar index (`""` → `0`), or `NA` |

@@ -269,8 +269,7 @@ FUNCTION Start() AS VOID
     IF idxNul IS INTEGER THEN
         PRINT \"nul_idx\", idxNul
     END IF
-    LET chOob AS STRING OR NULL = withNul.CharAt(99)
-    PRINT chOob IS NULL
+    PRINT withNul.CharAt(1) = nul, withNul.CharAt(2)
 
     LET nbsp AS STRING OR Error = CHAR(160)
     IF nbsp IS Error THEN
@@ -311,7 +310,7 @@ END FUNCTION
     let expected = "\
 3 TRUE 3
 nul_idx 1
-TRUE
+TRUE b
 4
 [a]
 [b]

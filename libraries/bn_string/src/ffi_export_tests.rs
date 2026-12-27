@@ -417,7 +417,6 @@ fn string_out_exports_and_reset_negative_paths_fail_closed() {
 
     let misaligned_str = ptr::without_provenance_mut::<*mut c_char>(1);
     let mut out_str: *mut c_char = ptr::without_provenance_mut::<c_char>(8);
-    let mut is_na: u8;
 
     assert_eq!(
         bn_string_string_to_string(ptr::null(), 1, &raw mut out_str),
@@ -436,41 +435,30 @@ fn string_out_exports_and_reset_negative_paths_fail_closed() {
     }
 
     out_str = ptr::without_provenance_mut::<c_char>(8);
-    is_na = 0;
     assert_eq!(
-        bn_string_string_native_char_at(ptr::null(), 1, 0, &raw mut out_str, &raw mut is_na),
+        bn_string_string_native_char_at(ptr::null(), 1, 0, &raw mut out_str),
         BN_STOP
     );
     assert!(out_str.is_null());
 
-    is_na = 0;
     assert_eq!(
-        bn_string_string_native_char_at(&raw const ctx, 1, 0, misaligned_str, &raw mut is_na),
+        bn_string_string_native_char_at(&raw const ctx, 1, 0, misaligned_str),
         BN_NULL_ARGUMENT
     );
 
     for oob in [-1, 5] {
         out_str = ptr::without_provenance_mut::<c_char>(8);
-        is_na = 0;
         assert_eq!(
-            bn_string_string_native_char_at(
-                &raw const ctx,
-                1,
-                oob,
-                &raw mut out_str,
-                &raw mut is_na
-            ),
-            BN_OK
+            bn_string_string_native_char_at(&raw const ctx, 1, oob, &raw mut out_str),
+            BN_STOP
         );
         assert!(out_str.is_null());
-        assert_eq!(is_na, 1);
-        assert_eq!(report.code, BN_OK);
+        assert_eq!(report_message(&report), "LIBRARY_CONTRACT_BROKEN");
     }
 
     out_str = ptr::without_provenance_mut::<c_char>(8);
-    is_na = 0;
     assert_eq!(
-        bn_string_string_native_char_at(&raw const ctx, 1, 0, &raw mut out_str, &raw mut is_na),
+        bn_string_string_native_char_at(&raw const ctx, 1, 0, &raw mut out_str),
         BN_STOP
     );
     assert!(out_str.is_null());
@@ -478,18 +466,24 @@ fn string_out_exports_and_reset_negative_paths_fail_closed() {
 
     bn_string_tokenizer_reset(ptr::null(), 2);
     bn_string_tokenizer_reset(&raw const ctx, 99);
+    assert_eq!(
+        bn_string_tokenizer_native_has_next(ptr::null(), 2),
+        Err(BN_STOP)
+    );
+    assert_eq!(
+        bn_string_tokenizer_native_has_next(&raw const ctx, 99),
+        Err(BN_STOP)
+    );
 
     out_str = ptr::without_provenance_mut::<c_char>(8);
-    is_na = 0;
     assert_eq!(
-        bn_string_tokenizer_native_next(ptr::null(), 2, &raw mut out_str, &raw mut is_na),
+        bn_string_tokenizer_native_next(ptr::null(), 2, &raw mut out_str),
         BN_STOP
     );
     assert!(out_str.is_null());
 
-    is_na = 0;
     assert_eq!(
-        bn_string_tokenizer_native_next(&raw const ctx, 2, misaligned_str, &raw mut is_na),
+        bn_string_tokenizer_native_next(&raw const ctx, 2, misaligned_str),
         BN_NULL_ARGUMENT
     );
 }

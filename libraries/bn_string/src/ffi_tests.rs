@@ -65,6 +65,7 @@ answers! {
     bn_string_string_native_number_int32(handle: u64) -> i64;
     bn_string_string_native_number_int64(handle: u64) -> i64;
     bn_string_string_native_number_kind(handle: u64) -> i64;
+    bn_string_tokenizer_native_has_next(handle: u64) -> i32;
 }
 
 struct AllocationProbe;
@@ -355,14 +356,13 @@ fn str_err_1_invalid_handle_stops_instead_of_reporting_absence_or_allocation() {
     assert_eq!(message, "LIBRARY_CONTRACT_BROKEN");
 
     let mut out = ptr::null_mut();
-    let mut is_na = 0_u8;
     assert_eq!(
-        bn_string_string_native_char_at(&raw const ctx, 99, 0, &raw mut out, &raw mut is_na),
+        bn_string_string_native_char_at(&raw const ctx, 99, 0, &raw mut out),
         BN_STOP
     );
     assert!(out.is_null());
     assert_eq!(
-        bn_string_tokenizer_native_next(&raw const ctx, 99, &raw mut out, &raw mut is_na),
+        bn_string_tokenizer_native_next(&raw const ctx, 99, &raw mut out),
         BN_STOP
     );
     assert!(out.is_null());
@@ -874,22 +874,12 @@ fn null_out_pointers_never_allocate_register_or_advance_tokenizer() {
         BN_NULL_ARGUMENT
     );
 
-    let mut out_str: *mut c_char = ptr::null_mut();
-    let mut is_na: u8 = 0;
     assert_eq!(
-        bn_string_string_native_char_at(&raw const ctx, 1, 0, &raw mut out_str, ptr::null_mut()),
+        bn_string_string_native_char_at(&raw const ctx, 1, 0, ptr::null_mut()),
         BN_NULL_ARGUMENT
     );
     assert_eq!(
-        bn_string_string_native_char_at(&raw const ctx, 1, 0, ptr::null_mut(), &raw mut is_na),
-        BN_NULL_ARGUMENT
-    );
-    assert_eq!(
-        bn_string_tokenizer_native_next(&raw const ctx, 2, &raw mut out_str, ptr::null_mut()),
-        BN_NULL_ARGUMENT
-    );
-    assert_eq!(
-        bn_string_tokenizer_native_next(&raw const ctx, 2, ptr::null_mut(), &raw mut is_na),
+        bn_string_tokenizer_native_next(&raw const ctx, 2, ptr::null_mut()),
         BN_NULL_ARGUMENT
     );
 
@@ -901,7 +891,7 @@ fn null_out_pointers_never_allocate_register_or_advance_tokenizer() {
     assert_eq!(
         counting.string_allocs.load(Ordering::SeqCst),
         0,
-        "no host STRING allocated when out or is_na pointer is null"
+        "no host STRING allocated when the out pointer is null"
     );
     assert_eq!(
         counting
@@ -910,7 +900,7 @@ fn null_out_pointers_never_allocate_register_or_advance_tokenizer() {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .next_token(),
         Some("a"),
-        "tokenizer cursor was not advanced when out or is_na pointer was null"
+        "tokenizer cursor was not advanced when the out pointer was null"
     );
 
     assert_eq!(
@@ -922,6 +912,10 @@ fn null_out_pointers_never_allocate_register_or_advance_tokenizer() {
         bn_string_string_is_empty(&raw const ctx, 3),
         Ok(1),
         "empty string returns TRUE (1)"
+    );
+    assert_eq!(
+        bn_string_tokenizer_native_has_next(&raw const ctx, 2),
+        Ok(1)
     );
     assert_eq!(
         bn_string_string_is_empty(&raw const ctx, 99),
