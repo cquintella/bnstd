@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use bn_abi::HOST_ERR_INVALID_INPUT;
 use bn_core_string::{StringValue, TokenizerState};
+use bn_provider_abi::numeric::NumericElement;
 
 use crate::abi_types::{
     ABI_VERSION, BN_NULL_ARGUMENT, BN_OK, BN_STOP, BnLibraryDestructor, BnStringBytes,
@@ -52,20 +53,56 @@ macro_rules! answers {
 }
 
 answers! {
-    bn_string_native_to_float(text: *const c_char) -> f64;
-    bn_string_native_to_int32(text: *const c_char) -> i64;
-    bn_string_native_to_int64(text: *const c_char) -> i64;
-    bn_string_native_to_number_kind(text: *const c_char) -> i64;
     bn_string_string_contains(handle: u64, needle: *const c_char) -> i32;
     bn_string_string_is_empty(handle: u64) -> i32;
     bn_string_string_len(handle: u64) -> i64;
     bn_string_string_length(handle: u64) -> i64;
     bn_string_string_native_index_of(handle: u64, needle: *const c_char) -> i64;
-    bn_string_string_native_number_float(handle: u64) -> f64;
-    bn_string_string_native_number_int32(handle: u64) -> i64;
-    bn_string_string_native_number_int64(handle: u64) -> i64;
-    bn_string_string_native_number_kind(handle: u64) -> i64;
     bn_string_tokenizer_native_has_next(handle: u64) -> i32;
+}
+
+/// What one read of a number answers.
+#[derive(Debug, PartialEq)]
+enum Read {
+    Na,
+    Whole { kind: i64, value: i64 },
+    Float(f64),
+}
+
+/// Calls an export that reads a number, with the region the module lends it;
+/// a stop leaves the out-slot, the flag and the region as they were.
+fn read_number(
+    export: impl FnOnce(*mut u8, i32, i32, *mut f64, *mut u8) -> i32,
+) -> Result<Read, i32> {
+    let (mut whole, mut out, mut na) = ([0_i64; 2], 0.0_f64, 0_u8);
+    let status = export(
+        whole.as_mut_ptr().cast(),
+        2,
+        NumericElement::Int64 as i32,
+        &raw mut out,
+        &raw mut na,
+    );
+    if status != BN_OK {
+        assert_eq!((whole, out.to_bits(), na), ([0, 0], 0, 0));
+        return Err(status);
+    }
+    Ok(match (na, whole) {
+        (0, _) => Read::Float(out),
+        (_, [0, _]) => Read::Na,
+        (_, [kind, value]) => Read::Whole { kind, value },
+    })
+}
+
+fn bn_string_native_to_number(ctx: *const bn_ctx, text: *const c_char) -> Result<Read, i32> {
+    read_number(|ptr, len, element, out, na| {
+        super::bn_string_native_to_number(ctx, text, ptr, len, element, out, na)
+    })
+}
+
+fn bn_string_string_native_to_number(ctx: *const bn_ctx, handle: u64) -> Result<Read, i32> {
+    read_number(|ptr, len, element, out, na| {
+        super::bn_string_string_native_to_number(ctx, handle, ptr, len, element, out, na)
+    })
 }
 
 struct AllocationProbe;
@@ -380,8 +417,8 @@ fn str_abi_1_successful_call_clears_previous_report() {
     let host = minimal_host_table();
     let ctx = make_ctx(&raw const host, &raw mut report);
     assert_eq!(
-        bn_string_native_to_number_kind(&raw const ctx, ptr::null()),
-        Ok(0)
+        bn_string_native_to_number(&raw const ctx, ptr::null()),
+        Ok(Read::Na)
     );
     assert_eq!(
         report.code, BN_OK,
@@ -403,7 +440,7 @@ fn null_context_and_null_destructors_never_panic() {
         "null ctx stops"
     );
     assert_eq!(
-        bn_string_native_to_number_kind(ptr::null(), ptr::null()),
+        bn_string_native_to_number(ptr::null(), ptr::null()),
         Err(BN_STOP),
         "null ctx stops"
     );
@@ -447,7 +484,7 @@ fn truncated_host_table_and_wrong_abi_are_refused() {
     wrong_abi_host.abi_version = ABI_VERSION + 1;
     let ctx_bad = make_ctx(&raw const wrong_abi_host, &raw mut report);
     assert_eq!(
-        bn_string_native_to_number_kind(&raw const ctx_bad, ptr::null()),
+        bn_string_native_to_number(&raw const ctx_bad, ptr::null()),
         Err(BN_STOP),
         "wrong host ABI stops"
     );
@@ -777,8 +814,8 @@ fn truncated_host_table_covering_string_bytes_reads_slot_without_full_ref() {
     let mut report = empty_report();
     let ctx = make_ctx(&raw const host, &raw mut report);
     assert_eq!(
-        bn_string_native_to_number_kind(&raw const ctx, ptr::null()),
-        Ok(1),
+        bn_string_native_to_number(&raw const ctx, ptr::null()),
+        Ok(Read::Whole { kind: 1, value: 42 }),
         "truncated ABI-0 host table covering string_bytes still parses INT32 cleanly"
     );
 }
@@ -820,7 +857,7 @@ fn oversized_string_bytes_lengths_are_rejected_before_slicing() {
     host_huge.string_bytes = huge_len_bytes;
     let ctx_huge = make_ctx(&raw const host_huge, &raw mut report);
     assert_eq!(
-        bn_string_native_to_number_kind(&raw const ctx_huge, ptr::null()),
+        bn_string_native_to_number(&raw const ctx_huge, ptr::null()),
         Err(BN_STOP),
         "byte_len > isize::MAX rejected safely"
     );

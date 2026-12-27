@@ -20,7 +20,8 @@ use std::sync::{Mutex, PoisonError};
 
 use bn_core_string::{CaseMapping, ParsedNumber, StringValue, TokenizerState, parse_number};
 use bn_provider_abi::member::MemberFailure;
-use bn_provider_abi::{stop_member, void_stop_member};
+use bn_provider_abi::numeric::{Region, with_region};
+use bn_provider_abi::{na_stop_member, stop_member, void_stop_member};
 
 use crate::abi_types::{BnLibraryDestructor, HOST_STRING_MAX_BYTES, bn_ctx};
 use crate::catalog::generated::string as txt;
@@ -36,10 +37,9 @@ const STRING_CLASS: &CStr = bn_provider_abi::c_text!(txt::CLASS_STRING);
 const TOKENIZER_CLASS: &CStr = bn_provider_abi::c_text!(txt::CLASS_TOKENIZER);
 
 /// Tag constants shared with `BNString.bn` for `ToNumber`.
-const NUMBER_KIND_NA: i64 = 0;
+const NUMBER_KIND_NONE: i64 = 0;
 const NUMBER_KIND_INT32: i64 = 1;
 const NUMBER_KIND_INT64: i64 = 2;
-const NUMBER_KIND_FLOAT64: i64 = 3;
 
 /// Sentinel returned by `NativeIndexOf` when the needle is not found.
 const INDEX_NOT_FOUND: i64 = -1;
@@ -162,54 +162,36 @@ stop_member!(bn_string_to_upper(source: *const c_char) -> *mut c_char, |ctx| {
     map_text_case(ctx, source, CaseMapping::Upper)
 });
 
-const fn number_kind(parsed: ParsedNumber) -> i64 {
-    match parsed {
-        ParsedNumber::Na => NUMBER_KIND_NA,
-        ParsedNumber::Int32(_) => NUMBER_KIND_INT32,
-        ParsedNumber::Int64(_) => NUMBER_KIND_INT64,
-        ParsedNumber::Float64(_) => NUMBER_KIND_FLOAT64,
-    }
-}
-
-// The module reads a number only after its kind, so a number of another kind
-// is a broken contract.
-
-fn int32(parsed: ParsedNumber) -> Done<i64> {
-    match parsed {
-        ParsedNumber::Int32(value) => Ok(value.into()),
+/// A number read once: a `FLOAT` is the result, and a whole number is written to
+/// the region of the module, its kind and then its value. The kind is 0 beside a
+/// `FLOAT`, and beside the `NA` of a text that is no number.
+#[allow(
+    unsafe_code,
+    reason = "C ABI: writes the region the host lends for this call"
+)]
+fn number(parsed: ParsedNumber, whole: (*mut u8, i32, i32)) -> Done<Option<f64>> {
+    let (kind, value, real) = match parsed {
+        ParsedNumber::Na => (NUMBER_KIND_NONE, 0, None),
+        ParsedNumber::Float64(value) => (NUMBER_KIND_NONE, 0, Some(value)),
+        ParsedNumber::Int32(value) => (NUMBER_KIND_INT32, value.into(), None),
+        ParsedNumber::Int64(value) => (NUMBER_KIND_INT64, value, None),
+    };
+    let (ptr, len, element) = whole;
+    let fill =
+        |mut region: Region<'_>| region.store_integer(0, kind) && region.store_integer(1, value);
+    // SAFETY: the host lends a writable region for this call.
+    match unsafe { with_region(ptr, len, element, fill) } {
+        Some(true) => Ok(real),
         _ => Err(Fail::Contract),
     }
 }
 
-fn int64(parsed: ParsedNumber) -> Done<i64> {
-    match parsed {
-        ParsedNumber::Int64(value) => Ok(value),
-        _ => Err(Fail::Contract),
-    }
-}
-
-fn float(parsed: ParsedNumber) -> Done<f64> {
-    match parsed {
-        ParsedNumber::Float64(value) => Ok(value),
-        _ => Err(Fail::Contract),
-    }
-}
-
-stop_member!(bn_string_native_to_number_kind(source: *const c_char) -> i64, |ctx| {
-    Ok(number_kind(parse_number(text(ctx, source)?)))
-});
-
-stop_member!(bn_string_native_to_int32(source: *const c_char) -> i64, |ctx| {
-    int32(parse_number(text(ctx, source)?))
-});
-
-stop_member!(bn_string_native_to_int64(source: *const c_char) -> i64, |ctx| {
-    int64(parse_number(text(ctx, source)?))
-});
-
-stop_member!(bn_string_native_to_float(source: *const c_char) -> f64, |ctx| {
-    float(parse_number(text(ctx, source)?))
-});
+na_stop_member!(
+    bn_string_native_to_number(
+        source: *const c_char, ptr: *mut u8, len: i32, element: i32
+    ) -> f64,
+    |ctx| number(parse_number(text(ctx, source)?), (ptr, len, element))
+);
 
 // ---------------------------------------------------------------------------
 // BNString.String
@@ -284,21 +266,12 @@ stop_member!(
     }
 );
 
-stop_member!(bn_string_string_native_number_kind(handle: u64) -> i64, |ctx| {
-    Ok(number_kind(string(ctx, handle)?.to_number()))
-});
-
-stop_member!(bn_string_string_native_number_int32(handle: u64) -> i64, |ctx| {
-    int32(string(ctx, handle)?.to_number())
-});
-
-stop_member!(bn_string_string_native_number_int64(handle: u64) -> i64, |ctx| {
-    int64(string(ctx, handle)?.to_number())
-});
-
-stop_member!(bn_string_string_native_number_float(handle: u64) -> f64, |ctx| {
-    float(string(ctx, handle)?.to_number())
-});
+na_stop_member!(
+    bn_string_string_native_to_number(
+        handle: u64, ptr: *mut u8, len: i32, element: i32
+    ) -> f64,
+    |ctx| number(string(ctx, handle)?.to_number(), (ptr, len, element))
+);
 
 stop_member!(bn_string_string_to_string(handle: u64) -> *mut c_char, |ctx| {
     host_text(ctx, string(ctx, handle)?.as_str())
