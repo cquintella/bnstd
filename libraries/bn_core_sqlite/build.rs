@@ -81,12 +81,19 @@ fn patch_vector_entry(source: &std::path::Path, out: &std::path::Path) -> std::p
         "one registration entry point"
     );
     assert_eq!(original.matches(init).count(), 1, "one process initializer");
+    let existing = "if (sqlite3_exec(db, \"SELECT vector_version();\", NULL, NULL, NULL) == SQLITE_OK) return SQLITE_OK;";
+    assert_eq!(
+        original.matches(existing).count(),
+        1,
+        "one registration shortcut"
+    );
     let patched = original
         .replace(entry, &format!("#include \"process_init.h\"\n\n{entry}"))
         .replace(
             init,
             "    rc = bn_vector_initialize_process();\n    if (rc != SQLITE_OK) return rc;",
-        );
+        )
+        .replace(existing, "if (sqlite3_exec(db, \"SELECT vector_version();\", NULL, NULL, NULL) == SQLITE_OK) return sqlite3_exec(db, VECTOR_INTERNAL_TABLE, NULL, NULL, NULL);");
     let target = out.join("bn-sqlite-vector.c");
     std::fs::write(&target, patched).expect("write sqlite-vector translation unit");
     target

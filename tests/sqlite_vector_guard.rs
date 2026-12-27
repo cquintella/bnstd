@@ -104,3 +104,19 @@ fn read_only_connections_can_register_only_with_existing_metadata() {
         2
     );
 }
+
+#[test]
+fn registration_can_restore_metadata_after_a_caller_rolls_back() {
+    let db = memory();
+    exec(&db, "CREATE TABLE doc (v VECTOR BLOB(2))").expect("create");
+    bn_core_sqlite::begin(&db).expect("begin");
+    prepare_vector_column(&db, "doc", "v").expect("create the metadata");
+    bn_core_sqlite::rollback(&db).expect("roll back");
+    let metadata = "SELECT name FROM sqlite_schema WHERE name = '_sqliteai_vector'";
+    assert_eq!(query(&db, metadata).expect("after rollback").row_count, 0);
+    prepare_vector_column(&db, "doc", "v").expect("restore metadata");
+    assert_eq!(
+        query(&db, metadata).expect("after registration").row_count,
+        1
+    );
+}
