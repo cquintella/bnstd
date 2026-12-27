@@ -56,8 +56,12 @@ pub struct DataFrameColumn<T> {
     /// The size of its vectors, for a column of vectors. It stays when no cell
     /// holds one.
     pub vector_size: Option<usize>,
+    pub scalar_type: Option<ScalarType>,
     pub values: Vec<T>,
 }
+
+mod column_type;
+pub use column_type::{ScalarType, column_type};
 
 /// 0-based indices as positions below `count`, or the first index (negative or
 /// too large) that is not one.
@@ -111,6 +115,9 @@ pub fn append_rows<T: Clone>(
             return Err(DataFailure::ColumnTypesDiffer {
                 column: column.name.clone(),
             });
+        }
+        if left_value.is_none() && (right_value.is_some() || column.scalar_type.is_none()) {
+            column.scalar_type = other.scalar_type;
         }
         column.vector_size = joined_vector_size(column, other, is_not_available)?;
         column.values.extend(other.values.clone());
@@ -190,6 +197,7 @@ pub fn select_dataframe<T: Clone>(
             DataFrameColumn {
                 name: source.name.clone(),
                 vector_size: source.vector_size,
+                scalar_type: source.scalar_type,
                 values: rows.iter().map(|row| source.values[*row].clone()).collect(),
             }
         })
@@ -246,6 +254,7 @@ pub fn transpose_dataframe<T: Clone>(
     let mut columns = Vec::with_capacity(rows + 1);
     columns.push(DataFrameColumn {
         vector_size: None,
+        scalar_type: Some(ScalarType::String),
         name: "Column".into(),
         values: source
             .iter()
@@ -255,6 +264,7 @@ pub fn transpose_dataframe<T: Clone>(
     for row in 0..rows {
         columns.push(DataFrameColumn {
             vector_size: None,
+            scalar_type: None,
             name: format!("Row{row}"),
             values: source
                 .iter()
@@ -274,11 +284,13 @@ pub fn add_dataframe_column<T>(
     frame: &mut DataFrameResource<T>,
     name: String,
     values: Vec<T>,
+    scalar_type: Option<ScalarType>,
 ) -> Result<(), DataFailure> {
     check_new_column(frame, &name, values.len())?;
     frame.columns.push(DataFrameColumn {
         name,
         vector_size: None,
+        scalar_type,
         values,
     });
     Ok(())
@@ -409,6 +421,7 @@ pub fn get_dataframe_cell<'a, T>(
 pub fn convert_dataframe_column<T>(
     frame: &mut DataFrameResource<T>,
     column_name: &str,
+    scalar_type: ScalarType,
     mut converter: impl FnMut(&T) -> Result<T, DataFailure>,
 ) -> Result<(), DataFailure> {
     find_single_values(frame, column_name)?;
@@ -425,6 +438,7 @@ pub fn convert_dataframe_column<T>(
         .map(&mut converter)
         .collect::<Result<Vec<_>, DataFailure>>()?;
     column.values = new_values;
+    column.scalar_type = Some(scalar_type);
     Ok(())
 }
 
@@ -490,6 +504,7 @@ pub fn zscore_column<T: Clone>(
         columns: vec![DataFrameColumn {
             name: column.name.clone(),
             vector_size: column.vector_size,
+            scalar_type: Some(ScalarType::Float),
             values,
         }],
     })
@@ -787,11 +802,13 @@ mod tests {
             columns: vec![
                 DataFrameColumn {
                     vector_size: None,
+                    scalar_type: None,
                     name: "id".into(),
                     values: vec![1, 2],
                 },
                 DataFrameColumn {
                     vector_size: None,
+                    scalar_type: None,
                     name: "left".into(),
                     values: vec![10, 20],
                 },
@@ -801,11 +818,13 @@ mod tests {
             columns: vec![
                 DataFrameColumn {
                     vector_size: None,
+                    scalar_type: None,
                     name: "id".into(),
                     values: vec![2, 3],
                 },
                 DataFrameColumn {
                     vector_size: None,
+                    scalar_type: None,
                     name: "right".into(),
                     values: vec![200, 300],
                 },
@@ -834,6 +853,7 @@ mod tests {
         let left = DataFrameResource {
             columns: vec![DataFrameColumn {
                 vector_size: None,
+                scalar_type: None,
                 name: "id".into(),
                 values: vec![1, 2],
             }],
@@ -841,6 +861,7 @@ mod tests {
         let right = DataFrameResource {
             columns: vec![DataFrameColumn {
                 vector_size: None,
+                scalar_type: None,
                 name: "id".into(),
                 values: vec![3],
             }],
@@ -851,6 +872,7 @@ mod tests {
         let extra = DataFrameResource {
             columns: vec![DataFrameColumn {
                 vector_size: None,
+                scalar_type: None,
                 name: "name".into(),
                 values: vec![4, 5],
             }],
@@ -866,11 +888,13 @@ mod tests {
             columns: vec![
                 DataFrameColumn {
                     vector_size: None,
+                    scalar_type: None,
                     name: "id".into(),
                     values: vec![1, 2],
                 },
                 DataFrameColumn {
                     vector_size: None,
+                    scalar_type: None,
                     name: "score".into(),
                     values: vec![10, 20],
                 },
@@ -897,11 +921,13 @@ mod tests {
         let columns = vec![
             DataFrameColumn::<i32> {
                 vector_size: None,
+                scalar_type: None,
                 name: "id".into(),
                 values: vec![1],
             },
             DataFrameColumn {
                 vector_size: None,
+                scalar_type: None,
                 name: "id".into(),
                 values: vec![2],
             },
@@ -968,6 +994,7 @@ mod tests {
         let frame = DataFrameResource {
             columns: vec![DataFrameColumn {
                 vector_size: None,
+                scalar_type: None,
                 name: "x".into(),
                 values: vec![3.0_f64, 1.0, 2.0],
             }],

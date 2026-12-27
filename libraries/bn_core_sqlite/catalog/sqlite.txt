@@ -113,3 +113,25 @@ error.vector_allocation = the vector cannot be allocated
 error.vector_component = a vector component has no finite FLOAT32 representation
 error.vector_cell_component = column {column} has a vector with a non-finite FLOAT32 component
 op.statement.bind_vector = BNSqlite.Statement.BindVector
+
+# TableStore operations and internal SQLite statements.
+class.table_write = BNSqlite.TableWrite
+op.connection.save_table = BNSqlite.Connection.SaveTable
+op.connection.append_table = BNSqlite.Connection.AppendTable
+op.connection.load_table = BNSqlite.Connection.LoadTable
+error.store_shape = the table and frame must have the same named columns, types and vector sizes
+error.store_nan = a NaN FLOAT cannot be stored as a SQLite REAL
+error.store_triggers = AppendTable requires a table without write triggers
+error.store_side_effect = an insert changed an unexpected number of rows
+sql.store_savepoint = SAVEPOINT bn_table_store
+sql.store_release = RELEASE bn_table_store
+sql.store_rollback = ROLLBACK TO bn_table_store; RELEASE bn_table_store
+sql.store_has_triggers = SELECT EXISTS (SELECT 1 FROM main.sqlite_schema WHERE type = 'trigger' AND tbl_name = ?1 COLLATE NOCASE UNION ALL SELECT 1 FROM temp.sqlite_schema WHERE type = 'trigger' AND tbl_name = ?1 COLLATE NOCASE)
+sql.store_schema = SELECT name, type FROM pragma_table_xinfo(?1, 'main') WHERE hidden = 0 ORDER BY cid
+sql.store_drop_table = DROP TABLE IF EXISTS main.{table}
+sql.store_create_table = CREATE TABLE main.{table} ({columns})
+sql.store_insert = INSERT OR ABORT INTO main.{table} ({columns}) VALUES ({values})
+sql.store_select = SELECT {columns} FROM main.{table}
+error.store_metadata = the vector module metadata table is reserved
+error.store_table_kind = SaveTable can replace only an ordinary SQLite table
+sql.store_table_kind = SELECT type FROM pragma_table_list(?1) WHERE schema = 'main' AND name = ?1 COLLATE NOCASE

@@ -37,6 +37,8 @@ EXPORT CLASS DataFrame EXTENDS HOST.NativeHandle
 
     PUBLIC FUNCTION ColumnName(index AS INTEGER) AS STRING OR Error
 
+    PUBLIC FUNCTION ColumnType(name AS STRING) AS STRING OR Error
+
     PUBLIC FUNCTION SetLabel(oldLabel AS STRING, newLabel AS STRING) AS VOID OR Error
 
     PUBLIC FUNCTION Transpose() AS DataFrame OR Error
@@ -218,3 +220,9 @@ EXPORT FUNCTION WriteCSV(file AS FS.File, table AS DataFrame, writeHeader AS BOO
         RETURN NativeWriteFailed(written.Code, written.Message)
     END IF
 END FUNCTION
+
+EXPORT INTERFACE TableStore
+    FUNCTION SaveTable(name AS STRING, table AS DataFrame) AS VOID OR Error
+    FUNCTION AppendTable(name AS STRING, table AS DataFrame) AS VOID OR Error
+    FUNCTION LoadTable(name AS STRING) AS DataFrame OR Error
+END INTERFACE

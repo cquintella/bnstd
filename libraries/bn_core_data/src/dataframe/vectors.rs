@@ -72,6 +72,7 @@ pub fn add_vector_column(
     frame.columns.push(DataFrameColumn {
         name: name.to_owned(),
         vector_size: Some(width),
+        scalar_type: None,
         values: cells,
     });
     Ok(())
@@ -239,7 +240,7 @@ mod tests {
         let mut frame = empty();
         add_vector_column(&mut frame, "v", std::iter::empty(), 7).expect("added");
         assert_eq!(vector_size(&frame, "v"), Ok(7));
-        add_dataframe_column(&mut frame, "n".into(), Vec::new()).expect("added");
+        add_dataframe_column(&mut frame, "n".into(), Vec::new(), None).expect("added");
         assert_eq!(
             vector_size(&frame, "n"),
             Err(DataFailure::NotVectorColumn("n".into()))

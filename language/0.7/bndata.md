@@ -127,6 +127,20 @@ An integer cell holds a 64-bit value: `GetInt64` reads any integer cell, and
 
 There is no `df[i, j]` syntax.
 
+## Column types
+
+`DataFrame.ColumnType(name AS STRING) AS STRING OR Error` gives the
+canonical column type. A scalar column gives `BOOLEAN`, `INTEGER`,
+`INT64`, `FLOAT`, or `STRING`. A vector column gives `VECTOR`; its
+dimension is available through `VectorSize`.
+
+A column created with an `Add...Column` method keeps that type when it
+has no rows or its rows are all `NA`. Selecting and slicing a frame
+preserve the types of its columns. A computed column with no declared
+type takes the type of its non-missing values, or `STRING` when it has
+none. A column mixing incompatible scalar types is `Data.TYPE_MISMATCH`.
+A name that does not exist is `Data.NOT_FOUND`.
+
 ## Pieces of a text
 
 A search over documents works on pieces of each text. `Chunks` gives them as a
@@ -387,3 +401,10 @@ Every function and method in `BNData` that returns `T OR Error` yields an
 | `Data.IO_FAILED` | 5 | Reading or writing the CSV file failed (the FS `Error` keeps its own code in `Cause`) |
 | `Data.INVALID_FORMAT` | 6 | Ragged rows or unparsable CSV |
 | `Data.ALLOCATION_TOO_LARGE` | 7 | A column statistic whose working copy cannot be allocated ("Statistics on a column"); a table of `Chunks` above its limits ("Pieces of a text"); vectors that cannot be allocated; a name of the model above its limit ("Vectors of texts") |
+
+## TableStore
+
+A provider that implements `Data.TableStore` can persist a frame with
+`SaveTable(name, table)`, insert rows with `AppendTable(name, table)`,
+and restore a frame with `LoadTable(name)`. The provider defines its
+type mapping and error codes. See [BNSqlite](bnsqlite.md#tablestore).

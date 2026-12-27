@@ -124,6 +124,7 @@ fn allocate_join_columns<T>(
         columns.push(DataFrameColumn {
             name: column.name.clone(),
             vector_size: column.vector_size,
+            scalar_type: column.scalar_type,
             values,
         });
     }
@@ -136,6 +137,7 @@ fn allocate_join_columns<T>(
             columns.push(DataFrameColumn {
                 name: column.name.clone(),
                 vector_size: column.vector_size,
+                scalar_type: column.scalar_type,
                 values,
             });
         }
@@ -332,6 +334,7 @@ mod tests {
     fn frame(columns: &[(&str, &[i32])]) -> DataFrameResource<i32> {
         let columns = columns.iter().map(|(name, values)| DataFrameColumn {
             vector_size: None,
+            scalar_type: None,
             name: (*name).to_owned(),
             values: values.to_vec(),
         });

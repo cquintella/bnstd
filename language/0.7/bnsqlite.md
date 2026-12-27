@@ -167,3 +167,32 @@ Every `Error` returned by `BNSqlite` carries an `Operation` naming the function 
 | `Sqlite.LIMIT_EXCEEDED` | 14 | SQL string length, parameter count, column count, or the size of a text result exceeds its limit. |
 | `Sqlite.IO_FAILED` | 15 | Physical I/O failure, disk full, or unreachable storage device. |
 | `Sqlite.INTERNAL_ERROR` | 16 | Internal invariant or unexpected error from the SQLite C engine. |
+
+## TableStore
+
+`Connection` implements `Data.TableStore`. `SaveTable(name, table)` creates
+or replaces an ordinary table in the main database, and `AppendTable`
+inserts into an existing ordinary table with the same column names, order,
+types and vector widths. Both calls use a savepoint and can run inside a
+transaction. A failed insert leaves the previous rows intact. Append
+refuses tables with write triggers with `POLICY_DENIED`, since a trigger
+can otherwise roll back the caller's transaction.
+
+`LoadTable(name)` reads a table in the main database. A missing table
+is `SCHEMA_ERROR`. Writes on a read-only connection return `READ_ONLY`
+(or `POLICY_DENIED` when the file policy denied write access). Names are
+identifiers, so whitespace and quotes in a name are preserved.
+
+| DataFrame column | SQLite declaration |
+| --- | --- |
+| `BOOLEAN` | `BOOLEAN` |
+| `INTEGER` | `INT32` |
+| `INT64` | `INT64` |
+| `FLOAT` | `REAL` |
+| `STRING` | `TEXT` |
+| `VECTOR` | `VECTOR BLOB(n)` |
+
+These mappings preserve the declared type for an empty column or a column
+containing only `NA`. Tables need at least one column. `NA` is SQL
+`NULL` and a `NaN` scalar returns `TYPE_MISMATCH`, since SQLite would
+store it as `NULL`.

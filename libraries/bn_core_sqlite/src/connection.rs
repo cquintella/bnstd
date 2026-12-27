@@ -424,6 +424,42 @@ pub fn query(state: &ConnectionState, sql: &str) -> Result<QueryRows, SqliteFail
     })
 }
 
+/// Writes a complete frame into a new or existing table under one savepoint.
+///
+/// # Errors
+/// A closed or read-only connection, an incompatible schema, or a SQLite failure.
+pub fn write_table(
+    state: &ConnectionState,
+    name: &str,
+    plan: &crate::WritePlan,
+    append: bool,
+) -> Result<(), SqliteFailure> {
+    state.with(|db| {
+        if state.read_only {
+            return Err(state.read_only_failure());
+        }
+        plan.write(db, name, append, || ensure_vector_module(state, db))
+    })
+}
+
+/// Reads a stored table with its declared `DataFrame` column types.
+///
+/// # Errors
+/// A closed connection, a missing table, or an incompatible cell.
+pub fn load_table(state: &ConnectionState, name: &str) -> Result<QueryRows, SqliteFailure> {
+    state.with(|db| {
+        let rows = crate::table_store::load(db, name)?;
+        if rows
+            .columns
+            .iter()
+            .any(|column| matches!(column.cells, crate::rows::Cells::Vector { .. }))
+        {
+            ensure_vector_module(state, db)?;
+        }
+        Ok(rows)
+    })
+}
+
 fn in_transaction(connection: &Connection) -> bool {
     !connection.is_autocommit()
 }

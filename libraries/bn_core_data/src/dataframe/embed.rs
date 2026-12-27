@@ -93,11 +93,13 @@ pub fn start_embedding(
             DataFrameColumn {
                 name: vector_column.to_owned(),
                 vector_size: Some(width),
+                scalar_type: None,
                 values: Vec::new(),
             },
             DataFrameColumn {
                 name: text_column.to_owned(),
                 vector_size: None,
+                scalar_type: None,
                 values: vec![StoredValue::Integer(mark)],
             },
         ],
@@ -215,6 +217,7 @@ pub fn embedded_columns(
         Ok(DataFrameColumn {
             name,
             vector_size,
+            scalar_type: vector_size.is_none().then_some(super::ScalarType::String),
             values,
         })
     };
@@ -333,12 +336,14 @@ pub fn nearest_rows(
         columns.push(DataFrameColumn {
             name: source.name.clone(),
             vector_size: source.vector_size,
+            scalar_type: source.scalar_type,
             values,
         });
     }
     columns.push(DataFrameColumn {
         name: SCORE_COLUMN.to_owned(),
         vector_size: None,
+        scalar_type: Some(super::ScalarType::Float),
         values: scores
             .iter()
             .map(|(_, score)| StoredValue::Float(*score))

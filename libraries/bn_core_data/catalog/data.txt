@@ -66,3 +66,5 @@ op.chunks = BNData.Chunks
 op.embed = BNData.Embed
 op.nearest = BNData.Nearest
 class_prefix.data_frame = BNData.DataFrame.
+
+column_type.homogeneous = one scalar type

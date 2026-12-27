@@ -92,9 +92,10 @@ fn add_column(
     frame: u64,
     name: &str,
     cells: Vec<StoredValue>,
+    scalar_type: bn_core_data::ScalarType,
 ) -> Result<(), DataFailure> {
     with_frame_mut(ctx, frame, |target| {
-        bn_core_data::add_dataframe_column(target, name.to_owned(), cells)
+        bn_core_data::add_dataframe_column(target, name.to_owned(), cells, Some(scalar_type))
     })
 }
 
@@ -109,7 +110,7 @@ void_member!(
             .into_iter()
             .map(|value| StoredValue::Integer(i64::from(value)))
             .collect();
-        add_column(ctx, frame, name, cells)
+        add_column(ctx, frame, name, cells, bn_core_data::ScalarType::Integer)
     }
 );
 
@@ -138,7 +139,7 @@ void_member!(
             .into_iter()
             .map(StoredValue::Integer)
             .collect();
-        add_column(ctx, frame, name, cells)
+        add_column(ctx, frame, name, cells, bn_core_data::ScalarType::Int64)
     }
 );
 
@@ -167,7 +168,7 @@ void_member!(
             .into_iter()
             .map(StoredValue::Float)
             .collect();
-        add_column(ctx, frame, name, cells)
+        add_column(ctx, frame, name, cells, bn_core_data::ScalarType::Float)
     }
 );
 
@@ -188,7 +189,7 @@ void_member!(
             })
         }
         .ok_or(DataFailure::InvalidHandle)?;
-        add_column(ctx, frame, name, cells)
+        add_column(ctx, frame, name, cells, bn_core_data::ScalarType::Boolean)
     }
 );
 
@@ -211,7 +212,7 @@ void_member!(
         #[allow(unsafe_code, reason = "C ABI: reads a host vector for one call")]
         let cells = unsafe { with_string_pointers(ptr, len, read) }
             .ok_or(DataFailure::InvalidHandle)??;
-        add_column(ctx, frame, name, cells)
+        add_column(ctx, frame, name, cells, bn_core_data::ScalarType::String)
     }
 );
 
@@ -240,7 +241,18 @@ void_member!(
 );
 
 member!(
-    bn_data_data_frame_column_name(frame: u64, index: i32) -> *mut c_char,
+    bn_data_data_frame_column_type(frame: u64, name: *const c_char) -> *mut c_char,
+    op!("ColumnType"),
+    |ctx| {
+        let name = text(ctx, name)?;
+        let kind = with_frame(ctx, frame, |source| bn_core_data::column_type(source, name))?;
+        host_text(ctx, kind)
+    }
+);
+
+member!(
+    bn_data_data_frame_column_name(
+frame: u64, index: i32) -> *mut c_char,
     op!("ColumnName"),
     |ctx| {
         let name = with_frame(ctx, frame, |source| {
@@ -365,8 +377,13 @@ fn convert_column(
 ) -> Result<(), DataFailure> {
     let name = text(ctx, name)?;
     let not_text = || bn_core_data::conversion_failed(name);
+    let kind = if to_integer {
+        bn_core_data::ScalarType::Integer
+    } else {
+        bn_core_data::ScalarType::Float
+    };
     with_frame_mut(ctx, frame, |target| {
-        bn_core_data::convert_dataframe_column(target, name, |value| {
+        bn_core_data::convert_dataframe_column(target, name, kind, |value| {
             let StoredValue::String(bytes) = value else {
                 return Err(not_text());
             };

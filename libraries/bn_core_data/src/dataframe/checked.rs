@@ -30,6 +30,7 @@ pub fn frame_from_csv_rows<T>(
     let columns = (0..width)
         .map(|index| DataFrameColumn {
             vector_size: None,
+            scalar_type: Some(super::ScalarType::String),
             name: headers
                 .get(index)
                 .cloned()
@@ -98,6 +99,7 @@ pub fn slice_dataframe<T: Clone>(
             columns.push(DataFrameColumn {
                 name: source.name.clone(),
                 vector_size: source.vector_size,
+                scalar_type: source.scalar_type,
                 values,
             });
         }
@@ -114,6 +116,7 @@ mod tests {
         let mut frame = DataFrameResource {
             columns: vec![DataFrameColumn {
                 vector_size: None,
+                scalar_type: None,
                 name: "x".into(),
                 values: vec![10, 20],
             }],

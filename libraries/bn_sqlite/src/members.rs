@@ -81,7 +81,7 @@ void_member!(
 /// Publishes the rows of a query. Its texts reach the program after the query
 /// has answered, in members that cannot answer an `Error`, so a text no `STRING`
 /// holds is refused here.
-fn publish_rows(ctx: &bn_ctx, rows: QueryRows) -> Done<u64> {
+pub(crate) fn publish_rows(ctx: &bn_ctx, rows: QueryRows) -> Done<u64> {
     let longest = rows.longest_text();
     if longest > HOST_STRING_MAX_BYTES {
         return Err(Fail::Call(CallFailure::Text(longest)));
@@ -269,7 +269,7 @@ stop_member!(bn_sqlite_rows_column_kind(handle: u64, column: i32) -> i64, |ctx| 
 stop_member!(bn_sqlite_rows_is_null(handle: u64, row: i32, column: i32) -> i32, |ctx| {
     rows(ctx, handle, |rows| {
         let is_null = match cells(rows, column)? {
-            Cells::Int64(values) => cell(values, row)?.is_none(),
+            Cells::Int64(values) | Cells::Integer(values) | Cells::Boolean(values) => cell(values, row)?.is_none(),
             Cells::Float(values) => cell(values, row)?.is_none(),
             Cells::Text(values) => cell(values, row)?.is_none(),
             Cells::Vector { values, .. } => cell(values, row)?.is_none(),
@@ -280,7 +280,7 @@ stop_member!(bn_sqlite_rows_is_null(handle: u64, row: i32, column: i32) -> i32, 
 
 stop_member!(bn_sqlite_rows_int64_at(handle: u64, row: i32, column: i32) -> i64, |ctx| {
     rows(ctx, handle, |rows| match cells(rows, column)? {
-        Cells::Int64(values) => Ok(cell(values, row)?.unwrap_or_default()),
+        Cells::Int64(values) | Cells::Integer(values) | Cells::Boolean(values) => Ok(cell(values, row)?.unwrap_or_default()),
         _ => Err(Fail::contract()),
     })
 });

@@ -71,6 +71,7 @@ pub fn drop_not_available<T: Clone>(
             .map(|column| DataFrameColumn {
                 name: column.name.clone(),
                 vector_size: column.vector_size,
+                scalar_type: column.scalar_type,
                 values: complete
                     .iter()
                     .map(|row| column.values[*row].clone())

@@ -29,12 +29,16 @@ pub enum ColumnKind {
     Float = 2,
     Text = 3,
     Vector = 4,
+    Integer = 5,
+    Boolean = 6,
 }
 
 /// The cells of one result column; `None` is SQL `NULL`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cells {
     Int64(Vec<Option<i64>>),
+    Integer(Vec<Option<i64>>),
+    Boolean(Vec<Option<i64>>),
     Float(Vec<Option<f64>>),
     Text(Vec<Option<String>>),
     Vector {
@@ -49,6 +53,8 @@ impl Cells {
     pub const fn kind(&self) -> ColumnKind {
         match self {
             Self::Int64(_) => ColumnKind::Int64,
+            Self::Integer(_) => ColumnKind::Integer,
+            Self::Boolean(_) => ColumnKind::Boolean,
             Self::Float(_) => ColumnKind::Float,
             Self::Text(_) => ColumnKind::Text,
             Self::Vector { .. } => ColumnKind::Vector,
@@ -76,7 +82,7 @@ impl QueryRows {
     pub fn longest_text(&self) -> usize {
         let cell = |column: &ResultColumn| match &column.cells {
             Cells::Text(values) => values.iter().flatten().map(String::len).max(),
-            Cells::Int64(_) | Cells::Float(_) | Cells::Vector { .. } => None,
+            _ => None,
         };
         self.columns
             .iter()
@@ -125,6 +131,8 @@ enum TextSource {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Target {
     Int64,
+    Integer,
+    Boolean,
     Float,
     Text(TextSource),
     Vector(u32),
@@ -156,6 +164,8 @@ impl Target {
     fn empty(self) -> Cells {
         match self {
             Self::Int64 => Cells::Int64(Vec::new()),
+            Self::Integer => Cells::Integer(Vec::new()),
+            Self::Boolean => Cells::Boolean(Vec::new()),
             Self::Float => Cells::Float(Vec::new()),
             Self::Text(_) => Cells::Text(Vec::new()),
             Self::Vector(size) => Cells::Vector {
@@ -187,14 +197,18 @@ struct ColumnBuilder {
 }
 
 impl ColumnBuilder {
-    fn new(name: String, declared: Option<&str>) -> Result<Self, SqliteFailure> {
+    fn new(name: String, declared: Option<&str>, store: bool) -> Result<Self, SqliteFailure> {
         let target = if let Some(declared) =
             declared.filter(|ty| crate::vector_column::is_declared_vector(ty))
         {
             let size = crate::vector_column::declared_width(declared, &name)?;
             Some(Target::Vector(size))
         } else {
-            Target::from_declared(declared)
+            match declared.filter(|_| store) {
+                Some(ty) if ty.eq_ignore_ascii_case("INT32") => Some(Target::Integer),
+                Some(ty) if ty.eq_ignore_ascii_case("BOOLEAN") => Some(Target::Boolean),
+                _ => Target::from_declared(declared),
+            }
         };
         Ok(Self {
             name,
@@ -234,7 +248,14 @@ impl ColumnBuilder {
                 push_null(cells);
                 true
             }
-            (Target::Int64, Cells::Int64(values), ValueRef::Integer(value)) => {
+            (Target::Int64, Cells::Int64(values), ValueRef::Integer(value))
+            | (Target::Boolean, Cells::Boolean(values), ValueRef::Integer(value @ (0 | 1))) => {
+                values.push(Some(value));
+                true
+            }
+            (Target::Integer, Cells::Integer(values), ValueRef::Integer(value))
+                if i32::try_from(value).is_ok() =>
+            {
                 values.push(Some(value));
                 true
             }
@@ -289,7 +310,7 @@ impl ColumnBuilder {
 
 fn push_null(cells: &mut Cells) {
     match cells {
-        Cells::Int64(values) => values.push(None),
+        Cells::Int64(values) | Cells::Integer(values) | Cells::Boolean(values) => values.push(None),
         Cells::Float(values) => values.push(None),
         Cells::Text(values) => values.push(None),
         Cells::Vector { values, .. } => values.push(None),
@@ -301,7 +322,22 @@ fn push_null(cells: &mut Cells) {
 /// accept, and more rows than a `DataFrame` holds.
 pub(crate) fn collect_rows(
     columns: &[(String, Option<String>)],
+    rows: rusqlite::Rows<'_>,
+) -> Result<QueryRows, SqliteFailure> {
+    collect(columns, rows, false)
+}
+
+pub(crate) fn collect_store_rows(
+    columns: &[(String, Option<String>)],
+    rows: rusqlite::Rows<'_>,
+) -> Result<QueryRows, SqliteFailure> {
+    collect(columns, rows, true)
+}
+
+fn collect(
+    columns: &[(String, Option<String>)],
     mut rows: rusqlite::Rows<'_>,
+    store: bool,
 ) -> Result<QueryRows, SqliteFailure> {
     let mut seen = HashSet::new();
     for (name, _) in columns {
@@ -314,7 +350,7 @@ pub(crate) fn collect_rows(
     }
     let mut builders: Vec<ColumnBuilder> = columns
         .iter()
-        .map(|(name, declared)| ColumnBuilder::new(name.clone(), declared.as_deref()))
+        .map(|(name, declared)| ColumnBuilder::new(name.clone(), declared.as_deref(), store))
         .collect::<Result<_, _>>()?;
     let mut row_count = 0_usize;
     while let Some(row) = rows.next().map_err(SqliteFailure::from)? {

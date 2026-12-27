@@ -61,6 +61,11 @@ pub fn chunk_text(
     let pieces = ChunkerState::new(Arc::from(text), sizes).map_err(|_| TOO_LARGE)?;
     let mut columns = COLUMNS.map(|name| DataFrameColumn {
         vector_size: None,
+        scalar_type: Some(if name == "position" {
+            super::ScalarType::Integer
+        } else {
+            super::ScalarType::String
+        }),
         name: name.to_owned(),
         values: Vec::new(),
     });

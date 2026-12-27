@@ -17,12 +17,14 @@ use bn_provider_abi::abi_types;
 mod handles;
 mod members;
 mod outcome;
+mod table_store;
 
 pub use abi_types::{bn_ctx, bn_host_v1, bn_library_info, bn_report};
 pub use handles::{
     bn_sqlite_connection_destroy, bn_sqlite_rows_destroy, bn_sqlite_statement_destroy,
 };
 pub use members::*;
+pub use table_store::*;
 
 include!(concat!(env!("OUT_DIR"), "/library_info.rs"));
 include!(concat!(env!("OUT_DIR"), "/signature_checks.rs"));

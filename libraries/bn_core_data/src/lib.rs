@@ -36,9 +36,9 @@ mod dataframe;
 pub use data_error::DataFailure;
 pub use dataframe::{
     CellKind, ConvertedCell, DataFrameColumn, DataFrameJoin, DataFrameJoinConfig,
-    DataFrameResource, DataProvider, FillCells, StandardDataProvider, VectorCell,
+    DataFrameResource, DataProvider, FillCells, ScalarType, StandardDataProvider, VectorCell,
     add_dataframe_column, add_embedded_columns, add_vector_column, append_columns, append_rows,
-    check_texts, chunk_text, column_name, conversion_failed, convert_cell,
+    check_texts, chunk_text, column_name, column_type, conversion_failed, convert_cell,
     convert_dataframe_column, copy_dataframe_column, copy_integer_element, count_not_available,
     dataframe_reduce_column, drop_not_available, embedded_cells, embedded_columns,
     extend_embedding, fill_not_available, first_duplicate_column, frame_from_csv_rows,
