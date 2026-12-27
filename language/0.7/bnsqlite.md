@@ -52,6 +52,22 @@ Database files accessed via `BNSqlite` are subject to the same security constrai
 
 The special path `":memory:"` opens a private, in-memory database valid for the lifetime of the `Connection`.
 
+## Vector Columns
+
+A vector column is declared `VECTOR BLOB(n)` for an integer size `n`.
+Its `n` components are stored as little-endian `FLOAT32`, four bytes each.
+SQL `NULL` is the missing vector. Preparing a vector search checks the
+column's declaration and cells, then registers sqlite-vector on that
+connection. An incompatible cell is `Sqlite.TYPE_MISMATCH` and names its
+column. A missing table or column and a table declared `WITHOUT ROWID`
+are `Sqlite.SCHEMA_ERROR`.
+
+Registration uses the database table `_sqliteai_vector`. Opening the
+database or running SQL without vector operations does not create it.
+A read-only connection requires an existing metadata table for vector
+operations. Its absence is `Sqlite.READ_ONLY`, or `Sqlite.POLICY_DENIED`
+when the active file policy denies writing that database.
+
 ## Connection Class
 
 | Method | Signature | Meaning |

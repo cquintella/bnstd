@@ -96,3 +96,15 @@ op.statement.bind_string = BNSqlite.Statement.BindString
 op.statement.exec = BNSqlite.Statement.Exec
 op.statement.query = BNSqlite.Statement.Query
 op.statement.reset = BNSqlite.Statement.Reset
+
+# Vector declarations and checks of a stored column before it is scanned.
+sql.vector_table = SELECT wr FROM pragma_table_list(?1) WHERE schema = 'main' AND type = 'table' AND name = ?1 COLLATE NOCASE
+sql.vector_declared_type = SELECT type FROM pragma_table_xinfo(?1, 'main') WHERE name = ?2 COLLATE NOCASE
+sql.vector_metadata_exists = SELECT EXISTS (SELECT 1 FROM main.sqlite_schema WHERE type = 'table' AND name = '_sqliteai_vector' COLLATE NOCASE)
+sql.vector_bad_cell = SELECT EXISTS (SELECT 1 FROM main.{table} WHERE {column} IS NOT NULL AND (typeof({column}) <> 'blob' OR length({column}) <> ?1))
+error.vector_identifier = a table or column name is empty or contains a NUL byte
+error.vector_table_missing = no database table named {table}
+error.vector_rowid = the vector table {table} has no rowid
+error.vector_column_missing = no column {column} in table {table}
+error.vector_declared_type = column {column} must be declared VECTOR BLOB(n) with a supported size
+error.vector_cell = column {column} has a cell other than NULL or a {bytes}-byte vector

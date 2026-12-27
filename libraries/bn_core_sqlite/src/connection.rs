@@ -282,6 +282,27 @@ fn authorize_statement(context: AuthContext<'_>) -> Authorization {
     }
 }
 
+/// Validates the stored vectors in a column and registers the vector module
+/// on this connection when needed. The column must belong to a rowid table.
+///
+/// # Errors
+/// A closed connection, an unavailable metadata table on a read-only
+/// connection, or an incompatible table, column, or cell.
+pub fn prepare_vector_column(
+    state: &ConnectionState,
+    table: &str,
+    column: &str,
+) -> Result<u32, SqliteFailure> {
+    state.with(|connection| {
+        let width = crate::vector_column::validate(connection, table, column)?;
+        if state.read_only && !crate::vector_column::metadata_exists(connection)? {
+            return Err(state.read_only_failure());
+        }
+        crate::vector::register(connection)?;
+        Ok(width)
+    })
+}
+
 /// `Close()`: closes the connection. The handle stays valid, as a closed
 /// connection whose members fail with `CLOSED`, until its last ARC binding
 /// ends.

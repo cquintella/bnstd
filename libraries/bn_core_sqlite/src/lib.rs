@@ -17,10 +17,11 @@ pub(crate) mod file_id;
 pub mod rows;
 pub(crate) mod types;
 pub mod vector;
+mod vector_column;
 
 pub use connection::{
     ConnectionState, PreparedStatement, begin, changes, close, commit, exec, last_insert_rowid,
-    open_connection, query, rollback,
+    open_connection, prepare_vector_column, query, rollback,
 };
 pub use error::SqliteFailure;
 pub use rows::{Cells, ColumnKind, MAX_RESULT_ROWS, QueryRows, ResultColumn};
