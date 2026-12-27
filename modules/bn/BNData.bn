@@ -178,6 +178,9 @@ EXPORT FUNCTION Embed(table AS DataFrame, textColumn AS STRING, vectorColumn AS 
     RETURN NativeEmbedFinish(work, table, textColumn, embedder.Model())
 END FUNCTION
 
+// The rows whose vectors are closest to the query, best first.
+EXPORT FUNCTION Nearest(table AS DataFrame, column AS STRING, query AS FLOAT[], model AS STRING, limit AS INTEGER) AS DataFrame OR Error
+
 FUNCTION NativeCheckSeparator(separator AS STRING) AS VOID OR Error
 FUNCTION NativeParseCSV(text AS STRING, hasHeader AS BOOLEAN, separator AS STRING) AS DataFrame OR Error
 FUNCTION NativeFormatCSV(table AS DataFrame, writeHeader AS BOOLEAN, separator AS STRING) AS STRING OR Error

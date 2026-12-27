@@ -7,7 +7,7 @@
 //! rows"). BN calls the model, a batch at a time; this module checks what the
 //! model wrote and builds the columns, so the table changes once, at the end.
 
-use super::vectors::vector_cells;
+use super::vectors::{vector_cells, vector_size};
 use super::{
     DataFrameColumn, DataFrameResource, check_new_column, find_column, find_single_values,
 };
@@ -18,6 +18,8 @@ type Frame = DataFrameResource<StoredValue>;
 
 /// What the name of a vector column gets for the column of its model.
 const MODEL_SUFFIX: &str = "_model";
+/// The column `Nearest` adds.
+const SCORE_COLUMN: &str = "score";
 
 fn model_column(vector_column: &str) -> String {
     format!("{vector_column}{MODEL_SUFFIX}")
@@ -202,4 +204,95 @@ pub fn add_embedded_columns(
     }
     table.columns.extend(columns);
     Ok(())
+}
+
+/// The rows of `table` whose vectors in `column` have the highest cosine with
+/// `query`, best first, with it in the column `score`. Rows of one score keep
+/// their order, and a row that is `NA` is left out.
+///
+/// # Errors
+///
+/// `InvalidLimit`; a column that is missing or of another type; a column
+/// `score` in the table; a query of another size, or with no direction; and a
+/// row of another model, or whose vector is zero.
+pub fn nearest_rows(
+    table: &Frame,
+    column: &str,
+    query: &[f64],
+    model: &str,
+    limit: i32,
+) -> Result<Frame, DataFailure> {
+    let limit = usize::try_from(limit)
+        .ok()
+        .filter(|limit| *limit > 0)
+        .ok_or(DataFailure::InvalidLimit(limit))?;
+    let size = vector_size(table, column)?;
+    let cells = &find_column(table, column)?.values;
+    let models = &find_single_values(table, &model_column(column))?.values;
+    check_new_column(table, SCORE_COLUMN, cells.len())?;
+    if query.len() != size {
+        return Err(DataFailure::QueryLengthMismatch {
+            size,
+            got: query.len(),
+        });
+    }
+    if query.iter().any(|value| !value.is_finite()) || query.iter().all(|value| *value == 0.0) {
+        return Err(DataFailure::InvalidQuery);
+    }
+    let too_large = |_| DataFailure::VectorsTooLarge(column.to_owned());
+    let mut scores: Vec<(usize, f64)> = Vec::new();
+    scores.try_reserve_exact(cells.len()).map_err(too_large)?;
+    for (row, (cell, found)) in cells.iter().zip(models).enumerate() {
+        let StoredValue::Vector(vector) = cell else {
+            continue;
+        };
+        match found {
+            StoredValue::String(name) if name == model.as_bytes() => {}
+            StoredValue::String(_) | StoredValue::NotAvailable => {
+                return Err(DataFailure::OtherModel {
+                    row,
+                    model: model.to_owned(),
+                });
+            }
+            _ => {
+                return Err(DataFailure::TypeMismatch {
+                    expected: "STRING",
+                    column: model_column(column),
+                });
+            }
+        }
+        let values = vector.values().iter().copied().map(f64::from);
+        let score = bn_core_math::cosine_similarity_values(values, query.iter().copied())
+            .unwrap_or(f64::NAN);
+        if score.is_nan() {
+            return Err(DataFailure::ZeroVector {
+                column: column.to_owned(),
+                row,
+            });
+        }
+        scores.push((row, score));
+    }
+    // A stable sort: rows of one score keep their order.
+    scores.sort_by(|left, right| right.1.total_cmp(&left.1));
+    scores.truncate(limit);
+    let mut columns = Vec::with_capacity(table.columns.len() + 1);
+    for source in &table.columns {
+        let mut values = Vec::new();
+        values.try_reserve_exact(scores.len()).map_err(too_large)?;
+        values.extend(scores.iter().map(|(row, _)| source.values[*row].clone()));
+        columns.push(DataFrameColumn {
+            name: source.name.clone(),
+            vector_size: source.vector_size,
+            values,
+        });
+    }
+    columns.push(DataFrameColumn {
+        name: SCORE_COLUMN.to_owned(),
+        vector_size: None,
+        values: scores
+            .iter()
+            .map(|(_, score)| StoredValue::Float(*score))
+            .collect(),
+    });
+    Ok(DataFrameResource { columns })
 }

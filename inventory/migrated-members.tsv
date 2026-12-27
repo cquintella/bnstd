@@ -221,6 +221,7 @@ BNData	EXPORT CONST TYPE_MISMATCH AS INTEGER = 3	bnstandardlibs	declaration	Pres
 BNData	EXPORT INTERFACE Embedder	bnstandardlibs	declaration	Interface the program implements for Data.Embed
 BNData	EXPORT FUNCTION Chunks(source AS STRING, text AS STRING, size AS INTEGER, overlap AS INTEGER) AS DataFrame OR Error	bnstandardlibs	native-current	ABI 0 module function in bn_data
 BNData	EXPORT FUNCTION Embed(table AS DataFrame, textColumn AS STRING, vectorColumn AS STRING, embedder AS Embedder) AS VOID OR Error	bnstandardlibs	BN	BN calls the model over ABI 0 helpers in bn_data
+BNData	EXPORT FUNCTION Nearest(table AS DataFrame, column AS STRING, query AS FLOAT[], model AS STRING, limit AS INTEGER) AS DataFrame OR Error	bnstandardlibs	native-current	ABI 0 module function in bn_data
 BNData	EXPORT FUNCTION ReadCSV(file AS FS.File, hasHeader AS BOOLEAN, separator AS STRING) AS DataFrame OR Error	bnstandardlibs	BN	Basic Next body in the module
 BNData	EXPORT FUNCTION WriteCSV(file AS FS.File, table AS DataFrame, writeHeader AS BOOLEAN, separator AS STRING) AS VOID OR Error	bnstandardlibs	BN	Basic Next body in the module
 BNData	PUBLIC FUNCTION AddBooleanColumn(name AS STRING, values AS BOOLEAN[]) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration

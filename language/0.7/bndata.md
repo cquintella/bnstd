@@ -242,6 +242,28 @@ columns it had:
   `Data.ALLOCATION_TOO_LARGE`. A region the host cannot allocate stops the
   program, as any `NEW` does.
 
+## The nearest rows
+
+| Function | Meaning |
+| --- | --- |
+| `Data.Nearest(table AS Data.DataFrame, column AS STRING, query AS FLOAT[], model AS STRING, limit AS INTEGER) AS Data.DataFrame OR Error` | The rows of `table` whose vectors in `column` are closest to `query`, best first, at most `limit`. |
+
+The result has the columns of `table` and the `FLOAT` column `score`: the
+`CosineSimilarity` of [`BNMath`](bnmath.md) of the vector and `query`, from -1.0
+to 1.0. Rows of equal `score` keep their order, a row that is `NA` in `column`
+is left out, and a `limit` above the number of rows gives them all. Every vector
+is compared; `table` does not change.
+
+`model` names the model that made `query`. Vectors of two models cannot be
+compared, so the column `column` + `_model` must have that name in every row that
+has a vector (BDFL decision, 2026-12-26).
+
+- `limit < 1`, a `query` of another size, of zeros, or with `NAN` or `INF`, a row
+  of another model or with a vector of zeros, and a table that has a column
+  `score` are `Data.INVALID_ARGUMENT`.
+- A missing `column`, or a missing column of the model, is `Data.NOT_FOUND`; a
+  `column` that does not hold vectors is `Data.TYPE_MISMATCH`.
+
 ## Column conversion
 
 These methods replace an existing **string** column in place. They do not
@@ -356,7 +378,7 @@ Every function and method in `BNData` that returns `T OR Error` yields an
 
 | Constant | Value | When |
 | --- | ---: | --- |
-| `Data.INVALID_ARGUMENT` | 1 | An invalid CSV separator; a `size` or `overlap` of `Chunks` outside its limits; a vector size, length or value that "Vector columns" refuses; what "Vectors of texts" refuses; a negative slice bound; a destination of another length; column length mismatch; row counts differ; duplicate column name or label |
+| `Data.INVALID_ARGUMENT` | 1 | An invalid CSV separator; a `size` or `overlap` of `Chunks` outside its limits; a vector size, length or value that "Vector columns" refuses; what "Vectors of texts" and "The nearest rows" refuse; a negative slice bound; a destination of another length; column length mismatch; row counts differ; duplicate column name or label |
 | `Data.NOT_FOUND` | 2 | A column name that does not exist |
 | `Data.TYPE_MISMATCH` | 3 | A column of another type (or NA where none is allowed); a failed column conversion; column types differ |
 | `Data.OUT_OF_RANGE` | 4 | A row or column index outside the frame |

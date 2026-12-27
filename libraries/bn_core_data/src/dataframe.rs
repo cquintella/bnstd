@@ -13,7 +13,8 @@ mod vectors;
 pub use checked::{frame_from_csv_rows, slice_dataframe};
 pub use chunks::chunk_text;
 pub use embed::{
-    add_embedded_columns, embedded_cells, embedded_columns, extend_embedding, start_embedding,
+    add_embedded_columns, embedded_cells, embedded_columns, extend_embedding, nearest_rows,
+    start_embedding,
 };
 pub use join::{DataFrameJoin, DataFrameJoinConfig, join_dataframes};
 pub use na::{

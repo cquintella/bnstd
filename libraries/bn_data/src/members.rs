@@ -862,6 +862,27 @@ void_member!(
     }
 );
 
+member!(
+    bn_data_nearest(
+        table: u64,
+        column: *const c_char,
+        ptr: *const u8,
+        len: i32,
+        element: i32,
+        model: *const c_char,
+        limit: i32
+    ) -> u64,
+    txt::OP_NEAREST,
+    |ctx| {
+        let (column, model) = (text(ctx, column)?, text(ctx, model)?);
+        let query = float_vector(ptr, len, element)?;
+        let found = with_frame(ctx, table, |source| {
+            bn_core_data::nearest_rows(source, column, &query, model, limit)
+        })?;
+        publish(ctx, found)
+    }
+);
+
 // --- CSV (the I/O itself runs in BN, over FS.File) -----------------------------
 
 const READ_CSV: Operation = txt::OP_READ_CSV;
