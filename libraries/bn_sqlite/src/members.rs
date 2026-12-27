@@ -20,7 +20,8 @@ use bn_core_sqlite::{
     Cells, ConnectionState, OpenMode, PreparedStatement, QueryRows, Value, begin, changes, close,
     commit, exec, last_insert_rowid, open_connection, query, rollback,
 };
-use bn_provider_abi::abi_types::bn_ctx;
+use bn_provider_abi::abi_types::{HOST_STRING_MAX_BYTES, bn_ctx};
+use bn_provider_abi::failure::CallFailure;
 use bn_provider_abi::host_file::authorize_path;
 use bn_provider_abi::{member, stop_member, void_member};
 
@@ -76,12 +77,23 @@ void_member!(
     |ctx| Ok(exec(&*connection(ctx, handle)?, text(ctx, sql)?)?)
 );
 
+/// Publishes the rows of a query. Its texts reach the program after the query
+/// has answered, in members that cannot answer an `Error`, so a text no `STRING`
+/// holds is refused here.
+fn publish_rows(ctx: &bn_ctx, rows: QueryRows) -> Done<u64> {
+    let longest = rows.longest_text();
+    if longest > HOST_STRING_MAX_BYTES {
+        return Err(Fail::Call(CallFailure::Text(longest)));
+    }
+    publish(ctx, RowsValue(rows))
+}
+
 member!(
     bn_sqlite_native_query(handle: u64, sql: *const c_char) -> u64,
     txt::OP_CONNECTION_QUERY,
     |ctx| {
         let rows = query(&*connection(ctx, handle)?, text(ctx, sql)?)?;
-        publish(ctx, RowsValue(rows))
+        publish_rows(ctx, rows)
     }
 );
 
@@ -180,7 +192,7 @@ member!(
         let rows = with(ctx, handle, |statement: &mut StatementValue| {
             Ok(statement.0.query()?)
         })?;
-        publish(ctx, RowsValue(rows))
+        publish_rows(ctx, rows)
     }
 );
 

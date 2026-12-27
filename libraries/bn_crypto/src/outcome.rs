@@ -4,31 +4,34 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! How a member's failure crosses the boundary: a cryptographic failure is
-//! the call's `Error` (or a stop, for a member with a `stop` record); a host
-//! that breaks the call's contract stops the program.
+//! the call's `Error` (or a stop, for a member with a `stop` record); any
+//! other failure is `CallFailure`, with the codes below.
 
 use std::ffi::c_char;
 
-use bn_core_crypto::CryptoFailure;
+use bn_core_crypto::{CryptoFailure, codes};
 use bn_provider_abi::abi_types::bn_ctx;
 use bn_provider_abi::define_member_failure;
+use bn_provider_abi::failure::CallCodes;
 use bn_provider_abi::host::record_error;
-use bn_provider_abi::member::{MemberFailure as _, NamedFailure};
+
+const CODES: CallCodes = CallCodes {
+    text_limit: codes::INVALID_ARGUMENT,
+    internal: codes::INTERNAL_ERROR,
+};
 
 // A `CryptoFailure` names its own operation, which prevails.
-define_member_failure!(CryptoFailure, |failure, ctx, _operation| record_error(
-    ctx,
-    failure.code(),
-    failure.operation(),
-    &failure.message(),
-    &failure.cause(),
-));
-
-impl NamedFailure for Fail {
-    fn report_named(self, ctx: Option<&bn_ctx>) -> i32 {
-        self.report(ctx, "")
-    }
-}
+define_member_failure!(
+    CryptoFailure,
+    CODES,
+    |failure, ctx, operation| record_error(
+        ctx,
+        failure.code(),
+        failure.operation(),
+        &failure.message(),
+        &failure.cause(),
+    )
+);
 
 /// A `STRING OR NULL` argument: `None` for `NULL`.
 pub(crate) fn optional_text(ctx: &bn_ctx, value: *const c_char) -> Done<Option<&str>> {

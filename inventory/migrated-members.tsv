@@ -2,6 +2,7 @@ module	declaration	owner	implementation	rationale
 BNCompress	EXPORT CLASS Bytes EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field
 BNCompress	EXPORT CLASS ZipArchive	bnstandardlibs	declaration	Preserve the existing exported type or constant
 BNCompress	EXPORT CONST CORRUPT_DATA AS INTEGER = 4	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCompress	EXPORT CONST INTERNAL_ERROR AS INTEGER = 8	bnstandardlibs	declaration	Preserve the existing exported type or constant
 BNCompress	EXPORT CONST INVALID_ARGUMENT AS INTEGER = 1	bnstandardlibs	declaration	Preserve the existing exported type or constant
 BNCompress	EXPORT CONST IO_ERROR AS INTEGER = 3	bnstandardlibs	declaration	Preserve the existing exported type or constant
 BNCompress	EXPORT CONST LIMIT_EXCEEDED AS INTEGER = 7	bnstandardlibs	declaration	Preserve the existing exported type or constant
@@ -50,6 +51,7 @@ BNCrypto	EXPORT CLASS PublicKey EXTENDS HOST.NativeHandle	bnstandardlibs	declara
 BNCrypto	EXPORT CLASS Secret EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field
 BNCrypto	EXPORT CLASS SecretKey EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field
 BNCrypto	EXPORT CONST AUTHENTICATION_FAILED AS INTEGER = 2	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	EXPORT CONST INTERNAL_ERROR AS INTEGER = 10	bnstandardlibs	declaration	Preserve the existing exported type or constant
 BNCrypto	EXPORT CONST INVALID_ARGUMENT AS INTEGER = 1	bnstandardlibs	declaration	Preserve the existing exported type or constant
 BNCrypto	EXPORT CONST IO_ERROR AS INTEGER = 8	bnstandardlibs	declaration	Preserve the existing exported type or constant
 BNCrypto	EXPORT CONST LEGACY_DISABLED AS INTEGER = 5	bnstandardlibs	declaration	Preserve the existing exported type or constant

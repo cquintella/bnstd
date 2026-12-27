@@ -18,9 +18,9 @@ stop	MacStream.Finish
 stop	MacStream.Verify
 stop	Bytes.CONSTRUCTOR
 stop	Bytes.Length
-stop	Bytes.ToHex
-stop	Bytes.ToBase64
-stop	Bytes.ToBase64Url
+stop	Bytes.ToHex	ALLOCATION_TOO_LARGE
+stop	Bytes.ToBase64	ALLOCATION_TOO_LARGE
+stop	Bytes.ToBase64Url	ALLOCATION_TOO_LARGE
 stop	Bytes.ConstantTimeEquals
 stop	Secret.CONSTRUCTOR
 stop	Secret.Length
@@ -30,17 +30,17 @@ stop	Key.CONSTRUCTOR
 stop	Key.Algorithm
 stop	Key.Length
 stop	SecretKey.CONSTRUCTOR
-stop	SecretKey.Id
+stop	SecretKey.Id	ALLOCATION_TOO_LARGE
 stop	SecretKey.Bits
 stop	SecretKey.Length
-stop	SecretKey.Purpose
-stop	SecretKey.Algorithm
+stop	SecretKey.Purpose	ALLOCATION_TOO_LARGE
+stop	SecretKey.Algorithm	ALLOCATION_TOO_LARGE
 stop	SecretKey.ExportSecret
 stop	PublicKey.CONSTRUCTOR
-stop	PublicKey.Id
+stop	PublicKey.Id	ALLOCATION_TOO_LARGE
 stop	PublicKey.Algorithm
 stop	PrivateKey.CONSTRUCTOR
-stop	PrivateKey.Id
+stop	PrivateKey.Id	ALLOCATION_TOO_LARGE
 stop	PrivateKey.Algorithm
 stop	PrivateKey.PublicKey
 stop	Checksum.Crc32
@@ -48,17 +48,17 @@ stop	Checksum.Crc32c
 stop	Checksum.Adler32
 stop	Checksum.XxHash64
 stop	Checksum.VerifyFileChecksum
-stop	RandomUuidV4
-stop	UuidV7
-stop	SHA256
-stop	SHA512
+stop	RandomUuidV4	ALLOCATION_TOO_LARGE
+stop	UuidV7	ALLOCATION_TOO_LARGE
+stop	SHA256	ALLOCATION_TOO_LARGE
+stop	SHA512	ALLOCATION_TOO_LARGE
 stop	Hash
-stop	HashText
+stop	HashText	ALLOCATION_TOO_LARGE
 stop	FromText
-stop	ToBase64
-stop	ToBase64Url
+stop	ToBase64	ALLOCATION_TOO_LARGE
+stop	ToBase64Url	ALLOCATION_TOO_LARGE
 stop	Concat
-stop	ToPem
+stop	ToPem	ALLOCATION_TOO_LARGE
 stop	NewSecret
 stop	SecretFromText
 stop	NewSecretKey
@@ -71,7 +71,7 @@ stop	ConstantTimeEquals
 stop	HmacSha256
 stop	VerifyHmacSha256
 stop	VerifyMac
-stop	HashPassword
+stop	HashPassword	ALLOCATION_TOO_LARGE
 stop	VerifyPassword
 stop	NeedsRehash
 stop	Verify

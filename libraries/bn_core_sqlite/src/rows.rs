@@ -64,6 +64,22 @@ pub struct QueryRows {
     pub columns: Vec<ResultColumn>,
 }
 
+impl QueryRows {
+    /// The bytes of the longest text of the result, column names included.
+    #[must_use]
+    pub fn longest_text(&self) -> usize {
+        let cell = |column: &ResultColumn| match &column.cells {
+            Cells::Text(values) => values.iter().flatten().map(String::len).max(),
+            Cells::Int64(_) | Cells::Float(_) => None,
+        };
+        self.columns
+            .iter()
+            .map(|column| column.name.len().max(cell(column).unwrap_or_default()))
+            .max()
+            .unwrap_or_default()
+    }
+}
+
 /// SQLite's type affinity of a declared type (datatype3.html, 3.1), the
 /// rules applied in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

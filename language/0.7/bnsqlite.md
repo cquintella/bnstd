@@ -120,6 +120,7 @@ all-`NULL` column, the `NUMERIC` row and the duplicate name: BDFL decision,
 
 An empty query result (zero matching rows) returns an empty `DataFrame` containing column headers, not an `Error`.
 A result of more rows than an `INTEGER` counts (2147483647) is `Sqlite.LIMIT_EXCEEDED` (BDFL decision, 2026-12-19).
+A text cell or a column name above 16 MiB (16777216 bytes), the most a `STRING` holds, makes `Query` return `Sqlite.LIMIT_EXCEEDED` with the message "The text result has N bytes; the limit is 16777216." (BDFL decision, 2026-12-26).
 
 ## Errors
 
@@ -140,6 +141,6 @@ Every `Error` returned by `BNSqlite` carries an `Operation` naming the function 
 | `Sqlite.TYPE_MISMATCH` | 11 | Value cannot be converted to the expected DataFrame column type. |
 | `Sqlite.MISUSE` | 12 | API misuse: `Exec` called with `SELECT`; `Query` called with non-row statement; `Commit`/`Rollback` without active transaction; nested transactions; a parameter position outside the statement or left unbound; two result columns with the same name. |
 | `Sqlite.CLOSED` | 13 | Operation attempted on a connection that has already been closed. |
-| `Sqlite.LIMIT_EXCEEDED` | 14 | SQL string length, parameter count, or column count exceeds safety thresholds. |
+| `Sqlite.LIMIT_EXCEEDED` | 14 | SQL string length, parameter count, column count, or the size of a text result exceeds its limit. |
 | `Sqlite.IO_FAILED` | 15 | Physical I/O failure, disk full, or unreachable storage device. |
 | `Sqlite.INTERNAL_ERROR` | 16 | Internal invariant or unexpected error from the SQLite C engine. |
