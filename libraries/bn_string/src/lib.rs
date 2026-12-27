@@ -18,9 +18,11 @@ use bn_provider_abi::host;
 pub use abi_types::{bn_ctx, bn_host_v1, bn_library_info, bn_report};
 
 pub use ffi::{
-    bn_string_native_to_number, bn_string_string_concat, bn_string_string_contains,
-    bn_string_string_destroy, bn_string_string_is_empty, bn_string_string_len,
-    bn_string_string_length, bn_string_string_native_char_at, bn_string_string_native_index_of,
+    bn_string_chunker_destroy, bn_string_chunker_native_has_next, bn_string_chunker_native_next,
+    bn_string_chunker_new, bn_string_chunker_position, bn_string_native_to_number,
+    bn_string_string_concat, bn_string_string_contains, bn_string_string_destroy,
+    bn_string_string_is_empty, bn_string_string_len, bn_string_string_length,
+    bn_string_string_native_char_at, bn_string_string_native_index_of,
     bn_string_string_native_to_number, bn_string_string_native_tokenizer, bn_string_string_new,
     bn_string_string_to_lower, bn_string_string_to_string, bn_string_string_to_upper,
     bn_string_string_trim, bn_string_to_lower, bn_string_to_upper, bn_string_tokenizer_destroy,

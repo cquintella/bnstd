@@ -12,7 +12,7 @@ Each library's API and behaviour are a versioned contract owned by this reposito
 
 `BNString` is the reference migrated standard library on the Basic Next 0.7 native library ABI (`binding 2`, `abi 0`, `HOST.NativeHandle`):
 
-- `modules/bn/BNString.bn` and `modules/bn/BNString.binding`: public Basic Next contract (`String`, `Tokenizer`, `ToNumber`) backed by bodyless native members and `ALLOCATION_TOO_LARGE` stop declarations.
+- `modules/bn/BNString.bn` and `modules/bn/BNString.binding`: public Basic Next contract (`String`, `Tokenizer`, `Chunker`, `ToNumber`) backed by bodyless native members and `ALLOCATION_TOO_LARGE` stop declarations.
 - `libraries/bn_core_string`: pure safe Rust core (`#![forbid(unsafe_code)]`, zero `basicnext` dependencies) implementing immutable UTF-8 strings, bounded 16 MiB operations, linear-time tokenization, and strict decimal literal parsing (`ToNumber` returning `INTEGER`, `INT64`, `FLOAT`, or `NA`).
 - `libraries/bn_string`: isolated `rlib` / `staticlib` / `cdylib` ABI-0 provider (`bn_string_library_info` + C ABI exports) with zero runtime dependencies on `basicnext/` and zero `bn_rt_*` symbols; every `STRING` allocation and ARC handle passes through `bn_host_v1`.
 

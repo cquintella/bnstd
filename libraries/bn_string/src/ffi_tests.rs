@@ -31,6 +31,8 @@ use super::{
     bn_string_tokenizer_native_next, bn_string_tokenizer_new, bn_string_tokenizer_reset,
 };
 
+#[path = "ffi_chunker_tests.rs"]
+mod chunker_member;
 #[path = "ffi_export_tests.rs"]
 mod exports;
 #[path = "ffi_tokenizer_tests.rs"]
@@ -53,6 +55,8 @@ macro_rules! answers {
 }
 
 answers! {
+    bn_string_chunker_native_has_next(handle: u64) -> i32;
+    bn_string_chunker_position(handle: u64) -> i64;
     bn_string_string_contains(handle: u64, needle: *const c_char) -> i32;
     bn_string_string_is_empty(handle: u64) -> i32;
     bn_string_string_len(handle: u64) -> i64;

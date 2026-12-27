@@ -25,6 +25,11 @@ pub struct StringLimitError {
     pub max: usize,
 }
 
+/// The white space of `BNString`: what `Trim` strips and what separates words.
+pub(crate) const fn is_trimmed(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\r')
+}
+
 /// Checks that `byte_len` fits within [`MAX_STRING_BYTES`].
 pub(crate) const fn check_byte_limit(byte_len: usize) -> Result<(), StringLimitError> {
     if byte_len > MAX_STRING_BYTES {
@@ -203,9 +208,7 @@ impl StringValue {
     /// stripped byte is a single ASCII scalar.
     #[must_use]
     pub fn trim_ascii(&self) -> Self {
-        let trimmed = self
-            .text
-            .trim_matches(|ch| matches!(ch, ' ' | '\t' | '\n' | '\r'));
+        let trimmed = self.text.trim_matches(is_trimmed);
         if trimmed.len() == self.text.len() {
             return self.clone();
         }

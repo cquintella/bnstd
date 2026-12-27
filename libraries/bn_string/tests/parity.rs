@@ -99,6 +99,10 @@ Tokens:
   [ bn ]
 After Reset first= hello
 empty sep -> NULL (ok)
+Pieces:
+   0 [One rule. ]
+   6 [le. Another rule. ]
+   20 [le. The end.]
 ";
     assert_three_way_parity("tour", &tour_source, expected);
 }

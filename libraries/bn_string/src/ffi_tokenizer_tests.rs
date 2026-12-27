@@ -44,7 +44,7 @@ fn str_token_1_failed_host_allocation_preserves_next_token() {
 
 /// A host with no memory for a text: `string_new` answers `HOST_ERR_OTHER`,
 /// as `bn_rt` does.
-extern "C" fn exhausted_string_new(
+pub(super) extern "C" fn exhausted_string_new(
     _: *mut c_void,
     _: *const u8,
     _: i64,
@@ -453,11 +453,11 @@ fn tokenizer_next_retry_exhaustion_stops_and_releases_strings() {
     assert_eq!(report_message(&retry_report), "LIBRARY_CONTRACT_BROKEN");
     assert_eq!(
         retry_state.allocations.load(Ordering::SeqCst),
-        super::super::TOKEN_COMMIT_RETRIES
+        super::super::COMMIT_RETRIES
     );
     assert_eq!(
         retry_state.releases.load(Ordering::SeqCst),
-        super::super::TOKEN_COMMIT_RETRIES,
+        super::super::COMMIT_RETRIES,
         "every uncommitted host string must be released on retry exhaustion"
     );
 }

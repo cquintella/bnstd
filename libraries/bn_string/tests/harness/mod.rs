@@ -71,7 +71,12 @@ static int32_t refuse(const bn_ctx *ctx) {
 
 /// The members of `bn_string`. A provider written in C refuses each one its
 /// source does not write.
-const MEMBER_EXPORTS: [&str; 22] = [
+const MEMBER_EXPORTS: [&str; 27] = [
+    "bn_string_chunker_destroy",
+    "bn_string_chunker_native_has_next",
+    "bn_string_chunker_native_next",
+    "bn_string_chunker_new",
+    "bn_string_chunker_position",
     "bn_string_native_to_number",
     "bn_string_string_new",
     "bn_string_string_len",

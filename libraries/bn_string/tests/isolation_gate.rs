@@ -45,6 +45,11 @@ const REQUIRED_EXPORTS: &[&str] = &[
     "bn_string_tokenizer_reset",
     "bn_string_tokenizer_native_has_next",
     "bn_string_tokenizer_native_next",
+    "bn_string_chunker_destroy",
+    "bn_string_chunker_new",
+    "bn_string_chunker_native_has_next",
+    "bn_string_chunker_native_next",
+    "bn_string_chunker_position",
 ];
 
 fn bnstd_root() -> PathBuf {

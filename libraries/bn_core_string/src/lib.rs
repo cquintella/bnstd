@@ -4,7 +4,7 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! Pure, safe Rust core for `BNString`: immutable string operations, linear
-//! tokenization, and strict decimal literal parsing (`ToNumber`).
+//! tokenization, pieces of a text that overlap, and strict decimal literal parsing (`ToNumber`).
 //!
 //! This crate intentionally has zero dependencies on `basicnext` so it can be
 //! audited and tested independently of any FFI or runtime layer.
@@ -13,11 +13,13 @@
 
 pub mod base64;
 mod case_mapping;
+mod chunker;
 mod number_parse;
 mod string_value;
 mod tokenizer;
 
 pub use case_mapping::{CaseMapping, MappedText};
+pub use chunker::{Chunk, ChunkSize, ChunkerState};
 pub use number_parse::{ParsedNumber, parse_number};
 pub use string_value::{MAX_STRING_BYTES, StringLimitError, StringValue};
 pub use tokenizer::{TokenPreview, TokenizerState};

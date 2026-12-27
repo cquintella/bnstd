@@ -829,6 +829,9 @@ BNString	PUBLIC FUNCTION ToUpper() AS String	bnstandardlibs	native-current	ABI 0
 BNString	PUBLIC FUNCTION Tokenizer(sep AS STRING) AS Tokenizer OR NULL	bnstandardlibs	BN	BN body backed by the native ABI 0 provider
 BNString	PUBLIC FUNCTION Trim() AS String	bnstandardlibs	native-current	ABI 0 member in bn_string
 BNString	PUBLIC STATIC FUNCTION New(text AS STRING, sep AS STRING) AS Tokenizer OR NULL	bnstandardlibs	BN	BN body backed by the native ABI 0 provider
+BNString	EXPORT CLASS Chunker EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field
+BNString	PUBLIC FUNCTION Position() AS INTEGER	bnstandardlibs	native-current	ABI 0 method in bn_string
+BNString	PUBLIC STATIC FUNCTION New(text AS STRING, size AS INTEGER, overlap AS INTEGER) AS Chunker OR NULL	bnstandardlibs	BN	BN body backed by the native ABI 0 provider
 BNWeb	EXPORT CLASS Client EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field
 BNWeb	EXPORT CLASS ClientReply EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field
 BNWeb	EXPORT CLASS CookieJar EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field

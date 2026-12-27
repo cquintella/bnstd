@@ -64,6 +64,34 @@ EXPORT CLASS Tokenizer EXTENDS HOST.NativeHandle
     END FUNCTION
 END CLASS
 
+// Pieces of a text that overlap, cut at the end of a paragraph, a sentence or a
+// word when there is one.
+EXPORT CLASS Chunker EXTENDS HOST.NativeHandle
+    PRIVATE FUNCTION CONSTRUCTOR(text AS STRING, size AS INTEGER, overlap AS INTEGER)
+
+    // Sizes that give no piece, or never pass the overlap -> NULL.
+    PUBLIC STATIC FUNCTION New(text AS STRING, size AS INTEGER, overlap AS INTEGER) AS Chunker OR NULL
+        IF size < 1 OR overlap < 0 OR overlap >= size THEN
+            RETURN NULL
+        END IF
+        RETURN NEW Chunker(text, size, overlap)
+    END FUNCTION
+
+    PRIVATE FUNCTION NativeHasNext() AS BOOLEAN
+    PRIVATE FUNCTION NativeNext() AS STRING
+
+    // The end is tested first, so a failure of NativeNext is never EOF.
+    PUBLIC FUNCTION Next() AS STRING OR EOF
+        IF SELF.NativeHasNext() THEN
+            RETURN SELF.NativeNext()
+        END IF
+        RETURN EOF
+    END FUNCTION
+
+    // First character of the last piece; 0 before the first Next.
+    PUBLIC FUNCTION Position() AS INTEGER
+END CLASS
+
 EXPORT CLASS String EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR(s AS STRING)
     PUBLIC FUNCTION Len() AS INTEGER

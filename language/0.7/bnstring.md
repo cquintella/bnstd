@@ -79,6 +79,7 @@ when leading/trailing whitespace should be ignored):
 | --- | --- |
 | `S.String` | ARC-managed native handle (`EXTENDS HOST.NativeHandle`) over an immutable UTF-8 string |
 | `S.Tokenizer` | ARC-managed native handle (`EXTENDS HOST.NativeHandle`) iterating over separator-delimited fields (`Next` → `STRING OR EOF`) |
+| `S.Chunker` | ARC-managed native handle (`EXTENDS HOST.NativeHandle`) that cuts a text into pieces that overlap (`Next` → `STRING OR EOF`) (BDFL decision, 2026-12-26) |
 
 ## `S.String` methods
 
@@ -108,6 +109,46 @@ when leading/trailing whitespace should be ignored):
 | `Reset() AS VOID` | Rewind |
 
 Preferred over Split→`STRING[]`.
+
+## `S.Chunker`
+
+A search over documents works on pieces of a text, not on the whole text. A
+`Chunker` gives them in order (BDFL decision, 2026-12-26):
+
+```basic
+LET pieces AS S.Chunker OR NULL = S.Chunker.New("One. Two. Three.", 10, 0)
+IF pieces IS S.Chunker THEN
+    PRINT pieces.Next()        // "One. Two. "
+    PRINT pieces.Next()        // "Three."
+END IF
+```
+
+| API | Meaning |
+| --- | --- |
+| `Chunker.New(text AS STRING, size AS INTEGER, overlap AS INTEGER) AS Chunker OR NULL` | `size < 1`, `overlap < 0` or `overlap >= size` → `NULL` |
+| `Next() AS STRING OR EOF` | Next piece, then `EOF`; an empty text yields `EOF` immediately |
+| `Position() AS INTEGER` | 0-based index, in `text`, of the first character of the last piece; `0` before the first `Next`, and unchanged by `EOF` |
+
+A character is a Unicode scalar value, as in `LEN`. The rules of a piece:
+
+- It has from 1 to `size` characters, and never part of a character.
+- Each piece after the first begins with the last `overlap` characters of the
+  one before it. Without them, the pieces joined are `text` exactly: no
+  character is trimmed or changed.
+- When the rest of the text fits in `size`, it is the last piece.
+- Otherwise the piece ends at the last paragraph end inside its `size`
+  characters; with none, at the last sentence end; with none, after the last
+  white space; with none, after `size` characters.
+- An end that leaves nothing after the overlap does not count: each piece has at
+  least one character the pieces before it do not have.
+
+White space is what `Trim` strips: space, tab, LF and CR. A paragraph ends after
+the second of two line ends in a row (LF or CR LF). A sentence ends after the
+white space that follows `.`, `!`, `?` or `…`; an abbreviation such as `Dr. `
+ends one too.
+
+If the host refuses the text of a piece, `Next` stops the program with
+`ALLOCATION_TOO_LARGE` and the next `Next` gives that piece, as in `Tokenizer`.
 
 ## Tour
 

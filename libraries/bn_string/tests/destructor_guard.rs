@@ -18,10 +18,10 @@ use std::ffi::c_void;
 use std::fs;
 use std::path::Path;
 use std::ptr;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
-use bn_core_string::{StringValue, TokenizerState};
-use bn_string::{bn_string_string_destroy, bn_string_tokenizer_destroy};
+use bn_core_string::{ChunkSize, ChunkerState, StringValue, TokenizerState};
+use bn_string::{bn_string_chunker_destroy, bn_string_string_destroy, bn_string_tokenizer_destroy};
 
 thread_local! {
     /// Blocks this thread holds: allocated and not freed.
@@ -78,12 +78,18 @@ fn destructor_guard_frees_each_payload_once() {
         || TokenizerState::new("a,b", ",").ok().map(Mutex::new),
         bn_string_tokenizer_destroy,
     );
+    let chunker = || ChunkerState::new(Arc::from("ação"), ChunkSize::new(2, 1)?).ok();
+    assert_frees_once(|| chunker().map(Mutex::new), bn_string_chunker_destroy);
 }
 
 #[test]
 fn destructor_guard_ignores_what_is_no_payload() {
     let before = live_blocks();
-    for destroy in [bn_string_string_destroy, bn_string_tokenizer_destroy] {
+    for destroy in [
+        bn_string_string_destroy,
+        bn_string_tokenizer_destroy,
+        bn_string_chunker_destroy,
+    ] {
         destroy(ptr::null_mut());
         destroy(ptr::without_provenance_mut(1));
     }

@@ -27,3 +27,7 @@ stop	NativeToNumber	ALLOCATION_TOO_LARGE
 stop	String.NativeToNumber
 stop	Tokenizer.Reset
 stop	Tokenizer.NativeHasNext
+stop	Chunker.CONSTRUCTOR	ALLOCATION_TOO_LARGE
+stop	Chunker.NativeNext	ALLOCATION_TOO_LARGE
+stop	Chunker.NativeHasNext
+stop	Chunker.Position

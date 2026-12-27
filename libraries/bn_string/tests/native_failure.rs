@@ -24,11 +24,13 @@ use harness::{
     ScratchDir, assert_three_way_parity, build_c_provider, ensure_bn_string_built, three_modes,
 };
 
-/// A `String` of one character and a `Tokenizer` with a field left, whose
+/// A `String` of one character and a `Tokenizer` and a `Chunker` with a part
+/// left, whose
 /// text the host refuses to hold.
 const REFUSING_PROVIDER: &str = r#"
 BN_EXPORT void bn_string_string_destroy(void *value) { (void)value; }
 BN_EXPORT void bn_string_tokenizer_destroy(void *value) { (void)value; }
+BN_EXPORT void bn_string_chunker_destroy(void *value) { (void)value; }
 
 BN_EXPORT int32_t bn_string_string_new(const bn_ctx *ctx, const char *text, uint64_t *out) {
     (void)text;
@@ -63,6 +65,25 @@ BN_EXPORT int32_t bn_string_tokenizer_native_has_next(
     return 0;
 }
 
+BN_EXPORT int32_t bn_string_chunker_new(
+    const bn_ctx *ctx, const char *text, int32_t size, int32_t overlap, uint64_t *out
+) {
+    (void)text;
+    (void)size;
+    (void)overlap;
+    *out = ctx->host->arc_register(
+        ctx->host_context, "BNString.Chunker", &payload, bn_string_chunker_destroy);
+    return 0;
+}
+
+BN_EXPORT int32_t bn_string_chunker_native_has_next(
+    const bn_ctx *ctx, uint64_t handle, int32_t *out
+) {
+    (void)ctx;
+    (void)handle;
+    *out = 1;
+    return 0;
+}
 "#;
 
 /// Every mode prints `before`, then stops with `diagnostic` at the call of the
@@ -123,6 +144,27 @@ fn native_failure_stops_char_at_and_next() {
         let outputs = three_modes(&directory, &program(object, call), &provider);
         assert_stops(&outputs, call, "ALLOCATION_TOO_LARGE", &[member]);
     }
+}
+
+/// `Next` of a `Chunker`, whose `New` may give `NULL`, in line 6 as the others.
+#[test]
+fn native_failure_stops_the_next_of_a_chunker() {
+    let program = "\
+IMPORT BNString AS S
+FUNCTION Start() AS VOID
+    LET value AS S.Chunker OR NULL = S.Chunker.New(\"a\", 1, 0)
+    PRINT \"before\"
+    IF value IS S.Chunker THEN
+        PRINT value.Next()
+    END IF
+    PRINT \"after\"
+END FUNCTION
+";
+    let directory = ScratchDir::new("native-failure-chunker");
+    let provider = build_c_provider(directory.path(), REFUSING_PROVIDER);
+    let outputs = three_modes(&directory, program, &provider);
+    let member = "BNString.Chunker.Next";
+    assert_stops(&outputs, member, "ALLOCATION_TOO_LARGE", &[member]);
 }
 
 #[test]

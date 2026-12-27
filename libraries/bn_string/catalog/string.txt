@@ -4,3 +4,4 @@
 # Names and messages of the library boundary.
 class.string = BNString.String
 class.tokenizer = BNString.Tokenizer
+class.chunker = BNString.Chunker

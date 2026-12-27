@@ -258,8 +258,9 @@ const GOOD_TEXTS: &[&[&str]] = &[
     &[ANSWERING_URL],
     &["a", "a, b"],
 ];
-/// The good whole numbers of a call: counts, places, sizes of keys and salts.
-const GOOD_INTEGERS: &[i64] = &[32, 1, 0, 2, 16, 200];
+/// The good whole numbers of a call: counts, places, sizes of keys and salts, in
+/// the order of its parameters; the last one serves the rest.
+const GOOD_INTEGERS: &[&[i64]] = &[&[32], &[1], &[0], &[2], &[16], &[200], &[2, 1]];
 
 /// The classes no member makes a live value of from these arguments: a `Handle`
 /// is a pointer some C function returned.
@@ -273,12 +274,12 @@ const PREFERRED_MAKERS: &[(&str, &str)] = &[("BNCrypto", "RandomBytes")];
 #[derive(Clone, Copy)]
 struct Good {
     texts: &'static [&'static str],
-    integer: i64,
+    integers: &'static [i64],
 }
 
 const FIRST_GOOD: Good = Good {
     texts: GOOD_TEXTS[0],
-    integer: GOOD_INTEGERS[0],
+    integers: GOOD_INTEGERS[0],
 };
 
 /// Every member, and the one that makes a live value of each class.
@@ -361,8 +362,7 @@ impl Surface {
         };
         texts
             .iter()
-            .flat_map(|texts| integers.iter().map(|integer| (*texts, *integer)))
-            .map(|(texts, integer)| Good { texts, integer })
+            .flat_map(|texts| integers.iter().map(|integers| Good { texts, integers }))
             .find(|good| {
                 let (status, slots) = self.call_with(member, *good, None);
                 let succeeded = matches!(status, Some(BN_OK) | None);
@@ -464,6 +464,8 @@ impl Surface {
             .expect("a listener");
         let last_text = good.texts[good.texts.len() - 1];
         let mut good_texts = good.texts.iter().chain(std::iter::repeat(&last_text));
+        let last_integer = good.integers[good.integers.len() - 1];
+        let mut good_integers = good.integers.iter().chain(std::iter::repeat(&last_integer));
         let mut texts = Texts::default();
         // A region: the id of the object that keeps it, then its elements.
         let mut region = [0_u64; 1 + ELEMENTS];
@@ -509,7 +511,7 @@ impl Surface {
                         text => text.as_bytes(),
                     }),
                 },
-                Kind::Int32 | Kind::Int64 => number(good.integer),
+                Kind::Int32 | Kind::Int64 => number(*good_integers.next().unwrap_or(&last_integer)),
                 Kind::Length => number(1),
                 Kind::ElementCode => number(code),
                 Kind::Float => Argument::Float(match changed {
