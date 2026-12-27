@@ -29,7 +29,7 @@ fn migrated_web_execution_tests_match_the_ledger() {
         .lines()
         .filter_map(|line| line.strip_suffix(": test"))
         .filter(|name| name.starts_with("bn_web::"))
-        .map(|name| format!("bnstandardlibs::test/web_execute::{name}"))
+        .map(|name| format!("bnstd::test/web_execute::{name}"))
         .collect();
     assert!(!expected.is_empty());
     assert_eq!(observed, expected, "Web execution test identity drift");

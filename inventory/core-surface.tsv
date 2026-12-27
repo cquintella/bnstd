@@ -9,6 +9,7 @@ distribution	bn_lsp	the language server of bni-stdlib
 path	Cargo.toml	the version and the crates of the core
 path	crates/bn_core_text	the manifest line a test expects
 path	crates/bn_dap/tests/support/dap_client.rs	the DAP client the debugger tests share
+path	crates/bn_ir/src/binding_tests.rs	a test that its samples name no library
 path	language/0.7/bnweb.md	a test that the core does not carry it
 path	modules/bn	a test that the core carries no module of a library
 path	modules/bn/BNString.bn	a test that the core does not carry it
