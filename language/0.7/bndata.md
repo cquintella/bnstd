@@ -235,12 +235,14 @@ columns it had:
 - an `Error` of the model comes back as the model gave it;
 - a name already in use, a `Size()` below 1, a vector of zeros, and a value that
   is `NAN`, `INF` or rounds outside `FLOAT32` are `Data.INVALID_ARGUMENT`, and so
-  is a model that adds or removes texts of `table`;
+  is a model that changes the texts of `table`: one more, one less, another text,
+  or the column renamed or converted;
 - a missing column is `Data.NOT_FOUND`, and one that is not `STRING` is
   `Data.TYPE_MISMATCH`;
 - a `Size()` for which 32 vectors pass the largest region is
-  `Data.ALLOCATION_TOO_LARGE`. A region the host cannot allocate stops the
-  program, as any `NEW` does.
+  `Data.ALLOCATION_TOO_LARGE`, and so is a name of the model that takes more than
+  268,435,456 bytes in the rows that have a text, the limit of `Chunks`. A region
+  the host cannot allocate stops the program, as any `NEW` does.
 
 ## The nearest rows
 
@@ -384,4 +386,4 @@ Every function and method in `BNData` that returns `T OR Error` yields an
 | `Data.OUT_OF_RANGE` | 4 | A row or column index outside the frame |
 | `Data.IO_FAILED` | 5 | Reading or writing the CSV file failed (the FS `Error` keeps its own code in `Cause`) |
 | `Data.INVALID_FORMAT` | 6 | Ragged rows or unparsable CSV |
-| `Data.ALLOCATION_TOO_LARGE` | 7 | A column statistic whose working copy cannot be allocated ("Statistics on a column"); a table of `Chunks` above its limits ("Pieces of a text"); vectors that cannot be allocated |
+| `Data.ALLOCATION_TOO_LARGE` | 7 | A column statistic whose working copy cannot be allocated ("Statistics on a column"); a table of `Chunks` above its limits ("Pieces of a text"); vectors that cannot be allocated; a name of the model above its limit ("Vectors of texts") |

@@ -15,7 +15,7 @@ use crate::StoredValue;
 use crate::data_error::DataFailure;
 
 /// The most bytes the `source` and `text` cells hold together.
-const MAX_CHUNK_BYTES: usize = 16 * MAX_STRING_BYTES;
+pub(super) const MAX_CHUNK_BYTES: usize = 16 * MAX_STRING_BYTES;
 
 const COLUMNS: [&str; 3] = ["source", "position", "text"];
 

@@ -7,6 +7,9 @@
 //! rows"). BN calls the model, a batch at a time; this module checks what the
 //! model wrote and builds the columns, so the table changes once, at the end.
 
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+
+use super::chunks::MAX_CHUNK_BYTES;
 use super::vectors::{vector_cells, vector_size};
 use super::{
     DataFrameColumn, DataFrameResource, check_new_column, find_column, find_single_values,
@@ -47,8 +50,22 @@ fn text_rows(table: &Frame, text_column: &str) -> Result<Vec<usize>, DataFailure
     Ok(rows)
 }
 
+/// A number that tells the texts of `text_column` and their rows from any other
+/// ones: the model may change the table between two calls.
+fn text_mark(table: &Frame, text_column: &str) -> Result<i64, DataFailure> {
+    let cells = &find_single_values(table, text_column)?.values;
+    let mut mark = DefaultHasher::new();
+    for row in text_rows(table, text_column)? {
+        if let Some(StoredValue::String(text)) = cells.get(row) {
+            (row, text).hash(&mut mark);
+        }
+    }
+    Ok(mark.finish().cast_signed())
+}
+
 /// The vectors of an `Embed` under way: a frame with one vector column without
-/// rows. It checks all that does not depend on what the model writes.
+/// rows, and the mark of the texts. It checks all that does not depend on what
+/// the model writes.
 ///
 /// # Errors
 ///
@@ -60,7 +77,7 @@ pub fn start_embedding(
     vector_column: &str,
     (size, batch): (i32, i32),
 ) -> Result<Frame, DataFailure> {
-    text_rows(table, text_column)?;
+    let mark = text_mark(table, text_column)?;
     let rows = find_column(table, text_column)?.values.len();
     check_new_column(table, vector_column, rows)?;
     check_new_column(table, &model_column(vector_column), rows)?;
@@ -72,18 +89,39 @@ pub fn start_embedding(
         return Err(DataFailure::VectorsTooLarge(vector_column.to_owned()));
     }
     Ok(DataFrameResource {
-        columns: vec![DataFrameColumn {
-            name: vector_column.to_owned(),
-            vector_size: Some(width),
-            values: Vec::new(),
-        }],
+        columns: vec![
+            DataFrameColumn {
+                name: vector_column.to_owned(),
+                vector_size: Some(width),
+                values: Vec::new(),
+            },
+            DataFrameColumn {
+                name: text_column.to_owned(),
+                vector_size: None,
+                values: vec![StoredValue::Integer(mark)],
+            },
+        ],
     })
 }
 
-/// The one column of the frame `start_embedding` made.
+/// Whether the texts of `table` are the ones `start_embedding` saw.
+///
+/// # Errors
+///
+/// `TableChanged` when they are not, or cannot be read any more.
+pub fn check_texts(work: &Frame, table: &Frame, text_column: &str) -> Result<(), DataFailure> {
+    pending(work)?;
+    let seen = work.columns.last().and_then(|marks| marks.values.first());
+    match (text_mark(table, text_column), seen) {
+        (Ok(now), Some(StoredValue::Integer(seen))) if now == *seen => Ok(()),
+        _ => Err(DataFailure::TableChanged),
+    }
+}
+
+/// The vector column of the frame `start_embedding` made.
 fn pending(work: &Frame) -> Result<(&DataFrameColumn<StoredValue>, usize), DataFailure> {
     match work.columns.as_slice() {
-        [column] => Ok((
+        [column, _] => Ok((
             column,
             column.vector_size.ok_or(DataFailure::InvalidHandle)?,
         )),
@@ -141,13 +179,10 @@ pub fn embedded_cells(
 /// `InvalidHandle` for a frame `start_embedding` did not make.
 pub fn extend_embedding(work: &mut Frame, cells: Vec<StoredValue>) -> Result<(), DataFailure> {
     pending(work)?;
-    for column in &mut work.columns {
-        let too_large = |_| DataFailure::VectorsTooLarge(column.name.clone());
-        column.values.try_reserve(cells.len()).map_err(too_large)?;
-    }
-    if let [column] = work.columns.as_mut_slice() {
-        column.values.extend(cells);
-    }
+    let column = (work.columns.first_mut()).ok_or(DataFailure::InvalidHandle)?;
+    let too_large = |_| DataFailure::VectorsTooLarge(column.name.clone());
+    column.values.try_reserve(cells.len()).map_err(too_large)?;
+    column.values.extend(cells);
     Ok(())
 }
 
@@ -156,19 +191,21 @@ pub fn extend_embedding(work: &mut Frame, cells: Vec<StoredValue>) -> Result<(),
 ///
 /// # Errors
 ///
-/// `TableChanged` when the table no longer has as many texts as there are
-/// vectors, because the model changed it.
+/// `TableChanged` when the model changed the texts, `InvalidHandle` when a text
+/// has no vector yet, and `ModelNameTooLong` past the bytes of `MAX_CHUNK_BYTES`.
 pub fn embedded_columns(
     work: &Frame,
     table: &Frame,
     text_column: &str,
     model: &str,
 ) -> Result<[DataFrameColumn<StoredValue>; 2], DataFailure> {
+    check_texts(work, table, text_column)?;
     let (vectors, _) = pending(work)?;
     let rows = text_rows(table, text_column)?;
     if rows.len() != vectors.values.len() {
-        return Err(DataFailure::TableChanged);
+        return Err(DataFailure::InvalidHandle);
     }
+    check_model_name(model, rows.len())?;
     let count = find_column(table, text_column)?.values.len();
     let too_large = |_| DataFailure::VectorsTooLarge(vectors.name.clone());
     let column = |name, vector_size| -> Result<_, DataFailure> {
@@ -185,9 +222,22 @@ pub fn embedded_columns(
     let mut models = column(model_column(&vectors.name), None)?;
     for (row, vector) in rows.into_iter().zip(&vectors.values) {
         cells.values[row] = vector.clone();
-        models.values[row] = StoredValue::String(model.as_bytes().to_vec());
+        let mut name = Vec::new();
+        name.try_reserve_exact(model.len()).map_err(too_large)?;
+        name.extend_from_slice(model.as_bytes());
+        models.values[row] = StoredValue::String(name);
     }
     Ok([cells, models])
+}
+
+/// Refuses a name of the model that takes too much memory in `rows` cells.
+const fn check_model_name(model: &str, rows: usize) -> Result<(), DataFailure> {
+    match model.len().checked_mul(rows) {
+        Some(bytes) if bytes <= MAX_CHUNK_BYTES => Ok(()),
+        _ => Err(DataFailure::ModelNameTooLong {
+            bytes: MAX_CHUNK_BYTES,
+        }),
+    }
 }
 
 /// Adds `columns` to `table`, all or none.
@@ -295,4 +345,21 @@ pub fn nearest_rows(
             .collect(),
     });
     Ok(DataFrameResource { columns })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DataFailure, MAX_CHUNK_BYTES, check_model_name};
+
+    #[test]
+    fn the_name_of_the_model_fills_the_bound_and_no_more() {
+        let name = "m".repeat(MAX_CHUNK_BYTES / 256);
+        let too_long = Err(DataFailure::ModelNameTooLong {
+            bytes: MAX_CHUNK_BYTES,
+        });
+        assert_eq!(check_model_name(&name, 256), Ok(()));
+        assert_eq!(check_model_name(&name, 257), too_long);
+        assert_eq!(check_model_name(&name, usize::MAX), too_long);
+        assert_eq!(check_model_name("", usize::MAX), Ok(()));
+    }
 }

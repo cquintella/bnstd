@@ -849,6 +849,17 @@ void_member!(
 );
 
 void_member!(
+    bn_data_native_embed_check(work: u64, table: u64, text_column: *const c_char),
+    txt::OP_EMBED,
+    |ctx| {
+        let column = text(ctx, text_column)?;
+        with_two_frames(ctx, work, table, |work, table| {
+            bn_core_data::check_texts(work, table, column)
+        })
+    }
+);
+
+void_member!(
     bn_data_native_embed_finish(
         work: u64, table: u64, text_column: *const c_char, model: *const c_char
     ),

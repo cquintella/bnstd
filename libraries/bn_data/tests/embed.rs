@@ -241,3 +241,42 @@ END FUNCTION
         "FALSE\n1 the table changed while its texts were embedded 1\n",
     );
 }
+
+/// The model gives every text one vector and does not look at them.
+#[test]
+fn a_model_that_does_not_read_the_texts_works() {
+    DATA.assert_three_way_parity(
+        "embed-constant",
+        r#"IMPORT BNData AS Data
+
+CLASS Constant IMPLEMENTS Data.Embedder
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+
+    PUBLIC FUNCTION Model() AS STRING
+        RETURN "constant"
+    END FUNCTION
+
+    PUBLIC FUNCTION Size() AS INTEGER
+        RETURN 2
+    END FUNCTION
+
+    PUBLIC FUNCTION Embed(texts AS STRING[], vectors AS POINTER TO FLOAT[]) AS VOID OR Error
+        FOR i AS INTEGER = 0 TO LEN(vectors) - 1
+            vectors[i] = 0.25
+        END FOR
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS VOID
+    LET table AS Data.DataFrame = NEW Data.DataFrame()
+    LET texts AS STRING[3] = ["one", "two", "three"]
+    PRINT table.AddStringColumn("text", texts) IS Error
+    PRINT Data.Embed(table, "text", "v", NEW Constant()) IS Error
+    LET one AS POINTER TO FLOAT[] = NEW FLOAT[2]
+    PRINT table.CopyVector(2, "v", one) IS Error, one[0], one[1]
+END FUNCTION
+"#,
+        "FALSE\nFALSE\nFALSE 0.25 0.25\n",
+    );
+}

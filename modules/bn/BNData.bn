@@ -132,6 +132,8 @@ CONST EMBED_BATCH AS INTEGER = 32
 // The vectors under way: a table with the vector column and no row.
 FUNCTION NativeEmbedStart(table AS DataFrame, textColumn AS STRING, vectorColumn AS STRING, size AS INTEGER, batch AS INTEGER) AS DataFrame OR Error
 FUNCTION NativeEmbedAdd(work AS DataFrame, table AS DataFrame, textColumn AS STRING, vectors AS FLOAT[]) AS VOID OR Error
+// An Error when the texts of the table are not the ones the work began with.
+FUNCTION NativeEmbedCheck(work AS DataFrame, table AS DataFrame, textColumn AS STRING) AS VOID OR Error
 FUNCTION NativeEmbedFinish(work AS DataFrame, table AS DataFrame, textColumn AS STRING, model AS STRING) AS VOID OR Error
 
 EXPORT FUNCTION Embed(table AS DataFrame, textColumn AS STRING, vectorColumn AS STRING, embedder AS Embedder) AS VOID OR Error
@@ -156,6 +158,11 @@ EXPORT FUNCTION Embed(table AS DataFrame, textColumn AS STRING, vectorColumn AS 
         WHILE found < count
             LET text AS STRING OR NA OR Error = table.GetString(row, textColumn)
             IF text IS Error THEN
+                // Past the last row, or no such column: the model did it.
+                LET same AS VOID OR Error = NativeEmbedCheck(work, table, textColumn)
+                IF same IS Error THEN
+                    RETURN same
+                END IF
                 RETURN text
             END IF
             IF text IS STRING THEN

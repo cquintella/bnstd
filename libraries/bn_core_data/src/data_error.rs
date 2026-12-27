@@ -94,6 +94,8 @@ pub enum DataFailure {
     ZeroVector { column: String, row: usize },
     /// The table changed while the model worked on its texts.
     TableChanged,
+    /// The name of the model takes more than `bytes` in all its rows.
+    ModelNameTooLong { bytes: usize },
     /// A number of rows below 1.
     InvalidLimit(i32),
     /// A query of another size than the vectors.
@@ -165,6 +167,7 @@ impl DataFailure {
 
             Self::AllocationTooLarge { .. }
             | Self::ChunksTooLarge { .. }
+            | Self::ModelNameTooLong { .. }
             | Self::VectorsTooLarge(_) => data::ALLOCATION_TOO_LARGE,
         }
     }
@@ -267,6 +270,9 @@ impl DataFailure {
                 crate::catalog::fill("vector.zero.message", &[("row", row), ("column", column)])
             }
             Self::TableChanged => crate::catalog::text("embed.changed.message").into(),
+            Self::ModelNameTooLong { bytes } => {
+                crate::catalog::fill("embed.name.message", &[("bytes", bytes)])
+            }
             Self::InvalidLimit(limit) => {
                 crate::catalog::fill("nearest.limit.message", &[("limit", limit)])
             }
@@ -378,6 +384,7 @@ impl DataFailure {
             Self::NotVectorColumn(_) => crate::catalog::text("column.not_vector.cause").into(),
             Self::ZeroVector { .. } => crate::catalog::text("vector.zero.cause").into(),
             Self::TableChanged => crate::catalog::text("embed.changed.cause").into(),
+            Self::ModelNameTooLong { .. } => crate::catalog::text("embed.name.cause").into(),
             Self::InvalidLimit(_) => crate::catalog::text("nearest.limit.cause").into(),
             Self::QueryLengthMismatch { .. } => crate::catalog::text("nearest.size.cause").into(),
             Self::InvalidQuery => crate::catalog::text("nearest.query.cause").into(),
