@@ -41,6 +41,8 @@ pub(crate) fn render_value(value: &StoredValue) -> String {
         StoredValue::NotAvailable => "NA".into(),
         StoredValue::EndOfFile => "EOF".into(),
         StoredValue::Handle(v) => v.to_string(),
+        // A table with a vector column is refused before its cells are read.
+        StoredValue::Vector(_) => String::new(),
     }
 }
 
@@ -84,6 +86,8 @@ fn push_cell(output: &mut String, value: &StoredValue, separator: char) {
         StoredValue::Handle(v) => {
             write!(output, "{v}").ok();
         }
+        // Refused before, as in `render_value`.
+        StoredValue::Vector(_) => {}
     }
 }
 

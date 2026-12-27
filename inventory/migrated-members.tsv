@@ -264,6 +264,9 @@ BNData	PUBLIC FUNCTION Stdev(name AS STRING) AS FLOAT OR Error	bnstandardlibs	na
 BNData	PUBLIC FUNCTION Transpose() AS DataFrame OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNData	PUBLIC FUNCTION Variance(name AS STRING) AS FLOAT OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNData	PUBLIC FUNCTION ZScore(name AS STRING) AS DataFrame OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNData	PUBLIC FUNCTION CopyVector(row AS INTEGER, name AS STRING, dest AS POINTER TO FLOAT[]) AS VOID OR Error	bnstandardlibs	native-current	ABI 0 DataFrame member in bn_data
+BNData	PUBLIC FUNCTION VectorSize(name AS STRING) AS INTEGER OR Error	bnstandardlibs	native-current	ABI 0 DataFrame member in bn_data
+BNData	PUBLIC FUNCTION AddVectorColumn(name AS STRING, values AS FLOAT[], size AS INTEGER) AS VOID OR Error	bnstandardlibs	native-current	ABI 0 DataFrame member in bn_data
 BNDispatch	EXPORT CLASS Barrier EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field
 BNDispatch	EXPORT CLASS Group EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field
 BNDispatch	EXPORT CLASS Mutex EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field

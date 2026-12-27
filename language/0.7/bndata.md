@@ -160,6 +160,39 @@ those of `Chunker` for the same `text`, `size` and `overlap`, whose contract is
   `STRING`) is `Data.ALLOCATION_TOO_LARGE`. An `overlap` close to `size` repeats
   almost the whole text in each row and reaches it.
 
+## Vector columns
+
+A column may hold a vector in each row, for a search over texts or images
+(BDFL decision, 2026-12-26). Two rows of three values:
+
+```basic
+LET table AS Data.DataFrame = NEW Data.DataFrame()
+LET values AS FLOAT[6] = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
+LET added AS VOID OR Error = table.AddVectorColumn("v", values, 3)
+LET one AS POINTER TO FLOAT[] = NEW FLOAT[3]
+LET copied AS VOID OR Error = table.CopyVector(1, "v", one)
+```
+
+| Method | Meaning |
+| --- | --- |
+| `AddVectorColumn(name AS STRING, values AS FLOAT[], size AS INTEGER) AS VOID OR Error` | Append a column of vectors of `size`. `values` holds them one after the other, row by row, as the matrices of `BNMath`. |
+| `VectorSize(name AS STRING) AS INTEGER OR Error` | The size of the vectors of column `name`. |
+| `CopyVector(row AS INTEGER, name AS STRING, dest AS POINTER TO FLOAT[]) AS VOID OR Error` | Copy the vector at 0-based `row` into `dest`, whose `LEN` must be the size. |
+
+A value is kept as `FLOAT32`: it is rounded once, to the nearest, when it
+enters, and `CopyVector` gives the rounded value. A vector takes 4 bytes for
+each value and little more.
+
+- `size < 1`, a `LEN(values)` that is not rows times `size`, and a value that is
+  `NAN`, `INF` or rounds outside `FLOAT32` are `Data.INVALID_ARGUMENT`; so is a
+  `dest` of another length. The table, or `dest`, is unchanged.
+- `VectorSize` and `CopyVector` of a column that does not hold vectors, and
+  `CopyVector` of a row that is `NA`, are `Data.TYPE_MISMATCH`.
+- Vectors that cannot be allocated are `Data.ALLOCATION_TOO_LARGE`.
+
+The size belongs to the column: it stays when the table has no row, and when
+every row is `NA`.
+
 ## Column conversion
 
 These methods replace an existing **string** column in place. They do not
@@ -274,10 +307,10 @@ Every function and method in `BNData` that returns `T OR Error` yields an
 
 | Constant | Value | When |
 | --- | ---: | --- |
-| `Data.INVALID_ARGUMENT` | 1 | An invalid CSV separator; a `size` or `overlap` of `Chunks` outside its limits; a negative slice bound; a destination of another length; column length mismatch; row counts differ; duplicate column name or label |
+| `Data.INVALID_ARGUMENT` | 1 | An invalid CSV separator; a `size` or `overlap` of `Chunks` outside its limits; a vector size, length or value that "Vector columns" refuses; a negative slice bound; a destination of another length; column length mismatch; row counts differ; duplicate column name or label |
 | `Data.NOT_FOUND` | 2 | A column name that does not exist |
 | `Data.TYPE_MISMATCH` | 3 | A column of another type (or NA where none is allowed); a failed column conversion; column types differ |
 | `Data.OUT_OF_RANGE` | 4 | A row or column index outside the frame |
 | `Data.IO_FAILED` | 5 | Reading or writing the CSV file failed (the FS `Error` keeps its own code in `Cause`) |
 | `Data.INVALID_FORMAT` | 6 | Ragged rows or unparsable CSV |
-| `Data.ALLOCATION_TOO_LARGE` | 7 | A column statistic whose working copy cannot be allocated ("Statistics on a column"); a table of `Chunks` above its limits ("Pieces of a text") |
+| `Data.ALLOCATION_TOO_LARGE` | 7 | A column statistic whose working copy cannot be allocated ("Statistics on a column"); a table of `Chunks` above its limits ("Pieces of a text"); vectors that cannot be allocated |

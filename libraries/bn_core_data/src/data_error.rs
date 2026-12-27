@@ -68,6 +68,24 @@ pub enum DataFailure {
     UnterminatedQuotedField,
     /// Unparsable CSV / invalid format.
     InvalidFormat(String),
+    /// A vector size below 1.
+    InvalidVectorSize(i32),
+    /// A number of values that is not a whole number of vectors.
+    VectorLengthMismatch { size: usize, got: usize },
+    /// A value of a vector that is not a number or passes `FLOAT32`.
+    InvalidVectorValue {
+        column: String,
+        row: usize,
+        element: usize,
+    },
+    /// A copy of a vector to a destination of another length.
+    VectorDestinationMismatch { size: usize, got: usize },
+    /// A vector operation on a column of single values.
+    NotVectorColumn(String),
+    /// A copy of a vector that is `NA`.
+    MissingVector { column: String, row: i32 },
+    /// The values of a vector column could not be allocated.
+    VectorsTooLarge(String),
     /// A `size` or `overlap` that gives no pieces of a text.
     InvalidChunkSize { size: i32, overlap: i32 },
     /// The table of the pieces of a text passes its limits.
@@ -91,6 +109,10 @@ impl DataFailure {
             | Self::ColumnLayoutsDiffer
             | Self::DuplicateColumn(_)
             | Self::InvalidChunkSize { .. }
+            | Self::InvalidVectorSize(_)
+            | Self::VectorLengthMismatch { .. }
+            | Self::InvalidVectorValue { .. }
+            | Self::VectorDestinationMismatch { .. }
             | Self::EmptyNumericColumn => data::INVALID_ARGUMENT,
 
             Self::ColumnNotFound(_) | Self::KeyColumnNotFound { .. } => data::NOT_FOUND,
@@ -99,6 +121,8 @@ impl DataFailure {
             | Self::ConversionFailed { .. }
             | Self::ColumnTypesDiffer { .. }
             | Self::ContainsNa(_)
+            | Self::NotVectorColumn(_)
+            | Self::MissingVector { .. }
             | Self::NonNumericColumn(_) => data::TYPE_MISMATCH,
 
             Self::RowIndexOutOfRange { .. }
@@ -111,9 +135,9 @@ impl DataFailure {
                 data::INVALID_FORMAT
             }
 
-            Self::AllocationTooLarge { .. } | Self::ChunksTooLarge { .. } => {
-                data::ALLOCATION_TOO_LARGE
-            }
+            Self::AllocationTooLarge { .. }
+            | Self::ChunksTooLarge { .. }
+            | Self::VectorsTooLarge(_) => data::ALLOCATION_TOO_LARGE,
         }
     }
 
@@ -190,6 +214,34 @@ impl DataFailure {
             }
             Self::UnterminatedQuotedField => "unterminated quoted field in CSV".into(),
             Self::InvalidFormat(reason) => format!("invalid CSV format: {reason}"),
+            Self::InvalidVectorSize(size) => {
+                crate::catalog::fill("vector.size.message", &[("size", size)])
+            }
+            Self::VectorLengthMismatch { size, got } => {
+                crate::catalog::fill("vector.length.message", &[("got", got), ("size", size)])
+            }
+            Self::InvalidVectorValue {
+                column,
+                row,
+                element,
+            } => crate::catalog::fill(
+                "vector.value.message",
+                &[("element", element), ("row", row), ("column", column)],
+            ),
+            Self::VectorDestinationMismatch { size, got } => crate::catalog::fill(
+                "vector.destination.message",
+                &[("got", got), ("size", size)],
+            ),
+            Self::NotVectorColumn(name) => {
+                crate::catalog::fill("column.not_vector.message", &[("name", name)])
+            }
+            Self::MissingVector { column, row } => crate::catalog::fill(
+                "vector.missing.message",
+                &[("row", row), ("column", column)],
+            ),
+            Self::VectorsTooLarge(name) => {
+                crate::catalog::fill("vector.allocation.message", &[("name", name)])
+            }
             Self::InvalidChunkSize { size, overlap } => crate::catalog::fill(
                 "chunks.sizes.message",
                 &[("size", size), ("overlap", overlap)],
@@ -264,6 +316,15 @@ impl DataFailure {
             Self::UnterminatedQuotedField => {
                 "quoted fields in CSV must have a closing quote".into()
             }
+            Self::InvalidVectorSize(_) => crate::catalog::text("vector.size.cause").into(),
+            Self::VectorLengthMismatch { .. } => crate::catalog::text("vector.length.cause").into(),
+            Self::InvalidVectorValue { .. } => crate::catalog::text("vector.value.cause").into(),
+            Self::VectorDestinationMismatch { .. } => {
+                crate::catalog::text("vector.destination.cause").into()
+            }
+            Self::NotVectorColumn(_) => crate::catalog::text("column.not_vector.cause").into(),
+            Self::MissingVector { .. } => crate::catalog::text("vector.missing.cause").into(),
+            Self::VectorsTooLarge(_) => crate::catalog::text("vector.allocation.cause").into(),
             Self::InvalidChunkSize { .. } => crate::catalog::text("chunks.sizes.cause").into(),
             Self::ChunksTooLarge { cells, bytes } => {
                 crate::catalog::fill("chunks.limit.cause", &[("cells", cells), ("bytes", bytes)])

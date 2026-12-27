@@ -215,6 +215,30 @@ void_member!(
     }
 );
 
+void_member!(
+    bn_data_data_frame_add_vector_column(
+        frame: u64, name: *const c_char, ptr: *const u8, len: i32, element: i32, size: i32
+    ),
+    op!("AddVectorColumn"),
+    |ctx| {
+        let name = text(ctx, name)?;
+        with_frame_mut(ctx, frame, |target| {
+            let add = |typed: Typed<'_>| match typed {
+                Typed::Float32(values) => {
+                    bn_core_data::add_vector_column(target, name, values.map(f64::from), size)
+                }
+                Typed::Float64(values) => {
+                    bn_core_data::add_vector_column(target, name, values, size)
+                }
+                _ => Err(DataFailure::InvalidHandle),
+            };
+            // SAFETY: the host passes a readable vector for this call.
+            #[allow(unsafe_code, reason = "C ABI: reads a host vector for one call")]
+            unsafe { with_elements(ptr, len, element, add) }.ok_or(DataFailure::InvalidHandle)?
+        })
+    }
+);
+
 member!(
     bn_data_data_frame_column_name(frame: u64, index: i32) -> *mut c_char,
     op!("ColumnName"),
@@ -602,6 +626,39 @@ void_member!(
                             column: name.to_owned(),
                         }),
                     })
+                },
+            )
+        })
+    }
+);
+
+member!(
+    bn_data_data_frame_vector_size(frame: u64, name: *const c_char) -> i64,
+    op!("VectorSize"),
+    |ctx| {
+        let name = text(ctx, name)?;
+        with_frame(ctx, frame, |source| bn_core_data::vector_size(source, name).map(count))
+    }
+);
+
+void_member!(
+    bn_data_data_frame_copy_vector(
+        frame: u64, row: i32, name: *const c_char, ptr: *mut u8, len: i32, element: i32
+    ),
+    op!("CopyVector"),
+    |ctx| {
+        let name = text(ctx, name)?;
+        with_frame(ctx, frame, |source| {
+            let vector = bn_core_data::vector_at(source, name, row)?;
+            copy_out(
+                (ptr, len, element),
+                |target, index, value: f32| target.store_float(index, f64::from(value)),
+                |got| {
+                    if got == vector.len() {
+                        Ok(vector.to_vec())
+                    } else {
+                        Err(DataFailure::VectorDestinationMismatch { size: vector.len(), got })
+                    }
                 },
             )
         })

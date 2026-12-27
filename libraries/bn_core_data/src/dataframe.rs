@@ -8,6 +8,7 @@ mod checked;
 mod chunks;
 mod join;
 mod na;
+mod vectors;
 pub use checked::{frame_from_csv_rows, slice_dataframe};
 pub use chunks::chunk_text;
 pub use join::{DataFrameJoin, DataFrameJoinConfig, join_dataframes};
@@ -15,6 +16,7 @@ pub use na::{
     CellKind, FillCells, count_not_available, drop_not_available, fill_not_available,
     set_not_available,
 };
+pub use vectors::{VectorCell, add_vector_column, vector_at, vector_size};
 
 use crate::data_error::DataFailure;
 
@@ -46,6 +48,9 @@ pub struct DataFrameResource<T> {
 #[derive(Clone, Debug)]
 pub struct DataFrameColumn<T> {
     pub name: String,
+    /// The size of its vectors, for a column of vectors. It stays when no cell
+    /// holds one.
+    pub vector_size: Option<usize>,
     pub values: Vec<T>,
 }
 
@@ -178,6 +183,7 @@ pub fn select_dataframe<T: Clone>(
             let source = &frame.columns[*column];
             DataFrameColumn {
                 name: source.name.clone(),
+                vector_size: source.vector_size,
                 values: rows.iter().map(|row| source.values[*row].clone()).collect(),
             }
         })
@@ -233,6 +239,7 @@ pub fn transpose_dataframe<T: Clone>(
     let rows = source.first().map_or(0, |column| column.values.len());
     let mut columns = Vec::with_capacity(rows + 1);
     columns.push(DataFrameColumn {
+        vector_size: None,
         name: "Column".into(),
         values: source
             .iter()
@@ -241,6 +248,7 @@ pub fn transpose_dataframe<T: Clone>(
     });
     for row in 0..rows {
         columns.push(DataFrameColumn {
+            vector_size: None,
             name: format!("Row{row}"),
             values: source
                 .iter()
@@ -261,19 +269,43 @@ pub fn add_dataframe_column<T>(
     name: String,
     values: Vec<T>,
 ) -> Result<(), DataFailure> {
-    if frame.columns.iter().any(|column| column.name == name) {
-        return Err(DataFailure::DuplicateColumn(name));
-    }
-    if let Some(first) = frame.columns.first()
-        && first.values.len() != values.len()
-    {
-        return Err(DataFailure::ColumnLengthMismatch {
-            expected: first.values.len(),
-            got: values.len(),
-        });
-    }
-    frame.columns.push(DataFrameColumn { name, values });
+    check_new_column(frame, &name, values.len())?;
+    frame.columns.push(DataFrameColumn {
+        name,
+        vector_size: None,
+        values,
+    });
     Ok(())
+}
+
+/// Whether a column `name` of `rows` rows can join `frame`.
+fn check_new_column<T>(
+    frame: &DataFrameResource<T>,
+    name: &str,
+    rows: usize,
+) -> Result<(), DataFailure> {
+    if frame.columns.iter().any(|column| column.name == name) {
+        return Err(DataFailure::DuplicateColumn(name.to_owned()));
+    }
+    match frame.columns.first() {
+        Some(first) if first.values.len() != rows => Err(DataFailure::ColumnLengthMismatch {
+            expected: first.values.len(),
+            got: rows,
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// The column `name`.
+fn find_column<'a, T>(
+    frame: &'a DataFrameResource<T>,
+    name: &str,
+) -> Result<&'a DataFrameColumn<T>, DataFailure> {
+    frame
+        .columns
+        .iter()
+        .find(|column| column.name == name)
+        .ok_or_else(|| DataFailure::ColumnNotFound(name.to_owned()))
 }
 
 /// Returns the name of the column at the specified 0-based index.
@@ -411,6 +443,7 @@ pub fn zscore_column<T: Clone>(
     Ok(DataFrameResource {
         columns: vec![DataFrameColumn {
             name: column.name.clone(),
+            vector_size: column.vector_size,
             values,
         }],
     })
@@ -719,10 +752,12 @@ mod tests {
         let left = DataFrameResource {
             columns: vec![
                 DataFrameColumn {
+                    vector_size: None,
                     name: "id".into(),
                     values: vec![1, 2],
                 },
                 DataFrameColumn {
+                    vector_size: None,
                     name: "left".into(),
                     values: vec![10, 20],
                 },
@@ -731,10 +766,12 @@ mod tests {
         let right = DataFrameResource {
             columns: vec![
                 DataFrameColumn {
+                    vector_size: None,
                     name: "id".into(),
                     values: vec![2, 3],
                 },
                 DataFrameColumn {
+                    vector_size: None,
                     name: "right".into(),
                     values: vec![200, 300],
                 },
@@ -762,12 +799,14 @@ mod tests {
     fn appends_rows_and_columns_with_contract_checks() {
         let left = DataFrameResource {
             columns: vec![DataFrameColumn {
+                vector_size: None,
                 name: "id".into(),
                 values: vec![1, 2],
             }],
         };
         let right = DataFrameResource {
             columns: vec![DataFrameColumn {
+                vector_size: None,
                 name: "id".into(),
                 values: vec![3],
             }],
@@ -777,6 +816,7 @@ mod tests {
         assert_eq!(rows.columns[0].values, vec![1, 2, 3]);
         let extra = DataFrameResource {
             columns: vec![DataFrameColumn {
+                vector_size: None,
                 name: "name".into(),
                 values: vec![4, 5],
             }],
@@ -791,10 +831,12 @@ mod tests {
         let frame = DataFrameResource {
             columns: vec![
                 DataFrameColumn {
+                    vector_size: None,
                     name: "id".into(),
                     values: vec![1, 2],
                 },
                 DataFrameColumn {
+                    vector_size: None,
                     name: "score".into(),
                     values: vec![10, 20],
                 },
@@ -820,10 +862,12 @@ mod tests {
     fn detects_duplicate_column_names_in_runtime_schema() {
         let columns = vec![
             DataFrameColumn::<i32> {
+                vector_size: None,
                 name: "id".into(),
                 values: vec![1],
             },
             DataFrameColumn {
+                vector_size: None,
                 name: "id".into(),
                 values: vec![2],
             },
@@ -889,6 +933,7 @@ mod tests {
     fn a_column_statistic_without_allocation_failure_is_unchanged() {
         let frame = DataFrameResource {
             columns: vec![DataFrameColumn {
+                vector_size: None,
                 name: "x".into(),
                 values: vec![3.0_f64, 1.0, 2.0],
             }],

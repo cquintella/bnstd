@@ -29,6 +29,7 @@ pub fn frame_from_csv_rows<T>(
     }
     let columns = (0..width)
         .map(|index| DataFrameColumn {
+            vector_size: None,
             name: headers
                 .get(index)
                 .cloned()
@@ -96,6 +97,7 @@ pub fn slice_dataframe<T: Clone>(
             }
             columns.push(DataFrameColumn {
                 name: source.name.clone(),
+                vector_size: source.vector_size,
                 values,
             });
         }
@@ -111,6 +113,7 @@ mod tests {
     fn slice_extreme_counts_fail_before_allocating_and_valid_slices_own_values() {
         let mut frame = DataFrameResource {
             columns: vec![DataFrameColumn {
+                vector_size: None,
                 name: "x".into(),
                 values: vec![10, 20],
             }],

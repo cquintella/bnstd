@@ -123,6 +123,7 @@ fn allocate_join_columns<T>(
             .map_err(|_| join_allocation_error(&column.name))?;
         columns.push(DataFrameColumn {
             name: column.name.clone(),
+            vector_size: column.vector_size,
             values,
         });
     }
@@ -134,6 +135,7 @@ fn allocate_join_columns<T>(
                 .map_err(|_| join_allocation_error(&column.name))?;
             columns.push(DataFrameColumn {
                 name: column.name.clone(),
+                vector_size: column.vector_size,
                 values,
             });
         }
@@ -324,6 +326,7 @@ mod tests {
 
     fn frame(columns: &[(&str, &[i32])]) -> DataFrameResource<i32> {
         let columns = columns.iter().map(|(name, values)| DataFrameColumn {
+            vector_size: None,
             name: (*name).to_owned(),
             values: values.to_vec(),
         });

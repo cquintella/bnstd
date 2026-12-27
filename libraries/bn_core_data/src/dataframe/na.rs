@@ -7,7 +7,7 @@
 //! (bndata.md, "Missing values"). One rule for
 //! both backends; each passes how its cells read and are made.
 
-use super::{DataFrameColumn, DataFrameResource};
+use super::{DataFrameColumn, DataFrameResource, find_column};
 use crate::data_error::DataFailure;
 
 /// What a cell holds, as far as missing values are concerned.
@@ -26,17 +26,6 @@ pub struct FillCells<T> {
     pub kind: fn(&T) -> CellKind,
     pub integer: fn(i32) -> T,
     pub float: fn(f64) -> T,
-}
-
-fn find_column<'a, T>(
-    frame: &'a DataFrameResource<T>,
-    name: &str,
-) -> Result<&'a DataFrameColumn<T>, DataFailure> {
-    frame
-        .columns
-        .iter()
-        .find(|column| column.name == name)
-        .ok_or_else(|| DataFailure::ColumnNotFound(name.to_string()))
 }
 
 /// `CountNA`: the number of `NA` cells in column `name`.
@@ -81,6 +70,7 @@ pub fn drop_not_available<T: Clone>(
             .iter()
             .map(|column| DataFrameColumn {
                 name: column.name.clone(),
+                vector_size: column.vector_size,
                 values: complete
                     .iter()
                     .map(|row| column.values[*row].clone())

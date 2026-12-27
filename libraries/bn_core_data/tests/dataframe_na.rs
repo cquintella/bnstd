@@ -47,6 +47,7 @@ fn missing(cell: &Cell) -> bool {
 
 fn frame() -> DataFrameResource<Cell> {
     let column = |name: &str, values| DataFrameColumn {
+        vector_size: None,
         name: name.to_string(),
         values,
     };
