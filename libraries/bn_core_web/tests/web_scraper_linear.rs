@@ -9,7 +9,7 @@
 
 use std::time::{Duration, Instant};
 
-use bn_web::web_state::Scraper;
+use bn_core_web::web_state::Scraper;
 
 /// `script` elements in the smaller document, about 600 KB.
 const ELEMENTS: usize = 20_000;

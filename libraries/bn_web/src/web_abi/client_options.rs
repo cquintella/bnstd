@@ -7,7 +7,7 @@
 //! `Client.NewUnverified` and `Client.Use*` options (WEB-OPTIONS-1).
 
 use std::ffi::c_char;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use bn_provider_abi::abi_types::bn_ctx;
 use bn_provider_abi::shared_bytes::read_shared_bytes;
@@ -18,6 +18,7 @@ use super::handles::{
 };
 use super::outcome::{Done, Fail, not_live, text};
 use crate::catalog::generated::web as txt;
+use crate::client_options::{ClientOptions, PIN_BYTES, RetryConfig, TlsClientOptions, parse_proxy};
 use crate::web_error::WebFailure;
 
 /// The attempts and the delay a `RetryPolicy` accepts.
@@ -25,79 +26,6 @@ const RETRY_ATTEMPTS: std::ops::RangeInclusive<i32> = 1..=8;
 const RETRY_DELAY_MS: std::ops::RangeInclusive<i32> = 0..=60_000;
 /// `ADDRESS_ANY`, `ADDRESS_IPV4` and `ADDRESS_IPV6`.
 const ADDRESS_FAMILIES: std::ops::RangeInclusive<i32> = 0..=2;
-const SHA256_BYTES: usize = 32;
-/// The connection to a proxy is not encrypted, so no other scheme is taken: the
-/// credentials would go in the clear under a URL that says they do not.
-const PROXY_SCHEME: &str = "http://";
-const PROXY_PORT: u16 = 8080;
-
-/// TLS client verification and protocol options.
-#[derive(Clone, Debug, Default)]
-pub struct TlsClientOptions {
-    pub unverified: bool,
-    pub pins: Vec<[u8; SHA256_BYTES]>,
-}
-
-/// Validated client proxy configuration.
-#[derive(Clone, Debug)]
-pub struct ProxyConfig {
-    pub host: String,
-    pub port: u16,
-    pub basic_auth: Option<String>,
-}
-
-/// Validated retry policy for transient transport failures.
-#[derive(Clone, Copy, Debug)]
-pub struct RetryConfig {
-    pub attempts: u32,
-    pub delay_ms: u64,
-}
-
-impl Default for RetryConfig {
-    fn default() -> Self {
-        Self {
-            attempts: 1,
-            delay_ms: 0,
-        }
-    }
-}
-
-/// Full per-client runtime options attached to `ClientEntry`.
-#[derive(Clone, Default)]
-pub struct ClientOptions {
-    pub tls: TlsClientOptions,
-    pub proxy: Option<ProxyConfig>,
-    pub retry: RetryConfig,
-    pub address_family: i32,
-    pub cookie_jar: Option<Arc<Mutex<crate::web_state::CookieJar>>>,
-}
-
-impl std::fmt::Debug for ClientOptions {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ClientOptions")
-            .field("tls", &self.tls)
-            .field("proxy", &self.proxy)
-            .field("retry", &self.retry)
-            .field("address_family", &self.address_family)
-            .field("has_cookie_jar", &self.cookie_jar.is_some())
-            .finish()
-    }
-}
-
-fn parse_proxy(url_str: &str, basic_auth: Option<String>) -> Result<ProxyConfig, WebFailure> {
-    let trimmed = url_str.trim();
-    let rest = trimmed
-        .strip_prefix(PROXY_SCHEME)
-        .ok_or_else(|| WebFailure::InvalidUrl(txt::MSG_UNSUPPORTED_PROXY_URL_SCHEME.into()))?;
-    let authority = rest.split(['/', '?']).next().unwrap_or("");
-    let (host, port) = crate::web::url::parse_authority(authority, PROXY_PORT)?;
-    Ok(ProxyConfig {
-        host,
-        port,
-        basic_auth,
-    })
-}
-
 // ---- TLSClientConfig --------------------------------------------------------
 
 stop_member!(bn_web_tls_client_config_create() -> u64, |ctx| {
@@ -124,7 +52,7 @@ fn with_pin(ctx: &bn_ctx, handle: u64, digest: u64) -> Done<u64> {
     let bytes = read_shared_bytes(ctx, digest).ok_or_else(|| {
         WebFailure::InvalidArgument(txt::MSG_PIN_DIGEST_HANDLE_IS_NOT_LIVE.into())
     })?;
-    let pin: [u8; SHA256_BYTES] = bytes.try_into().map_err(|_| {
+    let pin: [u8; PIN_BYTES] = bytes.try_into().map_err(|_| {
         WebFailure::InvalidArgument(txt::MSG_TLS_PIN_DIGEST_MUST_BE_32_BYTES_SHA.into())
     })?;
     let mut options = with(ctx, handle, |config: &mut TlsClientValue| {

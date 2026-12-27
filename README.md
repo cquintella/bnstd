@@ -32,6 +32,14 @@ Each library's API and behaviour are a versioned contract owned by this reposito
 
 `BNMath` lives in `modules/bn/BNMath.bn` and `libraries/bn_math`. Classic `VAL(text AS STRING) AS FLOAT` moved to the Basic Next language core (alongside `STR` and `LEN`) and is no longer exported by `BNMath`.
 
+## What the libraries use of the core
+
+This repository uses the Basic Next core and the core never uses this repository. Every crate and every path of the core used here is a row of `inventory/core-surface.tsv`, and `tests/core_surface.rs` refuses any other:
+
+- a library that speaks through the library ABI (`bn_web`, `bn_data`, ...) uses the ABI only: no crate of the core at run time;
+- a pure `bn_core_*` crate may use the crates listed as `pure`;
+- the tools that generate the ABI at build time (`build`), `bni-stdlib` (`distribution`) and the tests (`test`, `path`) have rows of their own.
+
 ## Building and testing
 
 Build the core prerequisites from the sibling `basicnext/` checkout first:

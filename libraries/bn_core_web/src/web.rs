@@ -1,6 +1,6 @@
 use std::{collections::HashMap, net::IpAddr};
 
-use bn_provider_abi::budget::{Budget, Limits};
+use crate::budget::{Budget, Limits};
 
 use crate::web_error::WebFailure;
 
@@ -187,10 +187,10 @@ pub struct Request {
     /// The server session, when the server keeps sessions.
     pub session: Option<sessions::RequestSession>,
     /// Whether the server trusts the proxy in front of it (`trustedProxy`).
-    pub(crate) trusted_proxy: bool,
+    pub trusted_proxy: bool,
     /// What the body holds of the bytes its server may keep, until the last
     /// copy of the request ends; the copies share the body.
-    pub(crate) body_share: Option<std::sync::Arc<bn_provider_abi::budget::Share>>,
+    pub(crate) body_share: Option<std::sync::Arc<crate::budget::Share>>,
 }
 
 impl Request {
@@ -376,7 +376,7 @@ impl Response {
             .map(|(_, value)| value.as_str())
     }
     /// Refuses a change to a response that was closed or committed.
-    pub(crate) fn ensure_open(&self) -> Result<(), WebFailure> {
+    pub fn ensure_open(&self) -> Result<(), WebFailure> {
         if self.closed {
             return Err(WebFailure::ResponseClosed);
         }
@@ -495,7 +495,7 @@ impl Response {
     /// Turns the answer of a function that stopped into a 500: what it had
     /// written, headers and cookies included, is not sent. A committed response
     /// does not change.
-    pub(crate) fn fail(&mut self) {
+    pub fn fail(&mut self) {
         if self.committed {
             return;
         }
@@ -516,7 +516,7 @@ impl Response {
     }
     /// Commits the answer to `method`: one to `HEAD` keeps the length of its body
     /// and loses the body. Without a body the length `GET` would tell is unknown.
-    pub(crate) fn finish_for_method(&mut self, method: &str) -> Result<(), WebFailure> {
+    pub fn finish_for_method(&mut self, method: &str) -> Result<(), WebFailure> {
         if method == "HEAD" {
             if !self.body.is_empty() && !matches!(self.status, NO_CONTENT | NOT_MODIFIED) {
                 self.announce_length(self.body.len());
@@ -767,7 +767,7 @@ pub use routing::{Route, RouteOutcome};
 #[cfg(test)]
 pub(crate) use routing::{allowed_methods, select_route};
 pub(crate) use routing::{dispatch_route, route_for_request, valid_method, valid_route_pattern};
-pub(crate) use server::locked;
+pub use server::locked;
 mod access_log;
 pub use access_log::{AccessLogQueue, AccessLogRecord, elapsed_ms, logged_headers, sanitized_path};
 pub use url::sanitized_url_parts;
@@ -777,11 +777,13 @@ pub mod client;
 mod client_forms;
 pub(crate) mod html_nesting;
 mod own_answers;
-pub(crate) use own_answers::OwnAnswer;
+pub use own_answers::OwnAnswer;
 mod in_progress;
-pub(crate) use in_progress::InProgress;
+pub use in_progress::InProgress;
+mod handler_queue;
+pub use handler_queue::{HandlerQueue, QueueRefused};
 mod listener;
-pub use listener::spawn_listener_thread;
+pub use listener::{listen, spawn_listener_thread};
 #[cfg(test)]
 pub(crate) mod policy_opener;
 mod seats;
@@ -789,7 +791,7 @@ pub use seats::Seat;
 pub(crate) use seats::{Heard, Overdue, Patience, Served, Unsent};
 mod server;
 pub mod sessions;
-pub(crate) mod static_files;
+pub mod static_files;
 pub mod url;
 pub use client::{ClientAccess, RequestOutcome, Transfer, TransferOutcome};
 pub use client_forms::{Fields, Form, Headers, Query};

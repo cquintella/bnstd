@@ -1,7 +1,7 @@
 //! The name and value lists a client sends: headers, query, form fields and
 //! multipart parts.
 
-use bn_provider_abi::budget::Exceeded;
+use crate::budget::Exceeded;
 
 use crate::web_error::WebFailure;
 

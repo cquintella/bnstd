@@ -12,11 +12,11 @@
 use std::path::Path;
 
 use bn_core_text::civil::{civil_from_days, days_from_civil};
-use bn_provider_test::ScratchDir;
-use bn_web::web::{
+use bn_core_web::web::{
     StaticFileContent, StaticFileError, StaticFileOpener, StaticMount, StaticServeOutcome,
     serve_static_file,
 };
+use bn_provider_test::ScratchDir;
 
 const DAY_SECONDS: u64 = 86_400;
 const NOON: u64 = 12 * 3_600 + 34 * 60 + 56;

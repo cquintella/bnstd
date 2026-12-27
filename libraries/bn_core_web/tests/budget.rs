@@ -5,7 +5,7 @@
 
 //! Each limit of a budget at its bound and one past it.
 
-use bn_provider_abi::budget::{Budget, Exceeded, Limits, SharedBytes};
+use bn_core_web::budget::{Budget, Exceeded, Limits, SharedBytes};
 
 const LIMITS: Limits = Limits {
     bytes: 10,

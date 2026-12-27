@@ -29,7 +29,7 @@ pub(super) struct Requests {
     pub(super) state: Arc<Mutex<ServerState>>,
     pub(super) seat: Arc<Seat>,
     pub(super) handler: Option<Handler>,
-    pub(super) options: crate::web::ServerOptions,
+    pub options: crate::web::ServerOptions,
     /// When the connection ends, and with it the time of a handler.
     pub(super) deadline: tokio::time::Instant,
     pub(super) serial_gate: Arc<tokio::sync::Semaphore>,
@@ -51,7 +51,7 @@ fn refusal(status: StatusCode, key: &str) -> Refusal {
 struct Whole {
     head: hyper::http::request::Parts,
     body: Vec<u8>,
-    share: bn_provider_abi::budget::Share,
+    share: crate::budget::Share,
 }
 
 impl Requests {
@@ -174,7 +174,7 @@ impl Requests {
     async fn receive(
         &self,
         body: hyper::body::Incoming,
-    ) -> Result<(Vec<u8>, bn_provider_abi::budget::Share), Refusal> {
+    ) -> Result<(Vec<u8>, crate::budget::Share), Refusal> {
         let mut share = crate::web::locked(&self.state).body_share();
         let received = {
             let mut read = std::pin::pin!(tokio::time::timeout(
@@ -290,7 +290,7 @@ impl Requests {
         let queue = crate::web::locked(&self.state).queue();
         if let Some(queue) = queue {
             return run_on_queue(
-                &queue,
+                queue.as_ref(),
                 handler,
                 request,
                 &self.state,

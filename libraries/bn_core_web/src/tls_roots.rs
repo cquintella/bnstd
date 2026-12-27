@@ -48,7 +48,7 @@ static ROOTS: LazyLock<BoundedLoad<RootCertStore>> = LazyLock::new(BoundedLoad::
 
 /// Tells the client where the program lives, as the host says
 /// ([`crate::host_facts::learn`]).
-pub(crate) fn set_program_directory(directory: ProgramDirectory) {
+pub fn set_program_directory(directory: ProgramDirectory) {
     *PROGRAM_DIRECTORY
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = directory;

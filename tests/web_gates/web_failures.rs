@@ -10,8 +10,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The provider and its C ABI adapter.
-const WEB_SOURCES: [&str; 1] = ["libraries/bn_web/src"];
+/// The logic and its C ABI adapter.
+const WEB_SOURCES: [&str; 2] = ["libraries/bn_core_web/src", "libraries/bn_web/src"];
 /// The call that turned a message back into a code.
 const PARSED_FAILURE: &str = "from_message(";
 /// Units a hard-coded limit is written in.
@@ -130,7 +130,7 @@ fn a_planted_parse_and_a_planted_limit_are_found() {
 }
 
 /// The one place a client URL is split into its parts.
-const CLIENT_URL_MODULE: &str = "libraries/bn_web/src/web/url.rs";
+const CLIENT_URL_MODULE: &str = "libraries/bn_core_web/src/web/url.rs";
 /// The split that parses a URL by hand.
 const URL_SPLIT: &str = "split_once(\"://\")";
 

@@ -8,7 +8,7 @@
 
 #![allow(clippy::expect_used, reason = "integration test")]
 
-use bn_web::web_state::Scraper;
+use bn_core_web::web_state::Scraper;
 
 fn text(html: &str, selector: &str) -> Option<String> {
     Scraper::parse(html).expect("parse").text(selector).ok()

@@ -355,7 +355,7 @@ enum BodyRefusal {
 async fn read_body(
     mut body: hyper::body::Incoming,
     maximum: usize,
-    share: &mut bn_provider_abi::budget::Share,
+    share: &mut crate::budget::Share,
 ) -> Result<Vec<u8>, BodyRefusal> {
     // At least the `Content-Length`; zero for a body of unknown length.
     let announced = hyper::body::Body::size_hint(&body).lower();
@@ -518,7 +518,7 @@ async fn run_serially(
 /// (`Server.UseQueue`): at most its workers at once, each in its own program
 /// copy. A full or closed queue answers `503`; past the deadline, `408`.
 async fn run_on_queue(
-    queue: &bn_provider_abi::shared_queue::SharedQueueHandle,
+    queue: &dyn crate::web::HandlerQueue,
     handler: Handler,
     request: crate::web::Request,
     state: &Arc<Mutex<ServerState>>,
@@ -530,13 +530,16 @@ async fn run_on_queue(
     // Counted until the task ends or is dropped unrun, so `Stop` waits for it.
     active_handler_tasks.begin();
     let task_guard = HandlerTaskGuard(std::sync::Arc::clone(active_handler_tasks));
-    let submitted = queue.submit(crate::catalog::text("handler.task_name"), move || {
-        let _task_guard = task_guard;
-        let mut application_response = crate::web::Response::new();
-        application_response.secure = task_request.secure;
-        let result = handler(&task_request, &mut application_response);
-        let _ = sender.send((result, application_response));
-    });
+    let submitted = queue.submit(
+        crate::catalog::text("handler.task_name"),
+        Box::new(move || {
+            let _task_guard = task_guard;
+            let mut application_response = crate::web::Response::new();
+            application_response.secure = task_request.secure;
+            let result = handler(&task_request, &mut application_response);
+            let _ = sender.send((result, application_response));
+        }),
+    );
     let record = |timed_out: bool| {
         crate::web::locked(state).record_request_failure(timed_out);
     };

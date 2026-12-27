@@ -6,7 +6,7 @@
 //! The nesting of an HTML document (`bnweb.md`, "Input limits"), counted in
 //! one pass that keeps only the names of the open elements.
 
-use bn_provider_abi::budget::{Budget, Exceeded};
+use crate::budget::{Budget, Exceeded};
 
 /// Refuses `html` at the first element nested past the depth of `budget`.
 pub(crate) fn check(html: &str, budget: &mut Budget) -> Result<(), Exceeded> {

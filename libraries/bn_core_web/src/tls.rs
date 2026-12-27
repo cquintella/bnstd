@@ -118,7 +118,7 @@ fn trust_roots(
 ///
 /// The trust roots are waited for at most `wait`, the time the request has left.
 pub(crate) fn client_config_for(
-    options: Option<&crate::web_abi::client_options::TlsClientOptions>,
+    options: Option<&crate::client_options::TlsClientOptions>,
     wait: std::time::Duration,
 ) -> Result<rustls::ClientConfig, crate::web_error::WebFailure> {
     let unverified = options.is_some_and(|o| o.unverified);

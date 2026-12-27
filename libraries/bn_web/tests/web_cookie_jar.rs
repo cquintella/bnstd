@@ -11,8 +11,8 @@
 use std::fs;
 use std::time::Duration;
 
+use bn_core_web::web_state::CookieJar;
 use bn_provider_test::{Provider, ScratchDir, assert_outputs};
-use bn_web::web_state::CookieJar;
 
 const WEB: Provider = Provider::new("bn_web").with_companions(&["bn_crypto", "bn_dispatch"]);
 

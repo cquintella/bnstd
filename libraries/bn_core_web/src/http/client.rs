@@ -102,7 +102,7 @@ pub fn client_transfer_with_options(
     extra_headers: &[(String, String)],
     policy: &crate::web::EgressPolicy,
     max_response_bytes: usize,
-    options: Option<&crate::web_abi::client_options::ClientOptions>,
+    options: Option<&crate::client_options::ClientOptions>,
 ) -> Result<crate::web::ClientReply, WebFailure> {
     let resolver = SystemAddressResolver;
     let attempts = match options {
@@ -275,7 +275,7 @@ fn client_transfer_with_resolver_and_options(
     resolver: &dyn AddressResolver,
     policy: &crate::web::EgressPolicy,
     max_response_bytes: usize,
-    options: Option<&crate::web_abi::client_options::ClientOptions>,
+    options: Option<&crate::client_options::ClientOptions>,
 ) -> Result<crate::web::ClientReply, WebFailure> {
     let deadline = Deadline::after(policy.total_deadline_ms());
     let mut current = crate::web::url::ClientUrl::parse(url)?;
@@ -411,7 +411,7 @@ pub(super) fn client_transfer_once_bounded(
     policy: &crate::web::EgressPolicy,
     deadline: Deadline,
     max_response_bytes: usize,
-    options: Option<&crate::web_abi::client_options::ClientOptions>,
+    options: Option<&crate::client_options::ClientOptions>,
 ) -> Result<crate::web::ClientReply, WebFailure> {
     let total_start = std::time::Instant::now();
     let body_limit = crate::web_limits().max_body_bytes;

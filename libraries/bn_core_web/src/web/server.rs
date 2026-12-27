@@ -253,7 +253,7 @@ pub struct ServerState {
     /// Serves the connections, from the start to the end of the drain.
     runtime: Option<super::listener::ServerRuntime>,
     /// The bytes of the request bodies this server holds.
-    bodies: bn_provider_abi::budget::SharedBytes,
+    bodies: crate::budget::SharedBytes,
     /// The most bytes of answers this server holds until its clients take them.
     pub(super) answers_limit: usize,
     /// One permit: without a queue, handlers run one at a time
@@ -265,7 +265,7 @@ pub struct ServerState {
     rate_limiter: RateLimiter,
     stats: ServerStats,
     /// The `BNDispatch` queue that runs the handlers (`Server.UseQueue`).
-    queue: Option<bn_provider_abi::shared_queue::SharedQueueHandle>,
+    queue: Option<std::sync::Arc<dyn super::HandlerQueue>>,
     /// The server sessions (`Server.UseSessions`).
     sessions: Option<std::sync::Arc<super::sessions::SessionTable>>,
     /// Optional access log queue paired with a BN-owned `BNLog.Logger` slot (`Web.Server.New(logger)`).
@@ -313,9 +313,7 @@ impl ServerState {
             stop_phase: tokio::sync::watch::Sender::default(),
             listener: None,
             runtime: None,
-            bodies: bn_provider_abi::budget::SharedBytes::new(
-                crate::web_limits().bodies_in_flight_bytes,
-            ),
+            bodies: crate::budget::SharedBytes::new(crate::web_limits().bodies_in_flight_bytes),
             answers_limit: crate::web_limits().answers_in_flight_bytes,
             serial_gate: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
             active_handler_tasks: std::sync::Arc::new(super::HandlerTasks::new(
@@ -393,7 +391,7 @@ impl ServerState {
     /// Runs every handler as a task of `queue` (before `Start`).
     pub fn use_queue(
         &mut self,
-        queue: bn_provider_abi::shared_queue::SharedQueueHandle,
+        queue: std::sync::Arc<dyn super::HandlerQueue>,
     ) -> Result<(), WebFailure> {
         self.before_start()?;
         self.queue = Some(queue);
@@ -415,7 +413,7 @@ impl ServerState {
         Ok(())
     }
     #[must_use]
-    pub fn queue(&self) -> Option<bn_provider_abi::shared_queue::SharedQueueHandle> {
+    pub fn queue(&self) -> Option<std::sync::Arc<dyn super::HandlerQueue>> {
         self.queue.clone()
     }
     #[must_use]
@@ -470,7 +468,7 @@ impl ServerState {
         self.runtime.take()
     }
     /// The share of one request in the bodies this server holds.
-    pub(crate) fn body_share(&self) -> bn_provider_abi::budget::Share {
+    pub(crate) fn body_share(&self) -> crate::budget::Share {
         self.bodies.share()
     }
     pub(crate) fn serial_gate(&self) -> std::sync::Arc<tokio::sync::Semaphore> {
@@ -504,7 +502,7 @@ impl ServerState {
     pub(crate) fn finish_handler_task(&self) {
         self.active_handler_tasks.end();
     }
-    pub(crate) fn accepts_requests(&self) -> Result<(), &'static str> {
+    pub fn accepts_requests(&self) -> Result<(), &'static str> {
         if !self.started || self.stopping || self.closed {
             return Err(crate::catalog::text("server.not_accepting_requests"));
         }
@@ -599,7 +597,7 @@ impl ServerState {
     pub fn stats(&self) -> ServerStats {
         self.stats
     }
-    pub(crate) fn record_request_failure(&mut self, timed_out: bool) {
+    pub fn record_request_failure(&mut self, timed_out: bool) {
         if timed_out {
             ServerStats::increment(&mut self.stats.timed_out);
         } else {
@@ -637,7 +635,7 @@ impl ServerState {
         self.started = false;
         self.stopping = true;
     }
-    pub(crate) fn options(&self) -> ServerOptions {
+    pub fn options(&self) -> ServerOptions {
         self.options.clone()
     }
     pub(crate) fn cut_connections(&self) {
@@ -698,7 +696,7 @@ impl ServerState {
         Ok(())
     }
     #[cfg(test)]
-    pub(crate) fn routes(&self) -> &[Route] {
+    pub fn routes(&self) -> &[Route] {
         &self.routes
     }
     #[must_use]
@@ -756,7 +754,7 @@ impl ServerState {
         Ok(())
     }
     /// Counts a request of `client` against the rate limit; `false` refuses it.
-    pub(crate) fn admit_client(&mut self, client: std::net::IpAddr) -> bool {
+    pub fn admit_client(&mut self, client: std::net::IpAddr) -> bool {
         self.admit(&client.to_string(), std::time::Instant::now())
     }
     fn admit(&mut self, key: &str, now: std::time::Instant) -> bool {
@@ -807,9 +805,7 @@ impl StopPending {
 /// `Server.Stop` and `Close` take a timeout in `1..60000` ms.
 /// The state of a server. A panic of another holder leaves it usable: each change
 /// is one field or counter, and a server must still count, answer and stop.
-pub(crate) fn locked(
-    server: &std::sync::Mutex<ServerState>,
-) -> std::sync::MutexGuard<'_, ServerState> {
+pub fn locked(server: &std::sync::Mutex<ServerState>) -> std::sync::MutexGuard<'_, ServerState> {
     server
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)

@@ -21,9 +21,8 @@ use super::handles::{
     with, with_response,
 };
 use super::host_table::{SendHostTable, capture_static_host_table};
-use super::outcome::{Done, invalid, text};
+use super::outcome::{Done, text};
 use crate::web::{Request, Response, ServerOptions, ServerState};
-use crate::web_error::WebFailure;
 
 /// The status of a request no route serves.
 const NOT_FOUND: u16 = 404;
@@ -160,14 +159,6 @@ impl Program {
     }
 }
 
-/// The endpoint the address and port arguments name.
-fn endpoint(ctx: &bn_ctx, listen: Listen) -> Result<bn_core_net::Endpoint, WebFailure> {
-    let address = bn_core_net::Address::parse(text(ctx, listen.address)?)
-        .map_err(|_| invalid("server.invalid_address"))?;
-    let port = u16::try_from(listen.port).map_err(|_| invalid("server.port_out_of_range"))?;
-    Ok(bn_core_net::Endpoint::new(address, port))
-}
-
 pub(super) fn start(ctx: &bn_ctx, handle: u64, listen: Listen) -> Done<()> {
     super::handles::network_allowed(ctx)?;
     let program = with(ctx, handle, |server: &mut ServerValue| {
@@ -191,9 +182,7 @@ pub(super) fn start(ctx: &bn_ctx, handle: u64, listen: Listen) -> Done<()> {
         None => None,
     };
     options.validate()?;
-    let endpoint = endpoint(ctx, listen)?;
-    let listener = bn_core_net::TcpListener::bind_with_backlog(endpoint, options.backlog)
-        .map_err(|error| crate::web_error::listen_failure(&error))?;
+    let listener = crate::web::listen(text(ctx, listen.address)?, listen.port, &options)?;
     let state = Arc::clone(&program.state);
     {
         let mut state = crate::web::locked(&state);

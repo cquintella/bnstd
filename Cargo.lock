@@ -286,7 +286,6 @@ dependencies = [
  "bn_catalog",
  "bn_catalog_build",
  "bn_limits",
- "bn_types",
 ]
 
 [[package]]
@@ -339,7 +338,6 @@ version = "0.6.14"
 dependencies = [
  "bn_catalog",
  "bn_catalog_build",
- "bn_types",
  "rusqlite",
 ]
 
@@ -353,6 +351,31 @@ version = "0.7.6"
 dependencies = [
  "bn_catalog",
  "bn_types",
+]
+
+[[package]]
+name = "bn_core_web"
+version = "0.6.14"
+dependencies = [
+ "bn_catalog",
+ "bn_catalog_build",
+ "bn_core_compress",
+ "bn_core_net",
+ "bn_core_string",
+ "bn_core_text",
+ "bn_provider_test",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "libc",
+ "openssl-probe",
+ "ring",
+ "rustls",
+ "rustls-native-certs",
+ "schannel",
+ "security-framework",
+ "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]
@@ -748,28 +771,15 @@ dependencies = [
 name = "bn_web"
 version = "0.6.14"
 dependencies = [
- "bn_catalog",
- "bn_catalog_build",
  "bn_core_compress",
- "bn_core_net",
  "bn_core_string",
- "bn_core_text",
+ "bn_core_web",
  "bn_provider_abi",
  "bn_provider_test",
  "bn_thunk_build",
- "bn_types",
- "http-body-util",
- "hyper",
- "hyper-util",
  "libc",
- "openssl-probe",
  "ring",
  "rustls",
- "rustls-native-certs",
- "schannel",
- "security-framework",
- "tokio",
- "tokio-rustls",
 ]
 
 [[package]]
@@ -784,6 +794,7 @@ dependencies = [
  "bn_core_dispatch",
  "bn_core_ffi",
  "bn_core_sqlite",
+ "bn_core_web",
  "bn_crypto",
  "bn_dap",
  "bn_data",
@@ -806,7 +817,6 @@ dependencies = [
  "bn_sqlite",
  "bn_string",
  "bn_types",
- "bn_value",
  "bn_web",
  "libc",
  "rustls",

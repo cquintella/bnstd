@@ -7,7 +7,7 @@
 //! backends: the interpreter turns a [`WebFailure`] into an `Error` value,
 //! and native tooling uses the same code and message definitions.
 
-use bn_provider_abi::budget::Exceeded;
+use crate::budget::Exceeded;
 
 use crate::catalog::generated::web as txt;
 use crate::codes as web;

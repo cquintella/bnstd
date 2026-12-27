@@ -92,6 +92,8 @@ fn moved_crate_tests_match_the_ledger() {
         }
     }
     let mut actual = BTreeSet::new();
+    // The ledger names one crate; its logic and its ABI are two.
+    scan_crate_tests_in_dir(&root.join("libraries/bn_core_web"), "bn_web", &mut actual);
     scan_crate_tests_in_dir(&root.join("libraries/bn_web"), "bn_web", &mut actual);
     assert!(!expected.is_empty(), "no external crate identities");
     assert_eq!(actual, expected, "external crate test identity drift");

@@ -15,7 +15,7 @@ use std::time::Duration;
 use tokio::runtime::{Handle, Runtime};
 
 use super::seats::Seat;
-use super::{ServerState, locked};
+use super::{ServerOptions, ServerState, locked};
 use crate::web_error::WebFailure;
 
 /// How long the listener waits for a client before it looks for a stop.
@@ -136,6 +136,21 @@ async fn serve(
     if let Err(error) = served {
         locked(&place.server).record_connection_error(error.kind() == io::ErrorKind::TimedOut);
     }
+}
+
+/// Binds the endpoint `address` and `port` name.
+pub fn listen(
+    address: &str,
+    port: i32,
+    options: &ServerOptions,
+) -> Result<bn_core_net::TcpListener, WebFailure> {
+    let invalid = |key| WebFailure::InvalidArgument(crate::catalog::text(key).into());
+    let address =
+        bn_core_net::Address::parse(address).map_err(|_| invalid("server.invalid_address"))?;
+    let port = u16::try_from(port).map_err(|_| invalid("server.port_out_of_range"))?;
+    let endpoint = bn_core_net::Endpoint::new(address, port);
+    bn_core_net::TcpListener::bind_with_backlog(endpoint, options.backlog)
+        .map_err(|error| crate::web_error::listen_failure(&error))
 }
 
 /// Starts the transport of a started server: its runtime and the thread that

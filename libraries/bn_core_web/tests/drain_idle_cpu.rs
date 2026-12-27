@@ -17,7 +17,7 @@
     reason = "integration tests and test helpers"
 )]
 
-use bn_web::{ServerOptions, ServerState, drain_server};
+use bn_core_web::web::{ServerOptions, ServerState, drain_server};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -63,7 +63,7 @@ fn an_idle_drain_uses_almost_no_cpu() {
     let before = thread_cpu_time();
     let result = drain_server(&state, DRAIN_TIMEOUT_MS, false);
     let used = thread_cpu_time().saturating_sub(before);
-    assert_eq!(result, Err(bn_web::WebFailure::WorkerDrainTimeout));
+    assert_eq!(result, Err(bn_core_web::WebFailure::WorkerDrainTimeout));
     assert!(
         used < CPU_CEILING,
         "the drain used {used:?} of CPU in {DRAIN_TIMEOUT_MS} ms"

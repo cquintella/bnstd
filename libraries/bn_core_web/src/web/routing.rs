@@ -3,7 +3,7 @@ use super::*;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Route {
-    pub(crate) method: String,
+    pub method: String,
     pub(crate) pattern: String,
     pub(crate) order: usize,
 }
@@ -77,7 +77,7 @@ pub(crate) fn valid_route_pattern(pattern: &str) -> bool {
     })
 }
 
-pub(crate) fn valid_method(method: &str) -> bool {
+pub fn valid_method(method: &str) -> bool {
     !method.is_empty()
         && method.bytes().all(|byte| {
             byte.is_ascii_alphanumeric()
@@ -101,7 +101,7 @@ pub(crate) fn valid_method(method: &str) -> bool {
         })
 }
 
-pub(crate) fn allowed_methods(routes: &[Route], path: &str) -> Vec<String> {
+pub fn allowed_methods(routes: &[Route], path: &str) -> Vec<String> {
     let mut methods = routes
         .iter()
         .filter_map(|route| {

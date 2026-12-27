@@ -1,0 +1,38 @@
+use	name	reason
+build	bn_catalog_build	generates the catalog and the module constants of a library
+build	bn_ir	generates the thunks of the test provider from its binding
+build	bn_thunk_build	generates the thunks, the interface hash and the signature checks of a binding
+distribution	bn_dap	the debugger of bni-stdlib
+distribution	bn_distribution	stages a home and registers the providers
+distribution	bn_interpret_driver	the command line and the interpreter of bni-stdlib
+distribution	bn_lsp	the language server of bni-stdlib
+path	Cargo.toml	the version and the crates of the core
+path	crates/bn_core_text	the manifest line a test expects
+path	crates/bn_dap/tests/support/dap_client.rs	the DAP client the debugger tests share
+path	language/0.7/bnweb.md	a test that the core does not carry it
+path	modules/bn	a test that the core carries no module of a library
+path	modules/bn/BNString.bn	a test that the core does not carry it
+path	share/bn/catalog/cli.txt	the names of the installed files
+path	share/bn/catalog/web.txt	a test that the core does not carry it
+path	target/debug	the built tools and the runtime
+path	target/debug/bnc	the compiler the tests run
+path	target/debug/bni	the interpreter the tests run
+path	target/debug/libbn_rt.a	the runtime the tests link
+path	tests/migration-ledger.csv	the tests moved from the core
+path	tests/support/pty.rs	the terminal the library tours share
+pure	bn_catalog	the texts of a library
+pure	bn_core_net	the addresses and the sockets of BNWeb
+pure	bn_core_text	number and date text, the same as the language
+pure	bn_limits	the limits of tasks, the same as the language
+test	bn_abi	the ABI the providers are compared with
+test	bn_catalog	reads a catalog a test compares
+test	bn_diag	the diagnostics a test expects
+test	bn_duplication_gate	finds copied code
+test	bn_frontend	compiles a test program
+test	bn_interp	runs a test program
+test	bn_ir	the bindings a test reads
+test	bn_llvm	compiles a test program
+test	bn_rt	the runtime a test calls
+test	bn_source	the source of a test program
+test	bn_thunk_build	the thunks a test checks
+test	bn_types	the types a test compares with the ABI

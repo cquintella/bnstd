@@ -18,7 +18,7 @@ Primary `STRING` operations remain language/runtime operations.
 | BNPallet | BN constants (148 CSS Color 4 sRGB values) | bnpallet.md | none |
 | BNGraphics | BN source module (`EXPORT IMPORT BNPallet AS Color`) | bngraphics.md | none |
 | BNLog | native ABI | bnlog.md | bn_core_log; bn_stdlib/log_abi |
-| BNWeb | native/provider | bnweb.md | bn_web; bn_lib_web; Log, Crypto, Dispatch, Compress |
+| BNWeb | native/provider | bnweb.md | bn_core_web; bn_web; Log, Crypto, Dispatch, Compress |
 | BNCrypto | native/provider | bncrypto.md | bn_stdlib/crypto*; bn_lib_crypto |
 | BNDispatch | native/provider | bndispatch.md | bn_core_dispatch; bn_stdlib/dispatch*; bn_lib_dispatch |
 | BNMath | native/provider | bnmath.md | bn_core_math; bn_stdlib/math*; bn_math (NativeProvider) |

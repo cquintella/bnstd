@@ -34,7 +34,7 @@ pub struct Transfer<'a> {
     /// any resolved destination.
     pub policy: Option<&'a EgressPolicy>,
     /// Optional per-client runtime options (proxy, retry, address family, TLS).
-    pub options: Option<&'a crate::web_abi::client_options::ClientOptions>,
+    pub options: Option<&'a crate::client_options::ClientOptions>,
 }
 
 /// What a transfer leaves for the access log of its client.
@@ -254,10 +254,8 @@ fn sanitize_header_token(value: &str) -> String {
 
 /// Maps a static-file read failure into the `WebFailure` contract for form file
 /// parts.
-pub(crate) fn map_form_file_error(
-    path: &str,
-    error: super::static_files::StaticFileError,
-) -> WebFailure {
+#[must_use]
+pub fn map_form_file_error(path: &str, error: super::static_files::StaticFileError) -> WebFailure {
     use super::static_files::StaticFileError;
     match error {
         StaticFileError::TooLarge => WebFailure::TooLarge {
@@ -297,7 +295,7 @@ pub fn request(
     method: &str,
     url: &str,
     body: &str,
-    options: Option<&crate::web_abi::client_options::ClientOptions>,
+    options: Option<&crate::client_options::ClientOptions>,
 ) -> RequestOutcome {
     let checked = if REQUEST_METHODS.contains(&method) {
         super::validate_client_url(url)

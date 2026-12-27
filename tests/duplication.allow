@@ -25,7 +25,7 @@ extern-c	path_authorize: bn_provider_test|bn_rt	the fake host of the provider te
 extern-c	string_bytes: bn_provider_test|bn_rt	the fake host of the provider tests implements the host table on purpose
 extern-c	string_new: bn_provider_test|bn_rt	the fake host of the provider tests implements the host table on purpose
 extern-c	string_release: bn_provider_test|bn_rt	the fake host of the provider tests implements the host table on purpose
-function	cause: libraries/bn_core_sqlite/src/error.rs|libraries/bn_web/src/web_error.rs	shape only: a match over each enum's own variants, no shared rule
+function	cause: libraries/bn_core_sqlite/src/error.rs|libraries/bn_core_web/src/web_error.rs	shape only: a match over each enum's own variants, no shared rule
 function	io_error_from_host_status: basicnext/crates/bn_abi/src/lib.rs|libraries/bn_provider_abi/src/abi_types.rs	layout copy checked against bn_abi by the ABI tests: bn_abi also imports host symbols a provider cannot link
 literal	C ABI callers own output slots	the reason of a lint exception, not a text of the program
 literal	C ABI callers own the argument and out-slot pointers	the reason of a lint exception, not a text of the program

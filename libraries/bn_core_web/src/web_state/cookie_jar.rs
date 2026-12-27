@@ -239,7 +239,8 @@ impl CookieJar {
     }
 
     #[cfg(test)]
-    pub(crate) fn options(&self, name: &str, domain: &str, path: &str) -> Option<CookieOptions> {
+    #[must_use]
+    pub fn options(&self, name: &str, domain: &str, path: &str) -> Option<CookieOptions> {
         self.values
             .get(&(name.into(), domain.to_ascii_lowercase(), path.into()))
             .map(|cookie| cookie.options)

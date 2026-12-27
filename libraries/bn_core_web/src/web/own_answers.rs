@@ -26,7 +26,8 @@ const SERVICE_UNAVAILABLE: u16 = 503;
 const RETRY_AFTER: &str = "1";
 
 /// An answer of the server; it fails on a response already committed or closed.
-pub(crate) enum OwnAnswer {
+#[derive(Debug)]
+pub enum OwnAnswer {
     /// The client is past its rate limit.
     RateLimited,
     TooManyCookies,
@@ -43,7 +44,8 @@ pub(crate) enum OwnAnswer {
 impl OwnAnswer {
     /// The answer to a request of `method` that no route took; `None` for one
     /// that a route did.
-    pub(crate) fn without_route(method: &str, outcome: &RouteOutcome<'_>) -> Option<Self> {
+    #[must_use]
+    pub fn without_route(method: &str, outcome: &RouteOutcome<'_>) -> Option<Self> {
         match outcome {
             RouteOutcome::Matched(_, _) => None,
             RouteOutcome::NotFound => Some(Self::NotFound),
@@ -54,7 +56,7 @@ impl OwnAnswer {
         }
     }
 
-    pub(crate) fn write_to(self, response: &mut Response) -> Result<(), WebFailure> {
+    pub fn write_to(self, response: &mut Response) -> Result<(), WebFailure> {
         let mut say = |status: u16, body: &str| {
             response.set_status(status)?;
             response.write(body)

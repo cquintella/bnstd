@@ -9,6 +9,7 @@ description = "Basic Next standard library distribution and migration inventory"
 
 [workspace]
 members = [
+    "libraries/bn_core_web",
     "libraries/bn_web",
     "libraries/bn_core_crypto",
     "libraries/bn_crypto",
@@ -85,7 +86,6 @@ name = "bni-stdlib"
 path = "src/main.rs"
 
 [dependencies]
-bn_catalog = { path = "../basicnext/crates/bn_catalog" }
 bn_compress = { path = "libraries/bn_compress" }
 bn_core_compress = { path = "libraries/bn_core_compress" }
 bn_core_data = { path = "libraries/bn_core_data" }
@@ -93,17 +93,11 @@ bn_core_dispatch = { path = "libraries/bn_core_dispatch" }
 bn_core_ffi = { path = "libraries/bn_core_ffi" }
 bn_core_sqlite = { path = "libraries/bn_core_sqlite" }
 bn_crypto = { path = "libraries/bn_crypto" }
-bn_diag = { path = "../basicnext/crates/bn_diag" }
-bn_duplication_gate = { path = "../basicnext/crates/bn_duplication_gate" }
 bn_distribution = { path = "../basicnext/libraries/bn_distribution" }
 bn_dispatch = { path = "libraries/bn_dispatch" }
 bn_ffi = { path = "libraries/bn_ffi" }
-bn_interp = { path = "../basicnext/crates/bn_interp" }
 bn_interpret_driver = { path = "../basicnext/crates/bn_interpret_driver" }
-bn_ir = { path = "../basicnext/crates/bn_ir" }
 bn_sqlite = { path = "libraries/bn_sqlite" }
-bn_source = { path = "../basicnext/crates/bn_source" }
-bn_value = { path = "../basicnext/crates/bn_value" }
 bn_web = { path = "libraries/bn_web" }
 bn_lsp = { path = "../basicnext/crates/bn_lsp" }
 bn_dap = { path = "../basicnext/crates/bn_dap" }
@@ -116,7 +110,9 @@ bn_string = { path = "libraries/bn_string" }
 bn_abi = { path = "../basicnext/crates/bn_abi" }
 bn_provider_abi = { path = "libraries/bn_provider_abi" }
 bn_catalog = { path = "../basicnext/crates/bn_catalog" }
+bn_core_web = { path = "libraries/bn_core_web" }
 bn_diag = { path = "../basicnext/crates/bn_diag" }
+bn_duplication_gate = { path = "../basicnext/crates/bn_duplication_gate" }
 bn_frontend = { path = "../basicnext/crates/bn_frontend" }
 bn_interp = { path = "../basicnext/crates/bn_interp" }
 bn_ir = { path = "../basicnext/crates/bn_ir" }

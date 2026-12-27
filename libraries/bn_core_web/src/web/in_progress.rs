@@ -12,14 +12,15 @@ use super::{RouteOutcome, ServerState, locked};
 
 /// A request the server accepted, until its answer is made. It locks the server
 /// when it ends, so it never ends under that lock.
-pub(crate) struct InProgress {
+#[derive(Debug)]
+pub struct InProgress {
     server: Arc<Mutex<ServerState>>,
     accepted_at: Instant,
 }
 
 impl InProgress {
     /// Accepts a request the rate limit admitted, and tells `outcome` its route.
-    pub(crate) fn begin(
+    pub fn begin(
         server: &Arc<Mutex<ServerState>>,
         method: &str,
         path: &str,
