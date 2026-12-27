@@ -77,7 +77,8 @@ pub fn add_vector_column(
     Ok(())
 }
 
-fn vector_cells(
+/// The cells of the vectors in `values`, `width` values each.
+pub(super) fn vector_cells(
     name: &str,
     mut values: impl ExactSizeIterator<Item = f64>,
     width: usize,

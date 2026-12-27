@@ -37,12 +37,13 @@ pub use data_error::DataFailure;
 pub use dataframe::{
     CellKind, ConvertedCell, DataFrameColumn, DataFrameJoin, DataFrameJoinConfig,
     DataFrameResource, DataProvider, FillCells, StandardDataProvider, VectorCell,
-    add_dataframe_column, add_vector_column, append_columns, append_rows, chunk_text, column_name,
-    conversion_failed, convert_cell, convert_dataframe_column, copy_dataframe_column,
-    copy_integer_element, count_not_available, dataframe_reduce_column, drop_not_available,
-    fill_not_available, first_duplicate_column, frame_from_csv_rows, get_dataframe_cell,
-    join_dataframes, parse_csv, require_single_values, select_dataframe, set_column_label,
-    set_not_available, slice_dataframe, transpose_dataframe, vector_at, vector_size, zscore_column,
+    add_dataframe_column, add_embedded_columns, add_vector_column, append_columns, append_rows,
+    chunk_text, column_name, conversion_failed, convert_cell, convert_dataframe_column,
+    copy_dataframe_column, copy_integer_element, count_not_available, dataframe_reduce_column,
+    drop_not_available, embedded_cells, embedded_columns, extend_embedding, fill_not_available,
+    first_duplicate_column, frame_from_csv_rows, get_dataframe_cell, join_dataframes, parse_csv,
+    require_single_values, select_dataframe, set_column_label, set_not_available, slice_dataframe,
+    start_embedding, transpose_dataframe, vector_at, vector_size, zscore_column,
 };
 
 /// A typed cell value stored in a native or runtime `DataFrame`.

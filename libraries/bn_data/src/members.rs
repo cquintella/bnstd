@@ -810,6 +810,58 @@ member!(
     }
 );
 
+// --- Vectors of texts (BN calls the model) ---------------------------------------
+
+member!(
+    bn_data_native_embed_start(
+        table: u64, text_column: *const c_char, vector_column: *const c_char, size: i32, batch: i32
+    ) -> u64,
+    txt::OP_EMBED,
+    |ctx| {
+        let (texts, vectors) = (text(ctx, text_column)?, text(ctx, vector_column)?);
+        let work = with_frame(ctx, table, |source| {
+            bn_core_data::start_embedding(source, texts, vectors, (size, batch))
+        })?;
+        publish(ctx, work)
+    }
+);
+
+void_member!(
+    bn_data_native_embed_add(
+        work: u64, table: u64, text_column: *const c_char, ptr: *const u8, len: i32, element: i32
+    ),
+    txt::OP_EMBED,
+    |ctx| {
+        let column = text(ctx, text_column)?;
+        let cells = with_two_frames(ctx, work, table, |work, table| {
+            let read = |typed: Typed<'_>| match typed {
+                Typed::Float64(values) => {
+                    bn_core_data::embedded_cells(work, table, column, values)
+                }
+                _ => Err(DataFailure::InvalidHandle),
+            };
+            // SAFETY: the host passes a readable vector for this call.
+            #[allow(unsafe_code, reason = "C ABI: reads a host vector for one call")]
+            unsafe { with_elements(ptr, len, element, read) }.ok_or(DataFailure::InvalidHandle)?
+        })?;
+        with_frame_mut(ctx, work, |work| bn_core_data::extend_embedding(work, cells))
+    }
+);
+
+void_member!(
+    bn_data_native_embed_finish(
+        work: u64, table: u64, text_column: *const c_char, model: *const c_char
+    ),
+    txt::OP_EMBED,
+    |ctx| {
+        let (column, model) = (text(ctx, text_column)?, text(ctx, model)?);
+        let columns = with_two_frames(ctx, work, table, |work, table| {
+            bn_core_data::embedded_columns(work, table, column, model)
+        })?;
+        with_frame_mut(ctx, table, |table| bn_core_data::add_embedded_columns(table, columns))
+    }
+);
+
 // --- CSV (the I/O itself runs in BN, over FS.File) -----------------------------
 
 const READ_CSV: Operation = txt::OP_READ_CSV;

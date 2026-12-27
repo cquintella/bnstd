@@ -202,6 +202,46 @@ The other operations treat a vector as one cell (BDFL decision, 2026-12-26):
 | `CountNA`, `SetNA`, `SetLabel`, `ColumnName`, `RowCount`, `ColumnCount` | As for any column. |
 | The key of a join, `WriteCSV`, `Transpose`, `FillNA`, `ConvertToInteger`, `ConvertToFloat`, the statistics and `ZScore`, `CopyIntegerColumn`, `CopyFloatColumn`, and `GetString`, `GetInteger`, `GetInt64`, `GetFloat`, `GetBoolean`, also of a row that is `NA` | `Data.TYPE_MISMATCH`, which names the column. `WriteCSV` writes nothing. |
 
+## Vectors of texts
+
+`Embed` gives each text of a table its vector, with a model the program
+supplies (BDFL decision, 2026-12-26). BNData has no model:
+
+```basic
+EXPORT INTERFACE Embedder
+    FUNCTION Model() AS STRING
+    FUNCTION Size() AS INTEGER
+    FUNCTION Embed(texts AS STRING[], vectors AS POINTER TO FLOAT[]) AS VOID OR Error
+END INTERFACE
+```
+
+`Model` names the model, and `Size` is the size of its vectors. `Embed` writes
+the vector of `texts[i]` in `vectors`, from position `i * Size()`; the region is
+new in each call and holds zeros.
+
+| Function | Meaning |
+| --- | --- |
+| `Data.Embed(table AS Data.DataFrame, textColumn AS STRING, vectorColumn AS STRING, embedder AS Data.Embedder) AS VOID OR Error` | Append to `table` the vector column `vectorColumn`, with the vectors of the texts of `textColumn`, and the `STRING` column `vectorColumn` + `_model`, with the name of the model in each row. |
+
+`Size` is read once, before the first call of the model, and `Model` once, after
+the last. The model receives the texts in the order of the rows, at most 32 in a
+call: 70 texts are calls of 32, 32 and 6. A text that is `NA` does not reach the
+model, and its row is `NA` in both columns; a table without a text gets the two
+columns, and the model's `Embed` is not called.
+
+The two columns enter together, at the end. On an `Error` the table has the
+columns it had:
+
+- an `Error` of the model comes back as the model gave it;
+- a name already in use, a `Size()` below 1, a vector of zeros, and a value that
+  is `NAN`, `INF` or rounds outside `FLOAT32` are `Data.INVALID_ARGUMENT`, and so
+  is a model that adds or removes texts of `table`;
+- a missing column is `Data.NOT_FOUND`, and one that is not `STRING` is
+  `Data.TYPE_MISMATCH`;
+- a `Size()` for which 32 vectors pass the largest region is
+  `Data.ALLOCATION_TOO_LARGE`. A region the host cannot allocate stops the
+  program, as any `NEW` does.
+
 ## Column conversion
 
 These methods replace an existing **string** column in place. They do not
@@ -316,7 +356,7 @@ Every function and method in `BNData` that returns `T OR Error` yields an
 
 | Constant | Value | When |
 | --- | ---: | --- |
-| `Data.INVALID_ARGUMENT` | 1 | An invalid CSV separator; a `size` or `overlap` of `Chunks` outside its limits; a vector size, length or value that "Vector columns" refuses; a negative slice bound; a destination of another length; column length mismatch; row counts differ; duplicate column name or label |
+| `Data.INVALID_ARGUMENT` | 1 | An invalid CSV separator; a `size` or `overlap` of `Chunks` outside its limits; a vector size, length or value that "Vector columns" refuses; what "Vectors of texts" refuses; a negative slice bound; a destination of another length; column length mismatch; row counts differ; duplicate column name or label |
 | `Data.NOT_FOUND` | 2 | A column name that does not exist |
 | `Data.TYPE_MISMATCH` | 3 | A column of another type (or NA where none is allowed); a failed column conversion; column types differ |
 | `Data.OUT_OF_RANGE` | 4 | A row or column index outside the frame |

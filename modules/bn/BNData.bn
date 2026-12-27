@@ -114,6 +114,70 @@ END CLASS
 // position and text.
 EXPORT FUNCTION Chunks(source AS STRING, text AS STRING, size AS INTEGER, overlap AS INTEGER) AS DataFrame OR Error
 
+// A model that turns texts into vectors; the program gives it.
+EXPORT INTERFACE Embedder
+    // The name kept with the vectors.
+    FUNCTION Model() AS STRING
+
+    // The values of each vector.
+    FUNCTION Size() AS INTEGER
+
+    // Writes the vector of texts[i] from vectors[i * Size()].
+    FUNCTION Embed(texts AS STRING[], vectors AS POINTER TO FLOAT[]) AS VOID OR Error
+END INTERFACE
+
+// The most texts in one call of the model (bndata.md, "Vectors of texts").
+CONST EMBED_BATCH AS INTEGER = 32
+
+// The vectors under way: a table with the vector column and no row.
+FUNCTION NativeEmbedStart(table AS DataFrame, textColumn AS STRING, vectorColumn AS STRING, size AS INTEGER, batch AS INTEGER) AS DataFrame OR Error
+FUNCTION NativeEmbedAdd(work AS DataFrame, table AS DataFrame, textColumn AS STRING, vectors AS FLOAT[]) AS VOID OR Error
+FUNCTION NativeEmbedFinish(work AS DataFrame, table AS DataFrame, textColumn AS STRING, model AS STRING) AS VOID OR Error
+
+EXPORT FUNCTION Embed(table AS DataFrame, textColumn AS STRING, vectorColumn AS STRING, embedder AS Embedder) AS VOID OR Error
+    LET size AS INTEGER = embedder.Size()
+    LET work AS DataFrame OR Error = NativeEmbedStart(table, textColumn, vectorColumn, size, EMBED_BATCH)
+    IF work IS Error THEN
+        RETURN work
+    END IF
+    LET missing AS INTEGER OR Error = table.CountNA(textColumn)
+    IF missing IS Error THEN
+        RETURN missing
+    END IF
+    LET pending AS INTEGER = table.RowCount() - missing
+    LET row AS INTEGER = 0
+    WHILE pending > 0
+        LET count AS INTEGER = pending
+        IF count > EMBED_BATCH THEN
+            count = EMBED_BATCH
+        END IF
+        LET texts AS STRING[count]
+        LET found AS INTEGER = 0
+        WHILE found < count
+            LET text AS STRING OR NA OR Error = table.GetString(row, textColumn)
+            IF text IS Error THEN
+                RETURN text
+            END IF
+            IF text IS STRING THEN
+                texts[found] = text
+                found = found + 1
+            END IF
+            row = row + 1
+        END WHILE
+        LET vectors AS POINTER TO FLOAT[] = NEW FLOAT[count * size]
+        LET made AS VOID OR Error = embedder.Embed(texts, vectors)
+        IF made IS Error THEN
+            RETURN made
+        END IF
+        LET added AS VOID OR Error = NativeEmbedAdd(work, table, textColumn, vectors)
+        IF added IS Error THEN
+            RETURN added
+        END IF
+        pending = pending - count
+    END WHILE
+    RETURN NativeEmbedFinish(work, table, textColumn, embedder.Model())
+END FUNCTION
+
 FUNCTION NativeCheckSeparator(separator AS STRING) AS VOID OR Error
 FUNCTION NativeParseCSV(text AS STRING, hasHeader AS BOOLEAN, separator AS STRING) AS DataFrame OR Error
 FUNCTION NativeFormatCSV(table AS DataFrame, writeHeader AS BOOLEAN, separator AS STRING) AS STRING OR Error

@@ -90,6 +90,18 @@ pub enum DataFailure {
         left: usize,
         right: usize,
     },
+    /// A vector with no direction, where a cosine is needed.
+    ZeroVector { column: String, row: usize },
+    /// The table changed while the model worked on its texts.
+    TableChanged,
+    /// A number of rows below 1.
+    InvalidLimit(i32),
+    /// A query of another size than the vectors.
+    QueryLengthMismatch { size: usize, got: usize },
+    /// A query with no direction.
+    InvalidQuery,
+    /// A row whose vector is of another model than the query.
+    OtherModel { row: usize, model: String },
     /// A copy of a vector that is `NA`.
     MissingVector { column: String, row: i32 },
     /// The values of a vector column could not be allocated.
@@ -121,6 +133,12 @@ impl DataFailure {
             | Self::VectorLengthMismatch { .. }
             | Self::InvalidVectorValue { .. }
             | Self::VectorDestinationMismatch { .. }
+            | Self::ZeroVector { .. }
+            | Self::TableChanged
+            | Self::InvalidLimit(_)
+            | Self::QueryLengthMismatch { .. }
+            | Self::InvalidQuery
+            | Self::OtherModel { .. }
             | Self::EmptyNumericColumn => data::INVALID_ARGUMENT,
 
             Self::ColumnNotFound(_) | Self::KeyColumnNotFound { .. } => data::NOT_FOUND,
@@ -245,6 +263,20 @@ impl DataFailure {
             Self::NotVectorColumn(name) => {
                 crate::catalog::fill("column.not_vector.message", &[("name", name)])
             }
+            Self::ZeroVector { column, row } => {
+                crate::catalog::fill("vector.zero.message", &[("row", row), ("column", column)])
+            }
+            Self::TableChanged => crate::catalog::text("embed.changed.message").into(),
+            Self::InvalidLimit(limit) => {
+                crate::catalog::fill("nearest.limit.message", &[("limit", limit)])
+            }
+            Self::QueryLengthMismatch { size, got } => {
+                crate::catalog::fill("nearest.size.message", &[("got", got), ("size", size)])
+            }
+            Self::InvalidQuery => crate::catalog::text("nearest.query.message").into(),
+            Self::OtherModel { row, model } => {
+                crate::catalog::fill("nearest.model.message", &[("row", row), ("model", model)])
+            }
             Self::VectorColumn(name) => {
                 crate::catalog::fill("column.vector.message", &[("name", name)])
             }
@@ -344,6 +376,12 @@ impl DataFailure {
                 crate::catalog::text("vector.destination.cause").into()
             }
             Self::NotVectorColumn(_) => crate::catalog::text("column.not_vector.cause").into(),
+            Self::ZeroVector { .. } => crate::catalog::text("vector.zero.cause").into(),
+            Self::TableChanged => crate::catalog::text("embed.changed.cause").into(),
+            Self::InvalidLimit(_) => crate::catalog::text("nearest.limit.cause").into(),
+            Self::QueryLengthMismatch { .. } => crate::catalog::text("nearest.size.cause").into(),
+            Self::InvalidQuery => crate::catalog::text("nearest.query.cause").into(),
+            Self::OtherModel { .. } => crate::catalog::text("nearest.model.cause").into(),
             Self::VectorColumn(_) => crate::catalog::text("column.vector.cause").into(),
             Self::VectorSizesDiffer { .. } => {
                 crate::catalog::text("vector.sizes_differ.cause").into()
