@@ -9,10 +9,24 @@ use crate::catalog::{fill, text};
 use crate::error::SqliteFailure;
 
 /// Largest dimension accepted by the statically linked vector extension.
-const MAX_DIMENSIONS: u32 = 1 << 24;
+pub(super) const MAX_DIMENSIONS: u32 = 1 << 24;
 pub(crate) const COMPONENT_BYTES: u32 = 4;
 
-pub(crate) fn width(declaration: &str) -> Option<u32> {
+pub(crate) fn is_declared_vector(declaration: &str) -> bool {
+    declaration
+        .trim_start()
+        .split(|c: char| c.is_ascii_whitespace() || c == '(')
+        .next()
+        .is_some_and(|word| word.eq_ignore_ascii_case("VECTOR"))
+}
+
+pub(crate) fn declared_width(declaration: &str, column: &str) -> Result<u32, SqliteFailure> {
+    width(declaration).ok_or_else(|| {
+        SqliteFailure::TypeMismatch(fill("error.vector_declared_type", &[("column", &column)]))
+    })
+}
+
+fn width(declaration: &str) -> Option<u32> {
     let (kind, size) = declaration.trim().split_once('(')?;
     let mut words = kind.split_ascii_whitespace();
     if !words.next()?.eq_ignore_ascii_case("VECTOR")
@@ -71,9 +85,7 @@ pub(crate) fn validate(db: &Connection, table: &str, column: &str) -> Result<u32
                 &[("table", &table), ("column", &column)],
             ))
         })?;
-    let size = width(&declaration).ok_or_else(|| {
-        SqliteFailure::TypeMismatch(fill("error.vector_declared_type", &[("column", &column)]))
-    })?;
+    let size = declared_width(&declaration, column)?;
     let sql = fill(
         "sql.vector_bad_cell",
         &[("table", &table_name), ("column", &column_name)],
@@ -89,4 +101,53 @@ pub(crate) fn validate(db: &Connection, table: &str, column: &str) -> Result<u32
         )));
     }
     Ok(size)
+}
+
+/// Encodes the stored bits in little-endian order.
+pub(crate) fn encode(values: impl ExactSizeIterator<Item = f64>) -> Result<Vec<u8>, SqliteFailure> {
+    let count = values.len();
+    crate::vector::check_dimensions(count)?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(count * COMPONENT_BYTES as usize)
+        .map_err(|_| SqliteFailure::LimitExceeded(text("error.vector_allocation").to_owned()))?;
+    for value in values {
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "SQLite stores the rounded FLOAT32 bits"
+        )]
+        let value = value as f32;
+        if !value.is_finite() {
+            return Err(SqliteFailure::TypeMismatch(
+                text("error.vector_component").to_owned(),
+            ));
+        }
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    Ok(bytes)
+}
+
+pub(crate) fn decode(size: u32, bytes: &[u8], column: &str) -> Result<Vec<f32>, SqliteFailure> {
+    let wanted = size * COMPONENT_BYTES;
+    if bytes.len() != wanted as usize {
+        return Err(SqliteFailure::TypeMismatch(fill(
+            "error.vector_cell",
+            &[("column", &column), ("bytes", &wanted)],
+        )));
+    }
+    let mut result = Vec::new();
+    result
+        .try_reserve_exact(size as usize)
+        .map_err(|_| SqliteFailure::LimitExceeded(text("error.vector_allocation").to_owned()))?;
+    for bits in bytes.as_chunks::<{ COMPONENT_BYTES as usize }>().0 {
+        let value = f32::from_le_bytes(*bits);
+        if !value.is_finite() {
+            return Err(SqliteFailure::TypeMismatch(fill(
+                "error.vector_cell_component",
+                &[("column", &column)],
+            )));
+        }
+        result.push(value);
+    }
+    Ok(result)
 }

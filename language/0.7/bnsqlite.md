@@ -62,6 +62,13 @@ connection. An incompatible cell is `Sqlite.TYPE_MISMATCH` and names its
 column. A missing table or column and a table declared `WITHOUT ROWID`
 are `Sqlite.SCHEMA_ERROR`.
 
+`Statement.BindVector(position AS INTEGER, value AS FLOAT[]) AS VOID OR Error`
+binds one vector, rounding each component once to `FLOAT32`. An empty vector,
+a size above 16,777,216, and a component with no finite `FLOAT32` value are
+`Sqlite.TYPE_MISMATCH`. `Query` preserves the dimension of a declared vector
+column, including an empty result. A BLOB of a different length or with a
+non-finite component is `Sqlite.TYPE_MISMATCH` naming its result column.
+
 Registration uses the database table `_sqliteai_vector`. Opening the
 database or running SQL without vector operations does not create it.
 A read-only connection requires an existing metadata table for vector

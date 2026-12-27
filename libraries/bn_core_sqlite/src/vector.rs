@@ -41,3 +41,17 @@ pub fn register(connection: &Connection) -> Result<(), SqliteFailure> {
     }
     Err(rusqlite::Error::SqliteFailure(ffi::Error::new(code), None).into())
 }
+
+/// Checks the component count before a provider borrows the vector bytes.
+///
+/// # Errors
+/// `TYPE_MISMATCH` for a count outside the vector module's supported range.
+pub fn check_dimensions(count: usize) -> Result<(), SqliteFailure> {
+    if (1..=crate::vector_column::MAX_DIMENSIONS as usize).contains(&count) {
+        Ok(())
+    } else {
+        Err(SqliteFailure::TypeMismatch(
+            crate::catalog::text("error.vector_size").to_owned(),
+        ))
+    }
+}

@@ -32,6 +32,7 @@ EXPORT CONST INTERNAL_ERROR AS INTEGER = 16
 CONST KIND_INT64 AS INTEGER = 1
 CONST KIND_FLOAT AS INTEGER = 2
 CONST KIND_STRING AS INTEGER = 3
+CONST KIND_VECTOR AS INTEGER = 4
 
 EXPORT CLASS Connection EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
@@ -76,6 +77,10 @@ EXPORT CLASS Statement EXTENDS HOST.NativeHandle
 
     PUBLIC FUNCTION BindNull(position AS INTEGER) AS VOID OR Error
 
+    PUBLIC FUNCTION BindVector(position AS INTEGER, value AS FLOAT[]) AS VOID OR Error
+        RETURN NativeBindVector(SELF, position AS INT64, value)
+    END FUNCTION
+
     PUBLIC FUNCTION Exec() AS VOID OR Error
 
     PUBLIC FUNCTION Query() AS Data.DataFrame OR Error
@@ -109,10 +114,15 @@ CLASS Rows EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION FloatAt(row AS INTEGER, column AS INTEGER) AS FLOAT
 
     PUBLIC FUNCTION StringAt(row AS INTEGER, column AS INTEGER) AS STRING
+
+    PUBLIC FUNCTION VectorSize(column AS INTEGER) AS INTEGER
+
+    PUBLIC FUNCTION VectorAt(row AS INTEGER, column AS INTEGER, component AS INTEGER) AS FLOAT
 END CLASS
 
 FUNCTION NativeQuery(connection AS Connection, sql AS STRING) AS Rows OR Error
 FUNCTION NativeStatementQuery(statement AS Statement) AS Rows OR Error
+FUNCTION NativeBindVector(statement AS Statement, position AS INT64, value AS FLOAT[]) AS VOID OR Error
 
 // The DataFrame of `rows`: one column per result column, NULL cells as NA.
 FUNCTION Frame(rows AS Rows) AS Data.DataFrame OR Error
@@ -158,6 +168,21 @@ FUNCTION AddColumn(table AS Data.DataFrame, rows AS Rows, column AS INTEGER, cou
             END IF
         END FOR
         LET added AS VOID OR Error = table.AddStringColumn(name, texts)
+        IF added IS Error THEN
+            RETURN added
+        END IF
+    END IF
+    IF kind = KIND_VECTOR THEN
+        LET size AS INTEGER = rows.VectorSize(column)
+        LET vectors AS FLOAT[count * size]
+        FOR row AS INTEGER = 0 TO count - 1
+            IF NOT rows.IsNull(row, column) THEN
+                FOR component AS INTEGER = 0 TO size - 1
+                    vectors[row * size + component] = rows.VectorAt(row, column, component)
+                END FOR
+            END IF
+        END FOR
+        LET added AS VOID OR Error = table.AddVectorColumn(name, vectors, size)
         IF added IS Error THEN
             RETURN added
         END IF

@@ -28,6 +28,7 @@ pub enum ColumnKind {
     Int64 = 1,
     Float = 2,
     Text = 3,
+    Vector = 4,
 }
 
 /// The cells of one result column; `None` is SQL `NULL`.
@@ -36,6 +37,10 @@ pub enum Cells {
     Int64(Vec<Option<i64>>),
     Float(Vec<Option<f64>>),
     Text(Vec<Option<String>>),
+    Vector {
+        size: u32,
+        values: Vec<Option<Vec<f32>>>,
+    },
 }
 
 impl Cells {
@@ -46,6 +51,7 @@ impl Cells {
             Self::Int64(_) => ColumnKind::Int64,
             Self::Float(_) => ColumnKind::Float,
             Self::Text(_) => ColumnKind::Text,
+            Self::Vector { .. } => ColumnKind::Vector,
         }
     }
 }
@@ -70,7 +76,7 @@ impl QueryRows {
     pub fn longest_text(&self) -> usize {
         let cell = |column: &ResultColumn| match &column.cells {
             Cells::Text(values) => values.iter().flatten().map(String::len).max(),
-            Cells::Int64(_) | Cells::Float(_) => None,
+            Cells::Int64(_) | Cells::Float(_) | Cells::Vector { .. } => None,
         };
         self.columns
             .iter()
@@ -121,6 +127,7 @@ enum Target {
     Int64,
     Float,
     Text(TextSource),
+    Vector(u32),
 }
 
 impl Target {
@@ -151,6 +158,10 @@ impl Target {
             Self::Int64 => Cells::Int64(Vec::new()),
             Self::Float => Cells::Float(Vec::new()),
             Self::Text(_) => Cells::Text(Vec::new()),
+            Self::Vector(size) => Cells::Vector {
+                size,
+                values: Vec::new(),
+            },
         }
     }
 }
@@ -176,14 +187,21 @@ struct ColumnBuilder {
 }
 
 impl ColumnBuilder {
-    fn new(name: String, declared: Option<&str>) -> Self {
-        let target = Target::from_declared(declared);
-        Self {
+    fn new(name: String, declared: Option<&str>) -> Result<Self, SqliteFailure> {
+        let target = if let Some(declared) =
+            declared.filter(|ty| crate::vector_column::is_declared_vector(ty))
+        {
+            let size = crate::vector_column::declared_width(declared, &name)?;
+            Some(Target::Vector(size))
+        } else {
+            Target::from_declared(declared)
+        };
+        Ok(Self {
             name,
             target,
             leading_nulls: 0,
             cells: target.map(Target::empty),
-        }
+        })
     }
 
     fn mismatch(&self, cell: ValueRef<'_>) -> SqliteFailure {
@@ -244,6 +262,11 @@ impl ColumnBuilder {
                     Err(_) => false,
                 }
             }
+            (Target::Vector(size), Cells::Vector { values, .. }, ValueRef::Blob(bytes)) => {
+                let vector = crate::vector_column::decode(size, bytes, &self.name)?;
+                values.push(Some(vector));
+                true
+            }
             _ => false,
         };
         if accepted {
@@ -269,6 +292,7 @@ fn push_null(cells: &mut Cells) {
         Cells::Int64(values) => values.push(None),
         Cells::Float(values) => values.push(None),
         Cells::Text(values) => values.push(None),
+        Cells::Vector { values, .. } => values.push(None),
     }
 }
 
@@ -291,7 +315,7 @@ pub(crate) fn collect_rows(
     let mut builders: Vec<ColumnBuilder> = columns
         .iter()
         .map(|(name, declared)| ColumnBuilder::new(name.clone(), declared.as_deref()))
-        .collect();
+        .collect::<Result<_, _>>()?;
     let mut row_count = 0_usize;
     while let Some(row) = rows.next().map_err(SqliteFailure::from)? {
         if row_count == MAX_RESULT_ROWS {

@@ -19,3 +19,5 @@ stop	Rows.IsNull
 stop	Rows.Int64At
 stop	Rows.FloatAt
 stop	Rows.StringAt	ALLOCATION_TOO_LARGE
+stop	Rows.VectorSize
+stop	Rows.VectorAt

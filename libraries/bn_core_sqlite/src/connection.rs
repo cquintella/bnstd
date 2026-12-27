@@ -295,15 +295,23 @@ pub fn prepare_vector_column(
 ) -> Result<u32, SqliteFailure> {
     state.with(|connection| {
         let width = crate::vector_column::validate(connection, table, column)?;
-        if state.read_only && !crate::vector_column::metadata_exists(connection)? {
-            return Err(state.read_only_failure());
-        }
-        crate::vector::register(connection)?;
+        ensure_vector_module(state, connection)?;
         Ok(width)
     })
 }
 
-/// `Close()`: closes the connection. The handle stays valid, as a closed
+fn ensure_vector_module(
+    state: &ConnectionState,
+    connection: &Connection,
+) -> Result<(), SqliteFailure> {
+    if state.read_only && !crate::vector_column::metadata_exists(connection)? {
+        return Err(state.read_only_failure());
+    }
+    crate::vector::register(connection)
+}
+
+/// `Close()`: closes the connection.
+/// The handle stays valid, as a closed
 /// connection whose members fail with `CLOSED`, until its last ARC binding
 /// ends.
 ///
@@ -356,6 +364,7 @@ fn run_exec(
 
 fn run_query(
     state: &ConnectionState,
+    connection: &Connection,
     statement: &mut Statement<'_>,
     values: &[Value],
 ) -> Result<QueryRows, SqliteFailure> {
@@ -376,7 +385,15 @@ fn run_query(
     let rows = statement
         .query(rusqlite::params_from_iter(values))
         .map_err(SqliteFailure::from)?;
-    collect_rows(&columns, rows)
+    let result = collect_rows(&columns, rows)?;
+    if result
+        .columns
+        .iter()
+        .any(|column| matches!(column.cells, crate::rows::Cells::Vector { .. }))
+    {
+        ensure_vector_module(state, connection)?;
+    }
+    Ok(result)
 }
 
 /// `Exec(sql)`: runs one non-row statement. Text with no statement does
@@ -402,7 +419,7 @@ pub fn exec(state: &ConnectionState, sql: &str) -> Result<(), SqliteFailure> {
 /// mapping failures of `crate::rows`.
 pub fn query(state: &ConnectionState, sql: &str) -> Result<QueryRows, SqliteFailure> {
     state.with(|connection| match single_statement(connection, sql)? {
-        Some(mut statement) => run_query(state, &mut statement, &[]),
+        Some(mut statement) => run_query(state, connection, &mut statement, &[]),
         None => Err(SqliteFailure::Misuse(sqlite_text("error.query_empty"))),
     })
 }
@@ -527,19 +544,43 @@ impl PreparedStatement {
         if !self.connection.is_open() {
             return Err(SqliteFailure::Closed);
         }
+        let index = self.parameter_index(position)?;
+        self.bound[index] = Some(value);
+        Ok(())
+    }
+
+    /// Binds a vector as the little-endian bits of its FLOAT32 components.
+    ///
+    /// # Errors
+    /// Bad position or size, a component with no finite FLOAT32 value,
+    /// or an unavailable connection or vector module.
+    pub fn bind_vector(
+        &mut self,
+        position: i64,
+        values: impl ExactSizeIterator<Item = f64>,
+    ) -> Result<(), SqliteFailure> {
+        let (index, bytes) = self.connection.with(|db| {
+            let index = self.parameter_index(position)?;
+            let bytes = crate::vector_column::encode(values)?;
+            ensure_vector_module(&self.connection, db)?;
+            Ok((index, bytes))
+        })?;
+        self.bound[index] = Some(Value::Blob(bytes));
+        Ok(())
+    }
+
+    fn parameter_index(&self, position: i64) -> Result<usize, SqliteFailure> {
         let count = self.bound.len();
-        let slot = usize::try_from(position)
+        usize::try_from(position)
             .ok()
             .and_then(|position| position.checked_sub(1))
-            .and_then(|index| self.bound.get_mut(index))
+            .filter(|index| *index < count)
             .ok_or_else(|| {
                 SqliteFailure::Misuse(crate::catalog::fill(
                     "error.parameter_position",
                     &[("position", &position), ("count", &count)],
                 ))
-            })?;
-        *slot = Some(value);
-        Ok(())
+            })
     }
 
     /// `Reset()`: clears every bound value.
@@ -575,6 +616,7 @@ impl PreparedStatement {
         &self,
         operation: impl FnOnce(
             &ConnectionState,
+            &Connection,
             &mut Statement<'_>,
             &[Value],
         ) -> Result<R, SqliteFailure>,
@@ -585,7 +627,7 @@ impl PreparedStatement {
             let mut statement = connection
                 .prepare_cached(&self.sql)
                 .map_err(SqliteFailure::from)?;
-            operation(state, &mut statement, &values)
+            operation(state, connection, &mut statement, &values)
         })
     }
 
@@ -596,7 +638,7 @@ impl PreparedStatement {
     /// `CLOSED`; `MISUSE` for an unbound parameter or a row-producing
     /// statement; as [`exec`] otherwise.
     pub fn exec(&self) -> Result<(), SqliteFailure> {
-        self.run(run_exec)
+        self.run(|state, _, statement, values| run_exec(state, statement, values))
     }
 
     /// `Query()` with the bound values.

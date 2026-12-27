@@ -23,6 +23,7 @@ use bn_core_sqlite::{
 use bn_provider_abi::abi_types::{HOST_STRING_MAX_BYTES, bn_ctx};
 use bn_provider_abi::failure::CallFailure;
 use bn_provider_abi::host_file::authorize_path;
+use bn_provider_abi::numeric::{Typed, with_elements};
 use bn_provider_abi::{member, stop_member, void_member};
 
 use crate::handles::{ConnectionValue, RowsValue, StatementValue, connection, publish, with};
@@ -181,7 +182,26 @@ void_member!(
     |ctx| bind(ctx, handle, position, Value::Null)
 );
 
-void_member!(bn_sqlite_statement_exec(handle: u64), txt::OP_STATEMENT_EXEC, |ctx| {
+void_member!(
+    bn_sqlite_native_bind_vector(
+        handle: u64, position: i64, ptr: *const u8, len: i32, element: i32
+    ),
+    txt::OP_STATEMENT_BIND_VECTOR,
+    |ctx| with(ctx, handle, |statement: &mut StatementValue| {
+        bn_core_sqlite::vector::check_dimensions(index(len)?)?;
+        let bind = |value: Typed<'_>| match value {
+            Typed::Float32(values) => Ok(statement.0.bind_vector(position, values.map(f64::from))?),
+            Typed::Float64(values) => Ok(statement.0.bind_vector(position, values)?),
+            _ => Err(Fail::contract()),
+        };
+        // SAFETY: the validated BN caller supplies the argument vector for this call.
+        #[allow(unsafe_code, reason = "C ABI: reads a host vector for one call")]
+        unsafe { with_elements(ptr, len, element, bind) }.ok_or_else(Fail::contract)?
+    })
+);
+
+void_member!(bn_sqlite_statement_exec
+(handle: u64), txt::OP_STATEMENT_EXEC, |ctx| {
     with(ctx, handle, |statement: &mut StatementValue| Ok(statement.0.exec()?))
 });
 
@@ -252,6 +272,7 @@ stop_member!(bn_sqlite_rows_is_null(handle: u64, row: i32, column: i32) -> i32, 
             Cells::Int64(values) => cell(values, row)?.is_none(),
             Cells::Float(values) => cell(values, row)?.is_none(),
             Cells::Text(values) => cell(values, row)?.is_none(),
+            Cells::Vector { values, .. } => cell(values, row)?.is_none(),
         };
         Ok(i32::from(is_null))
     })
@@ -277,4 +298,22 @@ stop_member!(bn_sqlite_rows_string_at(handle: u64, row: i32, column: i32) -> *mu
         _ => Err(Fail::contract()),
     })?;
     host_text(ctx, &value)
+});
+
+stop_member!(bn_sqlite_rows_vector_size(handle: u64, column: i32) -> i64, |ctx| {
+    rows(ctx, handle, |rows| match cells(rows, column)? {
+        Cells::Vector { size, .. } => Ok(i64::from(*size)),
+        _ => Err(Fail::contract()),
+    })
+});
+
+stop_member!(bn_sqlite_rows_vector_at(handle: u64, row: i32, column: i32, component: i32) -> f64, |ctx| {
+    rows(ctx, handle, |rows| match cells(rows, column)? {
+        Cells::Vector { values, .. } => {
+            let component = index(component)?;
+            cell(values, row)?.as_ref().and_then(|vector| vector.get(component))
+                .map(|value| f64::from(*value)).ok_or_else(Fail::contract)
+        }
+        _ => Err(Fail::contract()),
+    })
 });
