@@ -15,7 +15,6 @@
 )]
 
 use std::ffi::{CStr, c_char, c_void};
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Mutex, PoisonError};
 
 use bn_core_string::{CaseMapping, ParsedNumber, StringValue, TokenizerState, parse_number};
@@ -128,20 +127,16 @@ fn new_tokenizer<E>(ctx: &bn_ctx, state: Result<TokenizerState, E>) -> Done<u64>
 // Destructors
 // ---------------------------------------------------------------------------
 
-fn destroy<T>(payload: *mut c_void) {
-    catch_unwind(AssertUnwindSafe(|| destroy_arc_payload::<T>(payload))).unwrap_or_default();
-}
-
 #[allow(unsafe_code, reason = "C ABI exported ARC destructor")]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_string_string_destroy(payload: *mut c_void) {
-    destroy::<StringValue>(payload);
+    destroy_arc_payload::<StringValue>(payload);
 }
 
 #[allow(unsafe_code, reason = "C ABI exported ARC destructor")]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_string_tokenizer_destroy(payload: *mut c_void) {
-    destroy::<Mutex<TokenizerState>>(payload);
+    destroy_arc_payload::<Mutex<TokenizerState>>(payload);
 }
 
 // ---------------------------------------------------------------------------
