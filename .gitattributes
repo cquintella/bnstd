@@ -1,0 +1,2 @@
+# The kept sources are the published ones, byte for byte (SHA256SUMS).
+libraries/bn_core_sqlite/vendor/sqlite-vector/** -text -whitespace

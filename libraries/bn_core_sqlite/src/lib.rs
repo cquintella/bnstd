@@ -16,6 +16,7 @@ pub mod error;
 pub(crate) mod file_id;
 pub mod rows;
 pub(crate) mod types;
+pub mod vector;
 
 pub use connection::{
     ConnectionState, PreparedStatement, begin, changes, close, commit, exec, last_insert_rowid,

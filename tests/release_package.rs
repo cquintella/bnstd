@@ -268,6 +268,14 @@ fn the_release_record_names_every_file_and_what_the_package_needs() {
             .collect()
     };
     assert_eq!(field("file"), found);
+    for (name, owner) in [
+        ("sqlite-vector", "SQLite Cloud, Inc."),
+        ("fp16", "Facebook Inc."),
+    ] {
+        let license = target.join(format!("share/bn/licenses/{name}.txt"));
+        let text = fs::read_to_string(license).expect("the license of kept code");
+        assert!(text.contains(owner), "{name}");
+    }
     assert_eq!(
         field("version"),
         BTreeSet::from([env!("CARGO_PKG_VERSION").to_owned()])
