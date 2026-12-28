@@ -842,7 +842,7 @@ mod tests {
         let ctx = bn_ctx {
             abi_version: ABI_VERSION,
             size: u32::try_from(size_of::<bn_ctx>()).unwrap_or(0),
-            host: raw.as_ptr(),
+            host: host_ptr.cast_const(),
             host_context: ptr::null_mut(),
             copy: ptr::null_mut(),
             report: ptr::null_mut(),
