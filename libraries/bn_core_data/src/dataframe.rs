@@ -448,7 +448,8 @@ pub fn convert_dataframe_column<T>(
 ///
 /// # Errors
 ///
-/// Returns an error if the column is not found or is empty.
+/// Returns an error if the column is not found, holds vectors, or needs a
+/// working or result copy that cannot be allocated.
 pub fn zscore_column<T: Clone>(
     frame: &DataFrameResource<T>,
     column_name: &str,
@@ -491,17 +492,17 @@ pub fn zscore_column<T: Clone>(
             (x - mean) / stdev
         }
     };
-    let values = column
-        .values
-        .iter()
-        .map(|cell| {
-            if let Some(num) = to_f64(cell) {
-                from_f64(zscore(num))
-            } else {
-                not_available.clone()
-            }
-        })
-        .collect();
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(column.values.len())
+        .map_err(|_| allocation_too_large(column_name, "ZScore"))?;
+    values.extend(column.values.iter().map(|cell| {
+        if let Some(num) = to_f64(cell) {
+            from_f64(zscore(num))
+        } else {
+            not_available.clone()
+        }
+    }));
     Ok(DataFrameResource {
         columns: vec![DataFrameColumn {
             name: column.name.clone(),
