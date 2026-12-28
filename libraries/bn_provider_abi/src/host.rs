@@ -823,6 +823,10 @@ mod tests {
         if name == c"FileSystem" { BN_OK } else { 1 }
     }
 
+    extern "C" fn first_region(_host: *mut c_void, parameter: u32) -> u64 {
+        u64::from(parameter == 0)
+    }
+
     #[test]
     fn optional_host_slots_fail_closed_when_null_or_truncated() {
         let mut raw = std::mem::MaybeUninit::<bn_host_v1>::zeroed();
@@ -846,11 +850,10 @@ mod tests {
         assert!(!host_allows(&ctx, c"FileSystem"));
         assert_eq!(borrowed_region_id(&ctx, 0), None);
 
-        extern "C" fn first_region(_host: *mut c_void, parameter: u32) -> u64 {
-            u64::from(parameter == 0)
-        }
+        // SAFETY: `borrowed_region_id` is a valid field offset of `bn_host_v1`.
+        let region_slot = unsafe { &raw mut (*host_ptr).borrowed_region_id };
         // SAFETY: the slot is aligned and writable inside `raw`.
-        unsafe { (&raw mut (*host_ptr).borrowed_region_id).write(first_region) };
+        unsafe { region_slot.write(first_region) };
         assert_eq!(borrowed_region_id(&ctx, 0), Some(1));
         assert_eq!(borrowed_region_id(&ctx, 1), None);
         let old_size = u32::try_from(offset_of!(bn_host_v1, borrowed_region_id)).unwrap_or(0);
