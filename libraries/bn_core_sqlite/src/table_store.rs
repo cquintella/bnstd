@@ -241,10 +241,9 @@ pub(crate) fn load(db: &Connection, name: &str) -> Result<QueryRows, SqliteFailu
     collect_store_rows(&columns, statement.query([])?)
 }
 
-pub(crate) fn rowid_alias(columns: &[(String, String)]) -> Option<&'static str> {
-    ["rowid", "_rowid_", "oid"].into_iter().find(|alias| {
-        columns
-            .iter()
-            .all(|(name, _)| !name.eq_ignore_ascii_case(alias))
-    })
+pub(crate) fn rowid_alias(db: &Connection, name: &str) -> Result<Option<String>, SqliteFailure> {
+    // Generated columns can shadow an alias even when omitted from the frame.
+    db.query_row(text("sql.store_rowid"), [name], |row| row.get(0))
+        .optional()
+        .map_err(SqliteFailure::from)
 }

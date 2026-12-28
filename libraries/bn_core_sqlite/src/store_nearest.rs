@@ -99,13 +99,13 @@ impl Search {
                 ))
             })?;
 
-        let rowid = rowid_alias(&columns).ok_or_else(|| {
+        let rowid = rowid_alias(db, &self.table)?.ok_or_else(|| {
             SqliteFailure::SchemaError(fill("error.vector_rowid", &[("table", &self.table)]))
         })?;
         let table = quoted_identifier(&self.table)?;
         let column = quoted_identifier(&self.column)?;
         let model = quoted_identifier(&model.0)?;
-        let scores = self.find_scores(db, [&table, &column, &model, rowid], width, query)?;
+        let scores = self.find_scores(db, [&table, &column, &model, &rowid], width, query)?;
 
         let fields = columns
             .iter()
@@ -130,6 +130,11 @@ impl Search {
             .map(|(name, decl)| (name, Some(decl)))
             .collect();
         let mut result = collect_store_rows(&cols, statement.query([ids])?)?;
+        if result.row_count != scores.len() {
+            return Err(SqliteFailure::Internal(
+                text("error.store_missing_hit").to_owned(),
+            ));
+        }
         result.columns.push(ResultColumn {
             name: SCORE.to_owned(),
             cells: Cells::Float(scores.into_iter().map(|row| Some(row.score)).collect()),

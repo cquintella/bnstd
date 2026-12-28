@@ -22,7 +22,6 @@ FUNCTION Check(result AS VOID OR Error) AS VOID
 END FUNCTION
 
 FUNCTION Compare(store AS Data.TableStore, source AS Data.DataFrame, name AS STRING) AS VOID
-    Check(store.SaveTable(name, source))
     LET query AS FLOAT[2] = [1.0, 0.0]
     LET memory AS Data.DataFrame OR Error = Data.Nearest(source, "v", query, "lexical", 3)
     LET stored AS Data.DataFrame OR Error = store.Nearest(name, "v", query, "lexical", 3)
@@ -62,11 +61,16 @@ FUNCTION Start() AS VOID
     Check(table.AddVectorColumn("v", [0.0, 1.0, 1.0, 0.0001, 1.0, 0.00009, 1.0, 0.00009, 0.0, 0.0], 2))
     Check(table.AddStringColumn("v_model", ["lexical", "lexical", "lexical", "lexical", "ignored"]))
     Check(table.SetNA(4, "v"))
+    Check(db.SaveTable("a\" ; DROP", table))
     Compare(db, table, "a\" ; DROP")
+    Check(db.SaveTable("generated", table))
+    Check(db.Exec("ALTER TABLE generated ADD COLUMN rowid INT32 GENERATED ALWAYS AS (1) VIRTUAL"))
+    Compare(db, table, "generated")
     Check(table.AddIntegerColumn("rowid", [5, 4, 3, 2, 1]))
+    Check(db.SaveTable("shadowed", table))
     Compare(db, table, "shadowed")
 END FUNCTION
 "#,
-            "TRUE\ncloser TRUE TRUE\ntie TRUE TRUE\nwider TRUE TRUE\nTRUE\nTRUE\ncloser TRUE TRUE\ntie TRUE TRUE\nwider TRUE TRUE\nTRUE\n",
+            "TRUE\ncloser TRUE TRUE\ntie TRUE TRUE\nwider TRUE TRUE\nTRUE\nTRUE\ncloser TRUE TRUE\ntie TRUE TRUE\nwider TRUE TRUE\nTRUE\nTRUE\ncloser TRUE TRUE\ntie TRUE TRUE\nwider TRUE TRUE\nTRUE\n",
         );
 }
