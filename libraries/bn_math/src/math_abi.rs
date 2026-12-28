@@ -80,3 +80,83 @@ status_export!(bn_math_round(value: f64, digits: i32) -> f64, |ctx| Ok(
     bn_core_math::round_ties_even(value, f64::from(digits))
 ));
 status_export!(bn_math_fma(x: f64, y: f64, z: f64) -> f64, |ctx| Ok(x.mul_add(y, z)));
+
+#[allow(
+    clippy::cast_possible_truncation,
+    reason = "FLOAT32 ABI parameters arrive widened in f64 and results return as exact f32 bits in f64"
+)]
+const fn to_f32(value: f64) -> f32 {
+    value as f32
+}
+
+macro_rules! unary_f32 {
+    ($($export:ident => $body:expr;)*) => {$(
+        status_export!($export(value: f64) -> f64, |ctx| Ok(f64::from($body(to_f32(value)))));
+    )*};
+}
+
+macro_rules! binary_f32 {
+    ($($export:ident => $body:expr;)*) => {$(
+        status_export!($export(left: f64, right: f64) -> f64, |ctx| Ok(f64::from($body(
+            to_f32(left),
+            to_f32(right),
+        ))));
+    )*};
+}
+
+macro_rules! unary_f64_to_f32 {
+    ($($export:ident => $body:expr;)*) => {$(
+        status_export!($export(value: f64) -> f64, |ctx| Ok(f64::from(to_f32($body(value)))));
+    )*};
+}
+
+macro_rules! binary_f64_to_f32 {
+    ($($export:ident => $body:expr;)*) => {$(
+        status_export!($export(left: f64, right: f64) -> f64, |ctx| Ok(f64::from(to_f32(
+            $body(left, right),
+        ))));
+    )*};
+}
+
+unary_f32! {
+    bn_math_floor_float32 => f32::floor;
+    bn_math_ceil_float32 => f32::ceil;
+    bn_math_trunc_float32 => f32::trunc;
+    bn_math_exp_float32 => f32::exp;
+    bn_math_log_float32 => f32::ln;
+    bn_math_log10_float32 => f32::log10;
+    bn_math_log2_float32 => f32::log2;
+    bn_math_sin_float32 => f32::sin;
+    bn_math_cos_float32 => f32::cos;
+    bn_math_tan_float32 => f32::tan;
+    bn_math_asin_float32 => f32::asin;
+    bn_math_acos_float32 => f32::acos;
+    bn_math_atan_float32 => f32::atan;
+    bn_math_sqrt_float32 => f32::sqrt;
+}
+
+binary_f32! {
+    bn_math_pow_float32 => f32::powf;
+    bn_math_atan2_float32 => f32::atan2;
+    bn_math_hypot_float32 => f32::hypot;
+}
+
+unary_f64_to_f32! {
+    bn_math_tanh_float32 => bn_core_math::tanh;
+    bn_math_sigmoid_float32 => bn_core_math::sigmoid;
+    bn_math_erf_float32 => bn_core_math::error_function;
+    bn_math_gelu_float32 => bn_core_math::gelu;
+}
+
+binary_f64_to_f32! {
+    bn_math_student_t_float32 => bn_core_math::student_t_cdf;
+    bn_math_student_t_pvalue_float32 => bn_core_math::student_t_pvalue;
+    bn_math_student_t_quantile_float32 => bn_core_math::student_t_quantile;
+}
+
+status_export!(bn_math_round_float32(value: f64, digits: i32) -> f64, |ctx| Ok(f64::from(to_f32(
+    bn_core_math::round_ties_even(value, f64::from(digits)),
+))));
+status_export!(bn_math_fma_float32(x: f64, y: f64, z: f64) -> f64, |ctx| Ok(f64::from(
+    to_f32(x).mul_add(to_f32(y), to_f32(z)),
+)));

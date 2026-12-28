@@ -556,8 +556,9 @@ when both vectors have the same infinity at one position.
 ### Activation functions (0.7.7)
 
 `BNMath.Tanh(x)`, `BNMath.Sigmoid(x)`, `BNMath.Erf(x)` and `BNMath.Gelu(x)`
-(BDFL decision, 2026-12-25). The argument and the result are
-`FLOAT`; another numeric type needs an explicit conversion.
+(BDFL decision, 2026-12-25). Following the numeric model, each accepts
+`FLOAT32` or `FLOAT` and returns its argument type; another numeric type needs
+an explicit conversion (BDFL decision, 2026-12-26).
 
 | Function | Meaning |
 | --- | --- |
@@ -646,8 +647,10 @@ for `gain` and `bias`, `columns` in `LayerNorm`.
 ### Student's t (0.6.11)
 
 `BNMath.StudentT(t, df)`, `BNMath.StudentTPvalue(t, df)` and
-`BNMath.StudentTQuantile(p, df)` (BDFL decision, 2026-10-27). Each
-argument is numeric and is read as `FLOAT`.
+`BNMath.StudentTQuantile(p, df)` (BDFL decision, 2026-10-27). Following the
+numeric model, each argument is `FLOAT32` or `FLOAT` (two `FLOAT32` arguments
+return `FLOAT32`, mixed `FLOAT32`/`FLOAT` arguments return `FLOAT`); integral
+arguments require an explicit conversion (BDFL decision, 2026-12-26).
 `df` is the degrees of freedom. The three are one rule in `bn_core_math`,
 built from `+`, `−`, `×`, `÷` and `SQRT` only, so both backends and every
 platform produce the same bits. The cumulative value and the p-value are
