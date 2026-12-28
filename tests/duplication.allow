@@ -43,3 +43,4 @@ repr-c	bn_library_info: bn_abi|bn_provider_abi	layout copy checked against bn_ab
 repr-c	bn_report: bn_abi|bn_provider_abi	layout copy checked against bn_abi by the ABI tests: bn_abi also imports host symbols a provider cannot link
 window	basicnext/crates/bn_abi/src/callback.rs|libraries/bn_provider_abi/src/abi_types.rs (3)	layout copy checked against bn_abi by the ABI tests: bn_abi also imports host symbols a provider cannot link
 window	basicnext/crates/bn_abi/src/lib.rs|libraries/bn_provider_abi/src/abi_types.rs (28)	layout copy checked against bn_abi by the ABI tests: bn_abi also imports host symbols a provider cannot link
+literal	C ABI: reads a host vector for one call	the shared rationale of an unsafe lint annotation

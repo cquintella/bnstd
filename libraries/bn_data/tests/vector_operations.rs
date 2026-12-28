@@ -67,7 +67,7 @@ END FUNCTION
 
 const KEPT: &str = r#"FUNCTION Start() AS VOID
     LET table AS Data.DataFrame = Make()
-    PRINT table.CountNA("v"), table.ColumnName(1)
+    PRINT table.CountNA("v"), table.ColumnName(1), table.ColumnType("v")
     LET rows AS INTEGER[2] = [2, 0]
     LET columns AS INTEGER[1] = [1]
     ShowTable("Select", table.Select(rows, columns), "v")
@@ -101,7 +101,7 @@ fn operations_that_move_cells_keep_the_vectors() {
     let (first, last) = ("    1.0 2.0\n", "    5.0 6.0\n");
     let whole = format!("{first}{}{last}", missing(1));
     let expected = [
-        "1 v\n".to_owned(),
+        "1 v VECTOR\n".to_owned(),
         format!("Select 2 1 2\n{last}{first}"),
         format!("Slice 2 2 2\n{}{last}", missing(0)),
         "Slice none 0 2 2\n".to_owned(),

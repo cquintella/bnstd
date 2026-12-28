@@ -9,7 +9,9 @@
 
 #![allow(clippy::expect_used, unreachable_pub, reason = "integration tests")]
 
-use bn_provider_test::{ScratchDir, bn_rt_archive, bnc_bin, bni_bin, bnstd_root};
+use bn_provider_test::{
+    Provider, ScratchDir, assert_outputs, bn_rt_archive, bnc_bin, bni_bin, bnstd_root,
+};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -17,8 +19,10 @@ use std::process::Command;
 
 const EXAMPLES: &str = "examples";
 /// The programs of `examples` and the file whose test runs each one.
-const TESTED: [(&str, &str); 10] = [
+const TESTED: [(&str, &str); 12] = [
     ("bncrypto_tour.bn", "tests/crypto_programs/crypto_tour.rs"),
+    ("bndata_search.bn", "tests/library_tours.rs"),
+    ("bndata_search_http.bn", "tests/library_tours.rs"),
     ("bnlog_tour.bn", "tests/library_tours.rs"),
     ("bnmath_embedding.bn", "libraries/bn_math/tests/layers.rs"),
     ("bnmath_tour.bn", "libraries/bn_math/tests/parity.rs"),
@@ -47,6 +51,43 @@ PASS  BNLog tour complete
 ";
 /// Before the time of a SYSLOG line: the priority and the version.
 const SYSLOG_VERSION: &str = ">1 ";
+
+#[test]
+fn the_search_example_reopens_its_database_in_every_mode() {
+    let name = "bndata_search.bn";
+    let source = bnstd_root().join(EXAMPLES).join(name);
+    let scratch = ScratchDir::new("bndata-search-example");
+    let sqlite = Provider::new("bn_sqlite").with_companions(&["bn_data", "bn_string"]);
+    assert_outputs(
+        name,
+        sqlite.run_three_modes_with_arguments(&scratch, name, &source, &["notes.sqlite"]),
+        "One. \n",
+    );
+}
+
+#[test]
+fn the_http_search_example_requires_a_model_server_url() {
+    let name = "bndata_search_http.bn";
+    let source = bnstd_root().join(EXAMPLES).join(name);
+    let scratch = ScratchDir::new("bndata-search-http-example");
+    let client = Provider::new("bn_web").with_companions(&[
+        "bn_data",
+        "bn_string",
+        "bn_crypto",
+        "bn_dispatch",
+    ]);
+    let (bni, compiled, dynamic) = client.run_three_modes_in(&scratch, name, &source);
+    for output in [bni, compiled, dynamic] {
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(
+            String::from_utf8(output.stdout)
+                .expect("UTF-8 usage")
+                .replace("\r\n", "\n"),
+            "Usage: bndata_search_http <embeddings URL>\n",
+        );
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+    }
+}
 
 /// The commands that run `example` from `scratch`: `bni`, and the programs that
 /// `bnc` builds with the libraries linked in and loaded.

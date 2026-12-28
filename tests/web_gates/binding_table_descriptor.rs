@@ -92,6 +92,8 @@ fn type_word(written: &str) -> &'static str {
         "Net.CIDR" => "cidr",
         "Net.Address" => "address",
         _ if written.starts_with("FUNCTION") => "callback",
+        _ if written.starts_with("POINTER TO ") && written.ends_with("[]") => "region",
+        _ if written.ends_with("[]") => "vector",
         _ => "handle",
     }
 }
@@ -139,6 +141,8 @@ fn rust_inputs(word: &str) -> Vec<&'static str> {
         "handle" => vec!["u64"],
         "callback" => CALLBACK_WORDS.to_vec(),
         "endpoint" | "cidr" => vec!["*const c_char", "i32"],
+        "vector" => vec!["*const u8", "i32", "i32"],
+        "region" => vec!["*mut u8", "i32", "i32"],
         _ => vec!["?"],
     }
 }
@@ -579,7 +583,7 @@ fn binding_table_a_planted_signature_change_fails() {
 fn binding_table_type_words_cover_the_reader() {
     for word in [
         "i32", "i64", "f64", "bool", "string", "bytes", "handle", "callback", "endpoint", "cidr",
-        "address",
+        "address", "vector", "region",
     ] {
         assert!(
             AbiType::from_word(word).is_some(),

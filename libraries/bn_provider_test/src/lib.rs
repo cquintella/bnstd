@@ -211,10 +211,16 @@ fn built_libraries() -> &'static Path {
 /// host configuration `config`, from `cwd`.
 #[must_use]
 pub fn run_bni(source: &Path, cwd: &Path, config: &Path) -> Output {
-    run_bni_with(source, cwd, config, &[])
+    run_bni_with(source, cwd, config, &[], &[])
 }
 
-fn run_bni_with(source: &Path, cwd: &Path, config: &Path, options: &[&str]) -> Output {
+fn run_bni_with(
+    source: &Path,
+    cwd: &Path,
+    config: &Path,
+    options: &[&str],
+    arguments: &[&str],
+) -> Output {
     Command::new(bni_bin())
         .current_dir(cwd)
         .env("BN_HOST_CONFIG", config)
@@ -224,6 +230,8 @@ fn run_bni_with(source: &Path, cwd: &Path, config: &Path, options: &[&str]) -> O
         .arg(bnstd_root().join("modules/bn"))
         .args(options)
         .arg(source)
+        .args((!arguments.is_empty()).then_some("--"))
+        .args(arguments)
         .output()
         .unwrap_or_else(|error| panic!("failed to execute bni: {error}"))
 }
@@ -232,6 +240,15 @@ fn run_bni_with(source: &Path, cwd: &Path, config: &Path, options: &[&str]) -> O
 /// or none.
 #[must_use]
 pub fn run_executable(artifact: &Path, cwd: &Path, config: Option<&Path>) -> Output {
+    run_executable_with(artifact, cwd, config, &[])
+}
+
+fn run_executable_with(
+    artifact: &Path,
+    cwd: &Path,
+    config: Option<&Path>,
+    arguments: &[&str],
+) -> Output {
     let mut cmd = Command::new(artifact);
     cmd.current_dir(cwd).env_remove("BN_LIBRARY_PATH");
     if let Some(cfg) = config {
@@ -239,7 +256,8 @@ pub fn run_executable(artifact: &Path, cwd: &Path, config: Option<&Path>) -> Out
     } else {
         cmd.env_remove("BN_HOST_CONFIG");
     }
-    cmd.output()
+    cmd.args(arguments)
+        .output()
         .unwrap_or_else(|error| panic!("failed to execute {}: {error}", artifact.display()))
 }
 
@@ -405,7 +423,19 @@ impl Provider {
         label: &str,
         source_path: &Path,
     ) -> (Output, Output, Output) {
-        self.run_three_modes_configured(dir, label, source_path, None, &[])
+        self.run_three_modes_configured(dir, label, source_path, None, &[], &[])
+    }
+
+    /// Runs the example with the same program arguments in every execution mode.
+    #[must_use]
+    pub fn run_three_modes_with_arguments(
+        self,
+        dir: &ScratchDir,
+        label: &str,
+        source_path: &Path,
+        arguments: &[&str],
+    ) -> (Output, Output, Output) {
+        self.run_three_modes_configured(dir, label, source_path, None, &[], arguments)
     }
 
     /// [`Self::run_three_modes_in`] under a host configuration that adds
@@ -419,7 +449,7 @@ impl Provider {
         source_path: &Path,
         extra: &str,
     ) -> (Output, Output, Output) {
-        self.run_three_modes_configured(dir, label, source_path, Some(extra), &[])
+        self.run_three_modes_configured(dir, label, source_path, Some(extra), &[], &[])
     }
 
     /// [`Self::run_three_modes_in`] with `options` given to `bni run` and to
@@ -432,7 +462,7 @@ impl Provider {
         source_path: &Path,
         options: &[&str],
     ) -> (Output, Output, Output) {
-        self.run_three_modes_configured(dir, label, source_path, None, options)
+        self.run_three_modes_configured(dir, label, source_path, None, options, &[])
     }
 
     fn run_three_modes_configured(
@@ -442,6 +472,7 @@ impl Provider {
         source_path: &Path,
         extra: Option<&str>,
         options: &[&str],
+        arguments: &[&str],
     ) -> (Output, Output, Output) {
         let (static_lib, shared_lib) = self.ensure_built();
         let (config, _dest) = self.stage_dynamic_root(dir, &shared_lib);
@@ -468,7 +499,7 @@ impl Provider {
         }
         let static_config = extra.map(|_| config.as_path());
 
-        let bni_out = run_bni_with(source_path, dir.path(), &config, options);
+        let bni_out = run_bni_with(source_path, dir.path(), &config, options, arguments);
 
         let static_exe = dir.join(format!("static_app{}", std::env::consts::EXE_SUFFIX));
         let static_dir = static_lib.parent().unwrap_or_else(|| Path::new("."));
@@ -478,7 +509,7 @@ impl Provider {
             "{label} static bnc failed: {}",
             String::from_utf8_lossy(&static_build.stderr)
         );
-        let static_out = run_executable(&static_exe, dir.path(), static_config);
+        let static_out = run_executable_with(&static_exe, dir.path(), static_config, arguments);
 
         let dyn_exe = dir.join(format!("dyn_app{}", std::env::consts::EXE_SUFFIX));
         let dyn_build = compile_bnc_dynamic_with(source_path, &dyn_exe, options);
@@ -487,7 +518,7 @@ impl Provider {
             "{label} dynamic bnc failed: {}",
             String::from_utf8_lossy(&dyn_build.stderr)
         );
-        let dyn_out = run_executable(&dyn_exe, dir.path(), Some(&config));
+        let dyn_out = run_executable_with(&dyn_exe, dir.path(), Some(&config), arguments);
 
         (bni_out, static_out, dyn_out)
     }

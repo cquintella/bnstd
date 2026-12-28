@@ -270,6 +270,8 @@ BNData	PUBLIC FUNCTION ZScore(name AS STRING) AS DataFrame OR Error	bnstandardli
 BNData	PUBLIC FUNCTION CopyVector(row AS INTEGER, name AS STRING, dest AS POINTER TO FLOAT[]) AS VOID OR Error	bnstandardlibs	native-current	ABI 0 DataFrame member in bn_data
 BNData	PUBLIC FUNCTION VectorSize(name AS STRING) AS INTEGER OR Error	bnstandardlibs	native-current	ABI 0 DataFrame member in bn_data
 BNData	PUBLIC FUNCTION AddVectorColumn(name AS STRING, values AS FLOAT[], size AS INTEGER) AS VOID OR Error	bnstandardlibs	native-current	ABI 0 DataFrame member in bn_data
+BNData	PUBLIC FUNCTION ColumnType(name AS STRING) AS STRING OR Error	bnstandardlibs	native-current	ABI 0 member of the native library
+BNData	EXPORT INTERFACE TableStore	bnstandardlibs	declaration	Exported module type
 BNDispatch	EXPORT CLASS Barrier EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field
 BNDispatch	EXPORT CLASS Group EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field
 BNDispatch	EXPORT CLASS Mutex EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field
@@ -765,7 +767,7 @@ BNPallet	EXPORT CONST WHITE AS UINT32 = 0xFFFFFF	bnstandardlibs	BN	Existing Basi
 BNPallet	EXPORT CONST WHITESMOKE AS UINT32 = 0xF5F5F5	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
 BNPallet	EXPORT CONST YELLOW AS UINT32 = 0xFFFF00	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
 BNPallet	EXPORT CONST YELLOWGREEN AS UINT32 = 0x9ACD32	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNSqlite	EXPORT CLASS Connection EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field
+BNSqlite	EXPORT CLASS Connection EXTENDS HOST.NativeHandle IMPLEMENTS Data.TableStore	bnstandardlibs	declaration	Exported type, constant or field
 BNSqlite	EXPORT CLASS Statement EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field
 BNSqlite	EXPORT CONST ACCESS_DENIED AS INTEGER = 2	bnstandardlibs	declaration	Preserve the existing exported type or constant
 BNSqlite	EXPORT CONST BUSY AS INTEGER = 5	bnstandardlibs	declaration	Preserve the existing exported type or constant
@@ -813,6 +815,18 @@ BNSqlite	PUBLIC FUNCTION Reset() AS VOID OR Error	bnstandardlibs	native-current	
 BNSqlite	PUBLIC FUNCTION Rollback() AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNSqlite	PUBLIC FUNCTION RowCount() AS INTEGER	bnstandardlibs	native-current	ABI 0 member of the native library
 BNSqlite	PUBLIC FUNCTION StringAt(row AS INTEGER, column AS INTEGER) AS STRING	bnstandardlibs	native-current	ABI 0 member of the native library
+BNSqlite	PUBLIC FUNCTION SaveTable(name AS STRING, table AS Data.DataFrame) AS VOID OR Error	bnstandardlibs	BN	Module wrapper over native SQLite operations
+BNSqlite	PUBLIC FUNCTION AppendTable(name AS STRING, table AS Data.DataFrame) AS VOID OR Error	bnstandardlibs	BN	Module wrapper over native SQLite operations
+BNSqlite	PUBLIC FUNCTION LoadTable(name AS STRING) AS Data.DataFrame OR Error	bnstandardlibs	BN	Module wrapper over native SQLite operations
+BNSqlite	PUBLIC FUNCTION Nearest(name AS STRING, column AS STRING, query AS FLOAT[], model AS STRING, limit AS INTEGER) AS Data.DataFrame OR Error	bnstandardlibs	BN	Module wrapper over native SQLite operations
+BNSqlite	PUBLIC FUNCTION BindVector(position AS INTEGER, value AS FLOAT[]) AS VOID OR Error	bnstandardlibs	BN	Module wrapper over native SQLite operations
+BNSqlite	PUBLIC FUNCTION VectorSize(column AS INTEGER) AS INTEGER	bnstandardlibs	native-current	ABI 0 member of the native library
+BNSqlite	PUBLIC FUNCTION VectorAt(row AS INTEGER, column AS INTEGER, component AS INTEGER) AS FLOAT	bnstandardlibs	native-current	ABI 0 member of the native library
+BNSqlite	PUBLIC FUNCTION Column(name AS STRING, kind AS STRING, size AS INT64) AS VOID OR Error	bnstandardlibs	native-current	ABI 0 member of the native library
+BNSqlite	PUBLIC FUNCTION NullCell() AS VOID OR Error	bnstandardlibs	native-current	ABI 0 member of the native library
+BNSqlite	PUBLIC FUNCTION IntegerCell(value AS INT64) AS VOID OR Error	bnstandardlibs	native-current	ABI 0 member of the native library
+BNSqlite	PUBLIC FUNCTION FloatCell(value AS FLOAT) AS VOID OR Error	bnstandardlibs	native-current	ABI 0 member of the native library
+BNSqlite	PUBLIC FUNCTION TextCell(value AS STRING) AS VOID OR Error	bnstandardlibs	native-current	ABI 0 member of the native library
 BNString	EXPORT CLASS String EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field
 BNString	EXPORT CLASS Tokenizer EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field
 BNString	EXPORT FUNCTION ToLower(text AS STRING) AS STRING	bnstandardlibs	native-current	ABI 0 module function in bn_string

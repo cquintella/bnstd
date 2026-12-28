@@ -38,7 +38,7 @@ impl WritePlan {
             "STRING" => "TEXT".to_owned(),
             "VECTOR" => {
                 crate::vector::check_dimensions(size as usize)?;
-                format!("VECTOR BLOB({size})")
+                fill("sql.store_vector_type", &[("size", &size)])
             }
             _ => return Err(shape_error()),
         };
