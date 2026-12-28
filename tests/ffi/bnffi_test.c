@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -113,6 +114,12 @@ EXPORT void *test_return_null(void) {
 
 EXPORT const char *test_static_string(void) {
     return "hello from C";
+}
+
+EXPORT int32_t test_side_effect_stdout(void) {
+    puts("C_SIDE_EFFECT_INVOKED");
+    fflush(stdout);
+    return 1;
 }
 
 EXPORT void *test_alloc_oversized_string(void) {

@@ -54,3 +54,58 @@ END FUNCTION
         "FALSE 1\n1 1\nFALSE 2\nFALSE 3\n1 3\n",
     );
 }
+
+#[test]
+fn read_from_and_write_to_refuse_a_released_array() {
+    support::assert_program(
+        "ffi-released-read-write",
+        r#"IMPORT BNFfi AS C
+
+FUNCTION Start() AS VOID
+    LET allocArgs AS C.Args = NEW C.Args()
+    allocArgs.Add(NEW C.SizeT(16))
+    LET ptrResult AS C.HandleResult = NEW C.HandleResult()
+    LET allocStatus AS VOID OR Error = C.Call("@LIBRARY@", "test_alloc_bytes", allocArgs, ptrResult)
+    IF allocStatus IS Error THEN
+        PRINT "alloc error", allocStatus.Code
+        RETURN
+    END IF
+    LET maybeHandle AS C.Handle OR NULL = ptrResult.Value()
+    IF maybeHandle IS C.Handle THEN
+        LET region AS POINTER TO FLOAT[] = NEW FLOAT[2]
+        region[0] = 3.5
+        region[1] = -7.25
+        LET arr AS C.DoubleArray = NEW C.DoubleArray(region)
+        LET wroteLive AS VOID OR Error = arr.WriteTo(maybeHandle)
+        region[0] = 0.0
+        region[1] = 0.0
+        LET readLive AS VOID OR Error = arr.ReadFrom(maybeHandle)
+        PRINT wroteLive IS Error, readLive IS Error, region[0], region[1]
+
+        RELEASE region
+        LET wroteDead AS VOID OR Error = arr.WriteTo(maybeHandle)
+        LET readDead AS VOID OR Error = arr.ReadFrom(maybeHandle)
+        IF wroteDead IS Error THEN
+            PRINT wroteDead.Code = C.INVALID_ARGUMENT, wroteDead.Code
+        ELSE
+            PRINT "accepted write"
+        END IF
+        IF readDead IS Error THEN
+            PRINT readDead.Code = C.INVALID_ARGUMENT, readDead.Code
+        ELSE
+            PRINT "accepted read"
+        END IF
+
+        LET freeArgs AS C.Args = NEW C.Args()
+        freeArgs.Add(maybeHandle)
+        LET voidResult AS C.Void = NEW C.Void()
+        LET freeStatus AS VOID OR Error = C.Call("@LIBRARY@", "test_free_bytes", freeArgs, voidResult)
+        PRINT freeStatus IS Error
+    ELSE
+        PRINT "null handle"
+    END IF
+END FUNCTION
+"#,
+        "FALSE FALSE 3.5 -7.25\nTRUE 1\nTRUE 1\nFALSE\n",
+    );
+}

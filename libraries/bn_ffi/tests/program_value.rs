@@ -13,8 +13,22 @@
 
 mod support;
 
+fn diagnostic_summary(stderr: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(stderr)
+        .lines()
+        .map(str::trim)
+        .filter(|line| {
+            line.starts_with("error[TYPE_MISMATCH]:")
+                || line.starts_with("= cause:")
+                || line.starts_with("= help:")
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
 fn assert_stops_type_mismatch(label: &str, program: &str) {
     let (bni, fixed, dynamic) = support::run_program(label, program);
+    let mut summaries = Vec::new();
     for (mode, output) in [
         ("bni", &bni),
         ("bnc static", &fixed),
@@ -37,10 +51,23 @@ fn assert_stops_type_mismatch(label: &str, program: &str) {
         );
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(
-            !stdout.contains("CONTINUED"),
-            "{label} on {mode} must stop instead of continuing:\n{stdout}"
+            !stdout.contains("CONTINUED") && !stdout.contains("C_SIDE_EFFECT_INVOKED"),
+            "{label} on {mode} must stop before C runs:\n{stdout}"
         );
+        summaries.push((mode, diagnostic_summary(&output.stderr)));
     }
+    assert!(
+        !summaries[0].1.is_empty(),
+        "{label} missing diagnostic summary lines"
+    );
+    assert_eq!(
+        summaries[0].1, summaries[1].1,
+        "{label} bni vs bnc static diagnostic mismatch"
+    );
+    assert_eq!(
+        summaries[0].1, summaries[2].1,
+        "{label} bni vs bnc dynamic diagnostic mismatch"
+    );
 }
 
 #[test]
@@ -97,7 +124,7 @@ END CLASS
 
 FUNCTION Start() AS VOID
     LET args AS C.Args = NEW C.Args()
-    LET r AS VOID OR Error = C.Call("@LIBRARY@", "test_static_string", args, NEW Mine())
+    LET r AS VOID OR Error = C.Call("@LIBRARY@", "test_side_effect_stdout", args, NEW Mine())
     IF r IS Error THEN
         PRINT "CONTINUED", r.Code
     ELSE
@@ -122,7 +149,7 @@ END CLASS
 FUNCTION Start() AS VOID
     LET args AS C.Args = NEW C.Args()
     LET out AS C.Value = NEW Mine()
-    LET r AS VOID OR Error = C.Call("@LIBRARY@", "test_static_string", args, out)
+    LET r AS VOID OR Error = C.Call("@LIBRARY@", "test_side_effect_stdout", args, out)
     IF r IS Error THEN
         PRINT "CONTINUED", r.Code
     ELSE

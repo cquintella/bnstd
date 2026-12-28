@@ -10,9 +10,11 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::process::Command;
 
 use bn_provider_test::{
-    Provider, ScratchDir, assert_outputs, assert_refused_before_running, bnstd_root,
+    Provider, ScratchDir, assert_outputs, assert_refused_before_running, bnc_bin, bni_bin,
+    bnstd_root,
 };
 
 const MATH: Provider = Provider::new("bn_math");
@@ -254,4 +256,114 @@ TRUE TRUE TRUE
 TRUE
 ";
     assert_outputs(label, MATH.run_three_modes_in(&dir, label, &main), expected);
+}
+
+#[test]
+fn invalid_later_argument_with_float32_first_blames_the_invalid_argument() {
+    let modules = bnstd_root().join("modules/bn");
+    for (name, call, must_contain, must_not_contain) in [
+        (
+            "round_string_digits",
+            r#"Math.ROUND(1.25 AS FLOAT32, "bad")"#,
+            &["TYPE_MISMATCH", "INT32", "STRING"][..],
+            &["found FLOAT32"][..],
+        ),
+        (
+            "round_overflow_digits",
+            "Math.ROUND(1.25 AS FLOAT32, 3000000000)",
+            &["TYPE_MISMATCH", "INT32", "3000000000"][..],
+            &["found FLOAT32"][..],
+        ),
+        (
+            "student_t_second_int",
+            "Math.StudentT(2.0 AS FLOAT32, 10)",
+            &["TYPE_MISMATCH", "FLOAT64", "10"][..],
+            &["found FLOAT32"][..],
+        ),
+    ] {
+        let label = format!("math-float32-diag-{name}");
+        let dir = ScratchDir::new(&label);
+        let main = dir.join("main.bn");
+        let program = format!(
+            "IMPORT BNMath AS Math\n\nFUNCTION Start() AS VOID\n    PRINT {call}\nEND FUNCTION\n"
+        );
+        fs::write(&main, program).expect("write main.bn");
+        let artifact = dir.join(format!("prog{}", std::env::consts::EXE_SUFFIX));
+        let checked = Command::new(bni_bin())
+            .args(["check", "--module-path"])
+            .arg(&modules)
+            .arg(&main)
+            .output()
+            .expect("bni check");
+        let built = Command::new(bnc_bin())
+            .arg("--module-path")
+            .arg(&modules)
+            .arg(&main)
+            .arg("-o")
+            .arg(&artifact)
+            .output()
+            .expect("bnc");
+        for (tool, output) in [("bni check", &checked), ("bnc", &built)] {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(1), "{label} {tool}: {stderr}");
+            for needle in must_contain {
+                assert!(
+                    stderr.contains(needle),
+                    "{label} {tool} expected {needle:?} in:\n{stderr}"
+                );
+            }
+            for forbidden in must_not_contain {
+                assert!(
+                    !stderr.contains(forbidden),
+                    "{label} {tool} must not blame first FLOAT32 arg ({forbidden:?}):\n{stderr}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn round_float32_preserves_ties_zero_sign_and_large_integers() {
+    let label = "math-float32-round-edges";
+    let dir = ScratchDir::new(label);
+    let main = dir.join("main.bn");
+    let program = r"IMPORT BNMath AS Math
+
+FUNCTION Start() AS VOID
+    LET twoHalf AS FLOAT32 = 2.5
+    LET threeHalf AS FLOAT32 = 3.5
+    LET large AS FLOAT32 = 100000000.0
+    LET one AS FLOAT32 = 1.0
+    LET negZero AS FLOAT32 = -0.0
+
+    LET r1 AS FLOAT32 = Math.ROUND(twoHalf, 0)
+    LET r2 AS FLOAT32 = Math.ROUND(threeHalf, 0)
+    LET r3 AS FLOAT32 = Math.ROUND(large, 250)
+    LET r4 AS FLOAT32 = Math.ROUND(one, 310)
+    LET r5 AS FLOAT32 = Math.ROUND(negZero, 2)
+    PRINT r1, r2, r3 = large, r4 = one, (1.0 / (r5 AS FLOAT)) = -INF
+END FUNCTION
+";
+    fs::write(&main, program).expect("write main.bn");
+    assert_outputs(
+        label,
+        MATH.run_three_modes_in(&dir, label, &main),
+        "2.0 4.0 TRUE TRUE TRUE\n",
+    );
+}
+
+#[test]
+fn deeply_nested_float_calls_analyze_linearly() {
+    let label = "math-float-deep-nesting";
+    let dir = ScratchDir::new(label);
+    let main = dir.join("main.bn");
+    let mut expr = String::from("0.0");
+    for _ in 0..35 {
+        expr = format!("Math.SIN({expr})");
+    }
+    let program = format!(
+        "IMPORT BNMath AS Math\n\nFUNCTION Start() AS VOID\n    PRINT {expr}\nEND FUNCTION\n"
+    );
+    fs::write(&main, program).expect("write main.bn");
+    assert_outputs(label, MATH.run_three_modes_in(&dir, label, &main), "0.0\n");
 }

@@ -24,47 +24,47 @@ fn explanation(stderr: &[u8]) -> Vec<String> {
 
 #[test]
 fn empty_vector_min_and_max_explain_the_empty_input_in_the_three_modes() {
-    for (member, element_type) in [
-        ("MIN", "BYTE"),
-        ("MAX", "INT8"),
-        ("MIN", "INT16"),
-        ("MAX", "INTEGER"),
-        ("MIN", "INT64"),
-        ("MAX", "UINT16"),
-        ("MIN", "UINT32"),
-        ("MAX", "UINT64"),
-        ("MIN", "FLOAT32"),
-        ("MAX", "FLOAT"),
-    ] {
-        let label = format!(
-            "math-empty-{}-{}",
-            member.to_lowercase(),
-            element_type.to_lowercase()
-        );
-        let dir = ScratchDir::new(&label);
-        let main = dir.join("main.bn");
-        let program = format!(
-            "IMPORT BNMath AS Math\n\nFUNCTION Start() AS VOID\n    LET empty AS POINTER TO {element_type}[] = NEW {element_type}[0]\n    PRINT Math.{member}(empty)\nEND FUNCTION\n"
-        );
-        assert!(fs::write(&main, program).is_ok(), "write main.bn");
-        let (bni, fixed, dynamic) = MATH.run_three_modes_in(&dir, &label, &main);
-        let expected = [
-            format!("= cause: BNMath.{member} needs a non-empty vector"),
-            "= help: pass a vector with at least one element".to_owned(),
-        ];
-        for (mode, output) in [
-            ("bni", &bni),
-            ("bnc static", &fixed),
-            ("bnc dynamic", &dynamic),
+    for member in ["MIN", "MAX"] {
+        for element_type in [
+            "BYTE", "INT8", "INT16", "INTEGER", "INT64", "UINT16", "UINT32", "UINT64", "FLOAT32",
+            "FLOAT",
         ] {
-            assert!(!output.status.success(), "{member}({element_type}) stops on {mode}");
-            let text = String::from_utf8_lossy(&output.stderr);
-            assert!(text.contains("error[INDEX_OUT_OF_BOUNDS]:"), "{mode}: {text}");
-            assert_eq!(
-                explanation(&output.stderr),
-                expected,
-                "{member}({element_type}) on {mode}\n{text}"
+            let label = format!(
+                "math-empty-{}-{}",
+                member.to_lowercase(),
+                element_type.to_lowercase()
             );
+            let dir = ScratchDir::new(&label);
+            let main = dir.join("main.bn");
+            let program = format!(
+                "IMPORT BNMath AS Math\n\nFUNCTION Start() AS VOID\n    LET empty AS POINTER TO {element_type}[] = NEW {element_type}[0]\n    PRINT Math.{member}(empty)\nEND FUNCTION\n"
+            );
+            assert!(fs::write(&main, program).is_ok(), "write main.bn");
+            let (bni, fixed, dynamic) = MATH.run_three_modes_in(&dir, &label, &main);
+            let expected = [
+                format!("= cause: BNMath.{member} needs a non-empty vector"),
+                "= help: pass a vector with at least one element".to_owned(),
+            ];
+            for (mode, output) in [
+                ("bni", &bni),
+                ("bnc static", &fixed),
+                ("bnc dynamic", &dynamic),
+            ] {
+                assert!(
+                    !output.status.success(),
+                    "{member}({element_type}) stops on {mode}"
+                );
+                let text = String::from_utf8_lossy(&output.stderr);
+                assert!(
+                    text.contains("error[INDEX_OUT_OF_BOUNDS]:"),
+                    "{mode}: {text}"
+                );
+                assert_eq!(
+                    explanation(&output.stderr),
+                    expected,
+                    "{member}({element_type}) on {mode}\n{text}"
+                );
+            }
         }
     }
 }
@@ -86,9 +86,15 @@ fn ordinary_index_out_of_bounds_keeps_its_index_explanation() {
         ("bnc static", &fixed),
         ("bnc dynamic", &dynamic),
     ] {
-        assert!(!output.status.success(), "index out of bounds stops on {mode}");
+        assert!(
+            !output.status.success(),
+            "index out of bounds stops on {mode}"
+        );
         let text = String::from_utf8_lossy(&output.stderr);
-        assert!(text.contains("error[INDEX_OUT_OF_BOUNDS]:"), "{mode}: {text}");
+        assert!(
+            text.contains("error[INDEX_OUT_OF_BOUNDS]:"),
+            "{mode}: {text}"
+        );
         assert_eq!(
             explanation(&output.stderr),
             expected,

@@ -72,19 +72,19 @@ fn region_payload(
         return Err(BN_NULL_ARGUMENT);
     }
     let region_arc_id = if ctx.host_context.is_null() {
-        compiled_region_id(ctx, data)
+        compiled_region_id(ctx, data).ok_or(BN_NULL_ARGUMENT)?
     } else {
         // Each array constructor has a single binding parameter, the region.
-        Some(borrowed_region_id(ctx, 0).ok_or(BN_NULL_ARGUMENT)?)
+        borrowed_region_id(ctx, 0).ok_or(BN_NULL_ARGUMENT)?
     };
-    if region_arc_id.is_some_and(|id| !region_alive(ctx, id)) {
+    if !region_alive(ctx, region_arc_id) {
         return Err(BN_NULL_ARGUMENT);
     }
     Ok(CValuePayload::Array {
         data,
         element_size: expected.byte_width(),
         count,
-        region_arc_id,
+        region_arc_id: Some(region_arc_id),
     })
 }
 

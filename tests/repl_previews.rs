@@ -112,6 +112,41 @@ Document.Json.Parse("{")
 }
 
 #[test]
+fn dataframe_previews_show_vector_columns_and_na() {
+    let out = repl(
+        r#"IMPORT BNData AS Tabular
+LET frame AS Tabular.DataFrame = NEW Tabular.DataFrame()
+LET emb AS FLOAT[8] = [1.0, 2.5, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+LET xy AS FLOAT[4] = [1.5, -2.0, 0.0, 3.0]
+frame.AddVectorColumn("emb", emb, 4)
+frame.AddVectorColumn("xy", xy, 2)
+frame.SetNA(1, "emb")
+frame
+"#,
+    );
+    let rows: Vec<Vec<&str>> = out
+        .lines()
+        .filter(|line| line.contains(" | "))
+        .map(|line| line.split('|').map(str::trim).collect())
+        .collect();
+    assert!(
+        rows.iter()
+            .any(|row| row.as_slice() == ["emb [VECTOR]", "xy [VECTOR]"]),
+        "{out}"
+    );
+    assert!(
+        rows.iter()
+            .any(|row| row.as_slice() == ["[1.0, 2.5, 3.0, ...]", "[1.5, -2.0]"]),
+        "{out}"
+    );
+    assert!(
+        rows.iter()
+            .any(|row| row.as_slice() == ["NA", "[0.0, 3.0]"]),
+        "{out}"
+    );
+}
+
+#[test]
 fn program_dataframe_keeps_its_object_preview() {
     let out = repl(
         r#"IMPORT BNData AS Tabular
