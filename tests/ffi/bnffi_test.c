@@ -114,3 +114,14 @@ EXPORT void *test_return_null(void) {
 EXPORT const char *test_static_string(void) {
     return "hello from C";
 }
+
+EXPORT void *test_alloc_oversized_string(void) {
+    const size_t len = (size_t)16 * 1024 * 1024 + 1;
+    char *buf = (char *)malloc(len + 1);
+    if (!buf) {
+        return NULL;
+    }
+    memset(buf, 'a', len);
+    buf[len] = '\0';
+    return buf;
+}

@@ -3,7 +3,11 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-use std::{fs, path::PathBuf, process::Command};
+use std::{
+    fs,
+    path::PathBuf,
+    process::{Command, Output},
+};
 
 use bn_provider_test::{Provider, ScratchDir, assert_outputs, bnstd_root};
 
@@ -41,6 +45,7 @@ fn staged_program(dir: &ScratchDir, program: &str) -> PathBuf {
     source
 }
 
+#[allow(dead_code, reason = "shared between integration tests")]
 pub(crate) fn assert_program(label: &str, program: &str, expected: &str) {
     let dir = ScratchDir::new(label);
     let source = staged_program(&dir, program);
@@ -49,4 +54,11 @@ pub(crate) fn assert_program(label: &str, program: &str, expected: &str) {
         FFI.run_three_modes_in(&dir, label, &source),
         expected,
     );
+}
+
+#[allow(dead_code, reason = "shared between integration tests")]
+pub(crate) fn run_program(label: &str, program: &str) -> (Output, Output, Output) {
+    let dir = ScratchDir::new(label);
+    let source = staged_program(&dir, program);
+    FFI.run_three_modes_in(&dir, label, &source)
 }

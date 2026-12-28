@@ -23,6 +23,12 @@ EXPORT INTERFACE Value
 END INTERFACE
 ```
 
+`C.Value` is closed to the wrapper classes declared by `BNFfi` (each extends
+`HOST.NativeHandle`). Passing an instance of a program class that implements
+`C.Value` to `C.Args.Add` or as the `result` of `C.Call` stops the program with
+`TYPE_MISMATCH` in `bni`, static `bnc`, and dynamic `bnc` (BDFL decision,
+2026-12-26).
+
 ### 1.2 Scalar Value Classes
 
 Each scalar class wraps a C primitive type. Every scalar class implements `C.Value`, provides a constructor taking the matching Basic Next primitive, and exposes an accessor method `Value()` returning that primitive:
@@ -64,7 +70,7 @@ Pointers returned from C are wrapped in opaque handles:
 
 * `C.Handle`: Represents a non-null C memory pointer.
   * Constructor: `PRIVATE FUNCTION CONSTRUCTOR()` (cannot be instantiated by user code via `NEW`; instantiation attempts fail with `PRIVATE_ACCESS`).
-  * `ReadString() AS STRING OR Error`: Reads NUL-terminated C string bytes and decodes UTF-8 into a Basic Next `STRING`. Returns `C.INVALID_UTF8` if bytes are not valid UTF-8.
+  * `ReadString() AS STRING OR Error`: Reads NUL-terminated C string bytes and decodes UTF-8 into a Basic Next `STRING`. Returns `C.INVALID_UTF8` if bytes are not valid UTF-8, or `C.INVALID_ARGUMENT` (code `1`) if the C string exceeds the 16 MiB host `STRING` bound.
 * `C.HandleResult`: Container for C function calls returning a pointer.
   * Constructor: `CONSTRUCTOR()`
   * Result only: Cannot be passed as an argument (`C.INVALID_SIGNATURE`).
@@ -135,7 +141,7 @@ When a call or operation cannot proceed, `Error.Code` carries one of the followi
 
 | Error Constant | Value | Raised by | Condition |
 | --- | ---: | --- | --- |
-| `C.INVALID_ARGUMENT` | 1 | `Call`, `ReadFrom`, `WriteTo` | `library` or `symbol` is empty or contains NUL, or an array's region was released. |
+| `C.INVALID_ARGUMENT` | 1 | `Call`, `ReadFrom`, `WriteTo`, `ReadString` | `library` or `symbol` is empty or contains NUL, an array's region was released, or `ReadString` read a C string exceeding the 16 MiB host `STRING` bound. |
 | `C.LIBRARY_NOT_FOUND` | 2 | `Call` | Library file could not be located in any search path. |
 | `C.LIBRARY_LOAD_FAILED` | 3 | `Call` | Dynamic loader failed to load library (incompatible architecture, missing dependencies). OS message in `Cause`. |
 | `C.SYMBOL_NOT_FOUND` | 4 | `Call` | Symbol is not exported by the target library. |
