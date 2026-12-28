@@ -5,14 +5,25 @@
 //! Runtime-owned CSV parsing used by the `BNData` provider.
 
 mod checked;
+mod chunks;
+mod csv;
+mod embed;
 mod join;
 mod na;
+mod vectors;
 pub use checked::{frame_from_csv_rows, slice_dataframe};
+pub use chunks::chunk_text;
+pub use csv::parse_csv;
+pub use embed::{
+    add_embedded_columns, check_texts, embedded_cells, embedded_columns, extend_embedding,
+    nearest_rows, start_embedding,
+};
 pub use join::{DataFrameJoin, DataFrameJoinConfig, join_dataframes};
 pub use na::{
     CellKind, FillCells, count_not_available, drop_not_available, fill_not_available,
     set_not_available,
 };
+pub use vectors::{VectorCell, add_vector_column, vector_at, vector_size};
 
 use crate::data_error::DataFailure;
 
@@ -44,8 +55,15 @@ pub struct DataFrameResource<T> {
 #[derive(Clone, Debug)]
 pub struct DataFrameColumn<T> {
     pub name: String,
+    /// The size of its vectors, for a column of vectors. It stays when no cell
+    /// holds one.
+    pub vector_size: Option<usize>,
+    pub scalar_type: Option<ScalarType>,
     pub values: Vec<T>,
 }
+
+mod column_type;
+pub use column_type::{ScalarType, column_type};
 
 /// 0-based indices as positions below `count`, or the first index (negative or
 /// too large) that is not one.
@@ -100,6 +118,10 @@ pub fn append_rows<T: Clone>(
                 column: column.name.clone(),
             });
         }
+        if left_value.is_none() && (right_value.is_some() || column.scalar_type.is_none()) {
+            column.scalar_type = other.scalar_type;
+        }
+        column.vector_size = joined_vector_size(column, other, is_not_available)?;
         column.values.extend(other.values.clone());
     }
     Ok(DataFrameResource { columns })
@@ -176,6 +198,8 @@ pub fn select_dataframe<T: Clone>(
             let source = &frame.columns[*column];
             DataFrameColumn {
                 name: source.name.clone(),
+                vector_size: source.vector_size,
+                scalar_type: source.scalar_type,
                 values: rows.iter().map(|row| source.values[*row].clone()).collect(),
             }
         })
@@ -231,6 +255,8 @@ pub fn transpose_dataframe<T: Clone>(
     let rows = source.first().map_or(0, |column| column.values.len());
     let mut columns = Vec::with_capacity(rows + 1);
     columns.push(DataFrameColumn {
+        vector_size: None,
+        scalar_type: Some(ScalarType::String),
         name: "Column".into(),
         values: source
             .iter()
@@ -239,6 +265,8 @@ pub fn transpose_dataframe<T: Clone>(
     });
     for row in 0..rows {
         columns.push(DataFrameColumn {
+            vector_size: None,
+            scalar_type: None,
             name: format!("Row{row}"),
             values: source
                 .iter()
@@ -258,20 +286,97 @@ pub fn add_dataframe_column<T>(
     frame: &mut DataFrameResource<T>,
     name: String,
     values: Vec<T>,
+    scalar_type: Option<ScalarType>,
+) -> Result<(), DataFailure> {
+    check_new_column(frame, &name, values.len())?;
+    frame.columns.push(DataFrameColumn {
+        name,
+        vector_size: None,
+        scalar_type,
+        values,
+    });
+    Ok(())
+}
+
+/// Whether a column `name` of `rows` rows can join `frame`.
+fn check_new_column<T>(
+    frame: &DataFrameResource<T>,
+    name: &str,
+    rows: usize,
 ) -> Result<(), DataFailure> {
     if frame.columns.iter().any(|column| column.name == name) {
-        return Err(DataFailure::DuplicateColumn(name));
+        return Err(DataFailure::DuplicateColumn(name.to_owned()));
     }
-    if let Some(first) = frame.columns.first()
-        && first.values.len() != values.len()
-    {
-        return Err(DataFailure::ColumnLengthMismatch {
+    match frame.columns.first() {
+        Some(first) if first.values.len() != rows => Err(DataFailure::ColumnLengthMismatch {
             expected: first.values.len(),
-            got: values.len(),
-        });
+            got: rows,
+        }),
+        _ => Ok(()),
     }
-    frame.columns.push(DataFrameColumn { name, values });
-    Ok(())
+}
+
+/// The column `name`.
+fn find_column<'a, T>(
+    frame: &'a DataFrameResource<T>,
+    name: &str,
+) -> Result<&'a DataFrameColumn<T>, DataFailure> {
+    frame
+        .columns
+        .iter()
+        .find(|column| column.name == name)
+        .ok_or_else(|| DataFailure::ColumnNotFound(name.to_owned()))
+}
+
+/// The column `name`, which must not hold vectors.
+fn find_single_values<'a, T>(
+    frame: &'a DataFrameResource<T>,
+    name: &str,
+) -> Result<&'a DataFrameColumn<T>, DataFailure> {
+    let column = find_column(frame, name)?;
+    if column.vector_size.is_some() {
+        return Err(DataFailure::VectorColumn(name.to_owned()));
+    }
+    Ok(column)
+}
+
+/// Refuses a frame with a vector column, for an operation on every cell.
+///
+/// # Errors
+///
+/// `VectorColumn` naming the first one.
+pub fn require_single_values<T>(frame: &DataFrameResource<T>) -> Result<(), DataFailure> {
+    match frame
+        .columns
+        .iter()
+        .find(|column| column.vector_size.is_some())
+    {
+        Some(column) => Err(DataFailure::VectorColumn(column.name.clone())),
+        None => Ok(()),
+    }
+}
+
+/// The vector size of the column that has the rows of `left` and `right`. A
+/// column without a value takes the type of the other.
+fn joined_vector_size<T>(
+    left: &DataFrameColumn<T>,
+    right: &DataFrameColumn<T>,
+    is_not_available: fn(&T) -> bool,
+) -> Result<Option<usize>, DataFailure> {
+    let has_no_value = |column: &DataFrameColumn<T>| column.values.iter().all(is_not_available);
+    match (left.vector_size, right.vector_size) {
+        (one, other) if one == other => Ok(one),
+        (Some(left_size), Some(right_size)) => Err(DataFailure::VectorSizesDiffer {
+            column: left.name.clone(),
+            left: left_size,
+            right: right_size,
+        }),
+        (size @ Some(_), None) if has_no_value(right) => Ok(size),
+        (None, size @ Some(_)) if has_no_value(left) => Ok(size),
+        _ => Err(DataFailure::ColumnTypesDiffer {
+            column: left.name.clone(),
+        }),
+    }
 }
 
 /// Returns the name of the column at the specified 0-based index.
@@ -300,13 +405,7 @@ pub fn get_dataframe_cell<'a, T>(
     column_name: &str,
     row: usize,
 ) -> Result<&'a T, DataFailure> {
-    let Some(column) = frame
-        .columns
-        .iter()
-        .find(|column| column.name == column_name)
-    else {
-        return Err(DataFailure::ColumnNotFound(column_name.to_string()));
-    };
+    let column = find_single_values(frame, column_name)?;
     column
         .values
         .get(row)
@@ -324,8 +423,10 @@ pub fn get_dataframe_cell<'a, T>(
 pub fn convert_dataframe_column<T>(
     frame: &mut DataFrameResource<T>,
     column_name: &str,
+    scalar_type: ScalarType,
     mut converter: impl FnMut(&T) -> Result<T, DataFailure>,
 ) -> Result<(), DataFailure> {
+    find_single_values(frame, column_name)?;
     let Some(column) = frame
         .columns
         .iter_mut()
@@ -339,6 +440,7 @@ pub fn convert_dataframe_column<T>(
         .map(&mut converter)
         .collect::<Result<Vec<_>, DataFailure>>()?;
     column.values = new_values;
+    column.scalar_type = Some(scalar_type);
     Ok(())
 }
 
@@ -346,7 +448,8 @@ pub fn convert_dataframe_column<T>(
 ///
 /// # Errors
 ///
-/// Returns an error if the column is not found or is empty.
+/// Returns an error if the column is not found, holds vectors, or needs a
+/// working or result copy that cannot be allocated.
 pub fn zscore_column<T: Clone>(
     frame: &DataFrameResource<T>,
     column_name: &str,
@@ -354,13 +457,7 @@ pub fn zscore_column<T: Clone>(
     from_f64: impl Fn(f64) -> T,
     not_available: &T,
 ) -> Result<DataFrameResource<T>, DataFailure> {
-    let Some(column) = frame
-        .columns
-        .iter()
-        .find(|column| column.name == column_name)
-    else {
-        return Err(DataFailure::ColumnNotFound(column_name.to_string()));
-    };
+    let column = find_single_values(frame, column_name)?;
     let mut numeric = Vec::new();
     numeric
         .try_reserve_exact(column.values.len())
@@ -395,20 +492,22 @@ pub fn zscore_column<T: Clone>(
             (x - mean) / stdev
         }
     };
-    let values = column
-        .values
-        .iter()
-        .map(|cell| {
-            if let Some(num) = to_f64(cell) {
-                from_f64(zscore(num))
-            } else {
-                not_available.clone()
-            }
-        })
-        .collect();
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(column.values.len())
+        .map_err(|_| allocation_too_large(column_name, "ZScore"))?;
+    values.extend(column.values.iter().map(|cell| {
+        if let Some(num) = to_f64(cell) {
+            from_f64(zscore(num))
+        } else {
+            not_available.clone()
+        }
+    }));
     Ok(DataFrameResource {
         columns: vec![DataFrameColumn {
             name: column.name.clone(),
+            vector_size: column.vector_size,
+            scalar_type: Some(ScalarType::Float),
             values,
         }],
     })
@@ -426,13 +525,7 @@ pub fn dataframe_reduce_column<T>(
     to_f64: impl Fn(&T) -> Result<Option<f64>, DataFailure>,
 ) -> Result<bn_core_math::Reduction, DataFailure> {
     use bn_core_math::{Reduction, Statistic};
-    let Some(column) = frame
-        .columns
-        .iter()
-        .find(|column| column.name == column_name)
-    else {
-        return Err(DataFailure::ColumnNotFound(column_name.to_string()));
-    };
+    let column = find_single_values(frame, column_name)?;
     let mut numeric = Vec::new();
     numeric
         .try_reserve_exact(column.values.len())
@@ -509,13 +602,7 @@ pub fn copy_dataframe_column<T, U>(
     target_len: usize,
     mut adapter: impl FnMut(&T) -> Result<U, DataFailure>,
 ) -> Result<Vec<U>, DataFailure> {
-    let Some(column) = frame
-        .columns
-        .iter()
-        .find(|column| column.name == column_name)
-    else {
-        return Err(DataFailure::ColumnNotFound(column_name.to_string()));
-    };
+    let column = find_single_values(frame, column_name)?;
     if target_len != column.values.len() {
         return Err(DataFailure::DestinationLengthMismatch {
             expected: column.values.len(),
@@ -582,145 +669,27 @@ pub fn conversion_failed(column: &str) -> DataFailure {
     }
 }
 
-/// Parses CSV text without depending on the interpreter's `Value` model.
-///
-/// # Errors
-///
-/// Returns an error when the input ends inside a quoted field.
-pub fn parse_csv(text: &str, separator: char) -> Result<Vec<Vec<String>>, DataFailure> {
-    let mut rows = Vec::new();
-    let mut row = Vec::new();
-    let mut field = String::new();
-    let mut quoted = false;
-    let mut field_started = false;
-    let mut row_had_quoted = false;
-    let mut last_row_had_quoted = false;
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if quoted {
-            match ch {
-                '"' if chars.peek() == Some(&'"') => {
-                    field.push('"');
-                    chars.next();
-                }
-                '"' => quoted = false,
-                _ => field.push(ch),
-            }
-        } else {
-            match ch {
-                '"' if !field_started => {
-                    quoted = true;
-                    field_started = true;
-                    row_had_quoted = true;
-                }
-                c if c == separator => {
-                    row.push(std::mem::take(&mut field));
-                    field_started = false;
-                }
-                '\n' => {
-                    row.push(std::mem::take(&mut field));
-                    rows.push(std::mem::take(&mut row));
-                    last_row_had_quoted = row_had_quoted;
-                    field_started = false;
-                    row_had_quoted = false;
-                }
-                '\r' => {
-                    if chars.peek() != Some(&'\n') {
-                        row.push(std::mem::take(&mut field));
-                        rows.push(std::mem::take(&mut row));
-                        last_row_had_quoted = row_had_quoted;
-                        field_started = false;
-                        row_had_quoted = false;
-                    }
-                }
-                _ => {
-                    field.push(ch);
-                    field_started = true;
-                }
-            }
-        }
-    }
-    if quoted {
-        return Err(DataFailure::UnterminatedQuotedField);
-    }
-    if field_started || !row.is_empty() {
-        row.push(field);
-    }
-    if !row.is_empty() {
-        rows.push(row);
-        last_row_had_quoted = row_had_quoted;
-    }
-    if !last_row_had_quoted
-        && let [.., previous, last] = rows.as_slice()
-        && last.len() == 1
-        && last[0].is_empty()
-        && previous.len() != 1
-    {
-        rows.pop();
-    }
-    Ok(rows)
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
         DataFailure, DataFrameColumn, DataFrameJoin, DataFrameJoinConfig, DataFrameResource,
         append_columns, append_rows, copy_integer_element, first_duplicate_column, join_dataframes,
-        parse_csv, select_dataframe,
+        select_dataframe,
     };
-
-    #[test]
-    fn parses_quoted_fields_and_crlf() {
-        assert_eq!(
-            parse_csv("name,value\r\n\"Ana, A\",1\r\n", ',').expect("CSV"),
-            vec![
-                vec![String::from("name"), String::from("value")],
-                vec![String::from("Ana, A"), String::from("1")]
-            ]
-        );
-    }
-
-    #[test]
-    fn rejects_unterminated_fields() {
-        assert!(matches!(
-            parse_csv("\"unterminated", ','),
-            Err(DataFailure::UnterminatedQuotedField)
-        ));
-    }
-
-    #[test]
-    fn preserves_final_quoted_empty_record_with_and_without_newline() {
-        assert_eq!(
-            parse_csv("name\n\"\"", ',').expect("CSV without LF"),
-            vec![vec![String::from("name")], vec![String::new()]]
-        );
-        assert_eq!(
-            parse_csv("name\n\"\"\n", ',').expect("CSV with LF"),
-            vec![vec![String::from("name")], vec![String::new()]]
-        );
-        assert_eq!(
-            parse_csv("\"\"", ',').expect("single quoted empty cell"),
-            vec![vec![String::new()]]
-        );
-        assert_eq!(
-            parse_csv("a,b\n1,2\n\"\"", ',').expect("ragged quoted empty row preserved"),
-            vec![
-                vec![String::from("a"), String::from("b")],
-                vec![String::from("1"), String::from("2")],
-                vec![String::new()],
-            ]
-        );
-    }
 
     #[test]
     fn joins_typed_columns_without_interpreter_value_dependencies() {
         let left = DataFrameResource {
             columns: vec![
                 DataFrameColumn {
+                    vector_size: None,
+                    scalar_type: None,
                     name: "id".into(),
                     values: vec![1, 2],
                 },
                 DataFrameColumn {
+                    vector_size: None,
+                    scalar_type: None,
                     name: "left".into(),
                     values: vec![10, 20],
                 },
@@ -729,10 +698,14 @@ mod tests {
         let right = DataFrameResource {
             columns: vec![
                 DataFrameColumn {
+                    vector_size: None,
+                    scalar_type: None,
                     name: "id".into(),
                     values: vec![2, 3],
                 },
                 DataFrameColumn {
+                    vector_size: None,
+                    scalar_type: None,
                     name: "right".into(),
                     values: vec![200, 300],
                 },
@@ -760,12 +733,16 @@ mod tests {
     fn appends_rows_and_columns_with_contract_checks() {
         let left = DataFrameResource {
             columns: vec![DataFrameColumn {
+                vector_size: None,
+                scalar_type: None,
                 name: "id".into(),
                 values: vec![1, 2],
             }],
         };
         let right = DataFrameResource {
             columns: vec![DataFrameColumn {
+                vector_size: None,
+                scalar_type: None,
                 name: "id".into(),
                 values: vec![3],
             }],
@@ -775,6 +752,8 @@ mod tests {
         assert_eq!(rows.columns[0].values, vec![1, 2, 3]);
         let extra = DataFrameResource {
             columns: vec![DataFrameColumn {
+                vector_size: None,
+                scalar_type: None,
                 name: "name".into(),
                 values: vec![4, 5],
             }],
@@ -789,10 +768,14 @@ mod tests {
         let frame = DataFrameResource {
             columns: vec![
                 DataFrameColumn {
+                    vector_size: None,
+                    scalar_type: None,
                     name: "id".into(),
                     values: vec![1, 2],
                 },
                 DataFrameColumn {
+                    vector_size: None,
+                    scalar_type: None,
                     name: "score".into(),
                     values: vec![10, 20],
                 },
@@ -818,10 +801,14 @@ mod tests {
     fn detects_duplicate_column_names_in_runtime_schema() {
         let columns = vec![
             DataFrameColumn::<i32> {
+                vector_size: None,
+                scalar_type: None,
                 name: "id".into(),
                 values: vec![1],
             },
             DataFrameColumn {
+                vector_size: None,
+                scalar_type: None,
                 name: "id".into(),
                 values: vec![2],
             },
@@ -887,6 +874,8 @@ mod tests {
     fn a_column_statistic_without_allocation_failure_is_unchanged() {
         let frame = DataFrameResource {
             columns: vec![DataFrameColumn {
+                vector_size: None,
+                scalar_type: None,
                 name: "x".into(),
                 values: vec![3.0_f64, 1.0, 2.0],
             }],

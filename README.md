@@ -12,8 +12,8 @@ Each library's API and behaviour are a versioned contract owned by this reposito
 
 `BNString` is the reference migrated standard library on the Basic Next 0.7 native library ABI (`binding 2`, `abi 0`, `HOST.NativeHandle`):
 
-- `modules/bn/BNString.bn` and `modules/bn/BNString.binding`: public Basic Next contract (`String`, `Tokenizer`, `ToNumber`) backed by bodyless native members and `ALLOCATION_TOO_LARGE` stop declarations.
-- `libraries/bn_core_string`: pure safe Rust core (`#![forbid(unsafe_code)]`, zero `basicnext` dependencies) implementing immutable UTF-8 strings, bounded 16 MiB operations, linear-time tokenization, and strict decimal literal parsing (`ToNumber` returning `INTEGER`, `INT64`, `FLOAT`, or `NA`).
+- `modules/bn/BNString.bn` and `modules/bn/BNString.binding`: public Basic Next contract (`String`, `Tokenizer`, `Chunker`, `ToNumber`) backed by bodyless native members and `ALLOCATION_TOO_LARGE` stop declarations.
+- `libraries/bn_core_string`: pure safe Rust core (`#![forbid(unsafe_code)]`, zero `basicnext` dependencies) implementing immutable UTF-8 strings, bounded 16 MiB operations, linear-time tokenization, the pieces of a text (for `Chunker`, and for `Data.Chunks` of `bn_data`), and strict decimal literal parsing (`ToNumber` returning `INTEGER`, `INT64`, `FLOAT`, or `NA`).
 - `libraries/bn_string`: isolated `rlib` / `staticlib` / `cdylib` ABI-0 provider (`bn_string_library_info` + C ABI exports) with zero runtime dependencies on `basicnext/` and zero `bn_rt_*` symbols; every `STRING` allocation and ARC handle passes through `bn_host_v1`.
 
 ## `BNLog` (pure Basic Next)
@@ -31,6 +31,14 @@ Each library's API and behaviour are a versioned contract owned by this reposito
 ## `BNMath`
 
 `BNMath` lives in `modules/bn/BNMath.bn` and `libraries/bn_math`. Classic `VAL(text AS STRING) AS FLOAT` moved to the Basic Next language core (alongside `STR` and `LEN`) and is no longer exported by `BNMath`.
+
+## What the libraries use of the core
+
+This repository uses the Basic Next core and the core never uses this repository. Every crate and every path of the core used here is a row of `inventory/core-surface.tsv`, and `tests/core_surface.rs` refuses any other:
+
+- a library that speaks through the library ABI (`bn_web`, `bn_data`, ...) uses the ABI only: no crate of the core at run time;
+- a pure `bn_core_*` crate may use the crates listed as `pure`;
+- the tools that generate the ABI at build time (`build`), `bni-stdlib` (`distribution`) and the tests (`test`, `path`) have rows of their own.
 
 ## Building and testing
 

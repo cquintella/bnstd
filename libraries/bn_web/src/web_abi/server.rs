@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use bn_provider_abi::abi_types::{BnCallbackDropFn, BnCallbackFn, BnCallbackValue, bn_ctx};
 use bn_provider_abi::host::host_allows;
 use bn_provider_abi::host_file::authorize_path;
-use bn_provider_abi::shared_queue::retain_shared_queue;
+use bn_provider_abi::shared_queue::{SharedQueueHandle, retain_shared_queue};
 use bn_provider_abi::{member, stop_member, void_member};
 
 use super::BN_FALSE;
@@ -23,7 +23,7 @@ use super::host_table::capture_static_host_table;
 use super::outcome::{Done, Fail, host_text, integer, invalid, text};
 use super::server_live::{Listen, start};
 use super::static_opener::{AuthorizedRootOpener, HostTableStaticOpener};
-use crate::web::{ServerOptions, ServerState, ServerStatus};
+use crate::web::{HandlerQueue, QueueRefused, ServerOptions, ServerState, ServerStatus};
 use crate::web_error::WebFailure;
 
 /// The filters a server accepts (`bnweb.md`, "Errors").
@@ -250,9 +250,19 @@ void_member!(
     })?)
 );
 
+/// The `BNDispatch.Queue` of the program, as the server uses it.
+#[derive(Debug)]
+struct ProgramQueue(SharedQueueHandle);
+
+impl HandlerQueue for ProgramQueue {
+    fn submit(&self, name: &str, job: Box<dyn FnOnce() + Send>) -> Result<(), QueueRefused> {
+        self.0.submit(name, job).map_err(|_| QueueRefused)
+    }
+}
+
 void_member!(bn_web_server_use_queue(handle: u64, queue: u64), "Server.UseQueue", |ctx| {
     let queue = retain_shared_queue(ctx, queue).ok_or_else(|| invalid("context.queue.not_live"))?;
-    Ok(server_state(ctx, handle, |state| state.use_queue(queue))?)
+    Ok(server_state(ctx, handle, |state| state.use_queue(Arc::new(ProgramQueue(queue))))?)
 });
 
 // ---- Start, Stop and Close --------------------------------------------------

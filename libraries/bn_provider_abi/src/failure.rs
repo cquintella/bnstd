@@ -8,20 +8,88 @@
 //! `Fail` and `Done` that `member!` expects in scope, and the conversions of
 //! text, counts and handles that break the contract when they fail.
 
+use std::ffi::CStr;
+
+use crate::abi_types::{HOST_STRING_MAX_BYTES, bn_ctx};
+use crate::catalog::generated::provider as txt;
+use crate::host::{
+    DIAG_ALLOCATION_TOO_LARGE, DIAG_LIBRARY_CONTRACT_BROKEN, record_error, record_stop,
+};
+
+/// Why a call did not finish for a reason that is not the library's own. A
+/// member with `OR Error` reports it with a code of its library; a member with a
+/// `stop` record stops.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallFailure {
+    /// A dead handle, or a string the host did not pass.
+    Contract,
+    /// A text result of this many bytes that the host does not hold: it is above
+    /// the limit of a `STRING`, or there is no memory for it.
+    Text(usize),
+}
+
+/// The codes a library gives to a [`CallFailure`].
+#[derive(Clone, Copy, Debug)]
+pub struct CallCodes {
+    /// A text result above the limit of a `STRING`.
+    pub text_limit: i32,
+    /// Any other.
+    pub internal: i32,
+}
+
+impl CallFailure {
+    const fn diagnostic(self) -> &'static CStr {
+        match self {
+            Self::Contract => DIAG_LIBRARY_CONTRACT_BROKEN,
+            Self::Text(_) => DIAG_ALLOCATION_TOO_LARGE,
+        }
+    }
+
+    /// Records the `Error` of `operation` and returns its status.
+    #[must_use]
+    pub fn report(self, ctx: Option<&bn_ctx>, codes: CallCodes, operation: &str) -> i32 {
+        let limit = HOST_STRING_MAX_BYTES.to_string();
+        match self {
+            Self::Text(bytes) if bytes > HOST_STRING_MAX_BYTES => record_error(
+                ctx,
+                codes.text_limit,
+                operation,
+                &txt::ERROR_TEXT_LIMIT_MESSAGE
+                    .replace("{bytes}", &bytes.to_string())
+                    .replace("{limit}", &limit),
+                &txt::ERROR_TEXT_LIMIT_CAUSE.replace("{limit}", &limit),
+            ),
+            Self::Contract | Self::Text(_) => record_error(
+                ctx,
+                codes.internal,
+                operation,
+                txt::ERROR_INTERNAL_MESSAGE,
+                &self.diagnostic().to_string_lossy(),
+            ),
+        }
+    }
+
+    /// Records the stop of a member with a `stop` record.
+    #[must_use]
+    pub fn stop(self, ctx: Option<&bn_ctx>) -> i32 {
+        record_stop(ctx, self.diagnostic())
+    }
+}
+
 /// Declares `Fail` for the domain error `$error`, `Done`, and the conversions.
-/// `$report` records a domain error as the `Error` of an operation and returns
-/// its status. The module that uses it re-exports what its members need.
+/// `$codes` are the library's codes for a [`CallFailure`]; `$report` records a
+/// domain error as the `Error` of an operation and returns its status. The
+/// module that uses it re-exports what its members need.
 #[macro_export]
 macro_rules! define_member_failure {
-    ($error:ty, |$failure:ident, $ctx:ident, $operation:ident| $report:expr) => {
+    ($error:ty, $codes:expr, |$failure:ident, $ctx:ident, $operation:ident| $report:expr) => {
         /// Why a native member did not finish.
         #[derive(Debug)]
         pub(crate) enum Fail {
             /// The library's own failure, reported as the call's `Error`.
             Domain($error),
-            /// A broken call contract (a dead handle, a string the host did
-            /// not pass, a refused allocation), reported as a stop.
-            Stop(&'static ::std::ffi::CStr),
+            /// Any other reason ([`CallFailure`]($crate::failure::CallFailure)).
+            Call($crate::failure::CallFailure),
         }
 
         impl From<$error> for Fail {
@@ -33,7 +101,7 @@ macro_rules! define_member_failure {
         impl Fail {
             /// A broken call contract.
             pub(crate) const fn contract() -> Self {
-                Self::Stop($crate::host::DIAG_LIBRARY_CONTRACT_BROKEN)
+                Self::Call($crate::failure::CallFailure::Contract)
             }
         }
 
@@ -45,7 +113,7 @@ macro_rules! define_member_failure {
             fn report(self, $ctx: Option<&$crate::abi_types::bn_ctx>, $operation: &str) -> i32 {
                 match self {
                     Self::Domain($failure) => $report,
-                    Self::Stop(diagnostic) => $crate::host::record_stop($ctx, diagnostic),
+                    Self::Call(failure) => failure.report($ctx, $codes, $operation),
                 }
             }
 
@@ -54,7 +122,7 @@ macro_rules! define_member_failure {
             fn stop(self, ctx: Option<&$crate::abi_types::bn_ctx>) -> i32 {
                 match self {
                     Self::Domain(_) => $crate::abi_types::BN_NULL_ARGUMENT,
-                    Self::Stop(diagnostic) => $crate::host::record_stop(ctx, diagnostic),
+                    Self::Call(failure) => failure.stop(ctx),
                 }
             }
         }
@@ -77,7 +145,7 @@ macro_rules! define_member_failure {
             value: &str,
         ) -> Done<*mut ::std::ffi::c_char> {
             $crate::host::alloc_host_text(ctx, value, $crate::abi_types::HOST_STRING_MAX_BYTES)
-                .ok_or(Fail::Stop($crate::host::DIAG_ALLOCATION_TOO_LARGE))
+                .ok_or(Fail::Call($crate::failure::CallFailure::Text(value.len())))
         }
 
         /// A count as an `INT64` result.

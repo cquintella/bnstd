@@ -28,12 +28,6 @@ pub trait MemberFailure: Sized {
     fn stop(self, ctx: Option<&bn_ctx>) -> i32;
 }
 
-/// A failure that names its own operation.
-pub trait NamedFailure: MemberFailure {
-    /// Records the `Error` and returns its status.
-    fn report_named(self, ctx: Option<&bn_ctx>) -> i32;
-}
-
 /// Runs `body` on the validated context and gives its failure to `failed`.
 ///
 /// # Errors
@@ -95,15 +89,10 @@ macro_rules! status_export {
     };
 }
 
-/// One `T OR Error` member: its failure is the `Error` of `$operation`, or of
-/// the operation the failure names.
+/// One `T OR Error` member: its failure is the `Error` of `$operation`, unless the
+/// library's own failure names another.
 #[macro_export]
 macro_rules! member {
-    ($export:ident($($arg:ident: $ty:ty),*) -> $out:ty, |$ctx:ident| $body:expr) => {
-        $crate::value_export!($export($($arg: $ty),*) -> $out, |$ctx| $body, |failure: Fail, ctx| {
-            $crate::member::NamedFailure::report_named(failure, ctx)
-        });
-    };
     ($export:ident($($arg:ident: $ty:ty),*) -> $out:ty, $operation:expr, |$ctx:ident| $body:expr) => {
         $crate::value_export!($export($($arg: $ty),*) -> $out, |$ctx| $body, |failure: Fail, ctx| {
             $crate::member::MemberFailure::report(failure, ctx, $operation)
@@ -124,11 +113,6 @@ macro_rules! stop_member {
 /// One `VOID OR Error` member; its failure as in [`member`].
 #[macro_export]
 macro_rules! void_member {
-    ($export:ident($($arg:ident: $ty:ty),*), |$ctx:ident| $body:expr) => {
-        $crate::status_export!($export($($arg: $ty),*), |$ctx| $body, |failure: Fail, ctx| {
-            $crate::member::NamedFailure::report_named(failure, ctx)
-        });
-    };
     ($export:ident($($arg:ident: $ty:ty),*), $operation:expr, |$ctx:ident| $body:expr) => {
         $crate::status_export!($export($($arg: $ty),*), |$ctx| $body, |failure: Fail, ctx| {
             $crate::member::MemberFailure::report(failure, ctx, $operation)
@@ -151,6 +135,26 @@ macro_rules! void_stop_member {
 #[macro_export]
 macro_rules! na_member {
     ($export:ident($($arg:ident: $ty:ty),*) -> $out:ty, $operation:expr, |$ctx:ident| $body:expr) => {
+        $crate::na_export!($export($($arg: $ty),*) -> $out, |$ctx| $body, |failure: Fail, ctx| {
+            $crate::member::MemberFailure::report(failure, ctx, $operation)
+        });
+    };
+}
+
+/// One `FLOAT OR NA` member with a `stop` record; `$body` as in [`na_member`].
+#[macro_export]
+macro_rules! na_stop_member {
+    ($export:ident($($arg:ident: $ty:ty),*) -> $out:ty, |$ctx:ident| $body:expr) => {
+        $crate::na_export!($export($($arg: $ty),*) -> $out, |$ctx| $body, |failure: Fail, ctx| {
+            $crate::member::MemberFailure::stop(failure, ctx)
+        });
+    };
+}
+
+/// The export of a member that may answer `NA`; `$fail` records its failure.
+#[macro_export]
+macro_rules! na_export {
+    ($export:ident($($arg:ident: $ty:ty),*) -> $out:ty, |$ctx:ident| $body:expr, $fail:expr) => {
         #[allow(unsafe_code, reason = "C ABI exported symbol")]
         #[unsafe(no_mangle)]
         pub extern "C" fn $export(
@@ -161,9 +165,7 @@ macro_rules! na_member {
         ) -> i32 {
             let body = move |ctx: Option<&$crate::abi_types::bn_ctx>| {
                 let run = |$ctx: &$crate::abi_types::bn_ctx| -> Done<Option<$out>> { $body };
-                $crate::member::answer(ctx, run, |failure: Fail, ctx| {
-                    $crate::member::MemberFailure::report(failure, ctx, $operation)
-                })
+                $crate::member::answer(ctx, run, $fail)
             };
             let initial = <$out as $crate::arc::InitialOut>::INITIAL;
             // SAFETY: the host passes a readable context, an out-slot and an

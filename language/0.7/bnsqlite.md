@@ -52,6 +52,31 @@ Database files accessed via `BNSqlite` are subject to the same security constrai
 
 The special path `":memory:"` opens a private, in-memory database valid for the lifetime of the `Connection`.
 
+## Vector Columns
+
+A vector column is declared `VECTOR BLOB(n)` for an integer size `n`.
+Its `n` components are stored as little-endian `FLOAT32`, four bytes each.
+SQL `NULL` is the missing vector. Preparing a vector search checks the
+column's declaration and cells, then registers sqlite-vector on that
+connection. An incompatible cell is `Sqlite.TYPE_MISMATCH` and names its
+column. A missing table or column and a table declared `WITHOUT ROWID`
+are `Sqlite.SCHEMA_ERROR`.
+
+`Statement.BindVector(position AS INTEGER, value AS FLOAT[]) AS VOID OR Error`
+binds one vector, rounding each component once to `FLOAT32`. An empty vector,
+a size above 16,777,216, and a component with no finite `FLOAT32` value are
+`Sqlite.TYPE_MISMATCH`. `Query` preserves the dimension of a declared vector
+column, including an empty result. A BLOB of a different length or with a
+non-finite component is `Sqlite.TYPE_MISMATCH` naming its result column.
+
+Registration uses the database table `_sqliteai_vector`. Opening the
+database or running SQL without vector operations does not create it.
+A statically linked sqlite-vector 1.2.0 supplies vector operations
+(BDFL decision, 2026-12-26).
+A read-only connection requires an existing metadata table for vector
+operations. Its absence is `Sqlite.READ_ONLY`, or `Sqlite.POLICY_DENIED`
+when the active file policy denies writing that database.
+
 ## Connection Class
 
 | Method | Signature | Meaning |
@@ -120,6 +145,7 @@ all-`NULL` column, the `NUMERIC` row and the duplicate name: BDFL decision,
 
 An empty query result (zero matching rows) returns an empty `DataFrame` containing column headers, not an `Error`.
 A result of more rows than an `INTEGER` counts (2147483647) is `Sqlite.LIMIT_EXCEEDED` (BDFL decision, 2026-12-19).
+A text cell or a column name above 16 MiB (16777216 bytes), the most a `STRING` holds, makes `Query` return `Sqlite.LIMIT_EXCEEDED` with the message "The text result has N bytes; the limit is 16777216." (BDFL decision, 2026-12-26).
 
 ## Errors
 
@@ -140,6 +166,58 @@ Every `Error` returned by `BNSqlite` carries an `Operation` naming the function 
 | `Sqlite.TYPE_MISMATCH` | 11 | Value cannot be converted to the expected DataFrame column type. |
 | `Sqlite.MISUSE` | 12 | API misuse: `Exec` called with `SELECT`; `Query` called with non-row statement; `Commit`/`Rollback` without active transaction; nested transactions; a parameter position outside the statement or left unbound; two result columns with the same name. |
 | `Sqlite.CLOSED` | 13 | Operation attempted on a connection that has already been closed. |
-| `Sqlite.LIMIT_EXCEEDED` | 14 | SQL string length, parameter count, or column count exceeds safety thresholds. |
+| `Sqlite.LIMIT_EXCEEDED` | 14 | SQL string length, parameter count, column count, or the size of a text result exceeds its limit. |
 | `Sqlite.IO_FAILED` | 15 | Physical I/O failure, disk full, or unreachable storage device. |
 | `Sqlite.INTERNAL_ERROR` | 16 | Internal invariant or unexpected error from the SQLite C engine. |
+
+## TableStore
+
+`Connection` implements `Data.TableStore` (BDFL decision, 2026-12-26).
+`SaveTable(name, table)` creates
+or replaces an ordinary table in the main database, and `AppendTable`
+inserts into an existing ordinary table with the same column names, order,
+types and vector widths. Both calls use a savepoint and can run inside a
+transaction. A failed insert leaves the previous rows intact. Append
+refuses tables with write triggers with `POLICY_DENIED`, since a trigger
+can otherwise roll back the caller's transaction.
+
+`LoadTable(name)` reads a table in the main database. A missing table
+is `SCHEMA_ERROR`. Writes on a read-only connection return `READ_ONLY`
+(or `POLICY_DENIED` when the file policy denied write access). Names are
+identifiers, so whitespace and quotes in a name are preserved.
+
+| DataFrame column | SQLite declaration |
+| --- | --- |
+| `BOOLEAN` | `BOOLEAN` |
+| `INTEGER` | `INT32` |
+| `INT64` | `INT64` |
+| `FLOAT` | `REAL` |
+| `STRING` | `TEXT` |
+| `VECTOR` | `VECTOR BLOB(n)` |
+
+These mappings preserve the declared type for an empty column or a column
+containing only `NA` (BDFL decision, 2026-12-27). Tables need at least one column. `NA` is SQL
+`NULL` and a `NaN` scalar returns `TYPE_MISMATCH`, since SQLite would
+store it as `NULL`.
+
+### Nearest
+
+`Connection.Nearest(name AS STRING, column AS STRING, query AS FLOAT[], model AS STRING, limit AS INTEGER) AS Data.DataFrame OR Error`
+searches the named table in the main database. It reads the vectors and
+their model names, then loads the selected rows. A missing vector is
+skipped. Every other vector must have the requested model name in the
+`<column>_model` text column.
+
+The returned `score` uses the same cosine calculation as `Data.Nearest`.
+SQLite's vector scan supplies candidates without discarding candidates
+based on its FLOAT32 distance. Exact scores determine the order even when
+the scan rounds two distances to the same value. Equal exact scores are
+ordered by ascending rowid, which is insertion order for a table created
+by `SaveTable`. The result contains at most `limit` rows.
+
+A nonpositive limit is `MISUSE`. An incompatible query dimension, a zero
+or non-finite vector, or a different or missing model name is
+`TYPE_MISMATCH`. A missing model column, a table without an accessible
+rowid, or a table with an existing `score` column is `SCHEMA_ERROR`.
+The rules for vector metadata and read-only connections are the same as
+for other vector operations.

@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 use bn_ir::binding::{AbiType, MemberBinding, NativeBinding, Receiver};
+use bn_thunk_build::{FieldType, ModuleSource};
 
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
@@ -60,10 +61,7 @@ fn library_members(binding: &Path, code: &mut String) {
         .filter_map(|line| line.strip_suffix(';')?.rsplit_once(" = ::"))
         .map(|(signature, symbol)| (symbol, signature))
         .collect();
-    let module = fs::read_to_string(&source).expect("read a module");
-    let declared = declared_parameters(&module);
-    let structs = declared_structs(&module);
-    let results = declared_results(&module);
+    let module = bn_thunk_build::read_module(&source).expect("parse module declarations");
     for (name, member) in &table.members {
         let MemberBinding::Native(native) = member else {
             continue;
@@ -71,14 +69,17 @@ fn library_members(binding: &Path, code: &mut String) {
         let signature = signatures
             .get(native.symbol.as_str())
             .expect("a signature for every native member");
-        let no_parameters = Vec::new();
-        let types = declared.get(name).unwrap_or(&no_parameters);
+        let declaration = module.signature(name).expect("a native declaration");
+        let result = name
+            .strip_suffix(".CONSTRUCTOR")
+            .unwrap_or(&declaration.result);
+        let class = result.rsplit('.').next().unwrap_or_default();
         let arguments = arguments(
             name,
             native,
-            types,
-            &structs,
-            result_class(name, &results),
+            &declaration.parameters,
+            &module,
+            class,
             signature,
         );
         let holes = vec!["_"; arguments.len() + 1].join(", ");
@@ -99,7 +100,7 @@ fn arguments(
     name: &str,
     native: &NativeBinding,
     types: &[String],
-    structs: &BTreeMap<String, Vec<String>>,
+    module: &ModuleSource,
     result: &str,
     signature: &str,
 ) -> Vec<String> {
@@ -142,12 +143,13 @@ fn arguments(
             }
             AbiType::Struct => {
                 let name = declared.rsplit('.').next().unwrap_or_default();
-                let fields = structs.get(name).expect("a STRUCT of the module");
-                found.extend(
-                    fields
-                        .iter()
-                        .map(|field| kind(if field == "STRING" { "Text" } else { "Int64" })),
-                );
+                let definition = module.struct_def(name).expect("a STRUCT of the module");
+                found.extend(definition.fields.iter().map(|field| {
+                    kind(match field.kind {
+                        FieldType::String => "Text",
+                        FieldType::Int64 => "Int64",
+                    })
+                }));
             }
             AbiType::Bytes => {
                 panic!("{name}: say here what the arguments of this parameter are")
@@ -172,94 +174,4 @@ fn arguments(
         })
     }));
     found
-}
-
-/// The class a member answers a handle of.
-fn result_class<'a>(name: &'a str, results: &'a BTreeMap<String, String>) -> &'a str {
-    name.strip_suffix(".CONSTRUCTOR")
-        .or_else(|| results.get(name).map(String::as_str))
-        .unwrap_or_default()
-}
-
-/// Each `STRUCT` to the types of its fields.
-fn declared_structs(module: &str) -> BTreeMap<String, Vec<String>> {
-    let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut open = None;
-    for line in module.lines().map(str::trim) {
-        if line == "END STRUCT" {
-            open = None;
-        } else if let Some(name) = line.strip_prefix("EXPORT STRUCT ") {
-            found.insert(name.to_owned(), Vec::new());
-            open = Some(name);
-        } else if let Some(name) = open
-            && let Some((_, declared)) = line.split_once(" AS ")
-        {
-            let field = declared.split(' ').next().unwrap_or_default().to_owned();
-            found.entry(name.to_owned()).or_default().push(field);
-        }
-    }
-    found
-}
-
-/// `Class.Member` (or a function's name) to its declared parameter types.
-fn declared_parameters(module: &str) -> BTreeMap<String, Vec<String>> {
-    let members = declarations(module).into_iter();
-    members
-        .map(|(name, rest)| (name, parameter_types(rest)))
-        .collect()
-}
-
-/// `Class.Member` (or a function's name) to the class it answers.
-fn declared_results(module: &str) -> BTreeMap<String, String> {
-    let result = |rest: &str| {
-        let (_, declared) = rest.rsplit_once(") AS ")?;
-        let class = declared.split(' ').next()?;
-        class.rsplit('.').next().map(str::to_owned)
-    };
-    let members = declarations(module).into_iter();
-    members
-        .filter_map(|(name, rest)| Some((name, result(rest)?)))
-        .collect()
-}
-
-/// Each member with its declaration after the opening parenthesis.
-fn declarations(module: &str) -> Vec<(String, &str)> {
-    let mut found = Vec::new();
-    let mut class = String::new();
-    for line in module.lines().map(str::trim) {
-        if line.starts_with("END CLASS") {
-            class.clear();
-        } else if let Some((_, rest)) = line.split_once("CLASS ") {
-            class = rest.split(' ').next().unwrap_or_default().to_owned() + ".";
-        } else if let Some((_, rest)) = line.split_once("FUNCTION ")
-            && let Some((name, rest)) = rest.split_once('(')
-        {
-            found.push((format!("{class}{name}"), rest));
-        }
-    }
-    found
-}
-
-/// The types in `a AS T, b AS U) …`, up to the parenthesis that closes them.
-fn parameter_types(text: &str) -> Vec<String> {
-    let mut depth = 0_usize;
-    let mut parameters = vec![String::new()];
-    for c in text.chars() {
-        match c {
-            ')' if depth == 0 => break,
-            ',' if depth == 0 => {
-                parameters.push(String::new());
-                continue;
-            }
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            _ => {}
-        }
-        parameters.last_mut().expect("one parameter").push(c);
-    }
-    parameters
-        .iter()
-        .filter_map(|parameter| parameter.split_once(" AS "))
-        .map(|(_, declared)| declared.trim().to_owned())
-        .collect()
 }

@@ -81,10 +81,16 @@ impl TokenizerState {
         self.done = self.sep.is_empty();
     }
 
+    /// Whether a field is left, so that [`Self::preview`] yields one.
+    #[must_use]
+    pub const fn has_next(&self) -> bool {
+        !self.done
+    }
+
     /// Inspects the next field without changing cursor state.
     #[must_use]
     pub fn preview(&self) -> Option<TokenPreview> {
-        if self.done || self.sep.is_empty() {
+        if !self.has_next() {
             return None;
         }
         let tail = self.text.get(self.byte_pos..)?;

@@ -38,10 +38,7 @@ FUNCTION Start() AS VOID
     PRINT "S.ToLower=", S.ToLower("ΟΔΟΣ")
     PRINT "S.ToUpper=", S.ToUpper("água")
 
-    LET ch AS STRING OR NULL = acaoLow.CharAt(1)
-    IF ch IS STRING THEN
-        PRINT "CharAt(1)=", ch
-    END IF
+    PRINT "CharAt(1)=", acaoLow.CharAt(1)
     PRINT "Concat=", acaoLow.Concat("!").ToString()
     PRINT "Contains world? ", s.Contains("world")
     LET idx AS INTEGER OR NA = s.IndexOf("world")
@@ -85,5 +82,20 @@ FUNCTION Start() AS VOID
     LET emptyTok AS S.Tokenizer OR NULL = S.Tokenizer.New("a,b", "")
     IF emptyTok IS NULL THEN
         PRINT "empty sep -> NULL (ok)"
+    END IF
+
+    // Pieces of at most 20 characters, each with the last 4 of the one before.
+    LET pieces AS S.Chunker OR NULL = S.Chunker.New("One rule. Another rule. The end.", 20, 4)
+    IF pieces IS S.Chunker THEN
+        PRINT "Pieces:"
+        REPEAT
+            LET piece AS STRING OR EOF = pieces.Next()
+            IF piece IS STRING THEN
+                PRINT "  ", pieces.Position(), "[" + piece + "]"
+            ELSE
+                EXIT REPEAT
+            END IF
+        UNTIL FALSE
+        END REPEAT
     END IF
 END FUNCTION

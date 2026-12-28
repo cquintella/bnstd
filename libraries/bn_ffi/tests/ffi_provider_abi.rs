@@ -19,53 +19,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use bn_provider_test::{
-    Provider, ScratchDir, assert_outputs, bni_bin, bnstd_root, compile_bnc_static,
-};
+use bn_provider_test::{ScratchDir, assert_outputs, bni_bin, bnstd_root, compile_bnc_static};
 
-const FFI: Provider = Provider::new("bn_ffi");
-
-/// Marker in the test programs replaced by the absolute path of the C library.
-const LIBRARY_MARKER: &str = "@LIBRARY@";
-
-fn build_c_library(dir: &ScratchDir) -> PathBuf {
-    let (name, flags): (&str, &[&str]) = if cfg!(windows) {
-        ("bnffi_test.dll", &["-shared"])
-    } else if cfg!(target_os = "macos") {
-        ("libbnffi_test.dylib", &["-dynamiclib"])
-    } else {
-        ("libbnffi_test.so", &["-shared", "-fPIC"])
-    };
-    let library = dir.join(name);
-    let compiler = std::env::var("CC").unwrap_or_else(|_| "clang".to_owned());
-    let status = Command::new(compiler)
-        .args(flags)
-        .arg("-o")
-        .arg(&library)
-        .arg(bnstd_root().join("tests/ffi/bnffi_test.c"))
-        .status()
-        .expect("run the C compiler");
-    assert!(status.success(), "the C test library builds");
-    library
-}
-
-fn staged_program(dir: &ScratchDir, program: &str) -> PathBuf {
-    let library = build_c_library(dir);
-    let path = library.display().to_string().replace('\\', "/");
-    let source = dir.join("main.bn");
-    fs::write(&source, program.replace(LIBRARY_MARKER, &path)).expect("write main.bn");
-    source
-}
-
-fn assert_program(label: &str, program: &str, expected: &str) {
-    let dir = ScratchDir::new(label);
-    let source = staged_program(&dir, program);
-    assert_outputs(
-        label,
-        FFI.run_three_modes_in(&dir, label, &source),
-        expected,
-    );
-}
+mod support;
+use support::{FFI, LIBRARY_MARKER, assert_program};
 
 /// Every symbol name `nm` lists for `artifact`.
 #[cfg(unix)]

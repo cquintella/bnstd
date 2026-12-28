@@ -115,6 +115,10 @@ extern "C" fn socket_place(_: *mut c_void) -> i32 {
     HOST_ERR_INVALID_INPUT
 }
 
+extern "C" fn no_region(_: *mut c_void, _: u32) -> u64 {
+    0
+}
+
 /// A complete host table whose slots refuse.
 #[must_use]
 pub fn table() -> bn_host_v1 {
@@ -149,6 +153,7 @@ pub fn table() -> bn_host_v1 {
         program_directory,
         socket_reserve: socket_place,
         socket_release: socket_place,
+        borrowed_region_id: no_region,
     }
 }
 

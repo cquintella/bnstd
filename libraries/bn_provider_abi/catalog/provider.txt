@@ -14,3 +14,8 @@ diag.vector_length_mismatch = VECTOR_LENGTH_MISMATCH
 # Compile-time checks.
 check.text_length = the array has another length than the text
 check.slot_size = host slot must be pointer-sized
+
+# The `Error` of a call that a library could not finish.
+error.text_limit.message = The text result has {bytes} bytes; the limit is {limit}.
+error.text_limit.cause = a STRING holds at most {limit} bytes of UTF-8
+error.internal.message = the library could not finish the call

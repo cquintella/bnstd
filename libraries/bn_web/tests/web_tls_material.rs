@@ -5,7 +5,7 @@
 
 //! The certificate and key texts `TLSConfig` takes (`bnweb.md`, the `TLSConfig` texts).
 //!
-//! The files in `tests/tls` are test material only: a root, an intermediate it
+//! The files in `bn_core_web/tests/tls` are test material only: a root, an intermediate it
 //! signed, and an EC and an RSA server certificate for `localhost` signed by the
 //! intermediate.
 
@@ -17,22 +17,22 @@
 use std::fs;
 use std::sync::Arc;
 
+use bn_core_web::tls::{install_ring_provider, server_config_from_pem};
 use bn_provider_test::{Provider, ScratchDir, assert_outputs};
-use bn_web::tls::{install_ring_provider, server_config_from_pem};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, ClientConnection, RootCertStore, ServerConnection};
 
 const WEB: Provider = Provider::new("bn_web").with_companions(&["bn_crypto", "bn_dispatch"]);
 
-const ROOT: &str = include_str!("tls/root.pem");
-const EC_CHAIN: &str = include_str!("tls/ec-chain.pem");
-const EC_SEC1: &str = include_str!("tls/ec-sec1.pem");
-const EC_PKCS8: &str = include_str!("tls/ec-pkcs8.pem");
-const EC_ENCRYPTED: &str = include_str!("tls/ec-encrypted.pem");
-const RSA_CHAIN: &str = include_str!("tls/rsa-chain.pem");
-const RSA_PKCS1: &str = include_str!("tls/rsa-pkcs1.pem");
-const RSA_ENCRYPTED: &str = include_str!("tls/rsa-encrypted.pem");
+const ROOT: &str = include_str!("../../bn_core_web/tests/tls/root.pem");
+const EC_CHAIN: &str = include_str!("../../bn_core_web/tests/tls/ec-chain.pem");
+const EC_SEC1: &str = include_str!("../../bn_core_web/tests/tls/ec-sec1.pem");
+const EC_PKCS8: &str = include_str!("../../bn_core_web/tests/tls/ec-pkcs8.pem");
+const EC_ENCRYPTED: &str = include_str!("../../bn_core_web/tests/tls/ec-encrypted.pem");
+const RSA_CHAIN: &str = include_str!("../../bn_core_web/tests/tls/rsa-chain.pem");
+const RSA_PKCS1: &str = include_str!("../../bn_core_web/tests/tls/rsa-pkcs1.pem");
+const RSA_ENCRYPTED: &str = include_str!("../../bn_core_web/tests/tls/rsa-encrypted.pem");
 
 const ENCRYPTED: &str = "the private key is encrypted: give TLSConfig the key without a passphrase";
 

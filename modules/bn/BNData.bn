@@ -33,7 +33,11 @@ EXPORT CLASS DataFrame EXTENDS HOST.NativeHandle
 
     PUBLIC FUNCTION AddBooleanColumn(name AS STRING, values AS BOOLEAN[]) AS VOID OR Error
 
+    PUBLIC FUNCTION AddVectorColumn(name AS STRING, values AS FLOAT[], size AS INTEGER) AS VOID OR Error
+
     PUBLIC FUNCTION ColumnName(index AS INTEGER) AS STRING OR Error
+
+    PUBLIC FUNCTION ColumnType(name AS STRING) AS STRING OR Error
 
     PUBLIC FUNCTION SetLabel(oldLabel AS STRING, newLabel AS STRING) AS VOID OR Error
 
@@ -99,10 +103,92 @@ EXPORT CLASS DataFrame EXTENDS HOST.NativeHandle
 
     PUBLIC FUNCTION CopyFloatColumn(name AS STRING, dest AS POINTER TO FLOAT[]) AS VOID OR Error
 
+    PUBLIC FUNCTION VectorSize(name AS STRING) AS INTEGER OR Error
+
+    PUBLIC FUNCTION CopyVector(row AS INTEGER, name AS STRING, dest AS POINTER TO FLOAT[]) AS VOID OR Error
+
     PUBLIC FUNCTION Select(rows AS INTEGER[], columns AS INTEGER[]) AS DataFrame OR Error
 
     PUBLIC FUNCTION Slice(startRow AS INTEGER, rowCount AS INTEGER, startCol AS INTEGER, colCount AS INTEGER) AS DataFrame OR Error
 END CLASS
+
+// The pieces of a text, as BNString.Chunker cuts them, in the columns source,
+// position and text.
+EXPORT FUNCTION Chunks(source AS STRING, text AS STRING, size AS INTEGER, overlap AS INTEGER) AS DataFrame OR Error
+
+// A model that turns texts into vectors; the program gives it.
+EXPORT INTERFACE Embedder
+    // The name kept with the vectors.
+    FUNCTION Model() AS STRING
+
+    // The values of each vector.
+    FUNCTION Size() AS INTEGER
+
+    // Writes the vector of texts[i] from vectors[i * Size()].
+    FUNCTION Embed(texts AS STRING[], vectors AS POINTER TO FLOAT[]) AS VOID OR Error
+END INTERFACE
+
+// The most texts in one call of the model (bndata.md, "Vectors of texts").
+CONST EMBED_BATCH AS INTEGER = 32
+
+// The vectors under way: a table with the vector column and no row.
+FUNCTION NativeEmbedStart(table AS DataFrame, textColumn AS STRING, vectorColumn AS STRING, size AS INTEGER, batch AS INTEGER) AS DataFrame OR Error
+FUNCTION NativeEmbedAdd(work AS DataFrame, table AS DataFrame, textColumn AS STRING, vectors AS FLOAT[]) AS VOID OR Error
+// An Error when the texts of the table are not the ones the work began with.
+FUNCTION NativeEmbedCheck(work AS DataFrame, table AS DataFrame, textColumn AS STRING) AS VOID OR Error
+FUNCTION NativeEmbedFinish(work AS DataFrame, table AS DataFrame, textColumn AS STRING, model AS STRING) AS VOID OR Error
+
+EXPORT FUNCTION Embed(table AS DataFrame, textColumn AS STRING, vectorColumn AS STRING, embedder AS Embedder) AS VOID OR Error
+    LET size AS INTEGER = embedder.Size()
+    LET work AS DataFrame OR Error = NativeEmbedStart(table, textColumn, vectorColumn, size, EMBED_BATCH)
+    IF work IS Error THEN
+        RETURN work
+    END IF
+    LET missing AS INTEGER OR Error = table.CountNA(textColumn)
+    IF missing IS Error THEN
+        RETURN missing
+    END IF
+    LET pending AS INTEGER = table.RowCount() - missing
+    LET row AS INTEGER = 0
+    WHILE pending > 0
+        LET count AS INTEGER = pending
+        IF count > EMBED_BATCH THEN
+            count = EMBED_BATCH
+        END IF
+        LET texts AS STRING[count]
+        LET found AS INTEGER = 0
+        WHILE found < count
+            LET text AS STRING OR NA OR Error = table.GetString(row, textColumn)
+            IF text IS Error THEN
+                // Past the last row, or no such column: the model did it.
+                LET same AS VOID OR Error = NativeEmbedCheck(work, table, textColumn)
+                IF same IS Error THEN
+                    RETURN same
+                END IF
+                RETURN text
+            END IF
+            IF text IS STRING THEN
+                texts[found] = text
+                found = found + 1
+            END IF
+            row = row + 1
+        END WHILE
+        LET vectors AS POINTER TO FLOAT[] = NEW FLOAT[count * size]
+        LET made AS VOID OR Error = embedder.Embed(texts, vectors)
+        IF made IS Error THEN
+            RETURN made
+        END IF
+        LET added AS VOID OR Error = NativeEmbedAdd(work, table, textColumn, vectors)
+        IF added IS Error THEN
+            RETURN added
+        END IF
+        pending = pending - count
+    END WHILE
+    RETURN NativeEmbedFinish(work, table, textColumn, embedder.Model())
+END FUNCTION
+
+// The rows whose vectors are closest to the query, best first.
+EXPORT FUNCTION Nearest(table AS DataFrame, column AS STRING, query AS FLOAT[], model AS STRING, limit AS INTEGER) AS DataFrame OR Error
 
 FUNCTION NativeCheckSeparator(separator AS STRING) AS VOID OR Error
 FUNCTION NativeParseCSV(text AS STRING, hasHeader AS BOOLEAN, separator AS STRING) AS DataFrame OR Error
@@ -134,3 +220,10 @@ EXPORT FUNCTION WriteCSV(file AS FS.File, table AS DataFrame, writeHeader AS BOO
         RETURN NativeWriteFailed(written.Code, written.Message)
     END IF
 END FUNCTION
+
+EXPORT INTERFACE TableStore
+    FUNCTION SaveTable(name AS STRING, table AS DataFrame) AS VOID OR Error
+    FUNCTION AppendTable(name AS STRING, table AS DataFrame) AS VOID OR Error
+    FUNCTION LoadTable(name AS STRING) AS DataFrame OR Error
+    FUNCTION Nearest(name AS STRING, column AS STRING, query AS FLOAT[], model AS STRING, limit AS INTEGER) AS DataFrame OR Error
+END INTERFACE

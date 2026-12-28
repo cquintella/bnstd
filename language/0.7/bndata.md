@@ -127,6 +127,159 @@ An integer cell holds a 64-bit value: `GetInt64` reads any integer cell, and
 
 There is no `df[i, j]` syntax.
 
+## Column types
+
+`DataFrame.ColumnType(name AS STRING) AS STRING OR Error` gives the
+canonical column type (BDFL decision, 2026-12-27). A scalar column gives `BOOLEAN`, `INTEGER`,
+`INT64`, `FLOAT`, or `STRING`. A vector column gives `VECTOR`; its
+dimension is available through `VectorSize`.
+
+A column created with an `Add...Column` method keeps that type when it
+has no rows or its rows are all `NA`. Selecting and slicing a frame
+preserve the types of its columns. A computed column with no declared
+type takes the type of its non-missing values, or `STRING` when it has
+none. A column mixing incompatible scalar types is `Data.TYPE_MISMATCH`.
+A name that does not exist is `Data.NOT_FOUND`.
+
+## Pieces of a text
+
+A search over documents works on pieces of each text. `Chunks` gives them as a
+table, with where each came from (BDFL decision, 2026-12-26):
+
+```basic
+LET pieces AS Data.DataFrame OR Error = Data.Chunks("rules.txt", "One rule. Another rule. The end.", 20, 4)
+```
+
+| `source` | `position` | `text` |
+| --- | ---: | --- |
+| `rules.txt` | 0 | `One rule. ` |
+| `rules.txt` | 6 | `le. Another rule. ` |
+| `rules.txt` | 20 | `le. The end.` |
+
+| Function | Meaning |
+| --- | --- |
+| `Data.Chunks(source AS STRING, text AS STRING, size AS INTEGER, overlap AS INTEGER) AS Data.DataFrame OR Error` | One row for each piece of `text`, in order. |
+
+The columns are `source` (`STRING`, the argument, equal in every row),
+`position` (`INTEGER`, the 0-based index in `text` of the first character of the
+piece) and `text` (`STRING`, the piece). The pieces and their positions are
+those of `Chunker` for the same `text`, `size` and `overlap`, whose contract is
+[`BNString`](bnstring.md). The pieces of several texts are put together with
+`AppendRows`.
+
+- `size < 1`, `overlap < 0` or `overlap >= size` is `Data.INVALID_ARGUMENT`.
+- An empty `text` gives the three columns and no row.
+- A table of more than 16,777,216 cells, the limit of a join, or whose `source`
+  and `text` cells hold more than 268,435,456 bytes (16 times the largest
+  `STRING`) is `Data.ALLOCATION_TOO_LARGE`. An `overlap` close to `size` repeats
+  almost the whole text in each row and reaches it.
+
+## Vector columns
+
+A column may hold a vector in each row, for a search over texts or images
+(BDFL decision, 2026-12-26). Two rows of three values:
+
+```basic
+LET table AS Data.DataFrame = NEW Data.DataFrame()
+LET values AS FLOAT[6] = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6]
+LET added AS VOID OR Error = table.AddVectorColumn("v", values, 3)
+LET one AS POINTER TO FLOAT[] = NEW FLOAT[3]
+LET copied AS VOID OR Error = table.CopyVector(1, "v", one)
+```
+
+| Method | Meaning |
+| --- | --- |
+| `AddVectorColumn(name AS STRING, values AS FLOAT[], size AS INTEGER) AS VOID OR Error` | Append a column of vectors of `size`. `values` holds them one after the other, row by row, as the matrices of `BNMath`. |
+| `VectorSize(name AS STRING) AS INTEGER OR Error` | The size of the vectors of column `name`. |
+| `CopyVector(row AS INTEGER, name AS STRING, dest AS POINTER TO FLOAT[]) AS VOID OR Error` | Copy the vector at 0-based `row` into `dest`, whose `LEN` must be the size. |
+
+A value is kept as `FLOAT32`: it is rounded once, to the nearest, when it
+enters, and `CopyVector` gives the rounded value. A vector takes 4 bytes for
+each value and little more.
+
+- `size < 1`, a `LEN(values)` that is not rows times `size`, and a value that is
+  `NAN`, `INF` or rounds outside `FLOAT32` are `Data.INVALID_ARGUMENT`; so is a
+  `dest` of another length. The table, or `dest`, is unchanged.
+- `VectorSize` and `CopyVector` of a column that does not hold vectors, and
+  `CopyVector` of a row that is `NA`, are `Data.TYPE_MISMATCH`.
+- Vectors that cannot be allocated are `Data.ALLOCATION_TOO_LARGE`.
+
+The size belongs to the column: it stays when the table has no row, and when
+every row is `NA`.
+
+The other operations treat a vector as one cell (BDFL decision, 2026-12-26):
+
+| Operation | A vector column |
+| --- | --- |
+| `Select`, `Slice`, `AppendColumns`, `DropNA`, the joins | Keeps its vectors and its size. A row that a join leaves without a partner is `NA`. |
+| `AppendRows` | Keeps the vectors of both tables. Two sizes, or vectors and single values, are `Data.TYPE_MISMATCH`; a column with no value but `NA` takes the type of the other. |
+| `CountNA`, `SetNA`, `SetLabel`, `ColumnName`, `RowCount`, `ColumnCount` | As for any column. |
+| The key of a join, `WriteCSV`, `Transpose`, `FillNA`, `ConvertToInteger`, `ConvertToFloat`, the statistics and `ZScore`, `CopyIntegerColumn`, `CopyFloatColumn`, and `GetString`, `GetInteger`, `GetInt64`, `GetFloat`, `GetBoolean`, also of a row that is `NA` | `Data.TYPE_MISMATCH`, which names the column. `WriteCSV` writes nothing. |
+
+## Vectors of texts
+
+`Embed` gives each text of a table its vector, with a model the program
+supplies (BDFL decision, 2026-12-26). BNData has no model:
+
+```basic
+EXPORT INTERFACE Embedder
+    FUNCTION Model() AS STRING
+    FUNCTION Size() AS INTEGER
+    FUNCTION Embed(texts AS STRING[], vectors AS POINTER TO FLOAT[]) AS VOID OR Error
+END INTERFACE
+```
+
+`Model` names the model, and `Size` is the size of its vectors. `Embed` writes
+the vector of `texts[i]` in `vectors`, from position `i * Size()`; the region is
+new in each call and holds zeros.
+
+| Function | Meaning |
+| --- | --- |
+| `Data.Embed(table AS Data.DataFrame, textColumn AS STRING, vectorColumn AS STRING, embedder AS Data.Embedder) AS VOID OR Error` | Append to `table` the vector column `vectorColumn`, with the vectors of the texts of `textColumn`, and the `STRING` column `vectorColumn` + `_model`, with the name of the model in each row. |
+
+`Size` is read once, before the first call of the model, and `Model` once, after
+the last. The model receives the texts in the order of the rows, at most 32 in a
+call: 70 texts are calls of 32, 32 and 6. A text that is `NA` does not reach the
+model, and its row is `NA` in both columns; a table without a text gets the two
+columns, and the model's `Embed` is not called.
+
+The two columns enter together, at the end. On an `Error` the table has the
+columns it had:
+
+- an `Error` of the model comes back as the model gave it;
+- a name already in use, a `Size()` below 1, a vector of zeros, and a value that
+  is `NAN`, `INF` or rounds outside `FLOAT32` are `Data.INVALID_ARGUMENT`, and so
+  is a model that changes the texts of `table`: one more, one less, another text,
+  or the column renamed or converted;
+- a missing column is `Data.NOT_FOUND`, and one that is not `STRING` is
+  `Data.TYPE_MISMATCH`;
+- a `Size()` for which 32 vectors pass the largest region is
+  `Data.ALLOCATION_TOO_LARGE`, and so is a name of the model that takes more than
+  268,435,456 bytes in the rows that have a text, the limit of `Chunks`. A region
+  the host cannot allocate stops the program, as any `NEW` does.
+
+## The nearest rows
+
+| Function | Meaning |
+| --- | --- |
+| `Data.Nearest(table AS Data.DataFrame, column AS STRING, query AS FLOAT[], model AS STRING, limit AS INTEGER) AS Data.DataFrame OR Error` | The rows of `table` whose vectors in `column` are closest to `query`, best first, at most `limit`. |
+
+The result has the columns of `table` and the `FLOAT` column `score`: the
+`CosineSimilarity` of [`BNMath`](bnmath.md) of the vector and `query`, from -1.0
+to 1.0. Rows of equal `score` keep their order, a row that is `NA` in `column`
+is left out, and a `limit` above the number of rows gives them all. Every vector
+is compared; `table` does not change.
+
+`model` names the model that made `query`. Vectors of two models cannot be
+compared, so the column `column` + `_model` must have that name in every row that
+has a vector (BDFL decision, 2026-12-26).
+
+- `limit < 1`, a `query` of another size, of zeros, or with `NAN` or `INF`, a row
+  of another model or with a vector of zeros, and a table that has a column
+  `score` are `Data.INVALID_ARGUMENT`.
+- A missing `column`, or a missing column of the model, is `Data.NOT_FOUND`; a
+  `column` that does not hold vectors is `Data.TYPE_MISMATCH`.
+
 ## Column conversion
 
 These methods replace an existing **string** column in place. They do not
@@ -241,10 +394,22 @@ Every function and method in `BNData` that returns `T OR Error` yields an
 
 | Constant | Value | When |
 | --- | ---: | --- |
-| `Data.INVALID_ARGUMENT` | 1 | An invalid CSV separator; a negative slice bound; a destination of another length; column length mismatch; row counts differ; duplicate column name or label |
+| `Data.INVALID_ARGUMENT` | 1 | An invalid CSV separator; a `size` or `overlap` of `Chunks` outside its limits; a vector size, length or value that "Vector columns" refuses; what "Vectors of texts" and "The nearest rows" refuse; a negative slice bound; a destination of another length; column length mismatch; row counts differ; duplicate column name or label |
 | `Data.NOT_FOUND` | 2 | A column name that does not exist |
 | `Data.TYPE_MISMATCH` | 3 | A column of another type (or NA where none is allowed); a failed column conversion; column types differ |
 | `Data.OUT_OF_RANGE` | 4 | A row or column index outside the frame |
 | `Data.IO_FAILED` | 5 | Reading or writing the CSV file failed (the FS `Error` keeps its own code in `Cause`) |
 | `Data.INVALID_FORMAT` | 6 | Ragged rows or unparsable CSV |
-| `Data.ALLOCATION_TOO_LARGE` | 7 | A column statistic whose working copy cannot be allocated ("Statistics on a column") |
+| `Data.ALLOCATION_TOO_LARGE` | 7 | A column statistic whose working copy cannot be allocated ("Statistics on a column"); a table of `Chunks` above its limits ("Pieces of a text"); vectors that cannot be allocated; a name of the model above its limit ("Vectors of texts") |
+
+## TableStore
+
+A provider that implements `Data.TableStore` can persist a frame with
+`SaveTable(name, table)`, insert rows with `AppendTable(name, table)`,
+and restore a frame with `LoadTable(name)`. The provider defines its
+type mapping and error codes. See [BNSqlite](bnsqlite.md#tablestore).
+
+`Nearest(name, column, query, model, limit)` searches the vectors in a
+stored table. Like `Data.Nearest`, it returns the selected rows with a
+`FLOAT` column named `score`. The provider defines how it reads the stored
+table and orders ties (BDFL decision, 2026-12-26).

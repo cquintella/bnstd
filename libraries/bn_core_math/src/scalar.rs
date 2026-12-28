@@ -65,8 +65,21 @@ pub fn fmax(left: f64, right: f64) -> f64 {
 
 #[must_use]
 pub fn round_ties_even(value: f64, digits: f64) -> f64 {
+    if !value.is_finite() || value == 0.0 || (digits >= 0.0 && value.fract() == 0.0) {
+        return value;
+    }
     let scale = 10_f64.powf(digits);
-    (value * scale).round_ties_even() / scale
+    if scale.is_infinite() {
+        return value;
+    }
+    if scale == 0.0 {
+        return 0.0_f64.copysign(value);
+    }
+    let scaled = value * scale;
+    if !scaled.is_finite() {
+        return value;
+    }
+    scaled.round_ties_even() / scale
 }
 
 /// The binary64 value of π / 180, the one factor `BNMath.DegreeToRad` multiplies by

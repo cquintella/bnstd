@@ -379,6 +379,9 @@ Error codes returned by BNCrypto operations:
 | `WRONG_KEY_TYPE` | 7 | Key type mismatch (e.g., signing key supplied to encryption operation) |
 | `IO_ERROR` | 8 | File I/O failure during streaming operations |
 | `WRONG_PASSWORD` | 9 | Decryption password failed authentication |
+| `INTERNAL_ERROR` | 10 | A failure of the library itself, such as no memory for a text within the limit |
+
+A `STRING` holds at most 16 MiB (16 777 216 bytes) of UTF-8. A function that returns `STRING OR Error` answers a longer text with `INVALID_ARGUMENT` and the message "The text result has N bytes; the limit is 16777216." A function that returns `STRING`, such as `Bytes.ToHex` or `ToBase64`, stops with `ALLOCATION_TOO_LARGE`. (BDFL decision, 2026-12-26.)
 
 ---
 

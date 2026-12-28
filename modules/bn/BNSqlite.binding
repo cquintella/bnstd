@@ -13,9 +13,13 @@ stop	Statement.CONSTRUCTOR
 stop	Rows.CONSTRUCTOR
 stop	Rows.RowCount
 stop	Rows.ColumnCount
-stop	Rows.ColumnName
+stop	Rows.ColumnName	ALLOCATION_TOO_LARGE
 stop	Rows.ColumnKind
 stop	Rows.IsNull
 stop	Rows.Int64At
 stop	Rows.FloatAt
-stop	Rows.StringAt
+stop	Rows.StringAt	ALLOCATION_TOO_LARGE
+stop	Rows.VectorSize
+stop	Rows.VectorAt
+stop	TableWrite.CONSTRUCTOR
+stop	Search.CONSTRUCTOR

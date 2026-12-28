@@ -5,9 +5,8 @@
 Official standard library module (`modules/bn/BNString.bn` and
 `modules/bn/BNString.binding` in the `bnstd` repository). Implemented on the
 Basic Next 0.7 native library ABI (`binding 2`, `EXTENDS HOST.NativeHandle`,
-`bn_host_v1` string and ARC services, isolated from `bn_rt`) with no changes to
-existing method signatures (BDFL decision, 2026-12-07). Primary `STRING`
-remains unchanged.
+`bn_host_v1` string and ARC services, isolated from `bn_rt`) (BDFL decision,
+2026-12-07). Primary `STRING` remains unchanged.
 
 `ToLower` / `ToUpper` (module functions and `S.String` methods) use **Unicode
 case mapping** (Rust `str::to_lowercase` /
@@ -21,11 +20,14 @@ functions `ToLower` and `ToUpper`) enforce the host
 string allocation bound (`16 MiB`) and stop the program at the call site with
 `ALLOCATION_TOO_LARGE` when exceeded (BDFL decision, 2026-12-07).
 
-`CharAt` returns `NULL` only for an out-of-bounds scalar index. `Next`
-returns `EOF` only after the tokenizer has no more fields. A native provider
-failure in either operation stops execution at the call with the applicable
-diagnostic; it never becomes `NULL` or `EOF`. If creating a token fails, the
-tokenizer cursor remains at that token (BDFL decision, 2026-12-10).
+`CharAt` outside the text (a negative index, or one from the length on) stops
+the program at the call with `INDEX_OUT_OF_BOUNDS`, which names the index and
+the length, as `s[i]` does; it has no `NULL` result (BDFL decision,
+2026-12-26). `Next` returns `EOF` only after the tokenizer has no more fields.
+A native provider failure in either operation stops execution at the call with
+the applicable diagnostic, `ALLOCATION_TOO_LARGE` when the host refuses the
+text; it never becomes a value. If creating a token fails, the tokenizer cursor
+remains at that token (BDFL decision, 2026-12-10).
 
 Nothing here replaces core `STRING` indexing/`LEN`, core `VAL`, or core `STR`.
 
@@ -77,6 +79,7 @@ when leading/trailing whitespace should be ignored):
 | --- | --- |
 | `S.String` | ARC-managed native handle (`EXTENDS HOST.NativeHandle`) over an immutable UTF-8 string |
 | `S.Tokenizer` | ARC-managed native handle (`EXTENDS HOST.NativeHandle`) iterating over separator-delimited fields (`Next` → `STRING OR EOF`) |
+| `S.Chunker` | ARC-managed native handle (`EXTENDS HOST.NativeHandle`) that cuts a text into pieces that overlap (`Next` → `STRING OR EOF`) (BDFL decision, 2026-12-26) |
 
 ## `S.String` methods
 
@@ -88,7 +91,7 @@ when leading/trailing whitespace should be ignored):
 | `IsEmpty() AS BOOLEAN` | `TRUE` exactly when the stored string has no Unicode scalar values |
 | `ToLower() AS S.String` | Unicode lowercase (renamed from `LowCaps`, BDFL decision, 2026-12-10) |
 | `ToUpper() AS S.String` | Unicode uppercase (renamed from `HiCaps`, BDFL decision, 2026-12-10) |
-| `CharAt(i AS INTEGER) AS STRING OR NULL` | One scalar at 0-based `i`, or `NULL` if OOB |
+| `CharAt(i AS INTEGER) AS STRING` | One scalar at 0-based `i`; stops with `INDEX_OUT_OF_BOUNDS` outside the text |
 | `Concat(other AS STRING) AS S.String` | New `S.String` with `value + other` |
 | `Contains(needle AS STRING) AS BOOLEAN` | Substring test (`""` is always `TRUE`) |
 | `IndexOf(needle AS STRING) AS INTEGER OR NA` | First 0-based scalar index (`""` → `0`), or `NA` |
@@ -106,6 +109,46 @@ when leading/trailing whitespace should be ignored):
 | `Reset() AS VOID` | Rewind |
 
 Preferred over Split→`STRING[]`.
+
+## `S.Chunker`
+
+A search over documents works on pieces of a text, not on the whole text. A
+`Chunker` gives them in order (BDFL decision, 2026-12-26):
+
+```basic
+LET pieces AS S.Chunker OR NULL = S.Chunker.New("One. Two. Three.", 10, 0)
+IF pieces IS S.Chunker THEN
+    PRINT pieces.Next()        // "One. Two. "
+    PRINT pieces.Next()        // "Three."
+END IF
+```
+
+| API | Meaning |
+| --- | --- |
+| `Chunker.New(text AS STRING, size AS INTEGER, overlap AS INTEGER) AS Chunker OR NULL` | `size < 1`, `overlap < 0` or `overlap >= size` → `NULL` |
+| `Next() AS STRING OR EOF` | Next piece, then `EOF`; an empty text yields `EOF` immediately |
+| `Position() AS INTEGER` | 0-based index, in `text`, of the first character of the last piece; `0` before the first `Next`, and unchanged by `EOF` |
+
+A character is a Unicode scalar value, as in `LEN`. The rules of a piece:
+
+- It has from 1 to `size` characters, and never part of a character.
+- Each piece after the first begins with the last `overlap` characters of the
+  one before it. Without them, the pieces joined are `text` exactly: no
+  character is trimmed or changed.
+- When the rest of the text fits in `size`, it is the last piece.
+- Otherwise the piece ends at the last paragraph end inside its `size`
+  characters; with none, at the last sentence end; with none, after the last
+  white space; with none, after `size` characters.
+- An end that leaves nothing after the overlap does not count: each piece has at
+  least one character the pieces before it do not have.
+
+White space is what `Trim` strips: space, tab, LF and CR. A paragraph ends after
+the second of two line ends in a row (LF or CR LF). A sentence ends after the
+white space that follows `.`, `!`, `?` or `…`; an abbreviation such as `Dr. `
+ends one too.
+
+If the host refuses the text of a piece, `Next` stops the program with
+`ALLOCATION_TOO_LARGE` and the next `Next` gives that piece, as in `Tokenizer`.
 
 ## Tour
 

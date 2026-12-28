@@ -227,7 +227,7 @@ server.Stop(1000)
 END FUNCTION
 "#;
     let (_, output) = run(source, "").expect("dispatch with sessions");
-    let unavailable = bn_web::codes::UNAVAILABLE;
+    let unavailable = bn_core_web::codes::UNAVAILABLE;
     assert_eq!(
         output,
         format!("{unavailable}\nTRUE\nNULL\nTRUE\nana\n69\nTRUE\n")

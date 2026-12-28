@@ -2,7 +2,7 @@ use std::path::Path;
 
 /// The `BNWeb` adapters: the interpreter provider and the C ABI of the
 /// native side. They convert handles and values; the transfer rules live in
-/// the provider core (`libraries/bn_web/src/web`, `http`).
+/// the provider core (`libraries/bn_core_web/src/web`, `http`).
 const WEB_ADAPTERS: &[&str] = &[
     "libraries/bn_web/src/web_abi",
     "libraries/bn_web/src/web_abi.rs",

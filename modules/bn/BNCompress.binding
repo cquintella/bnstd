@@ -10,7 +10,7 @@ uses	FileSystem
 
 stop	Bytes.CONSTRUCTOR
 stop	Bytes.Length
-stop	Bytes.ToHex
+stop	Bytes.ToHex	ALLOCATION_TOO_LARGE
 stop	RawZip.CONSTRUCTOR
 stop	NativeZipEntryCount
 stop	NativeZipCloseQuiet

@@ -16,17 +16,18 @@ stop	String.Concat	ALLOCATION_TOO_LARGE
 stop	String.Trim	ALLOCATION_TOO_LARGE
 stop	String.NativeTokenizer	ALLOCATION_TOO_LARGE
 stop	String.ToString	ALLOCATION_TOO_LARGE
+stop	String.NativeCharAt	ALLOCATION_TOO_LARGE
+stop	Tokenizer.NativeNext	ALLOCATION_TOO_LARGE
 stop	String.Contains	ALLOCATION_TOO_LARGE
 stop	String.NativeIndexOf	ALLOCATION_TOO_LARGE
-stop	NativeToNumberKind	ALLOCATION_TOO_LARGE
-stop	NativeToInt32	ALLOCATION_TOO_LARGE
-stop	NativeToInt64	ALLOCATION_TOO_LARGE
-stop	NativeToFloat	ALLOCATION_TOO_LARGE
 stop	String.Len
 stop	String.Length
 stop	String.IsEmpty
-stop	String.NativeNumberKind
-stop	String.NativeNumberInt32
-stop	String.NativeNumberInt64
-stop	String.NativeNumberFloat
+stop	NativeToNumber	ALLOCATION_TOO_LARGE
+stop	String.NativeToNumber
 stop	Tokenizer.Reset
+stop	Tokenizer.NativeHasNext
+stop	Chunker.CONSTRUCTOR	ALLOCATION_TOO_LARGE
+stop	Chunker.NativeNext	ALLOCATION_TOO_LARGE
+stop	Chunker.NativeHasNext
+stop	Chunker.Position

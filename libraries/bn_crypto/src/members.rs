@@ -150,10 +150,15 @@ fn unwrap_secret_key(
 
 // --- Hasher -------------------------------------------------------------------
 
-member!(bn_crypto_hasher_new(alg: i32) -> u64, |ctx| new_hasher(ctx, alg));
+member!(
+    bn_crypto_hasher_new(alg: i32) -> u64,
+    catalog("op.hasher_new"),
+    |ctx| new_hasher(ctx, alg)
+);
 
 member!(
     bn_crypto_hasher_new_fields(alg: i32, allow_legacy: i32, fips_only: i32) -> u64,
+    catalog("op.hasher_new"),
     |ctx| {
         policy(allow_legacy, fips_only).admits_hash(alg)?;
         new_hasher(ctx, alg)
@@ -177,12 +182,13 @@ stop_member!(bn_crypto_hasher_finish(hasher: u64) -> u64, |ctx| {
 
 // --- MacStream ----------------------------------------------------------------
 
-member!(bn_crypto_mac_stream_new(key: u64) -> u64, |ctx| {
+member!(bn_crypto_mac_stream_new(key: u64) -> u64, catalog("op.mac_stream_new"), |ctx| {
     new_mac_stream(ctx, key, MAC_HMAC_SHA256)
 });
 
 member!(
     bn_crypto_mac_stream_new_fields(key: u64, alg: i32, allow_legacy: i32, fips_only: i32) -> u64,
+    catalog("op.mac_stream_new"),
     |ctx| {
         policy(allow_legacy, fips_only).admits_mac(alg)?;
         new_mac_stream(ctx, key, alg)
@@ -223,7 +229,7 @@ stop_member!(bn_crypto_bytes_to_hex(data: u64) -> *mut c_char, |ctx| {
     host_text(ctx, &encode_hex(&bytes(ctx, data)?))
 });
 
-member!(bn_crypto_bytes_to_text(data: u64) -> *mut c_char, |ctx| {
+member!(bn_crypto_bytes_to_text(data: u64) -> *mut c_char, catalog("op.bytes_to_text"), |ctx| {
     host_text(ctx, &crypto_encoding::bn_bytes_to_text(&bytes(ctx, data)?)?)
 });
 
@@ -478,15 +484,23 @@ fn spki(ctx: &bn_ctx, key: u64, operation: &'static str) -> Done<Vec<u8>> {
     Ok(spki)
 }
 
-member!(bn_crypto_public_key_fingerprint(key: u64, hash_alg: i32) -> *mut c_char, |ctx| {
-    let spki = spki(ctx, key, fingerprint_operation())?;
-    host_text(ctx, &bn_spki_fingerprint(&spki, hash_alg)?)
-});
+member!(
+    bn_crypto_public_key_fingerprint(key: u64, hash_alg: i32) -> *mut c_char,
+    catalog("op.public_key_fingerprint"),
+    |ctx| {
+        let spki = spki(ctx, key, fingerprint_operation())?;
+        host_text(ctx, &bn_spki_fingerprint(&spki, hash_alg)?)
+    }
+);
 
-member!(bn_crypto_public_key_export_pem(key: u64) -> *mut c_char, |ctx| {
-    let spki = spki(ctx, key, catalog("op.public_key_export_pem"))?;
-    host_text(ctx, &bn_core_crypto::crypto_sign::bn_export_public_pem(&spki))
-});
+member!(
+    bn_crypto_public_key_export_pem(key: u64) -> *mut c_char,
+    catalog("op.public_key_export_pem"),
+    |ctx| {
+        let spki = spki(ctx, key, catalog("op.public_key_export_pem"))?;
+        host_text(ctx, &bn_core_crypto::crypto_sign::bn_export_public_pem(&spki))
+    }
+);
 
 // --- PrivateKey ---------------------------------------------------------------
 
@@ -520,6 +534,7 @@ stop_member!(bn_crypto_private_key_public_key(key: u64) -> u64, |ctx| {
 
 member!(
     bn_crypto_private_key_export_pem(key: u64, format: i32, password: *const c_char) -> *mut c_char,
+    catalog("op.export_pem"),
     |ctx| {
         let password = text(ctx, password)?;
         let (seed, algorithm) = private_material(ctx, key)?;
@@ -532,6 +547,7 @@ member!(
 
 member!(
     bn_crypto_private_key_export_pem_unencrypted(key: u64, format: i32) -> *mut c_char,
+    catalog("op.export_pem_unencrypted"),
     |ctx| {
         let (seed, algorithm) = private_material(ctx, key)?;
         let pem = bn_core_crypto::crypto_sign::bn_export_private_pem_unencrypted(

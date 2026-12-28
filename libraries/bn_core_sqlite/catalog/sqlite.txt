@@ -96,3 +96,59 @@ op.statement.bind_string = BNSqlite.Statement.BindString
 op.statement.exec = BNSqlite.Statement.Exec
 op.statement.query = BNSqlite.Statement.Query
 op.statement.reset = BNSqlite.Statement.Reset
+
+# Vector declarations and checks of a stored column before it is scanned.
+sql.vector_table = SELECT wr FROM pragma_table_list(?1) WHERE schema = 'main' AND type = 'table' AND name = ?1 COLLATE NOCASE
+sql.vector_declared_type = SELECT type FROM pragma_table_xinfo(?1, 'main') WHERE name = ?2 COLLATE NOCASE
+sql.vector_metadata_exists = SELECT EXISTS (SELECT 1 FROM main.sqlite_schema WHERE type = 'table' AND name = '_sqliteai_vector' COLLATE NOCASE)
+sql.vector_bad_cell = SELECT EXISTS (SELECT 1 FROM main.{table} WHERE {column} IS NOT NULL AND (typeof({column}) <> 'blob' OR length({column}) <> ?1))
+error.vector_identifier = a table or column name is empty or contains a NUL byte
+error.vector_table_missing = no database table named {table}
+error.vector_rowid = the vector table {table} has no rowid
+error.vector_column_missing = no column {column} in table {table}
+error.vector_declared_type = column {column} must be declared VECTOR BLOB(n) with a supported size
+error.vector_cell = column {column} has a cell other than NULL or a {bytes}-byte vector
+error.vector_size = a vector must have a positive size supported by the SQLite vector module
+error.vector_allocation = the vector cannot be allocated
+error.vector_component = a vector component has no finite FLOAT32 representation
+error.vector_cell_component = column {column} has a vector with a non-finite FLOAT32 component
+op.statement.bind_vector = BNSqlite.Statement.BindVector
+
+# TableStore operations and internal SQLite statements.
+class.table_write = BNSqlite.TableWrite
+op.connection.save_table = BNSqlite.Connection.SaveTable
+op.connection.append_table = BNSqlite.Connection.AppendTable
+op.connection.load_table = BNSqlite.Connection.LoadTable
+error.store_shape = the table and frame must have the same named columns, types and vector sizes
+error.store_nan = a NaN FLOAT cannot be stored as a SQLite REAL
+error.store_triggers = AppendTable requires a table without write triggers
+error.store_side_effect = an insert changed an unexpected number of rows
+sql.store_savepoint = SAVEPOINT bn_table_store
+sql.store_release = RELEASE bn_table_store
+sql.store_rollback = ROLLBACK TO bn_table_store; RELEASE bn_table_store
+sql.store_has_triggers = SELECT EXISTS (SELECT 1 FROM main.sqlite_schema WHERE type = 'trigger' AND tbl_name = ?1 COLLATE NOCASE UNION ALL SELECT 1 FROM temp.sqlite_schema WHERE type = 'trigger' AND tbl_name = ?1 COLLATE NOCASE)
+sql.store_schema = SELECT name, type FROM pragma_table_xinfo(?1, 'main') WHERE hidden = 0 ORDER BY cid
+sql.store_vector_type = VECTOR BLOB({size})
+sql.store_rowid = WITH aliases(name, precedence) AS (VALUES ('rowid', 1), ('_rowid_', 2), ('oid', 3)) SELECT name FROM aliases WHERE NOT EXISTS (SELECT 1 FROM pragma_table_xinfo(?1, 'main') AS col WHERE col.name = aliases.name COLLATE NOCASE) ORDER BY precedence LIMIT 1
+sql.store_drop_table = DROP TABLE IF EXISTS main.{table}
+sql.store_create_table = CREATE TABLE main.{table} ({columns})
+sql.store_insert = INSERT OR ABORT INTO main.{table} ({columns}) VALUES ({values})
+sql.store_select = SELECT {columns} FROM main.{table}
+error.store_metadata = the vector module metadata table is reserved
+error.store_table_kind = SaveTable can replace only an ordinary SQLite table
+sql.store_table_kind = SELECT type FROM pragma_table_list(?1) WHERE schema = 'main' AND name = ?1 COLLATE NOCASE
+
+class.search = BNSqlite.Search
+op.connection.nearest = BNSqlite.Connection.Nearest
+error.store_limit = the limit must be positive and fit a DataFrame
+error.store_query = the query vector must be finite, nonzero, and match the stored width
+error.store_score = the result cannot append a second score column
+error.store_model_column = no model column named {column}
+error.store_model = rowid {row} has a different or missing model, expected {model}
+error.store_zero_vector = rowid {row} has a zero vector in column {column}
+error.store_missing_hit = the retrieved rows do not match the search results
+sql.store_vector_init = SELECT vector_init(?1, ?2, ?3)
+sql.store_stream_conflict = SELECT (EXISTS (SELECT 1 FROM temp.sqlite_schema WHERE name COLLATE NOCASE IN (?1, '_sqliteai_vector')) OR EXISTS (SELECT 1 FROM main._sqliteai_vector WHERE tblname = ?1 COLLATE NOCASE AND colname = ?2 COLLATE NOCASE))
+sql.store_stream = SELECT src.{rowid}, src.{column}, src.{model} FROM vector_full_scan(?1, ?2, ?3) AS candidate CROSS JOIN main.{table} AS src ON src.{rowid} = candidate.rowid
+sql.store_scan = SELECT {rowid}, {column}, {model} FROM main.{table} WHERE {column} IS NOT NULL
+sql.store_fetch = SELECT {columns} FROM json_each(?1) AS picked CROSS JOIN main.{table} AS src ON src.{rowid} = picked.value ORDER BY picked.key

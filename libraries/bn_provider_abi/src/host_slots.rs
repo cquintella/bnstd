@@ -9,8 +9,9 @@
 use std::mem::{offset_of, size_of};
 
 use crate::abi_types::{
-    BnAllows, BnArcRegister, BnArcRelease, BnArcResolve, BnArcRetain, BnCopyAtEnd, BnFfiPath,
-    BnProgramDirectory, BnSocketRelease, BnStringBytes, BnStringNew, BnStringRelease, bn_host_v1,
+    BnAllows, BnArcRegister, BnArcRelease, BnArcResolve, BnArcRetain, BnBorrowedRegionId,
+    BnCopyAtEnd, BnFfiPath, BnProgramDirectory, BnSocketRelease, BnStringBytes, BnStringNew,
+    BnStringRelease, bn_host_v1,
 };
 
 pub(crate) const SLOT_ALLOWS: usize = offset_of!(bn_host_v1, allows) + size_of::<BnAllows>();
@@ -35,3 +36,5 @@ pub(crate) const SLOT_PROGRAM_DIRECTORY: usize =
     offset_of!(bn_host_v1, program_directory) + size_of::<BnProgramDirectory>();
 pub(crate) const SLOT_SOCKET_RELEASE: usize =
     offset_of!(bn_host_v1, socket_release) + size_of::<BnSocketRelease>();
+pub(crate) const SLOT_BORROWED_REGION_ID: usize =
+    offset_of!(bn_host_v1, borrowed_region_id) + size_of::<BnBorrowedRegionId>();

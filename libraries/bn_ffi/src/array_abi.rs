@@ -16,7 +16,7 @@ use bn_core_ffi::ffi::{
 };
 use bn_provider_abi::abi_types::{BN_NULL_ARGUMENT, bn_ctx};
 use bn_provider_abi::host::{
-    Outcome, export, export_status, release_arc_handle, retain_arc_handle,
+    Outcome, borrowed_region_id, export, export_status, release_arc_handle, retain_arc_handle,
 };
 use bn_provider_abi::numeric::NumericElement;
 
@@ -39,9 +39,7 @@ pub(crate) fn region_alive(ctx: &bn_ctx, id: u64) -> bool {
     alive
 }
 
-/// The ARC id of the region at `data` in a compiled program. The interpreter
-/// lends a buffer it keeps for the whole run, with no id: it is the host that
-/// passes a non-null `host_context`.
+/// The ARC id stored before `data` by a compiled program.
 #[allow(
     unsafe_code,
     reason = "C ABI: reads the ARC id bnc stores before a region's elements"
@@ -73,15 +71,20 @@ fn region_payload(
     if count > 0 && data.is_null() {
         return Err(BN_NULL_ARGUMENT);
     }
-    let region_arc_id = compiled_region_id(ctx, data);
-    if region_arc_id.is_some_and(|id| !region_alive(ctx, id)) {
+    let region_arc_id = if ctx.host_context.is_null() {
+        compiled_region_id(ctx, data).ok_or(BN_NULL_ARGUMENT)?
+    } else {
+        // Each array constructor has a single binding parameter, the region.
+        borrowed_region_id(ctx, 0).ok_or(BN_NULL_ARGUMENT)?
+    };
+    if !region_alive(ctx, region_arc_id) {
         return Err(BN_NULL_ARGUMENT);
     }
     Ok(CValuePayload::Array {
         data,
         element_size: expected.byte_width(),
         count,
-        region_arc_id,
+        region_arc_id: Some(region_arc_id),
     })
 }
 

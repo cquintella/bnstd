@@ -43,6 +43,7 @@ pub const CODE_CORRUPT_DATA: i32 = 4;
 pub const CODE_ZIP_SLIP: i32 = 5;
 pub const CODE_POLICY_DENIED: i32 = 6;
 pub const CODE_LIMIT_EXCEEDED: i32 = 7;
+pub const CODE_INTERNAL_ERROR: i32 = 8;
 
 /// The most bytes one decompression may produce: one call of `Inflate` or
 /// `Gunzip`, one extracted entry, or all entries of one `ExtractAll`

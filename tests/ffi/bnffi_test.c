@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -93,6 +94,12 @@ EXPORT void test_double_array_scale(double *arr, int32_t len, double factor) {
     }
 }
 
+EXPORT int32_t test_count_array_calls(const double *unused) {
+    static int32_t calls = 0;
+    (void)unused;
+    return ++calls;
+}
+
 EXPORT void *test_alloc_bytes(size_t size) {
     return malloc(size);
 }
@@ -107,4 +114,21 @@ EXPORT void *test_return_null(void) {
 
 EXPORT const char *test_static_string(void) {
     return "hello from C";
+}
+
+EXPORT int32_t test_side_effect_stdout(void) {
+    puts("C_SIDE_EFFECT_INVOKED");
+    fflush(stdout);
+    return 1;
+}
+
+EXPORT void *test_alloc_oversized_string(void) {
+    const size_t len = (size_t)16 * 1024 * 1024 + 1;
+    char *buf = (char *)malloc(len + 1);
+    if (!buf) {
+        return NULL;
+    }
+    memset(buf, 'a', len);
+    buf[len] = '\0';
+    return buf;
 }

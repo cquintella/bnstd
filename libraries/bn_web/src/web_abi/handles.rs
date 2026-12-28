@@ -16,9 +16,9 @@ use bn_provider_abi::arc::{ArcClass, publish_arc, with_arc};
 use bn_provider_abi::define_arc_class;
 
 use super::callback::CallbackHandler;
-use super::client_options::{ClientOptions, ProxyConfig, RetryConfig, TlsClientOptions};
 use super::outcome::{Done, not_live};
 use crate::catalog::generated::{web as txt, web_abi as names};
+use crate::client_options::{ClientOptions, ProxyConfig, RetryConfig, TlsClientOptions};
 use crate::web_error::WebFailure;
 
 /// A handle class with the text of a handle that is not live.

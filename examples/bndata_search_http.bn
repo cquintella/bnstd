@@ -1,0 +1,132 @@
+IMPORT BNData AS Data
+IMPORT BNJson AS Json
+IMPORT BNWeb AS Web
+
+CONST MODEL AS STRING = "nomic-embed-text-v1.5"
+CONST WIDTH AS INTEGER = 768
+CONST RESPONSE_BYTES AS INTEGER = 262144
+CONST INVALID_RESPONSE AS INTEGER = 1
+
+FUNCTION InvalidResponse(message AS STRING) AS Error
+    RETURN NEW Error("EmbeddingExample", INVALID_RESPONSE, "FetchEmbedding", message, "")
+END FUNCTION
+
+FUNCTION FetchEmbedding(client AS Web.Client, url AS STRING, input AS STRING, vectors AS POINTER TO FLOAT[], offset AS INTEGER) AS VOID OR Error
+    LET request AS Json.Json = Json.Json.Object()
+    LET modelField AS VOID OR Error = Json.Json.SetString(request, "model", MODEL)
+    IF modelField IS Error THEN
+        RETURN modelField
+    END IF
+    LET inputField AS VOID OR Error = Json.Json.SetString(request, "input", input)
+    IF inputField IS Error THEN
+        RETURN inputField
+    END IF
+    LET body AS STRING OR Error = Json.Json.Stringify(request)
+    IF body IS Error THEN
+        RETURN body
+    END IF
+    LET reply AS Web.ClientReply OR Error = client.PostJson(url, body, RESPONSE_BYTES)
+    IF reply IS Error THEN
+        RETURN reply
+    END IF
+    IF reply.Status() <> 200 THEN
+        RETURN InvalidResponse("The server answered HTTP " + STR(reply.Status()))
+    END IF
+    LET payload AS STRING OR Error = reply.BodyText(RESPONSE_BYTES)
+    IF payload IS Error THEN
+        RETURN payload
+    END IF
+    LET response AS Json.Json OR Error = Json.Json.Parse(payload)
+    IF response IS Error THEN
+        RETURN response
+    END IF
+    LET rows AS Json.Json OR Error = Json.Json.GetJson(response, "data")
+    IF rows IS Error THEN
+        RETURN rows
+    END IF
+    LET row AS Json.Json OR Error = Json.Json.GetJsonAt(rows, 0)
+    IF row IS Error THEN
+        RETURN row
+    END IF
+    LET embedding AS Json.Json OR Error = Json.Json.GetJson(row, "embedding")
+    IF embedding IS Error THEN
+        RETURN embedding
+    END IF
+    LET size AS INTEGER OR Error = Json.Json.Length(embedding)
+    IF size IS Error THEN
+        RETURN size
+    END IF
+    IF size <> WIDTH THEN
+        RETURN InvalidResponse("Unexpected embedding dimension " + STR(size))
+    END IF
+    FOR component AS INTEGER = 0 TO WIDTH - 1
+        LET value AS FLOAT OR Error = Json.Json.GetFloatAt(embedding, component)
+        IF value IS Error THEN
+            RETURN value
+        END IF
+        vectors[offset + component] = value
+    END FOR
+END FUNCTION
+
+CLASS ServerModel IMPLEMENTS Data.Embedder
+    PRIVATE endpoint AS STRING
+    PRIVATE client AS Web.Client
+
+    PUBLIC FUNCTION CONSTRUCTOR(url AS STRING, connector AS Web.Client)
+        SELF.endpoint = url
+        SELF.client = connector
+    END FUNCTION
+
+    PUBLIC FUNCTION Model() AS STRING
+        RETURN MODEL
+    END FUNCTION
+
+    PUBLIC FUNCTION Size() AS INTEGER
+        RETURN WIDTH
+    END FUNCTION
+
+    PUBLIC FUNCTION Embed(texts AS STRING[], vectors AS POINTER TO FLOAT[]) AS VOID OR Error
+        FOR row AS INTEGER = 0 TO LEN(texts) - 1
+            LET result AS VOID OR Error = FetchEmbedding(SELF.client, SELF.endpoint, "search_document: " + texts[row], vectors, row * WIDTH)
+            IF result IS Error THEN
+                RETURN result
+            END IF
+        END FOR
+    END FUNCTION
+END CLASS
+
+FUNCTION Search(url AS STRING) AS VOID OR Error
+    LET client AS Web.Client = NEW Web.Client()
+    LET model AS ServerModel = NEW ServerModel(url, client)
+    LET documents AS Data.DataFrame = NEW Data.DataFrame()
+    LET added AS VOID OR Error = documents.AddStringColumn("text", ["SQL transactions commit database changes.", "A telescope collects light from distant stars."])
+    IF added IS Error THEN
+        RETURN added
+    END IF
+    LET embedded AS VOID OR Error = Data.Embed(documents, "text", "vector", model)
+    IF embedded IS Error THEN
+        RETURN embedded
+    END IF
+    LET query AS POINTER TO FLOAT[] = NEW FLOAT[WIDTH]
+    LET queried AS VOID OR Error = FetchEmbedding(client, url, "search_query: commit changes to SQLite", query, 0)
+    IF queried IS Error THEN
+        RETURN queried
+    END IF
+    LET found AS Data.DataFrame OR Error = Data.Nearest(documents, "vector", query, model.Model(), 1)
+    IF found IS Error THEN
+        RETURN found
+    END IF
+    PRINT found.GetString(0, "text")
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    IF LEN(HOST.Args) <> 2 THEN
+        PRINT "Usage: bndata_search_http <embeddings URL>"
+        STOP 1
+    END IF
+    LET result AS VOID OR Error = Search(HOST.Args[1])
+    IF result IS Error THEN
+        PRINT result.Message
+        STOP 1
+    END IF
+END FUNCTION

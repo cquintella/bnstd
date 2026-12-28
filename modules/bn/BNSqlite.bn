@@ -32,14 +32,53 @@ EXPORT CONST INTERNAL_ERROR AS INTEGER = 16
 CONST KIND_INT64 AS INTEGER = 1
 CONST KIND_FLOAT AS INTEGER = 2
 CONST KIND_STRING AS INTEGER = 3
+CONST KIND_VECTOR AS INTEGER = 4
+CONST KIND_INTEGER AS INTEGER = 5
+CONST KIND_BOOLEAN AS INTEGER = 6
 
-EXPORT CLASS Connection EXTENDS HOST.NativeHandle
+EXPORT CLASS Connection EXTENDS HOST.NativeHandle IMPLEMENTS Data.TableStore
     PUBLIC FUNCTION CONSTRUCTOR()
 
     PUBLIC FUNCTION Exec(sql AS STRING) AS VOID OR Error
 
     PUBLIC FUNCTION Query(sql AS STRING) AS Data.DataFrame OR Error
         LET rows AS Rows OR Error = NativeQuery(SELF, sql)
+        IF rows IS Error THEN
+            RETURN rows
+        END IF
+        RETURN Frame(rows)
+    END FUNCTION
+
+    PUBLIC FUNCTION SaveTable(name AS STRING, table AS Data.DataFrame) AS VOID OR Error
+        LET plan AS TableWrite OR Error = StageTable(table)
+        IF plan IS Error THEN
+            RETURN plan
+        END IF
+        RETURN NativeSaveTable(SELF, plan, name)
+    END FUNCTION
+
+    PUBLIC FUNCTION AppendTable(name AS STRING, table AS Data.DataFrame) AS VOID OR Error
+        LET plan AS TableWrite OR Error = StageTable(table)
+        IF plan IS Error THEN
+            RETURN plan
+        END IF
+        RETURN NativeAppendTable(SELF, plan, name)
+    END FUNCTION
+
+    PUBLIC FUNCTION LoadTable(name AS STRING) AS Data.DataFrame OR Error
+        LET rows AS Rows OR Error = NativeLoadTable(SELF, name)
+        IF rows IS Error THEN
+            RETURN rows
+        END IF
+        RETURN Frame(rows)
+    END FUNCTION
+
+    PUBLIC FUNCTION Nearest(name AS STRING, column AS STRING, query AS FLOAT[], model AS STRING, limit AS INTEGER) AS Data.DataFrame OR Error
+        LET search AS Search OR Error = NativeSearch(name, column, model, limit AS INT64)
+        IF search IS Error THEN
+            RETURN search
+        END IF
+        LET rows AS Rows OR Error = NativeNearest(SELF, search, query)
         IF rows IS Error THEN
             RETURN rows
         END IF
@@ -76,6 +115,10 @@ EXPORT CLASS Statement EXTENDS HOST.NativeHandle
 
     PUBLIC FUNCTION BindNull(position AS INTEGER) AS VOID OR Error
 
+    PUBLIC FUNCTION BindVector(position AS INTEGER, value AS FLOAT[]) AS VOID OR Error
+        RETURN NativeBindVector(SELF, position AS INT64, value)
+    END FUNCTION
+
     PUBLIC FUNCTION Exec() AS VOID OR Error
 
     PUBLIC FUNCTION Query() AS Data.DataFrame OR Error
@@ -109,10 +152,15 @@ CLASS Rows EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION FloatAt(row AS INTEGER, column AS INTEGER) AS FLOAT
 
     PUBLIC FUNCTION StringAt(row AS INTEGER, column AS INTEGER) AS STRING
+
+    PUBLIC FUNCTION VectorSize(column AS INTEGER) AS INTEGER
+
+    PUBLIC FUNCTION VectorAt(row AS INTEGER, column AS INTEGER, component AS INTEGER) AS FLOAT
 END CLASS
 
 FUNCTION NativeQuery(connection AS Connection, sql AS STRING) AS Rows OR Error
 FUNCTION NativeStatementQuery(statement AS Statement) AS Rows OR Error
+FUNCTION NativeBindVector(statement AS Statement, position AS INT64, value AS FLOAT[]) AS VOID OR Error
 
 // The DataFrame of `rows`: one column per result column, NULL cells as NA.
 FUNCTION Frame(rows AS Rows) AS Data.DataFrame OR Error
@@ -140,6 +188,26 @@ FUNCTION AddColumn(table AS Data.DataFrame, rows AS Rows, column AS INTEGER, cou
             RETURN added
         END IF
     END IF
+    IF kind = KIND_INTEGER THEN
+        LET integers AS INTEGER[count]
+        FOR row AS INTEGER = 0 TO count - 1
+            integers[row] = rows.Int64At(row, column) AS INTEGER
+        END FOR
+        LET added AS VOID OR Error = table.AddIntegerColumn(name, integers)
+        IF added IS Error THEN
+            RETURN added
+        END IF
+    END IF
+    IF kind = KIND_BOOLEAN THEN
+        LET flags AS BOOLEAN[count]
+        FOR row AS INTEGER = 0 TO count - 1
+            flags[row] = rows.Int64At(row, column) <> 0
+        END FOR
+        LET added AS VOID OR Error = table.AddBooleanColumn(name, flags)
+        IF added IS Error THEN
+            RETURN added
+        END IF
+    END IF
     IF kind = KIND_FLOAT THEN
         LET floats AS FLOAT[count]
         FOR row AS INTEGER = 0 TO count - 1
@@ -162,6 +230,21 @@ FUNCTION AddColumn(table AS Data.DataFrame, rows AS Rows, column AS INTEGER, cou
             RETURN added
         END IF
     END IF
+    IF kind = KIND_VECTOR THEN
+        LET size AS INTEGER = rows.VectorSize(column)
+        LET vectors AS FLOAT[count * size]
+        FOR row AS INTEGER = 0 TO count - 1
+            IF NOT rows.IsNull(row, column) THEN
+                FOR component AS INTEGER = 0 TO size - 1
+                    vectors[row * size + component] = rows.VectorAt(row, column, component)
+                END FOR
+            END IF
+        END FOR
+        LET added AS VOID OR Error = table.AddVectorColumn(name, vectors, size)
+        IF added IS Error THEN
+            RETURN added
+        END IF
+    END IF
     FOR row AS INTEGER = 0 TO count - 1
         IF rows.IsNull(row, column) THEN
             LET missing AS VOID OR Error = table.SetNA(row, name)
@@ -177,3 +260,117 @@ EXPORT FUNCTION Open(path AS STRING) AS Connection OR Error
 EXPORT FUNCTION OpenReadOnly(path AS STRING) AS Connection OR Error
 
 EXPORT FUNCTION OpenExisting(path AS STRING) AS Connection OR Error
+
+// Stage a frame through BNData, then commit it in one native operation.
+CLASS TableWrite EXTENDS HOST.NativeHandle
+    PUBLIC FUNCTION CONSTRUCTOR()
+    PUBLIC FUNCTION Column(name AS STRING, kind AS STRING, size AS INT64) AS VOID OR Error
+    PUBLIC FUNCTION NullCell() AS VOID OR Error
+    PUBLIC FUNCTION IntegerCell(value AS INT64) AS VOID OR Error
+    PUBLIC FUNCTION FloatCell(value AS FLOAT) AS VOID OR Error
+    PUBLIC FUNCTION TextCell(value AS STRING) AS VOID OR Error
+END CLASS
+
+FUNCTION NativeVectorCell(plan AS TableWrite, vector AS FLOAT[]) AS VOID OR Error
+FUNCTION NativeSaveTable(connection AS Connection, plan AS TableWrite, name AS STRING) AS VOID OR Error
+FUNCTION NativeAppendTable(connection AS Connection, plan AS TableWrite, name AS STRING) AS VOID OR Error
+FUNCTION NativeLoadTable(connection AS Connection, name AS STRING) AS Rows OR Error
+
+FUNCTION StageTable(table AS Data.DataFrame) AS TableWrite OR Error
+    LET snapshot AS Data.DataFrame OR Error = table.Slice(0, table.RowCount(), 0, table.ColumnCount())
+    IF snapshot IS Error THEN
+        RETURN snapshot
+    END IF
+    LET plan AS TableWrite = NEW TableWrite()
+    FOR column AS INTEGER = 0 TO snapshot.ColumnCount() - 1
+        LET name AS STRING OR Error = snapshot.ColumnName(column)
+        IF name IS Error THEN
+            RETURN name
+        END IF
+        LET kind AS STRING OR Error = snapshot.ColumnType(name)
+        IF kind IS Error THEN
+            RETURN kind
+        END IF
+        LET size AS INTEGER = 0
+        IF kind = "VECTOR" THEN
+            LET width AS INTEGER OR Error = snapshot.VectorSize(name)
+            IF width IS Error THEN
+                RETURN width
+            END IF
+            size = width
+        END IF
+        LET added AS VOID OR Error = plan.Column(name, kind, size AS INT64)
+        IF added IS Error THEN
+            RETURN added
+        END IF
+        FOR row AS INTEGER = 0 TO snapshot.RowCount() - 1
+            LET staged AS VOID OR Error = StageCell(snapshot, plan, row, name, kind, size)
+            IF staged IS Error THEN
+                RETURN staged
+            END IF
+        END FOR
+    END FOR
+    RETURN plan
+END FUNCTION
+
+FUNCTION StageCell(table AS Data.DataFrame, plan AS TableWrite, row AS INTEGER, name AS STRING, kind AS STRING, size AS INTEGER) AS VOID OR Error
+    IF kind = "VECTOR" THEN
+        LET vector AS POINTER TO FLOAT[] = NEW FLOAT[size]
+        LET copied AS VOID OR Error = table.CopyVector(row, name, vector)
+        IF copied IS Error THEN
+            IF copied.Code = Data.TYPE_MISMATCH THEN
+                RETURN plan.NullCell()
+            END IF
+            RETURN copied
+        END IF
+        RETURN NativeVectorCell(plan, vector)
+    END IF
+    IF kind = "BOOLEAN" THEN
+        LET value AS BOOLEAN OR NA OR Error = table.GetBoolean(row, name)
+        IF value IS Error THEN
+            RETURN value
+        END IF
+        IF value IS BOOLEAN THEN
+            IF value THEN
+                RETURN plan.IntegerCell(1)
+            END IF
+            RETURN plan.IntegerCell(0)
+        END IF
+        RETURN plan.NullCell()
+    END IF
+    IF kind = "INTEGER" OR kind = "INT64" THEN
+        LET value AS INT64 OR NA OR Error = table.GetInt64(row, name)
+        IF value IS Error THEN
+            RETURN value
+        END IF
+        IF value IS INT64 THEN
+            RETURN plan.IntegerCell(value)
+        END IF
+        RETURN plan.NullCell()
+    END IF
+    IF kind = "FLOAT" THEN
+        LET value AS FLOAT OR NA OR Error = table.GetFloat(row, name)
+        IF value IS Error THEN
+            RETURN value
+        END IF
+        IF value IS FLOAT THEN
+            RETURN plan.FloatCell(value)
+        END IF
+        RETURN plan.NullCell()
+    END IF
+    LET value AS STRING OR NA OR Error = table.GetString(row, name)
+    IF value IS Error THEN
+        RETURN value
+    END IF
+    IF value IS STRING THEN
+        RETURN plan.TextCell(value)
+    END IF
+    RETURN plan.NullCell()
+END FUNCTION
+
+CLASS Search EXTENDS HOST.NativeHandle
+    PUBLIC FUNCTION CONSTRUCTOR()
+END CLASS
+
+FUNCTION NativeSearch(name AS STRING, column AS STRING, model AS STRING, limit AS INT64) AS Search OR Error
+FUNCTION NativeNearest(connection AS Connection, search AS Search, query AS FLOAT[]) AS Rows OR Error

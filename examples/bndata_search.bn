@@ -1,0 +1,74 @@
+IMPORT BNData AS Data
+IMPORT BNSqlite AS Sqlite
+
+CLASS LengthModel IMPLEMENTS Data.Embedder
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+
+    PUBLIC FUNCTION Model() AS STRING
+        RETURN "length-example"
+    END FUNCTION
+
+    PUBLIC FUNCTION Size() AS INTEGER
+        RETURN 2
+    END FUNCTION
+
+    PUBLIC FUNCTION Embed(texts AS STRING[], vectors AS POINTER TO FLOAT[]) AS VOID OR Error
+        FOR row AS INTEGER = 0 TO LEN(texts) - 1
+            vectors[2 * row] = LEN(texts[row]) AS FLOAT
+            vectors[2 * row + 1] = 1.0
+        END FOR
+    END FUNCTION
+END CLASS
+
+FUNCTION Save(path AS STRING, pieces AS Data.DataFrame) AS VOID OR Error
+    LET db AS Sqlite.Connection OR Error = Sqlite.Open(path)
+    IF db IS Error THEN
+        RETURN db
+    END IF
+    LET saved AS VOID OR Error = db.SaveTable("pieces", pieces)
+    IF saved IS Error THEN
+        RETURN saved
+    END IF
+    RETURN db.Close()
+END FUNCTION
+
+FUNCTION Search(path AS STRING) AS VOID OR Error
+    LET model AS LengthModel = NEW LengthModel()
+    LET pieces AS Data.DataFrame OR Error = Data.Chunks("notes.txt", "One. Longer.", 7, 0)
+    IF pieces IS Error THEN
+        RETURN pieces
+    END IF
+    LET added AS VOID OR Error = Data.Embed(pieces, "text", "shape", model)
+    IF added IS Error THEN
+        RETURN added
+    END IF
+    LET saved AS VOID OR Error = Save(path, pieces)
+    IF saved IS Error THEN
+        RETURN saved
+    END IF
+
+    LET db AS Sqlite.Connection OR Error = Sqlite.OpenReadOnly(path)
+    IF db IS Error THEN
+        RETURN db
+    END IF
+    LET query AS FLOAT[2] = [5.0, 1.0]
+    LET found AS Data.DataFrame OR Error = db.Nearest("pieces", "shape", query, model.Model(), 1)
+    IF found IS Error THEN
+        RETURN found
+    END IF
+    PRINT found.GetString(0, "text")
+    RETURN db.Close()
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    IF LEN(HOST.Args) <> 2 THEN
+        PRINT "Usage: bndata_search <database>"
+        STOP 1
+    END IF
+    LET result AS VOID OR Error = Search(HOST.Args[1])
+    IF result IS Error THEN
+        PRINT result.Message
+        STOP 1
+    END IF
+END FUNCTION

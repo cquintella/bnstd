@@ -3,8 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Generates this library's catalog (`catalog/`), module constants,
-//! `bn_web_library_info` (`abi_version` + `bn-interface-2` SHA-256 hash),
+//! Generates this library's `bn_web_library_info` (`abi_version` + `bn-interface-2` SHA-256 hash),
 //! and compile-time signature checks from `BNWeb.binding` and `BNWeb.bn`.
 
 #![expect(clippy::expect_used, reason = "a build script fails the build")]
@@ -15,11 +14,9 @@ use std::path::PathBuf;
 
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("manifest dir"));
-    bn_catalog_build::generate(&manifest.join("catalog"));
     let modules = manifest.join("../../modules/bn");
     let binding = modules.join("BNWeb.binding");
     let source = modules.join("BNWeb.bn");
-    bn_catalog_build::generate_module_constants(&source);
     for path in [&binding, &source] {
         println!("cargo:rerun-if-changed={}", path.display());
     }

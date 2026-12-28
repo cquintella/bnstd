@@ -15,37 +15,41 @@
 )]
 
 use std::ffi::{CStr, c_char, c_void};
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
-use bn_core_string::{CaseMapping, ParsedNumber, StringValue, TokenizerState, parse_number};
+use bn_core_string::{
+    CaseMapping, Chunk, ChunkSize, ChunkerState, ParsedNumber, StringValue, TokenPreview,
+    TokenizerState, parse_number,
+};
 use bn_provider_abi::member::MemberFailure;
-use bn_provider_abi::{na_member, stop_member, void_stop_member};
+use bn_provider_abi::numeric::{Region, with_region};
+use bn_provider_abi::{na_stop_member, stop_member, void_stop_member};
 
-use crate::abi_types::{BnLibraryDestructor, bn_ctx};
+use crate::abi_types::{BnLibraryDestructor, HOST_STRING_MAX_BYTES, bn_ctx};
 use crate::catalog::generated::string as txt;
 use crate::host::{
-    DIAG_ALLOCATION_TOO_LARGE, DIAG_LIBRARY_CONTRACT_BROKEN, HostStringFailure, alloc_host_string,
-    destroy_arc_payload, read_host_string_checked, record_stop, register_arc_payload,
-    release_host_string, resolve_arc_ref,
+    DIAG_ALLOCATION_TOO_LARGE, DIAG_LIBRARY_CONTRACT_BROKEN, HostStringFailure,
+    alloc_host_text_checked, destroy_arc_payload, read_host_string_checked, record_stop,
+    register_arc_payload, release_host_string, resolve_arc_ref,
 };
 
 /// Qualified ARC class name for `BNString.String`.
 const STRING_CLASS: &CStr = bn_provider_abi::c_text!(txt::CLASS_STRING);
 /// Qualified ARC class name for `BNString.Tokenizer`.
 const TOKENIZER_CLASS: &CStr = bn_provider_abi::c_text!(txt::CLASS_TOKENIZER);
+/// Qualified ARC class name for `BNString.Chunker`.
+const CHUNKER_CLASS: &CStr = bn_provider_abi::c_text!(txt::CLASS_CHUNKER);
 
 /// Tag constants shared with `BNString.bn` for `ToNumber`.
-const NUMBER_KIND_NA: i64 = 0;
+const NUMBER_KIND_NONE: i64 = 0;
 const NUMBER_KIND_INT32: i64 = 1;
 const NUMBER_KIND_INT64: i64 = 2;
-const NUMBER_KIND_FLOAT64: i64 = 3;
 
 /// Sentinel returned by `NativeIndexOf` when the needle is not found.
 const INDEX_NOT_FOUND: i64 = -1;
 
 /// Bounded retries after a concurrent Reset or Next changes the cursor.
-const TOKEN_COMMIT_RETRIES: usize = 16;
+const COMMIT_RETRIES: usize = 16;
 
 /// What the body of a member yields.
 type Done<T> = Result<T, Fail>;
@@ -64,7 +68,7 @@ impl MemberFailure for Fail {
         Self::Contract
     }
 
-    /// `CharAt` and `Next` stop as every other member does (`bnstring.md`).
+    /// No member of `BNString` returns an `Error`.
     fn report(self, ctx: Option<&bn_ctx>, _operation: &str) -> i32 {
         self.stop(ctx)
     }
@@ -78,15 +82,21 @@ impl MemberFailure for Fail {
     }
 }
 
+impl From<HostStringFailure> for Fail {
+    fn from(failure: HostStringFailure) -> Self {
+        match failure {
+            HostStringFailure::TooLarge => Self::TooLarge,
+            HostStringFailure::Contract => Self::Contract,
+        }
+    }
+}
+
 fn text(ctx: &bn_ctx, text: *const c_char) -> Done<&str> {
-    read_host_string_checked(ctx, text).map_err(|failure| match failure {
-        HostStringFailure::TooLarge => Fail::TooLarge,
-        HostStringFailure::Contract => Fail::Contract,
-    })
+    Ok(read_host_string_checked(ctx, text)?)
 }
 
 fn host_text(ctx: &bn_ctx, text: &str) -> Done<*mut c_char> {
-    alloc_host_string(ctx, text).ok_or(Fail::Contract)
+    Ok(alloc_host_text_checked(ctx, text, HOST_STRING_MAX_BYTES)?)
 }
 
 fn string(ctx: &bn_ctx, handle: u64) -> Done<&StringValue> {
@@ -95,6 +105,10 @@ fn string(ctx: &bn_ctx, handle: u64) -> Done<&StringValue> {
 
 fn tokenizer(ctx: &bn_ctx, handle: u64) -> Done<&Mutex<TokenizerState>> {
     resolve_arc_ref(ctx, handle, TOKENIZER_CLASS).ok_or(Fail::Contract)
+}
+
+fn chunker(ctx: &bn_ctx, handle: u64) -> Done<&Mutex<ChunkerState>> {
+    resolve_arc_ref(ctx, handle, CHUNKER_CLASS).ok_or(Fail::Contract)
 }
 
 fn publish<T>(
@@ -122,20 +136,22 @@ fn new_tokenizer<E>(ctx: &bn_ctx, state: Result<TokenizerState, E>) -> Done<u64>
 // Destructors
 // ---------------------------------------------------------------------------
 
-fn destroy<T>(payload: *mut c_void) {
-    catch_unwind(AssertUnwindSafe(|| destroy_arc_payload::<T>(payload))).unwrap_or_default();
-}
-
 #[allow(unsafe_code, reason = "C ABI exported ARC destructor")]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_string_string_destroy(payload: *mut c_void) {
-    destroy::<StringValue>(payload);
+    destroy_arc_payload::<StringValue>(payload);
 }
 
 #[allow(unsafe_code, reason = "C ABI exported ARC destructor")]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_string_tokenizer_destroy(payload: *mut c_void) {
-    destroy::<Mutex<TokenizerState>>(payload);
+    destroy_arc_payload::<Mutex<TokenizerState>>(payload);
+}
+
+#[allow(unsafe_code, reason = "C ABI exported ARC destructor")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_string_chunker_destroy(payload: *mut c_void) {
+    destroy_arc_payload::<Mutex<ChunkerState>>(payload);
 }
 
 // ---------------------------------------------------------------------------
@@ -156,54 +172,36 @@ stop_member!(bn_string_to_upper(source: *const c_char) -> *mut c_char, |ctx| {
     map_text_case(ctx, source, CaseMapping::Upper)
 });
 
-const fn number_kind(parsed: ParsedNumber) -> i64 {
-    match parsed {
-        ParsedNumber::Na => NUMBER_KIND_NA,
-        ParsedNumber::Int32(_) => NUMBER_KIND_INT32,
-        ParsedNumber::Int64(_) => NUMBER_KIND_INT64,
-        ParsedNumber::Float64(_) => NUMBER_KIND_FLOAT64,
-    }
-}
-
-// The module reads a number only after its kind, so a number of another kind
-// is a broken contract.
-
-fn int32(parsed: ParsedNumber) -> Done<i64> {
-    match parsed {
-        ParsedNumber::Int32(value) => Ok(value.into()),
+/// A number read once: a `FLOAT` is the result, and a whole number is written to
+/// the region of the module, its kind and then its value. The kind is 0 beside a
+/// `FLOAT`, and beside the `NA` of a text that is no number.
+#[allow(
+    unsafe_code,
+    reason = "C ABI: writes the region the host lends for this call"
+)]
+fn number(parsed: ParsedNumber, whole: (*mut u8, i32, i32)) -> Done<Option<f64>> {
+    let (kind, value, real) = match parsed {
+        ParsedNumber::Na => (NUMBER_KIND_NONE, 0, None),
+        ParsedNumber::Float64(value) => (NUMBER_KIND_NONE, 0, Some(value)),
+        ParsedNumber::Int32(value) => (NUMBER_KIND_INT32, value.into(), None),
+        ParsedNumber::Int64(value) => (NUMBER_KIND_INT64, value, None),
+    };
+    let (ptr, len, element) = whole;
+    let fill =
+        |mut region: Region<'_>| region.store_integer(0, kind) && region.store_integer(1, value);
+    // SAFETY: the host lends a writable region for this call.
+    match unsafe { with_region(ptr, len, element, fill) } {
+        Some(true) => Ok(real),
         _ => Err(Fail::Contract),
     }
 }
 
-fn int64(parsed: ParsedNumber) -> Done<i64> {
-    match parsed {
-        ParsedNumber::Int64(value) => Ok(value),
-        _ => Err(Fail::Contract),
-    }
-}
-
-fn float(parsed: ParsedNumber) -> Done<f64> {
-    match parsed {
-        ParsedNumber::Float64(value) => Ok(value),
-        _ => Err(Fail::Contract),
-    }
-}
-
-stop_member!(bn_string_native_to_number_kind(source: *const c_char) -> i64, |ctx| {
-    Ok(number_kind(parse_number(text(ctx, source)?)))
-});
-
-stop_member!(bn_string_native_to_int32(source: *const c_char) -> i64, |ctx| {
-    int32(parse_number(text(ctx, source)?))
-});
-
-stop_member!(bn_string_native_to_int64(source: *const c_char) -> i64, |ctx| {
-    int64(parse_number(text(ctx, source)?))
-});
-
-stop_member!(bn_string_native_to_float(source: *const c_char) -> f64, |ctx| {
-    float(parse_number(text(ctx, source)?))
-});
+na_stop_member!(
+    bn_string_native_to_number(
+        source: *const c_char, ptr: *mut u8, len: i32, element: i32
+    ) -> f64,
+    |ctx| number(parse_number(text(ctx, source)?), (ptr, len, element))
+);
 
 // ---------------------------------------------------------------------------
 // BNString.String
@@ -233,15 +231,13 @@ stop_member!(bn_string_string_to_upper(handle: u64) -> u64, |ctx| {
     new_string(ctx, string(ctx, handle)?.map_case(CaseMapping::Upper))
 });
 
-na_member!(
+// The module asks only for an index inside the text.
+stop_member!(
     bn_string_string_native_char_at(handle: u64, index: i32) -> *mut c_char,
-    txt::CLASS_STRING,
     |ctx| {
-        let Some(scalar) = string(ctx, handle)?.char_at(index) else {
-            return Ok(None);
-        };
+        let scalar = string(ctx, handle)?.char_at(index).ok_or(Fail::Contract)?;
         let mut utf8 = [0_u8; char::MAX.len_utf8()];
-        host_text(ctx, scalar.encode_utf8(&mut utf8)).map(Some)
+        host_text(ctx, scalar.encode_utf8(&mut utf8))
     }
 );
 
@@ -280,21 +276,12 @@ stop_member!(
     }
 );
 
-stop_member!(bn_string_string_native_number_kind(handle: u64) -> i64, |ctx| {
-    Ok(number_kind(string(ctx, handle)?.to_number()))
-});
-
-stop_member!(bn_string_string_native_number_int32(handle: u64) -> i64, |ctx| {
-    int32(string(ctx, handle)?.to_number())
-});
-
-stop_member!(bn_string_string_native_number_int64(handle: u64) -> i64, |ctx| {
-    int64(string(ctx, handle)?.to_number())
-});
-
-stop_member!(bn_string_string_native_number_float(handle: u64) -> f64, |ctx| {
-    float(string(ctx, handle)?.to_number())
-});
+na_stop_member!(
+    bn_string_string_native_to_number(
+        handle: u64, ptr: *mut u8, len: i32, element: i32
+    ) -> f64,
+    |ctx| number(string(ctx, handle)?.to_number(), (ptr, len, element))
+);
 
 stop_member!(bn_string_string_to_string(handle: u64) -> *mut c_char, |ctx| {
     host_text(ctx, string(ctx, handle)?.as_str())
@@ -315,34 +302,109 @@ void_stop_member!(bn_string_tokenizer_reset(handle: u64), |ctx| {
     Ok(())
 });
 
-/// The next token; the cursor moves only once the host holds its text.
-fn next_token(ctx: &bn_ctx, state: &Mutex<TokenizerState>) -> Done<Option<*mut c_char>> {
-    for _ in 0..TOKEN_COMMIT_RETRIES {
-        let preview = state
+stop_member!(bn_string_tokenizer_native_has_next(handle: u64) -> i32, |ctx| {
+    let state = tokenizer(ctx, handle)?;
+    let has_next = state.lock().unwrap_or_else(PoisonError::into_inner).has_next();
+    Ok(has_next.into())
+});
+
+/// A cursor over the parts of a text. A part is inspected first and taken once
+/// the host holds its text, so a refused text leaves it available.
+trait Cursor {
+    type Part;
+
+    fn part(&self) -> Option<Self::Part>;
+    fn part_text(part: &Self::Part) -> Option<&str>;
+    fn take(&mut self, part: &Self::Part) -> bool;
+}
+
+impl Cursor for TokenizerState {
+    type Part = TokenPreview;
+
+    fn part(&self) -> Option<TokenPreview> {
+        self.preview()
+    }
+
+    fn part_text(part: &TokenPreview) -> Option<&str> {
+        part.text()
+    }
+
+    fn take(&mut self, part: &TokenPreview) -> bool {
+        self.commit(part)
+    }
+}
+
+impl Cursor for ChunkerState {
+    type Part = Chunk;
+
+    fn part(&self) -> Option<Chunk> {
+        self.preview()
+    }
+
+    fn part_text(part: &Chunk) -> Option<&str> {
+        part.text()
+    }
+
+    fn take(&mut self, part: &Chunk) -> bool {
+        self.commit(part)
+    }
+}
+
+/// The text of the next part. The module asks for one only when a part is left.
+fn next_part<C: Cursor>(ctx: &bn_ctx, state: &Mutex<C>) -> Done<*mut c_char> {
+    for _ in 0..COMMIT_RETRIES {
+        let part = state.lock().unwrap_or_else(PoisonError::into_inner).part();
+        let part = part.ok_or(Fail::Contract)?;
+        let given = host_text(ctx, C::part_text(&part).ok_or(Fail::Contract)?)?;
+        let taken = state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .preview();
-        let Some(preview) = preview else {
-            return Ok(None);
-        };
-        let token = host_text(ctx, preview.text().ok_or(Fail::Contract)?)?;
-        let committed = state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .commit(&preview);
-        if committed {
-            return Ok(Some(token));
+            .take(&part);
+        if taken {
+            return Ok(given);
         }
-        release_host_string(ctx, token);
+        release_host_string(ctx, given);
     }
     Err(Fail::Contract)
 }
 
-na_member!(
-    bn_string_tokenizer_native_next(handle: u64) -> *mut c_char,
-    txt::CLASS_TOKENIZER,
-    |ctx| next_token(ctx, tokenizer(ctx, handle)?)
+stop_member!(bn_string_tokenizer_native_next(handle: u64) -> *mut c_char, |ctx| {
+    next_part(ctx, tokenizer(ctx, handle)?)
+});
+
+// ---------------------------------------------------------------------------
+// BNString.Chunker
+// ---------------------------------------------------------------------------
+
+// The module asks only for sizes inside the contract.
+stop_member!(
+    bn_string_chunker_new(source: *const c_char, size: i32, overlap: i32) -> u64,
+    |ctx| {
+        let sizes = ChunkSize::new(size, overlap).ok_or(Fail::Contract)?;
+        let state = ChunkerState::new(Arc::from(text(ctx, source)?), sizes);
+        let state = Mutex::new(state.map_err(|_| Fail::TooLarge)?);
+        publish(ctx, CHUNKER_CLASS, state, bn_string_chunker_destroy)
+    }
 );
+
+stop_member!(bn_string_chunker_native_has_next(handle: u64) -> i32, |ctx| {
+    let state = chunker(ctx, handle)?;
+    let has_next = state.lock().unwrap_or_else(PoisonError::into_inner).has_next();
+    Ok(has_next.into())
+});
+
+stop_member!(bn_string_chunker_native_next(handle: u64) -> *mut c_char, |ctx| {
+    next_part(ctx, chunker(ctx, handle)?)
+});
+
+stop_member!(bn_string_chunker_position(handle: u64) -> i64, |ctx| {
+    let state = chunker(ctx, handle)?;
+    let position = state
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .last_position();
+    i64::try_from(position).map_err(|_| Fail::Contract)
+});
 
 #[cfg(test)]
 #[path = "ffi_tests.rs"]

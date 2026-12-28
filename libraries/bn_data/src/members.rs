@@ -92,9 +92,10 @@ fn add_column(
     frame: u64,
     name: &str,
     cells: Vec<StoredValue>,
+    scalar_type: bn_core_data::ScalarType,
 ) -> Result<(), DataFailure> {
     with_frame_mut(ctx, frame, |target| {
-        bn_core_data::add_dataframe_column(target, name.to_owned(), cells)
+        bn_core_data::add_dataframe_column(target, name.to_owned(), cells, Some(scalar_type))
     })
 }
 
@@ -109,7 +110,7 @@ void_member!(
             .into_iter()
             .map(|value| StoredValue::Integer(i64::from(value)))
             .collect();
-        add_column(ctx, frame, name, cells)
+        add_column(ctx, frame, name, cells, bn_core_data::ScalarType::Integer)
     }
 );
 
@@ -138,7 +139,7 @@ void_member!(
             .into_iter()
             .map(StoredValue::Integer)
             .collect();
-        add_column(ctx, frame, name, cells)
+        add_column(ctx, frame, name, cells, bn_core_data::ScalarType::Int64)
     }
 );
 
@@ -167,7 +168,7 @@ void_member!(
             .into_iter()
             .map(StoredValue::Float)
             .collect();
-        add_column(ctx, frame, name, cells)
+        add_column(ctx, frame, name, cells, bn_core_data::ScalarType::Float)
     }
 );
 
@@ -188,7 +189,7 @@ void_member!(
             })
         }
         .ok_or(DataFailure::InvalidHandle)?;
-        add_column(ctx, frame, name, cells)
+        add_column(ctx, frame, name, cells, bn_core_data::ScalarType::Boolean)
     }
 );
 
@@ -211,12 +212,47 @@ void_member!(
         #[allow(unsafe_code, reason = "C ABI: reads a host vector for one call")]
         let cells = unsafe { with_string_pointers(ptr, len, read) }
             .ok_or(DataFailure::InvalidHandle)??;
-        add_column(ctx, frame, name, cells)
+        add_column(ctx, frame, name, cells, bn_core_data::ScalarType::String)
+    }
+);
+
+void_member!(
+    bn_data_data_frame_add_vector_column(
+        frame: u64, name: *const c_char, ptr: *const u8, len: i32, element: i32, size: i32
+    ),
+    op!("AddVectorColumn"),
+    |ctx| {
+        let name = text(ctx, name)?;
+        with_frame_mut(ctx, frame, |target| {
+            let add = |typed: Typed<'_>| match typed {
+                Typed::Float32(values) => {
+                    bn_core_data::add_vector_column(target, name, values.map(f64::from), size)
+                }
+                Typed::Float64(values) => {
+                    bn_core_data::add_vector_column(target, name, values, size)
+                }
+                _ => Err(DataFailure::InvalidHandle),
+            };
+            // SAFETY: the host passes a readable vector for this call.
+            #[allow(unsafe_code, reason = "C ABI: reads a host vector for one call")]
+            unsafe { with_elements(ptr, len, element, add) }.ok_or(DataFailure::InvalidHandle)?
+        })
     }
 );
 
 member!(
-    bn_data_data_frame_column_name(frame: u64, index: i32) -> *mut c_char,
+    bn_data_data_frame_column_type(frame: u64, name: *const c_char) -> *mut c_char,
+    op!("ColumnType"),
+    |ctx| {
+        let name = text(ctx, name)?;
+        let kind = with_frame(ctx, frame, |source| bn_core_data::column_type(source, name))?;
+        host_text(ctx, kind)
+    }
+);
+
+member!(
+    bn_data_data_frame_column_name(
+frame: u64, index: i32) -> *mut c_char,
     op!("ColumnName"),
     |ctx| {
         let name = with_frame(ctx, frame, |source| {
@@ -341,8 +377,13 @@ fn convert_column(
 ) -> Result<(), DataFailure> {
     let name = text(ctx, name)?;
     let not_text = || bn_core_data::conversion_failed(name);
+    let kind = if to_integer {
+        bn_core_data::ScalarType::Integer
+    } else {
+        bn_core_data::ScalarType::Float
+    };
     with_frame_mut(ctx, frame, |target| {
-        bn_core_data::convert_dataframe_column(target, name, |value| {
+        bn_core_data::convert_dataframe_column(target, name, kind, |value| {
             let StoredValue::String(bytes) = value else {
                 return Err(not_text());
             };
@@ -608,6 +649,39 @@ void_member!(
     }
 );
 
+member!(
+    bn_data_data_frame_vector_size(frame: u64, name: *const c_char) -> i64,
+    op!("VectorSize"),
+    |ctx| {
+        let name = text(ctx, name)?;
+        with_frame(ctx, frame, |source| bn_core_data::vector_size(source, name).map(count))
+    }
+);
+
+void_member!(
+    bn_data_data_frame_copy_vector(
+        frame: u64, row: i32, name: *const c_char, ptr: *mut u8, len: i32, element: i32
+    ),
+    op!("CopyVector"),
+    |ctx| {
+        let name = text(ctx, name)?;
+        with_frame(ctx, frame, |source| {
+            let vector = bn_core_data::vector_at(source, name, row)?;
+            copy_out(
+                (ptr, len, element),
+                |target, index, value: f32| target.store_float(index, f64::from(value)),
+                |got| {
+                    if got == vector.len() {
+                        Ok(vector.to_vec())
+                    } else {
+                        Err(DataFailure::VectorDestinationMismatch { size: vector.len(), got })
+                    }
+                },
+            )
+        })
+    }
+);
+
 // --- New frames ---------------------------------------------------------------
 
 fn same_stored_type(left: &StoredValue, right: &StoredValue) -> bool {
@@ -733,11 +807,107 @@ member!(
     op!("Transpose"),
     |ctx| {
         let flipped = with_frame(ctx, frame, |source| {
+            bn_core_data::require_single_values(source)?;
             Ok(bn_core_data::transpose_dataframe(source, csv::render_value, |value| {
                 StoredValue::String(value.into_bytes())
             }))
         })?;
         publish(ctx, flipped)
+    }
+);
+
+// --- Pieces of a text ---------------------------------------------------------
+
+member!(
+    bn_data_chunks(source: *const c_char, body: *const c_char, size: i32, overlap: i32) -> u64,
+    txt::OP_CHUNKS,
+    |ctx| {
+        let pieces = bn_core_data::chunk_text(text(ctx, source)?, text(ctx, body)?, size, overlap)?;
+        publish(ctx, pieces)
+    }
+);
+
+// --- Vectors of texts (BN calls the model) ---------------------------------------
+
+member!(
+    bn_data_native_embed_start(
+        table: u64, text_column: *const c_char, vector_column: *const c_char, size: i32, batch: i32
+    ) -> u64,
+    txt::OP_EMBED,
+    |ctx| {
+        let (texts, vectors) = (text(ctx, text_column)?, text(ctx, vector_column)?);
+        let work = with_frame(ctx, table, |source| {
+            bn_core_data::start_embedding(source, texts, vectors, (size, batch))
+        })?;
+        publish(ctx, work)
+    }
+);
+
+void_member!(
+    bn_data_native_embed_add(
+        work: u64, table: u64, text_column: *const c_char, ptr: *const u8, len: i32, element: i32
+    ),
+    txt::OP_EMBED,
+    |ctx| {
+        let column = text(ctx, text_column)?;
+        let cells = with_two_frames(ctx, work, table, |work, table| {
+            let read = |typed: Typed<'_>| match typed {
+                Typed::Float64(values) => {
+                    bn_core_data::embedded_cells(work, table, column, values)
+                }
+                _ => Err(DataFailure::InvalidHandle),
+            };
+            // SAFETY: the host passes a readable vector for this call.
+            #[allow(unsafe_code, reason = "C ABI: reads a host vector for one call")]
+            unsafe { with_elements(ptr, len, element, read) }.ok_or(DataFailure::InvalidHandle)?
+        })?;
+        with_frame_mut(ctx, work, |work| bn_core_data::extend_embedding(work, cells))
+    }
+);
+
+void_member!(
+    bn_data_native_embed_check(work: u64, table: u64, text_column: *const c_char),
+    txt::OP_EMBED,
+    |ctx| {
+        let column = text(ctx, text_column)?;
+        with_two_frames(ctx, work, table, |work, table| {
+            bn_core_data::check_texts(work, table, column)
+        })
+    }
+);
+
+void_member!(
+    bn_data_native_embed_finish(
+        work: u64, table: u64, text_column: *const c_char, model: *const c_char
+    ),
+    txt::OP_EMBED,
+    |ctx| {
+        let (column, model) = (text(ctx, text_column)?, text(ctx, model)?);
+        let columns = with_two_frames(ctx, work, table, |work, table| {
+            bn_core_data::embedded_columns(work, table, column, model)
+        })?;
+        with_frame_mut(ctx, table, |table| bn_core_data::add_embedded_columns(table, columns))
+    }
+);
+
+member!(
+    bn_data_nearest(
+        table: u64,
+        column: *const c_char,
+        ptr: *const u8,
+        len: i32,
+        element: i32,
+        model: *const c_char,
+        limit: i32
+    ) -> u64,
+    txt::OP_NEAREST,
+    |ctx| {
+        let (column, model) = (text(ctx, column)?, text(ctx, model)?);
+        let query = float_vector(ptr, len, element)?;
+        let found = with_frame(ctx, table, |source| {
+            bn_core_data::nearest_rows(source, column, &query, model, limit)
+        })?;
+        publish(ctx, found)
     }
 );
 
@@ -770,6 +940,7 @@ member!(
     |ctx| {
         let separator = csv::separator(text(ctx, separator)?)?;
         let output = with_frame(ctx, table, |source| {
+            bn_core_data::require_single_values(source)?;
             Ok(csv::format(source, write_header != 0, separator))
         })?;
         host_text(ctx, &output)

@@ -14,9 +14,15 @@ path = "src/lib.rs"
 workspace = true
 
 [dependencies]
+bn_core_math = { path = "../bn_core_math" }
 bn_catalog = { path = "../../../basicnext/crates/bn_catalog" }
-bn_types = { path = "../../../basicnext/crates/bn_types" }
 rusqlite = { version = "0.33", features = ["bundled", "column_decltype", "hooks", "limits"] }
+# Named so that `build.rs` compiles sqlite-vector with the header of this SQLite.
+libsqlite3-sys = "0.31"
 
 [build-dependencies]
 bn_catalog_build = { path = "../../../basicnext/crates/bn_catalog_build" }
+cc = "1"
+
+[dev-dependencies]
+sha2 = "0.11"

@@ -2,6 +2,7 @@ module	declaration	owner	implementation	rationale
 BNCompress	EXPORT CLASS Bytes EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field
 BNCompress	EXPORT CLASS ZipArchive	bnstandardlibs	declaration	Preserve the existing exported type or constant
 BNCompress	EXPORT CONST CORRUPT_DATA AS INTEGER = 4	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCompress	EXPORT CONST INTERNAL_ERROR AS INTEGER = 8	bnstandardlibs	declaration	Preserve the existing exported type or constant
 BNCompress	EXPORT CONST INVALID_ARGUMENT AS INTEGER = 1	bnstandardlibs	declaration	Preserve the existing exported type or constant
 BNCompress	EXPORT CONST IO_ERROR AS INTEGER = 3	bnstandardlibs	declaration	Preserve the existing exported type or constant
 BNCompress	EXPORT CONST LIMIT_EXCEEDED AS INTEGER = 7	bnstandardlibs	declaration	Preserve the existing exported type or constant
@@ -50,6 +51,7 @@ BNCrypto	EXPORT CLASS PublicKey EXTENDS HOST.NativeHandle	bnstandardlibs	declara
 BNCrypto	EXPORT CLASS Secret EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field
 BNCrypto	EXPORT CLASS SecretKey EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field
 BNCrypto	EXPORT CONST AUTHENTICATION_FAILED AS INTEGER = 2	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNCrypto	EXPORT CONST INTERNAL_ERROR AS INTEGER = 10	bnstandardlibs	declaration	Preserve the existing exported type or constant
 BNCrypto	EXPORT CONST INVALID_ARGUMENT AS INTEGER = 1	bnstandardlibs	declaration	Preserve the existing exported type or constant
 BNCrypto	EXPORT CONST IO_ERROR AS INTEGER = 8	bnstandardlibs	declaration	Preserve the existing exported type or constant
 BNCrypto	EXPORT CONST LEGACY_DISABLED AS INTEGER = 5	bnstandardlibs	declaration	Preserve the existing exported type or constant
@@ -216,6 +218,10 @@ BNData	EXPORT CONST IO_FAILED AS INTEGER = 5	bnstandardlibs	declaration	Preserve
 BNData	EXPORT CONST NOT_FOUND AS INTEGER = 2	bnstandardlibs	declaration	Preserve the existing exported type or constant
 BNData	EXPORT CONST OUT_OF_RANGE AS INTEGER = 4	bnstandardlibs	declaration	Preserve the existing exported type or constant
 BNData	EXPORT CONST TYPE_MISMATCH AS INTEGER = 3	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNData	EXPORT INTERFACE Embedder	bnstandardlibs	declaration	Interface the program implements for Data.Embed
+BNData	EXPORT FUNCTION Chunks(source AS STRING, text AS STRING, size AS INTEGER, overlap AS INTEGER) AS DataFrame OR Error	bnstandardlibs	native-current	ABI 0 module function in bn_data
+BNData	EXPORT FUNCTION Embed(table AS DataFrame, textColumn AS STRING, vectorColumn AS STRING, embedder AS Embedder) AS VOID OR Error	bnstandardlibs	BN	BN calls the model over ABI 0 helpers in bn_data
+BNData	EXPORT FUNCTION Nearest(table AS DataFrame, column AS STRING, query AS FLOAT[], model AS STRING, limit AS INTEGER) AS DataFrame OR Error	bnstandardlibs	native-current	ABI 0 module function in bn_data
 BNData	EXPORT FUNCTION ReadCSV(file AS FS.File, hasHeader AS BOOLEAN, separator AS STRING) AS DataFrame OR Error	bnstandardlibs	BN	Basic Next body in the module
 BNData	EXPORT FUNCTION WriteCSV(file AS FS.File, table AS DataFrame, writeHeader AS BOOLEAN, separator AS STRING) AS VOID OR Error	bnstandardlibs	BN	Basic Next body in the module
 BNData	PUBLIC FUNCTION AddBooleanColumn(name AS STRING, values AS BOOLEAN[]) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
@@ -261,6 +267,11 @@ BNData	PUBLIC FUNCTION Stdev(name AS STRING) AS FLOAT OR Error	bnstandardlibs	na
 BNData	PUBLIC FUNCTION Transpose() AS DataFrame OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNData	PUBLIC FUNCTION Variance(name AS STRING) AS FLOAT OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNData	PUBLIC FUNCTION ZScore(name AS STRING) AS DataFrame OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNData	PUBLIC FUNCTION CopyVector(row AS INTEGER, name AS STRING, dest AS POINTER TO FLOAT[]) AS VOID OR Error	bnstandardlibs	native-current	ABI 0 DataFrame member in bn_data
+BNData	PUBLIC FUNCTION VectorSize(name AS STRING) AS INTEGER OR Error	bnstandardlibs	native-current	ABI 0 DataFrame member in bn_data
+BNData	PUBLIC FUNCTION AddVectorColumn(name AS STRING, values AS FLOAT[], size AS INTEGER) AS VOID OR Error	bnstandardlibs	native-current	ABI 0 DataFrame member in bn_data
+BNData	PUBLIC FUNCTION ColumnType(name AS STRING) AS STRING OR Error	bnstandardlibs	native-current	ABI 0 member of the native library
+BNData	EXPORT INTERFACE TableStore	bnstandardlibs	declaration	Exported module type
 BNDispatch	EXPORT CLASS Barrier EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field
 BNDispatch	EXPORT CLASS Group EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field
 BNDispatch	EXPORT CLASS Mutex EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field
@@ -756,7 +767,7 @@ BNPallet	EXPORT CONST WHITE AS UINT32 = 0xFFFFFF	bnstandardlibs	BN	Existing Basi
 BNPallet	EXPORT CONST WHITESMOKE AS UINT32 = 0xF5F5F5	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
 BNPallet	EXPORT CONST YELLOW AS UINT32 = 0xFFFF00	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
 BNPallet	EXPORT CONST YELLOWGREEN AS UINT32 = 0x9ACD32	bnstandardlibs	BN	Existing Basic Next source or constants; no native archive required
-BNSqlite	EXPORT CLASS Connection EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field
+BNSqlite	EXPORT CLASS Connection EXTENDS HOST.NativeHandle IMPLEMENTS Data.TableStore	bnstandardlibs	declaration	Exported type, constant or field
 BNSqlite	EXPORT CLASS Statement EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field
 BNSqlite	EXPORT CONST ACCESS_DENIED AS INTEGER = 2	bnstandardlibs	declaration	Preserve the existing exported type or constant
 BNSqlite	EXPORT CONST BUSY AS INTEGER = 5	bnstandardlibs	declaration	Preserve the existing exported type or constant
@@ -804,6 +815,18 @@ BNSqlite	PUBLIC FUNCTION Reset() AS VOID OR Error	bnstandardlibs	native-current	
 BNSqlite	PUBLIC FUNCTION Rollback() AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNSqlite	PUBLIC FUNCTION RowCount() AS INTEGER	bnstandardlibs	native-current	ABI 0 member of the native library
 BNSqlite	PUBLIC FUNCTION StringAt(row AS INTEGER, column AS INTEGER) AS STRING	bnstandardlibs	native-current	ABI 0 member of the native library
+BNSqlite	PUBLIC FUNCTION SaveTable(name AS STRING, table AS Data.DataFrame) AS VOID OR Error	bnstandardlibs	BN	Module wrapper over native SQLite operations
+BNSqlite	PUBLIC FUNCTION AppendTable(name AS STRING, table AS Data.DataFrame) AS VOID OR Error	bnstandardlibs	BN	Module wrapper over native SQLite operations
+BNSqlite	PUBLIC FUNCTION LoadTable(name AS STRING) AS Data.DataFrame OR Error	bnstandardlibs	BN	Module wrapper over native SQLite operations
+BNSqlite	PUBLIC FUNCTION Nearest(name AS STRING, column AS STRING, query AS FLOAT[], model AS STRING, limit AS INTEGER) AS Data.DataFrame OR Error	bnstandardlibs	BN	Module wrapper over native SQLite operations
+BNSqlite	PUBLIC FUNCTION BindVector(position AS INTEGER, value AS FLOAT[]) AS VOID OR Error	bnstandardlibs	BN	Module wrapper over native SQLite operations
+BNSqlite	PUBLIC FUNCTION VectorSize(column AS INTEGER) AS INTEGER	bnstandardlibs	native-current	ABI 0 member of the native library
+BNSqlite	PUBLIC FUNCTION VectorAt(row AS INTEGER, column AS INTEGER, component AS INTEGER) AS FLOAT	bnstandardlibs	native-current	ABI 0 member of the native library
+BNSqlite	PUBLIC FUNCTION Column(name AS STRING, kind AS STRING, size AS INT64) AS VOID OR Error	bnstandardlibs	native-current	ABI 0 member of the native library
+BNSqlite	PUBLIC FUNCTION NullCell() AS VOID OR Error	bnstandardlibs	native-current	ABI 0 member of the native library
+BNSqlite	PUBLIC FUNCTION IntegerCell(value AS INT64) AS VOID OR Error	bnstandardlibs	native-current	ABI 0 member of the native library
+BNSqlite	PUBLIC FUNCTION FloatCell(value AS FLOAT) AS VOID OR Error	bnstandardlibs	native-current	ABI 0 member of the native library
+BNSqlite	PUBLIC FUNCTION TextCell(value AS STRING) AS VOID OR Error	bnstandardlibs	native-current	ABI 0 member of the native library
 BNString	EXPORT CLASS String EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field
 BNString	EXPORT CLASS Tokenizer EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field
 BNString	EXPORT FUNCTION ToLower(text AS STRING) AS STRING	bnstandardlibs	native-current	ABI 0 module function in bn_string
@@ -811,7 +834,7 @@ BNString	EXPORT FUNCTION ToNumber(text AS STRING) AS INTEGER OR INT64 OR FLOAT O
 BNString	EXPORT FUNCTION ToUpper(text AS STRING) AS STRING	bnstandardlibs	native-current	ABI 0 module function in bn_string
 BNString	PUBLIC FUNCTION CONSTRUCTOR(s AS STRING)	bnstandardlibs	native-current	ABI 0 constructor in bn_string
 BNString	PUBLIC FUNCTION CONSTRUCTOR(text AS STRING, sep AS STRING)	bnstandardlibs	native-current	ABI 0 constructor in bn_string
-BNString	PUBLIC FUNCTION CharAt(i AS INTEGER) AS STRING OR NULL	bnstandardlibs	BN	BN body backed by the native ABI 0 provider
+BNString	PUBLIC FUNCTION CharAt(i AS INTEGER) AS STRING	bnstandardlibs	BN	BN body backed by the native ABI 0 provider
 BNString	PUBLIC FUNCTION Concat(other AS STRING) AS String	bnstandardlibs	native-current	ABI 0 member in bn_string
 BNString	PUBLIC FUNCTION Contains(needle AS STRING) AS BOOLEAN	bnstandardlibs	native-current	ABI 0 member in bn_string
 BNString	PUBLIC FUNCTION IndexOf(needle AS STRING) AS INTEGER OR NA	bnstandardlibs	BN	BN body backed by the native ABI 0 provider
@@ -827,6 +850,9 @@ BNString	PUBLIC FUNCTION ToUpper() AS String	bnstandardlibs	native-current	ABI 0
 BNString	PUBLIC FUNCTION Tokenizer(sep AS STRING) AS Tokenizer OR NULL	bnstandardlibs	BN	BN body backed by the native ABI 0 provider
 BNString	PUBLIC FUNCTION Trim() AS String	bnstandardlibs	native-current	ABI 0 member in bn_string
 BNString	PUBLIC STATIC FUNCTION New(text AS STRING, sep AS STRING) AS Tokenizer OR NULL	bnstandardlibs	BN	BN body backed by the native ABI 0 provider
+BNString	EXPORT CLASS Chunker EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field
+BNString	PUBLIC FUNCTION Position() AS INTEGER	bnstandardlibs	native-current	ABI 0 method in bn_string
+BNString	PUBLIC STATIC FUNCTION New(text AS STRING, size AS INTEGER, overlap AS INTEGER) AS Chunker OR NULL	bnstandardlibs	BN	BN body backed by the native ABI 0 provider
 BNWeb	EXPORT CLASS Client EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field
 BNWeb	EXPORT CLASS ClientReply EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field
 BNWeb	EXPORT CLASS CookieJar EXTENDS HOST.NativeHandle	bnstandardlibs	declaration	Exported type, constant or field

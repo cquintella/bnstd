@@ -11,24 +11,28 @@
 //   LET s AS S.String = NEW S.String("hi")
 //   LET n AS INTEGER OR INT64 OR FLOAT OR NA = S.ToNumber("10.0")
 
-FUNCTION NativeToNumberKind(text AS STRING) AS INTEGER
-FUNCTION NativeToInt32(text AS STRING) AS INTEGER
-FUNCTION NativeToInt64(text AS STRING) AS INT64
-FUNCTION NativeToFloat(text AS STRING) AS FLOAT
+FUNCTION NativeToNumber(text AS STRING, whole AS POINTER TO INT64[]) AS FLOAT OR NA
+
+// The number of one native read: `real` is a FLOAT, or NA when the text is a
+// whole number, whose kind (1 INTEGER, 2 INT64) and value are in `whole`, or no
+// number at all, which leaves the kind 0.
+FUNCTION NumberRead(real AS FLOAT OR NA, whole AS POINTER TO INT64[]) AS INTEGER OR INT64 OR FLOAT OR NA
+    IF real IS FLOAT THEN
+        RETURN real
+    END IF
+    IF whole[0] = 1 THEN
+        RETURN whole[1] AS INTEGER
+    END IF
+    IF whole[0] = 2 THEN
+        RETURN whole[1]
+    END IF
+    RETURN NA
+END FUNCTION
 
 // Strict decimal literal conversion (BDFL decision, 2026-12-07).
 EXPORT FUNCTION ToNumber(text AS STRING) AS INTEGER OR INT64 OR FLOAT OR NA
-    LET kind AS INTEGER = NativeToNumberKind(text)
-    IF kind = 1 THEN
-        RETURN NativeToInt32(text)
-    END IF
-    IF kind = 2 THEN
-        RETURN NativeToInt64(text)
-    END IF
-    IF kind = 3 THEN
-        RETURN NativeToFloat(text)
-    END IF
-    RETURN NA
+    LET whole AS POINTER TO INT64[] = NEW INT64[2]
+    RETURN NumberRead(NativeToNumber(text, whole), whole)
 END FUNCTION
 
 // Unicode default case mapping of a primary STRING (not locale-tailored).
@@ -48,15 +52,44 @@ EXPORT CLASS Tokenizer EXTENDS HOST.NativeHandle
 
     PUBLIC FUNCTION Reset() AS VOID
 
-    PRIVATE FUNCTION NativeNext() AS STRING OR NA OR Error
+    PRIVATE FUNCTION NativeHasNext() AS BOOLEAN
+    PRIVATE FUNCTION NativeNext() AS STRING
 
+    // The end is tested first, so a failure of NativeNext is never EOF.
     PUBLIC FUNCTION Next() AS STRING OR EOF
-        LET item AS STRING OR NA OR Error = SELF.NativeNext()
-        IF item IS STRING THEN
-            RETURN item
+        IF SELF.NativeHasNext() THEN
+            RETURN SELF.NativeNext()
         END IF
         RETURN EOF
     END FUNCTION
+END CLASS
+
+// Pieces of a text that overlap, cut at the end of a paragraph, a sentence or a
+// word when there is one.
+EXPORT CLASS Chunker EXTENDS HOST.NativeHandle
+    PRIVATE FUNCTION CONSTRUCTOR(text AS STRING, size AS INTEGER, overlap AS INTEGER)
+
+    // Sizes that give no piece, or never pass the overlap -> NULL.
+    PUBLIC STATIC FUNCTION New(text AS STRING, size AS INTEGER, overlap AS INTEGER) AS Chunker OR NULL
+        IF size < 1 OR overlap < 0 OR overlap >= size THEN
+            RETURN NULL
+        END IF
+        RETURN NEW Chunker(text, size, overlap)
+    END FUNCTION
+
+    PRIVATE FUNCTION NativeHasNext() AS BOOLEAN
+    PRIVATE FUNCTION NativeNext() AS STRING
+
+    // The end is tested first, so a failure of NativeNext is never EOF.
+    PUBLIC FUNCTION Next() AS STRING OR EOF
+        IF SELF.NativeHasNext() THEN
+            RETURN SELF.NativeNext()
+        END IF
+        RETURN EOF
+    END FUNCTION
+
+    // First character of the last piece; 0 before the first Next.
+    PUBLIC FUNCTION Position() AS INTEGER
 END CLASS
 
 EXPORT CLASS String EXTENDS HOST.NativeHandle
@@ -67,15 +100,15 @@ EXPORT CLASS String EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION ToLower() AS String
     PUBLIC FUNCTION ToUpper() AS String
 
-    PRIVATE FUNCTION NativeCharAt(i AS INTEGER) AS STRING OR NA OR Error
+    PRIVATE FUNCTION NativeCharAt(i AS INTEGER) AS STRING
 
-    // One Unicode scalar at i as STRING length 1; NULL if out of range.
-    PUBLIC FUNCTION CharAt(i AS INTEGER) AS STRING OR NULL
-        LET ch AS STRING OR NA OR Error = SELF.NativeCharAt(i)
-        IF ch IS STRING THEN
-            RETURN ch
+    // One Unicode scalar at i as STRING length 1.
+    PUBLIC FUNCTION CharAt(i AS INTEGER) AS STRING
+        IF i < 0 OR i >= SELF.Len() THEN
+            // Stops with INDEX_OUT_OF_BOUNDS, naming i and the length.
+            RETURN SELF.ToString()[i]
         END IF
-        RETURN NULL
+        RETURN SELF.NativeCharAt(i)
     END FUNCTION
 
     PUBLIC FUNCTION Concat(other AS STRING) AS String
@@ -103,23 +136,11 @@ EXPORT CLASS String EXTENDS HOST.NativeHandle
         RETURN SELF.NativeTokenizer(sep)
     END FUNCTION
 
-    PRIVATE FUNCTION NativeNumberKind() AS INTEGER
-    PRIVATE FUNCTION NativeNumberInt32() AS INTEGER
-    PRIVATE FUNCTION NativeNumberInt64() AS INT64
-    PRIVATE FUNCTION NativeNumberFloat() AS FLOAT
+    PRIVATE FUNCTION NativeToNumber(whole AS POINTER TO INT64[]) AS FLOAT OR NA
 
     PUBLIC FUNCTION ToNumber() AS INTEGER OR INT64 OR FLOAT OR NA
-        LET kind AS INTEGER = SELF.NativeNumberKind()
-        IF kind = 1 THEN
-            RETURN SELF.NativeNumberInt32()
-        END IF
-        IF kind = 2 THEN
-            RETURN SELF.NativeNumberInt64()
-        END IF
-        IF kind = 3 THEN
-            RETURN SELF.NativeNumberFloat()
-        END IF
-        RETURN NA
+        LET whole AS POINTER TO INT64[] = NEW INT64[2]
+        RETURN NumberRead(SELF.NativeToNumber(whole), whole)
     END FUNCTION
 
     PUBLIC FUNCTION ToString() AS STRING

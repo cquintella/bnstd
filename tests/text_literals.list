@@ -112,6 +112,93 @@ libraries/bn_core_ffi/src/ffi_loader.rs	prose	symbol '{symbol_name}' not found i
 libraries/bn_core_ffi/src/ffi_loader.rs	prose	symbol name cannot be empty or contain NUL
 libraries/bn_core_ffi/src/ffi_loader.rs	prose	system loader failed to load '{filename}': {e}
 libraries/bn_core_ffi/src/ffi_loader.rs	prose	system loader: {filename}
+libraries/bn_core_web/src/tls.rs	prose	a non-ring Rustls crypto provider is already installed
+libraries/bn_core_web/src/tls_roots.rs	identifier	BN_CA_FILE
+libraries/bn_core_web/src/web/static_files.rs	prose	application/javascript; charset=utf-8
+libraries/bn_core_web/src/web/static_files.rs	prose	directory cannot be empty
+libraries/bn_core_web/src/web/static_files.rs	prose	encoded separator or NUL is rejected
+libraries/bn_core_web/src/web/static_files.rs	prose	invalid path segment
+libraries/bn_core_web/src/web/static_files.rs	prose	path traversal is rejected
+libraries/bn_core_web/src/web/static_files.rs	prose	prefix must start with /
+libraries/bn_core_web/src/web/static_files.rs	prose	static directory not found or invalid
+libraries/bn_core_web/src/web/static_files.rs	prose	static path is not a directory
+libraries/bn_core_web/src/web/static_files.rs	prose	text/css; charset=utf-8
+libraries/bn_core_web/src/web/static_files.rs	prose	text/html; charset=utf-8
+libraries/bn_core_web/src/web/static_files.rs	prose	text/plain; charset=utf-8
+libraries/bn_core_web/src/web_error.rs	prose	DNS resolution yielded no IP addresses for the target
+libraries/bn_core_web/src/web_error.rs	prose	HTML markup could not be parsed
+libraries/bn_core_web/src/web_error.rs	prose	HTTP handshake timed out
+libraries/bn_core_web/src/web_error.rs	prose	HTTP method must be GET, POST, PUT, PATCH, DELETE, or HEAD
+libraries/bn_core_web/src/web_error.rs	prose	SameSite policy must be Strict, Lax, or None
+libraries/bn_core_web/src/web_error.rs	prose	SameSite=None cookies must also declare the Secure attribute
+libraries/bn_core_web/src/web_error.rs	prose	SameSite=None requires Secure
+libraries/bn_core_web/src/web_error.rs	prose	URL resolved to no addresses
+libraries/bn_core_web/src/web_error.rs	prose	a 3xx redirect response did not include a Location header
+libraries/bn_core_web/src/web_error.rs	prose	a committed or closed response cannot be modified
+libraries/bn_core_web/src/web_error.rs	prose	a server may register at most 64 filters
+libraries/bn_core_web/src/web_error.rs	prose	an error occurred while dispatching the request
+libraries/bn_core_web/src/web_error.rs	prose	cookie max age must be non-negative
+libraries/bn_core_web/src/web_error.rs	prose	cookie name, value, domain, or path exceeded bounds
+libraries/bn_core_web/src/web_error.rs	prose	cookie not found
+libraries/bn_core_web/src/web_error.rs	prose	filter limit exceeded
+libraries/bn_core_web/src/web_error.rs	prose	filter must be a FUNCTION
+libraries/bn_core_web/src/web_error.rs	prose	headers exceed declared limit
+libraries/bn_core_web/src/web_error.rs	prose	index {index} is outside collection (count {count})
+libraries/bn_core_web/src/web_error.rs	prose	invalid SameSite policy
+libraries/bn_core_web/src/web_error.rs	prose	invalid cookie bounds
+libraries/bn_core_web/src/web_error.rs	prose	invalid server options
+libraries/bn_core_web/src/web_error.rs	prose	invalid session capacity
+libraries/bn_core_web/src/web_error.rs	prose	invalid session idle timeout
+libraries/bn_core_web/src/web_error.rs	prose	malformed HTML
+libraries/bn_core_web/src/web_error.rs	prose	negative cookie age
+libraries/bn_core_web/src/web_error.rs	prose	redirect limit exceeded
+libraries/bn_core_web/src/web_error.rs	prose	redirect response missing Location
+libraries/bn_core_web/src/web_error.rs	prose	request dispatch failed
+libraries/bn_core_web/src/web_error.rs	prose	response is already committed or closed
+libraries/bn_core_web/src/web_error.rs	prose	response is closed
+libraries/bn_core_web/src/web_error.rs	prose	route handler must be a FUNCTION
+libraries/bn_core_web/src/web_error.rs	prose	route handlers must be typed function references
+libraries/bn_core_web/src/web_error.rs	prose	selector did not match
+libraries/bn_core_web/src/web_error.rs	prose	selectors must be non-empty alphanumeric tags excluding script
+libraries/bn_core_web/src/web_error.rs	prose	server cannot be started while already running
+libraries/bn_core_web/src/web_error.rs	prose	server filters must be typed function references
+libraries/bn_core_web/src/web_error.rs	prose	server is already started
+libraries/bn_core_web/src/web_error.rs	prose	server is not accepting requests
+libraries/bn_core_web/src/web_error.rs	prose	server is stopping or closed
+libraries/bn_core_web/src/web_error.rs	prose	server listener join failed
+libraries/bn_core_web/src/web_error.rs	prose	server listener join timed out
+libraries/bn_core_web/src/web_error.rs	prose	server options exceed permitted configuration limits
+libraries/bn_core_web/src/web_error.rs	prose	server worker drain timed out
+libraries/bn_core_web/src/web_error.rs	prose	server worker tasks did not finish within timeout
+libraries/bn_core_web/src/web_error.rs	prose	session capacity must be between 1 and 10000
+libraries/bn_core_web/src/web_error.rs	prose	session idle timeout must be between 1 ms and 30 minutes
+libraries/bn_core_web/src/web_error.rs	prose	session not found
+libraries/bn_core_web/src/web_error.rs	prose	session value too large
+libraries/bn_core_web/src/web_error.rs	prose	session values must not exceed 8192 bytes
+libraries/bn_core_web/src/web_error.rs	prose	the collection index is outside the valid range
+libraries/bn_core_web/src/web_error.rs	prose	the cookie does not exist in this jar for the given path
+libraries/bn_core_web/src/web_error.rs	prose	the remote host did not complete the HTTP handshake in time
+libraries/bn_core_web/src/web_error.rs	prose	the request exceeded the maximum number of allowed redirects
+libraries/bn_core_web/src/web_error.rs	prose	the response stream has been closed
+libraries/bn_core_web/src/web_error.rs	prose	the selector did not match any element in the HTML document
+libraries/bn_core_web/src/web_error.rs	prose	the server is not currently running or accepting inbound connections
+libraries/bn_core_web/src/web_error.rs	prose	the server is stopping or has closed
+libraries/bn_core_web/src/web_error.rs	prose	the server listener thread did not exit in time
+libraries/bn_core_web/src/web_error.rs	prose	the server listener thread panicked or failed
+libraries/bn_core_web/src/web_error.rs	prose	the session does not exist or has expired
+libraries/bn_core_web/src/web_error.rs	prose	the {p} provider is not available on this platform or build
+libraries/bn_core_web/src/web_error.rs	prose	total header size or count exceeded permitted bounds
+libraries/bn_core_web/src/web_error.rs	prose	{p} provider unavailable
+libraries/bn_core_web/src/web_state.rs	prose	; Max-Age={}
+libraries/bn_core_web/src/web_state.rs	prose	; SameSite=Lax
+libraries/bn_core_web/src/web_state.rs	prose	; SameSite=None
+libraries/bn_core_web/src/web_state.rs	prose	; SameSite=Strict
+libraries/bn_core_web/src/web_state.rs	prose	invalid CIDR
+libraries/bn_core_web/src/web_state.rs	prose	invalid CIDR prefix
+libraries/bn_core_web/src/web_state.rs	prose	request ID encoding failed
+libraries/bn_core_web/src/web_state.rs	prose	request ID entropy provider failed
+libraries/bn_core_web/src/web_state.rs	prose	session ID encoding failed
+libraries/bn_core_web/src/web_state.rs	prose	session entropy provider failed
 libraries/bn_dispatch/src/dispatch_abi.rs	identifier	BNDispatch.Queue.Async
 libraries/bn_dispatch/src/dispatch_abi.rs	identifier	BNDispatch.Queue.Auto
 libraries/bn_dispatch/src/dispatch_abi.rs	identifier	BNDispatch.Queue.Close
@@ -131,90 +218,3 @@ libraries/bn_dispatch/src/dispatch_sync_abi.rs	identifier	BNDispatch.Semaphore
 libraries/bn_dispatch/src/dispatch_sync_abi.rs	identifier	BNDispatch.Semaphore.New
 libraries/bn_web/src/lib.rs	identifier	BNWeb
 libraries/bn_web/src/lib.rs	identifier	BNWeb.binding
-libraries/bn_web/src/tls.rs	prose	a non-ring Rustls crypto provider is already installed
-libraries/bn_web/src/tls_roots.rs	identifier	BN_CA_FILE
-libraries/bn_web/src/web/static_files.rs	prose	application/javascript; charset=utf-8
-libraries/bn_web/src/web/static_files.rs	prose	directory cannot be empty
-libraries/bn_web/src/web/static_files.rs	prose	encoded separator or NUL is rejected
-libraries/bn_web/src/web/static_files.rs	prose	invalid path segment
-libraries/bn_web/src/web/static_files.rs	prose	path traversal is rejected
-libraries/bn_web/src/web/static_files.rs	prose	prefix must start with /
-libraries/bn_web/src/web/static_files.rs	prose	static directory not found or invalid
-libraries/bn_web/src/web/static_files.rs	prose	static path is not a directory
-libraries/bn_web/src/web/static_files.rs	prose	text/css; charset=utf-8
-libraries/bn_web/src/web/static_files.rs	prose	text/html; charset=utf-8
-libraries/bn_web/src/web/static_files.rs	prose	text/plain; charset=utf-8
-libraries/bn_web/src/web_error.rs	prose	DNS resolution yielded no IP addresses for the target
-libraries/bn_web/src/web_error.rs	prose	HTML markup could not be parsed
-libraries/bn_web/src/web_error.rs	prose	HTTP handshake timed out
-libraries/bn_web/src/web_error.rs	prose	HTTP method must be GET, POST, PUT, PATCH, DELETE, or HEAD
-libraries/bn_web/src/web_error.rs	prose	SameSite policy must be Strict, Lax, or None
-libraries/bn_web/src/web_error.rs	prose	SameSite=None cookies must also declare the Secure attribute
-libraries/bn_web/src/web_error.rs	prose	SameSite=None requires Secure
-libraries/bn_web/src/web_error.rs	prose	URL resolved to no addresses
-libraries/bn_web/src/web_error.rs	prose	a 3xx redirect response did not include a Location header
-libraries/bn_web/src/web_error.rs	prose	a committed or closed response cannot be modified
-libraries/bn_web/src/web_error.rs	prose	a server may register at most 64 filters
-libraries/bn_web/src/web_error.rs	prose	an error occurred while dispatching the request
-libraries/bn_web/src/web_error.rs	prose	cookie max age must be non-negative
-libraries/bn_web/src/web_error.rs	prose	cookie name, value, domain, or path exceeded bounds
-libraries/bn_web/src/web_error.rs	prose	cookie not found
-libraries/bn_web/src/web_error.rs	prose	filter limit exceeded
-libraries/bn_web/src/web_error.rs	prose	filter must be a FUNCTION
-libraries/bn_web/src/web_error.rs	prose	headers exceed declared limit
-libraries/bn_web/src/web_error.rs	prose	index {index} is outside collection (count {count})
-libraries/bn_web/src/web_error.rs	prose	invalid SameSite policy
-libraries/bn_web/src/web_error.rs	prose	invalid cookie bounds
-libraries/bn_web/src/web_error.rs	prose	invalid server options
-libraries/bn_web/src/web_error.rs	prose	invalid session capacity
-libraries/bn_web/src/web_error.rs	prose	invalid session idle timeout
-libraries/bn_web/src/web_error.rs	prose	malformed HTML
-libraries/bn_web/src/web_error.rs	prose	negative cookie age
-libraries/bn_web/src/web_error.rs	prose	redirect limit exceeded
-libraries/bn_web/src/web_error.rs	prose	redirect response missing Location
-libraries/bn_web/src/web_error.rs	prose	request dispatch failed
-libraries/bn_web/src/web_error.rs	prose	response is already committed or closed
-libraries/bn_web/src/web_error.rs	prose	response is closed
-libraries/bn_web/src/web_error.rs	prose	route handler must be a FUNCTION
-libraries/bn_web/src/web_error.rs	prose	route handlers must be typed function references
-libraries/bn_web/src/web_error.rs	prose	selector did not match
-libraries/bn_web/src/web_error.rs	prose	selectors must be non-empty alphanumeric tags excluding script
-libraries/bn_web/src/web_error.rs	prose	server cannot be started while already running
-libraries/bn_web/src/web_error.rs	prose	server filters must be typed function references
-libraries/bn_web/src/web_error.rs	prose	server is already started
-libraries/bn_web/src/web_error.rs	prose	server is not accepting requests
-libraries/bn_web/src/web_error.rs	prose	server is stopping or closed
-libraries/bn_web/src/web_error.rs	prose	server listener join failed
-libraries/bn_web/src/web_error.rs	prose	server listener join timed out
-libraries/bn_web/src/web_error.rs	prose	server options exceed permitted configuration limits
-libraries/bn_web/src/web_error.rs	prose	server worker drain timed out
-libraries/bn_web/src/web_error.rs	prose	server worker tasks did not finish within timeout
-libraries/bn_web/src/web_error.rs	prose	session capacity must be between 1 and 10000
-libraries/bn_web/src/web_error.rs	prose	session idle timeout must be between 1 ms and 30 minutes
-libraries/bn_web/src/web_error.rs	prose	session not found
-libraries/bn_web/src/web_error.rs	prose	session value too large
-libraries/bn_web/src/web_error.rs	prose	session values must not exceed 8192 bytes
-libraries/bn_web/src/web_error.rs	prose	the collection index is outside the valid range
-libraries/bn_web/src/web_error.rs	prose	the cookie does not exist in this jar for the given path
-libraries/bn_web/src/web_error.rs	prose	the remote host did not complete the HTTP handshake in time
-libraries/bn_web/src/web_error.rs	prose	the request exceeded the maximum number of allowed redirects
-libraries/bn_web/src/web_error.rs	prose	the response stream has been closed
-libraries/bn_web/src/web_error.rs	prose	the selector did not match any element in the HTML document
-libraries/bn_web/src/web_error.rs	prose	the server is not currently running or accepting inbound connections
-libraries/bn_web/src/web_error.rs	prose	the server is stopping or has closed
-libraries/bn_web/src/web_error.rs	prose	the server listener thread did not exit in time
-libraries/bn_web/src/web_error.rs	prose	the server listener thread panicked or failed
-libraries/bn_web/src/web_error.rs	prose	the session does not exist or has expired
-libraries/bn_web/src/web_error.rs	prose	the {p} provider is not available on this platform or build
-libraries/bn_web/src/web_error.rs	prose	total header size or count exceeded permitted bounds
-libraries/bn_web/src/web_error.rs	prose	{p} provider unavailable
-libraries/bn_web/src/web_state.rs	prose	; Max-Age={}
-libraries/bn_web/src/web_state.rs	prose	; SameSite=Lax
-libraries/bn_web/src/web_state.rs	prose	; SameSite=None
-libraries/bn_web/src/web_state.rs	prose	; SameSite=Strict
-libraries/bn_web/src/web_state.rs	prose	invalid CIDR
-libraries/bn_web/src/web_state.rs	prose	invalid CIDR prefix
-libraries/bn_web/src/web_state.rs	prose	request ID encoding failed
-libraries/bn_web/src/web_state.rs	prose	request ID entropy provider failed
-libraries/bn_web/src/web_state.rs	prose	session ID encoding failed
-libraries/bn_web/src/web_state.rs	prose	session entropy provider failed

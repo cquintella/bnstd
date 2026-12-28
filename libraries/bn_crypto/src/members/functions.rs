@@ -20,15 +20,15 @@ use bn_core_crypto::catalog::generated::crypto as txt;
 
 // --- Randomness ---------------------------------------------------------------
 
-member!(bn_crypto_random_bytes(length: i32) -> u64, |ctx| {
+member!(bn_crypto_random_bytes(length: i32) -> u64, catalog("op.random_bytes"), |ctx| {
     new_bytes(ctx, crypto_csprng::random_bytes(i128::from(length))?)
 });
 
-member!(bn_crypto_random_int(min: i32, max: i32) -> i64, |_ctx| {
+member!(bn_crypto_random_int(min: i32, max: i32) -> i64, catalog("op.random_int"), |_ctx| {
     Ok(crypto_csprng::random_int(i64::from(min), i64::from(max))?)
 });
 
-member!(bn_crypto_random_token(n_bytes: i32) -> *mut c_char, |ctx| {
+member!(bn_crypto_random_token(n_bytes: i32) -> *mut c_char, catalog("op.random_token"), |ctx| {
     host_text(ctx, &crypto_csprng::random_token(i64::from(n_bytes))?)
 });
 
@@ -49,6 +49,7 @@ member!(
         digits: i32,
         symbols: i32
     ) -> *mut c_char,
+    catalog("op.random_password"),
     |ctx| {
         let options = crypto_csprng::PasswordGenOptions {
             length: usize::try_from(length).unwrap_or(0),
@@ -61,28 +62,32 @@ member!(
     }
 );
 
-member!(bn_crypto_generate_nonce(algorithm: i32) -> u64, |ctx| {
+member!(bn_crypto_generate_nonce(algorithm: i32) -> u64, catalog("op.generate_nonce"), |ctx| {
     new_bytes(ctx, crypto::generate_nonce(algorithm)?)
 });
 
-member!(bn_crypto_generate_key(algorithm: i32) -> u64, |ctx| {
+member!(bn_crypto_generate_key(algorithm: i32) -> u64, catalog("op.generate_key"), |ctx| {
     let material = crypto::generate_key_material(algorithm)?;
     publish(ctx, KeyValue(KeyEntry::new(algorithm, &material)))
 });
 
-member!(bn_crypto_import_key(material: u64, algorithm: i32) -> u64, |ctx| {
-    let expected =
-        required_key_length(algorithm).ok_or(CryptoFailure::Algorithm(algorithm))?;
-    let material = bytes(ctx, material)?;
-    if material.len() != expected {
-        return Err(CryptoFailure::KeyLength {
-            expected,
-            actual: material.len(),
+member!(
+    bn_crypto_import_key(material: u64, algorithm: i32) -> u64,
+    catalog("op.import_key"),
+    |ctx| {
+        let expected =
+            required_key_length(algorithm).ok_or(CryptoFailure::Algorithm(algorithm))?;
+        let material = bytes(ctx, material)?;
+        if material.len() != expected {
+            return Err(CryptoFailure::KeyLength {
+                expected,
+                actual: material.len(),
+            }
+            .into());
         }
-        .into());
+        publish(ctx, KeyValue(KeyEntry::new(algorithm, &material)))
     }
-    publish(ctx, KeyValue(KeyEntry::new(algorithm, &material)))
-});
+);
 
 // --- Digests ------------------------------------------------------------------
 
@@ -102,13 +107,14 @@ stop_member!(bn_crypto_hash_text(value: *const c_char) -> *mut c_char, |ctx| {
     host_text(ctx, &sha256_hex(text(ctx, value)?.as_bytes()))
 });
 
-member!(bn_crypto_hash_file(path: *const c_char) -> u64, |ctx| {
+member!(bn_crypto_hash_file(path: *const c_char) -> u64, catalog("op.hash_file"), |ctx| {
     let mut input = Input::open(ctx, text(ctx, path)?)?;
     new_bytes(ctx, bn_hash_file(&mut input, HASH_SHA256)?)
 });
 
 member!(
     bn_crypto_hash_with_fields(data: u64, alg: i32, allow_legacy: i32, fips_only: i32) -> u64,
+    catalog("op.hash_with"),
     |ctx| {
         policy(allow_legacy, fips_only).admits_hash(alg)?;
         new_bytes(ctx, bn_hash(&bytes(ctx, data)?, alg)?)
@@ -117,7 +123,7 @@ member!(
 
 // --- Encodings ----------------------------------------------------------------
 
-member!(bn_crypto_from_hex(value: *const c_char) -> u64, |ctx| {
+member!(bn_crypto_from_hex(value: *const c_char) -> u64, catalog("op.from_hex"), |ctx| {
     let value = text(ctx, value)?;
     let decoded = decode_hex(value).ok_or_else(|| CryptoFailure::Hex(value.to_owned()))?;
     new_bytes(ctx, decoded)
@@ -127,7 +133,7 @@ stop_member!(bn_crypto_from_text(value: *const c_char) -> u64, |ctx| {
     new_bytes(ctx, text(ctx, value)?.as_bytes().to_vec())
 });
 
-member!(bn_crypto_to_text(data: u64) -> *mut c_char, |ctx| {
+member!(bn_crypto_to_text(data: u64) -> *mut c_char, catalog("op.to_text"), |ctx| {
     host_text(ctx, &crypto_encoding::bn_bytes_to_text(&bytes(ctx, data)?)?)
 });
 
@@ -135,7 +141,7 @@ stop_member!(bn_crypto_to_base64(data: u64) -> *mut c_char, |ctx| {
     host_text(ctx, &crypto_encoding::bn_base64_encode(&bytes(ctx, data)?))
 });
 
-member!(bn_crypto_from_base64(value: *const c_char) -> u64, |ctx| {
+member!(bn_crypto_from_base64(value: *const c_char) -> u64, catalog("op.from_base64"), |ctx| {
     new_bytes(ctx, crypto_encoding::bn_base64_decode(text(ctx, value)?)?)
 });
 
@@ -143,9 +149,13 @@ stop_member!(bn_crypto_to_base64_url(data: u64) -> *mut c_char, |ctx| {
     host_text(ctx, &crypto_encoding::bn_base64url_encode(&bytes(ctx, data)?))
 });
 
-member!(bn_crypto_from_base64_url(value: *const c_char) -> u64, |ctx| {
-    new_bytes(ctx, crypto_encoding::bn_base64url_decode(text(ctx, value)?)?)
-});
+member!(
+    bn_crypto_from_base64_url(value: *const c_char) -> u64,
+    catalog("op.from_base64url"),
+    |ctx| {
+        new_bytes(ctx, crypto_encoding::bn_base64url_decode(text(ctx, value)?)?)
+    }
+);
 
 stop_member!(bn_crypto_concat(left: u64, right: u64) -> u64, |ctx| {
     let left = bytes(ctx, left)?;
@@ -158,7 +168,7 @@ stop_member!(bn_crypto_to_pem(label: *const c_char, der: u64) -> *mut c_char, |c
     host_text(ctx, &crypto_encoding::bn_pem_encode(label, &bytes(ctx, der)?))
 });
 
-member!(bn_crypto_from_pem(pem: *const c_char) -> u64, |ctx| {
+member!(bn_crypto_from_pem(pem: *const c_char) -> u64, catalog("op.from_pem"), |ctx| {
     new_bytes(ctx, crypto_encoding::bn_pem_decode(text(ctx, pem)?)?)
 });
 
@@ -180,7 +190,7 @@ pub extern "C" fn bn_crypto_zeroize(ctx: *const bn_ctx, data: u64) {
     unsafe { export_void(ctx, body) };
 }
 
-member!(bn_crypto_slice(data: u64, start: i32, length: i32) -> u64, |ctx| {
+member!(bn_crypto_slice(data: u64, start: i32, length: i32) -> u64, catalog("op.slice"), |ctx| {
     let data = bytes(ctx, data)?;
     let range = usize::try_from(start)
         .ok()
@@ -200,7 +210,7 @@ member!(bn_crypto_slice(data: u64, start: i32, length: i32) -> u64, |ctx| {
 
 // --- Sealed envelopes ---------------------------------------------------------
 
-member!(bn_crypto_encrypt(key: u64, plaintext: u64) -> u64, |ctx| {
+member!(bn_crypto_encrypt(key: u64, plaintext: u64) -> u64, catalog("op.encrypt"), |ctx| {
     let material = secret_key_material(ctx, key)?;
     let plaintext = bytes(ctx, plaintext)?;
     new_bytes(
@@ -209,7 +219,7 @@ member!(bn_crypto_encrypt(key: u64, plaintext: u64) -> u64, |ctx| {
     )
 });
 
-member!(bn_crypto_decrypt(key: u64, sealed: u64) -> u64, |ctx| {
+member!(bn_crypto_decrypt(key: u64, sealed: u64) -> u64, catalog("op.decrypt"), |ctx| {
     let material = secret_key_material(ctx, key)?;
     let sealed = bytes(ctx, sealed)?;
     new_bytes(
@@ -226,6 +236,7 @@ member!(
         aad: u64,
         include_key_id: i32
     ) -> u64,
+    catalog("op.encrypt_with"),
     |ctx| {
         use bn_core_crypto::crypto_envelope::{
             EnvelopeOptions, admit_aead, bn_encrypt_envelope_with,
@@ -244,6 +255,7 @@ member!(
 
 member!(
     bn_crypto_decrypt_with_fields(key: u64, sealed: u64, alg: i32, aad: u64) -> u64,
+    catalog("op.decrypt_with"),
     |ctx| {
         use bn_core_crypto::crypto_envelope::{admit_aead, bn_decrypt_envelope_with};
         let material = secret_key_material(ctx, key)?;
@@ -254,22 +266,30 @@ member!(
     }
 );
 
-member!(bn_crypto_encrypt_text(key: u64, value: *const c_char) -> *mut c_char, |ctx| {
-    let material = secret_key_material(ctx, key)?;
-    let value = text(ctx, value)?;
-    let sealed =
-        bn_core_crypto::crypto_envelope::bn_encrypt_envelope(&material, value.as_bytes())?;
-    host_text(ctx, &crypto_csprng::encode_base64url_unpadded(&sealed))
-});
+member!(
+    bn_crypto_encrypt_text(key: u64, value: *const c_char) -> *mut c_char,
+    catalog("op.encrypt_text"),
+    |ctx| {
+        let material = secret_key_material(ctx, key)?;
+        let value = text(ctx, value)?;
+        let sealed =
+            bn_core_crypto::crypto_envelope::bn_encrypt_envelope(&material, value.as_bytes())?;
+        host_text(ctx, &crypto_csprng::encode_base64url_unpadded(&sealed))
+    }
+);
 
-member!(bn_crypto_decrypt_text(key: u64, token: *const c_char) -> *mut c_char, |ctx| {
-    let material = secret_key_material(ctx, key)?;
-    let sealed = crypto_csprng::decode_base64url(text(ctx, token)?)
-        .ok_or(CryptoFailure::EnvelopeFormat)?;
-    let plain = bn_core_crypto::crypto_envelope::bn_decrypt_envelope(&material, &sealed)?;
-    let plain = String::from_utf8(plain).map_err(|_| CryptoFailure::Utf8)?;
-    host_text(ctx, &plain)
-});
+member!(
+    bn_crypto_decrypt_text(key: u64, token: *const c_char) -> *mut c_char,
+    catalog("op.decrypt_text"),
+    |ctx| {
+        let material = secret_key_material(ctx, key)?;
+        let sealed = crypto_csprng::decode_base64url(text(ctx, token)?)
+            .ok_or(CryptoFailure::EnvelopeFormat)?;
+        let plain = bn_core_crypto::crypto_envelope::bn_decrypt_envelope(&material, &sealed)?;
+        let plain = String::from_utf8(plain).map_err(|_| CryptoFailure::Utf8)?;
+        host_text(ctx, &plain)
+    }
+);
 
 // --- Files --------------------------------------------------------------------
 
@@ -284,6 +304,7 @@ fn file_key(ctx: &bn_ctx, key: u64, operation: &'static str) -> Done<Zeroizing<V
 
 void_member!(
     bn_crypto_encrypt_file(key: u64, in_path: *const c_char, out_path: *const c_char),
+    catalog("op.encrypt_file"),
     |ctx| {
         let in_path = text(ctx, in_path)?;
         let out_path = text(ctx, out_path)?;
@@ -299,6 +320,7 @@ void_member!(
 
 void_member!(
     bn_crypto_decrypt_file(key: u64, in_path: *const c_char, out_path: *const c_char),
+    catalog("op.decrypt_file"),
     |ctx| {
         let in_path = text(ctx, in_path)?;
         let out_path = text(ctx, out_path)?;
@@ -318,6 +340,7 @@ void_member!(
         out_path: *const c_char,
         password: *const c_char
     ),
+    catalog("op.encrypt_file_with_password"),
     |ctx| {
         let in_path = text(ctx, in_path)?;
         let out_path = text(ctx, out_path)?;
@@ -337,6 +360,7 @@ void_member!(
         out_path: *const c_char,
         password: *const c_char
     ),
+    catalog("op.decrypt_file_with_password"),
     |ctx| {
         let in_path = text(ctx, in_path)?;
         let out_path = text(ctx, out_path)?;
@@ -382,21 +406,25 @@ fn aead(
 
 member!(
     bn_crypto_seal_aes_gcm(key: u64, nonce: u64, plaintext: u64, aad: u64) -> u64,
+    catalog("op.seal_aes_gcm"),
     |ctx| aead(ctx, Aead::Aes256Gcm, true, key, nonce, plaintext, aad)
 );
 
 member!(
     bn_crypto_open_aes_gcm(key: u64, nonce: u64, ciphertext: u64, aad: u64) -> u64,
+    catalog("op.open_aes_gcm"),
     |ctx| aead(ctx, Aead::Aes256Gcm, false, key, nonce, ciphertext, aad)
 );
 
 member!(
     bn_crypto_seal_cha_cha20(key: u64, nonce: u64, plaintext: u64, aad: u64) -> u64,
+    catalog("op.seal_chacha20"),
     |ctx| aead(ctx, Aead::ChaCha20Poly1305, true, key, nonce, plaintext, aad)
 );
 
 member!(
     bn_crypto_open_cha_cha20(key: u64, nonce: u64, ciphertext: u64, aad: u64) -> u64,
+    catalog("op.open_chacha20"),
     |ctx| aead(ctx, Aead::ChaCha20Poly1305, false, key, nonce, ciphertext, aad)
 );
 
@@ -418,7 +446,7 @@ stop_member!(bn_crypto_verify_hmac_sha256(key: u64, data: u64, tag: u64) -> i32,
     }
 });
 
-member!(bn_crypto_mac(key: u64, data: u64) -> u64, |ctx| {
+member!(bn_crypto_mac(key: u64, data: u64) -> u64, catalog("op.mac"), |ctx| {
     let key = secret_key_material(ctx, key)?;
     let data = bytes(ctx, data)?;
     new_bytes(ctx, bn_mac(&key, &data, MAC_HMAC_SHA256)?)
@@ -442,6 +470,7 @@ member!(
         allow_legacy: i32,
         fips_only: i32
     ) -> u64,
+    catalog("op.mac_with"),
     |ctx| {
         policy(allow_legacy, fips_only).admits_mac(alg)?;
         let key = secret_key_material(ctx, key)?;
@@ -460,6 +489,7 @@ member!(
         iterations: i32,
         parallelism: i32
     ) -> u64,
+    catalog("op.argon2id"),
     |ctx| {
         const ARGON2ID_TAG_BYTES: usize = 32;
         let (Ok(memory_kib), Ok(iterations), Ok(parallelism)) = (
@@ -509,6 +539,7 @@ member!(
         iterations: i64,
         parallelism: i64
     ) -> *mut c_char,
+    catalog("op.hash_password_with"),
     |ctx| {
         use bn_core_crypto::crypto_password::{PasswordCost, bn_hash_password_with};
         let password = text(ctx, password)?;
@@ -536,45 +567,58 @@ stop_member!(
     }
 );
 
-member!(bn_crypto_derive_key(password: *const c_char, salt: u64) -> u64, |ctx| {
-    use bn_core_crypto::crypto_password::{bn_derive_key, derived_key_entry};
-    let password = text(ctx, password)?;
-    let salt = bytes(ctx, salt)?;
-    let material = bn_derive_key(password, &salt)?;
-    new_secret_key(ctx, derived_key_entry(material, "key.alg.argon2id"))
-});
+member!(
+    bn_crypto_derive_key(password: *const c_char, salt: u64) -> u64,
+    catalog("op.derive_key"),
+    |ctx| {
+        use bn_core_crypto::crypto_password::{bn_derive_key, derived_key_entry};
+        let password = text(ctx, password)?;
+        let salt = bytes(ctx, salt)?;
+        let material = bn_derive_key(password, &salt)?;
+        new_secret_key(ctx, derived_key_entry(material, "key.alg.argon2id"))
+    }
+);
 
-member!(bn_crypto_derive_subkey(master: u64, context: *const c_char) -> u64, |ctx| {
-    use bn_core_crypto::crypto_password::{bn_derive_subkey, derived_key_entry};
-    let master = secret_key_material(ctx, master)?;
-    let context = text(ctx, context)?;
-    let material = bn_derive_subkey(&master, context)?;
-    new_secret_key(ctx, derived_key_entry(material, "key.alg.hkdf"))
-});
+member!(
+    bn_crypto_derive_subkey(master: u64, context: *const c_char) -> u64,
+    catalog("op.derive_subkey"),
+    |ctx| {
+        use bn_core_crypto::crypto_password::{bn_derive_subkey, derived_key_entry};
+        let master = secret_key_material(ctx, master)?;
+        let context = text(ctx, context)?;
+        let material = bn_derive_subkey(&master, context)?;
+        new_secret_key(ctx, derived_key_entry(material, "key.alg.hkdf"))
+    }
+);
 
-member!(bn_crypto_hkdf(ikm: u64, salt: u64, info: u64, length: i32) -> u64, |ctx| {
-    use bn_core_crypto::crypto_password::{bn_hkdf_sha256, derived_key_entry};
-    let ikm = secret_key_material(ctx, ikm)?;
-    let salt = bytes(ctx, salt)?;
-    let info = bytes(ctx, info)?;
-    let length = usize::try_from(length).map_err(|_| CryptoFailure::HkdfLength {
-        operation: catalog("op.hkdf"),
-    })?;
-    let okm = Zeroizing::new(bn_hkdf_sha256(&ikm, &salt, &info, length)?);
-    new_secret_key(ctx, derived_key_entry(okm, "key.alg.hkdf"))
-});
+member!(
+    bn_crypto_hkdf(ikm: u64, salt: u64, info: u64, length: i32) -> u64,
+    catalog("op.hkdf"),
+    |ctx| {
+        use bn_core_crypto::crypto_password::{bn_hkdf_sha256, derived_key_entry};
+        let ikm = secret_key_material(ctx, ikm)?;
+        let salt = bytes(ctx, salt)?;
+        let info = bytes(ctx, info)?;
+        let length = usize::try_from(length).map_err(|_| CryptoFailure::HkdfLength {
+            operation: catalog("op.hkdf"),
+        })?;
+        let okm = Zeroizing::new(bn_hkdf_sha256(&ikm, &salt, &info, length)?);
+        new_secret_key(ctx, derived_key_entry(okm, "key.alg.hkdf"))
+    }
+);
 
 // --- Key pairs and signatures -------------------------------------------------
 
 member!(
     bn_crypto_generate_fields(alg: i32, allow_legacy: i32, fips_only: i32) -> u64,
+    catalog("op.new_key_pair_with"),
     |ctx| {
         policy(allow_legacy, fips_only).admits_key_pair(alg)?;
         publish(ctx, PrivateKeyValue(generate_private_entry(alg)?))
     }
 );
 
-member!(bn_crypto_sign(key: u64, message: u64) -> u64, |ctx| {
+member!(bn_crypto_sign(key: u64, message: u64) -> u64, catalog("op.sign"), |ctx| {
     use bn_core_crypto::crypto_sign::bn_sign;
     let (seed, algorithm) = private_material(ctx, key)?;
     let message = bytes(ctx, message)?;
@@ -589,7 +633,7 @@ stop_member!(bn_crypto_verify(key: u64, message: u64, signature: u64) -> i32, |c
     Ok(boolean(bn_verify(&raw, algorithm, &message, &signature)))
 });
 
-member!(bn_crypto_sign_file(key: u64, path: *const c_char) -> u64, |ctx| {
+member!(bn_crypto_sign_file(key: u64, path: *const c_char) -> u64, catalog("op.sign_file"), |ctx| {
     use bn_core_crypto::crypto_sign::{SIGN_FILE, bn_sign_file};
     let path = text(ctx, path)?;
     let (seed, algorithm) = private_material(ctx, key)?;
@@ -615,6 +659,7 @@ stop_member!(
 
 member!(
     bn_crypto_load_private_key(pem: *const c_char, password: *const c_char) -> u64,
+    catalog("op.load_private_key"),
     |ctx| {
         let pem = text(ctx, pem)?;
         let password = optional_text(ctx, password)?;
@@ -623,21 +668,21 @@ member!(
     }
 );
 
-member!(bn_crypto_load_public_key(pem: *const c_char) -> u64, |ctx| {
+member!(bn_crypto_load_public_key(pem: *const c_char) -> u64, catalog("op.load_public_key"), |ctx| {
     let entry = bn_core_crypto::crypto_sign::bn_load_public_pem(text(ctx, pem)?)?;
     publish(ctx, PublicKeyValue(entry))
 });
 
 // --- Raw Ed25519 / ECDSA P-256 over a `Key` -----------------------------------
 
-member!(bn_crypto_ed25519_public_key(key: u64) -> u64, |ctx| {
+member!(bn_crypto_ed25519_public_key(key: u64) -> u64, catalog("op.ed25519_public_key"), |ctx| {
     let seed = key_material(ctx, key, crypto::ALG_ED25519, txt::OP_ED25519_PUBLIC_KEY)?;
     let public = crypto::ed25519_public_key(&seed)
         .ok_or(CryptoFailure::Key(txt::OP_ED25519_PUBLIC_KEY))?;
     new_bytes(ctx, public)
 });
 
-member!(bn_crypto_ed25519_sign(key: u64, message: u64) -> u64, |ctx| {
+member!(bn_crypto_ed25519_sign(key: u64, message: u64) -> u64, catalog("op.ed25519_sign"), |ctx| {
     let seed = key_material(ctx, key, crypto::ALG_ED25519, txt::OP_ED25519_SIGN)?;
     let message = bytes(ctx, message)?;
     let signature =
@@ -655,20 +700,28 @@ stop_member!(
     }
 );
 
-member!(bn_crypto_ecdsa_p256_public_key(key: u64) -> u64, |ctx| {
-    let scalar = key_material(ctx, key, crypto::ALG_ECDSA_P256, txt::OP_ECDSA_P256_PUBLIC_KEY)?;
-    let public = crypto::p256_public_key(&scalar)
-        .ok_or(CryptoFailure::Key(txt::OP_ECDSA_P256_PUBLIC_KEY))?;
-    new_bytes(ctx, public)
-});
+member!(
+    bn_crypto_ecdsa_p256_public_key(key: u64) -> u64,
+    catalog("op.ecdsa_p256_public_key"),
+    |ctx| {
+        let scalar = key_material(ctx, key, crypto::ALG_ECDSA_P256, txt::OP_ECDSA_P256_PUBLIC_KEY)?;
+        let public = crypto::p256_public_key(&scalar)
+            .ok_or(CryptoFailure::Key(txt::OP_ECDSA_P256_PUBLIC_KEY))?;
+        new_bytes(ctx, public)
+    }
+);
 
-member!(bn_crypto_ecdsa_p256_sign(key: u64, message: u64) -> u64, |ctx| {
-    let scalar = key_material(ctx, key, crypto::ALG_ECDSA_P256, txt::OP_ECDSA_P256_SIGN)?;
-    let message = bytes(ctx, message)?;
-    let signature = crypto::p256_sign(&scalar, &message)
-        .ok_or(CryptoFailure::Key(txt::OP_ECDSA_P256_SIGN))?;
-    new_bytes(ctx, signature)
-});
+member!(
+    bn_crypto_ecdsa_p256_sign(key: u64, message: u64) -> u64,
+    catalog("op.ecdsa_p256_sign"),
+    |ctx| {
+        let scalar = key_material(ctx, key, crypto::ALG_ECDSA_P256, txt::OP_ECDSA_P256_SIGN)?;
+        let message = bytes(ctx, message)?;
+        let signature = crypto::p256_sign(&scalar, &message)
+            .ok_or(CryptoFailure::Key(txt::OP_ECDSA_P256_SIGN))?;
+        new_bytes(ctx, signature)
+    }
+);
 
 stop_member!(
     bn_crypto_ecdsa_p256_verify(public_key: u64, message: u64, signature: u64) -> i32,
@@ -683,7 +736,7 @@ stop_member!(
 // --- ML-KEM-768 / ML-DSA-65 (FIPS 203 / FIPS 204) -----------------------------
 
 // `publicKey || privateKey`: BN has no tuple; both sizes are fixed.
-member!(bn_crypto_ml_kem_keypair(seed: u64) -> u64, |ctx| {
+member!(bn_crypto_ml_kem_keypair(seed: u64) -> u64, catalog("op.ml_kem_keypair"), |ctx| {
     let seed = key_material(ctx, seed, crypto::ALG_ML_KEM_768, txt::OP_ML_KEM_KEYPAIR)?;
     let (mut public, private) = crypto::ml_kem_keypair(&seed)
         .ok_or(CryptoFailure::Seed(txt::OP_ML_KEM_KEYPAIR))?;
@@ -692,24 +745,32 @@ member!(bn_crypto_ml_kem_keypair(seed: u64) -> u64, |ctx| {
 });
 
 // `ciphertext || sharedSecret`, with fresh randomness on every call.
-member!(bn_crypto_ml_kem_encapsulate(public_key: u64) -> u64, |ctx| {
-    let public_key = bytes(ctx, public_key)?;
-    let (mut ciphertext, secret) =
-        crypto::ml_kem_encapsulate(&public_key).ok_or(CryptoFailure::EncapsulationKey)?;
-    ciphertext.extend_from_slice(&secret);
-    new_bytes(ctx, ciphertext)
-});
+member!(
+    bn_crypto_ml_kem_encapsulate(public_key: u64) -> u64,
+    catalog("op.mlkem_encapsulate"),
+    |ctx| {
+        let public_key = bytes(ctx, public_key)?;
+        let (mut ciphertext, secret) =
+            crypto::ml_kem_encapsulate(&public_key).ok_or(CryptoFailure::EncapsulationKey)?;
+        ciphertext.extend_from_slice(&secret);
+        new_bytes(ctx, ciphertext)
+    }
+);
 
-member!(bn_crypto_ml_kem_decapsulate(key: u64, ciphertext: u64) -> u64, |ctx| {
-    let seed = key_material(ctx, key, crypto::ALG_ML_KEM_768, txt::OP_MLKEM_DECAPSULATE)?;
-    let ciphertext = bytes(ctx, ciphertext)?;
-    let secret =
-        crypto::ml_kem_decapsulate(&seed, &ciphertext).ok_or(CryptoFailure::Decapsulate)?;
-    new_bytes(ctx, secret)
-});
+member!(
+    bn_crypto_ml_kem_decapsulate(key: u64, ciphertext: u64) -> u64,
+    catalog("op.mlkem_decapsulate"),
+    |ctx| {
+        let seed = key_material(ctx, key, crypto::ALG_ML_KEM_768, txt::OP_MLKEM_DECAPSULATE)?;
+        let ciphertext = bytes(ctx, ciphertext)?;
+        let secret =
+            crypto::ml_kem_decapsulate(&seed, &ciphertext).ok_or(CryptoFailure::Decapsulate)?;
+        new_bytes(ctx, secret)
+    }
+);
 
 // `verifyingKey || seed`.
-member!(bn_crypto_ml_dsa_keypair(seed: u64) -> u64, |ctx| {
+member!(bn_crypto_ml_dsa_keypair(seed: u64) -> u64, catalog("op.ml_dsa_keypair"), |ctx| {
     let seed = key_material(ctx, seed, crypto::ALG_ML_DSA_65, txt::OP_ML_DSA_KEYPAIR)?;
     let (mut public, private) = crypto::ml_dsa_keypair(&seed)
         .ok_or(CryptoFailure::Seed(txt::OP_ML_DSA_KEYPAIR))?;
@@ -717,7 +778,7 @@ member!(bn_crypto_ml_dsa_keypair(seed: u64) -> u64, |ctx| {
     new_bytes(ctx, public)
 });
 
-member!(bn_crypto_ml_dsa_sign(key: u64, message: u64) -> u64, |ctx| {
+member!(bn_crypto_ml_dsa_sign(key: u64, message: u64) -> u64, catalog("op.mldsa_sign"), |ctx| {
     let seed = key_material(ctx, key, crypto::ALG_ML_DSA_65, txt::OP_MLDSA_SIGN)?;
     let message = bytes(ctx, message)?;
     let signature = crypto::ml_dsa_sign(&seed, &message).ok_or(CryptoFailure::SigningKey)?;

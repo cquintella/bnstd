@@ -22,10 +22,7 @@ mod harness;
 
 const REQUIRED_EXPORTS: &[&str] = &[
     "bn_string_library_info",
-    "bn_string_native_to_number_kind",
-    "bn_string_native_to_int32",
-    "bn_string_native_to_int64",
-    "bn_string_native_to_float",
+    "bn_string_native_to_number",
     "bn_string_string_destroy",
     "bn_string_string_new",
     "bn_string_string_len",
@@ -41,15 +38,18 @@ const REQUIRED_EXPORTS: &[&str] = &[
     "bn_string_string_native_index_of",
     "bn_string_string_trim",
     "bn_string_string_native_tokenizer",
-    "bn_string_string_native_number_kind",
-    "bn_string_string_native_number_int32",
-    "bn_string_string_native_number_int64",
-    "bn_string_string_native_number_float",
+    "bn_string_string_native_to_number",
     "bn_string_string_to_string",
     "bn_string_tokenizer_destroy",
     "bn_string_tokenizer_new",
     "bn_string_tokenizer_reset",
+    "bn_string_tokenizer_native_has_next",
     "bn_string_tokenizer_native_next",
+    "bn_string_chunker_destroy",
+    "bn_string_chunker_new",
+    "bn_string_chunker_native_has_next",
+    "bn_string_chunker_native_next",
+    "bn_string_chunker_position",
 ];
 
 fn bnstd_root() -> PathBuf {

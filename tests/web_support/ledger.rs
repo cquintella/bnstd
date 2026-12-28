@@ -36,7 +36,7 @@ pub fn check(target: &str) {
         .lines()
         .filter_map(|line| line.strip_suffix(": test"))
         .filter(|name| *name != "migrated_tests_match_the_ledger")
-        .map(|name| format!("bnstandardlibs::test/{target}::{name}"))
+        .map(|name| format!("bnstd::test/{target}::{name}"))
         .collect();
     assert!(!expected.is_empty());
     assert_eq!(actual, expected, "migrated test identity drift");

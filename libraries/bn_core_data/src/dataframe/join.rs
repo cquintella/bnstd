@@ -11,9 +11,9 @@ use super::{DataFrameColumn, DataFrameResource};
 use crate::JoinKeySource;
 use crate::data_error::DataFailure;
 
-/// Maximum number of output cells a join may materialize before failing with
+/// Maximum number of output cells a join or `Chunks` may materialize before failing with
 /// `DataFailure::AllocationTooLarge`.
-const MAX_JOIN_CELLS: usize = 16 * 1024 * 1024;
+pub(super) const MAX_OUTPUT_CELLS: usize = 16 * 1024 * 1024;
 
 /// Sentinel for the end of a flat hash-index row chain.
 const NO_NEXT: usize = usize::MAX;
@@ -98,7 +98,7 @@ fn add_output_row(
     let cells = next_total
         .checked_mul(output_cols)
         .ok_or_else(|| join_allocation_error(key_column))?;
-    if next_total > i32::MAX as usize || cells > MAX_JOIN_CELLS {
+    if next_total > i32::MAX as usize || cells > MAX_OUTPUT_CELLS {
         return Err(join_allocation_error(key_column));
     }
     *total = next_total;
@@ -123,6 +123,8 @@ fn allocate_join_columns<T>(
             .map_err(|_| join_allocation_error(&column.name))?;
         columns.push(DataFrameColumn {
             name: column.name.clone(),
+            vector_size: column.vector_size,
+            scalar_type: column.scalar_type,
             values,
         });
     }
@@ -134,6 +136,8 @@ fn allocate_join_columns<T>(
                 .map_err(|_| join_allocation_error(&column.name))?;
             columns.push(DataFrameColumn {
                 name: column.name.clone(),
+                vector_size: column.vector_size,
+                scalar_type: column.scalar_type,
                 values,
             });
         }
@@ -287,6 +291,11 @@ pub fn join_dataframes<T: Clone + JoinKeySource>(
             side: "right",
         });
     };
+    for key in [&left.columns[left_key], &right.columns[right_key]] {
+        if key.vector_size.is_some() {
+            return Err(DataFailure::VectorColumn(key.name.clone()));
+        }
+    }
     if let Some(dup) = right
         .columns
         .iter()
@@ -324,6 +333,8 @@ mod tests {
 
     fn frame(columns: &[(&str, &[i32])]) -> DataFrameResource<i32> {
         let columns = columns.iter().map(|(name, values)| DataFrameColumn {
+            vector_size: None,
+            scalar_type: None,
             name: (*name).to_owned(),
             values: values.to_vec(),
         });

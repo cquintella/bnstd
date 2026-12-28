@@ -116,11 +116,15 @@ is removed.
 
 Decompression never produces more than 256 MiB (268 435 456 bytes) in one call: `Inflate`, `Gunzip`, `InflateText`, `GunzipText`, `ExtractBytes`, `ExtractText` and `ExtractFile` for one entry, and `ExtractAll` for all entries together. Output beyond the limit is not allocated or written; the call returns an `Error` with `Code` `BNCompress.LIMIT_EXCEEDED`, so a small archive crafted to expand without bound (a decompression bomb) cannot exhaust memory or disk. (BDFL decision, 2026-10-27, delegated to an audit.)
 
+A `STRING` holds at most 16 MiB (16 777 216 bytes) of UTF-8. `Bytes.ToText`, `InflateText`, `GunzipText`, `ExtractText` and `EntryName` return an `Error` with `Code` `BNCompress.LIMIT_EXCEEDED` for a longer text, with the message "The text result has N bytes; the limit is 16777216." `Bytes.ToHex`, which has no `Error`, stops with `ALLOCATION_TOO_LARGE`. (BDFL decision, 2026-12-26.)
+
 ## Errors
 
 All fallible functions and methods return `T OR Error`. Failures carry structured
 diagnostics with:
-- `Code`: `BNCompress.INVALID_ARGUMENT`, `BNCompress.CORRUPT_DATA`, `BNCompress.IO_ERROR`, `BNCompress.NOT_FOUND`, `BNCompress.ZIP_SLIP`, `BNCompress.POLICY_DENIED`, `BNCompress.LIMIT_EXCEEDED`.
+- `Code`: `BNCompress.INVALID_ARGUMENT`, `BNCompress.CORRUPT_DATA`, `BNCompress.IO_ERROR`, `BNCompress.NOT_FOUND`, `BNCompress.ZIP_SLIP`, `BNCompress.POLICY_DENIED`, `BNCompress.LIMIT_EXCEEDED`, `BNCompress.INTERNAL_ERROR`.
 - `Operation`: Name of the failing method (e.g., `"ZipArchive.Open"`, `"Inflate"`).
 - `Message`: Cataloged human-readable summary.
 - `Cause`: Specific underlying OS or compression error.
+
+`BNCompress.INTERNAL_ERROR` (8) is a failure of the library itself, such as no memory for a text within the limit (BDFL decision, 2026-12-26).

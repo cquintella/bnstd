@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 use bn_provider_abi::abi_types::bn_ctx;
 use bn_provider_abi::host::{SocketQuota, program_directory};
 
-use crate::tls_roots::{ProgramDirectory, set_program_directory};
+use bn_core_web::tls_roots::{ProgramDirectory, set_program_directory};
 
 static SOCKETS: OnceLock<SocketQuota> = OnceLock::new();
 
@@ -25,7 +25,7 @@ pub(crate) fn learn(ctx: &bn_ctx) {
     if let Some(quota) = SocketQuota::of(ctx)
         && SOCKETS.set(quota).is_ok()
     {
-        bn_core_net::set_quota_hooks(reserve, release);
+        bn_core_web::set_socket_quota(reserve, release);
     }
 }
 

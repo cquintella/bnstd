@@ -25,9 +25,8 @@ fn str_token_1_failed_host_allocation_preserves_next_token() {
     let mut ctx = make_ctx(&raw const host, &raw mut report);
     ctx.host_context = (&raw mut state).cast::<c_void>();
     let mut out = ptr::null_mut();
-    let mut is_na = 0_u8;
     assert_eq!(
-        bn_string_tokenizer_native_next(&raw const ctx, 2, &raw mut out, &raw mut is_na),
+        bn_string_tokenizer_native_next(&raw const ctx, 2, &raw mut out),
         BN_STOP,
         "failed string_new must stop"
     );
@@ -41,6 +40,73 @@ fn str_token_1_failed_host_allocation_preserves_next_token() {
         Some("a"),
         "failed allocation must leave the token available"
     );
+}
+
+/// A host with no memory for a text: `string_new` answers `HOST_ERR_OTHER`,
+/// as `bn_rt` does.
+pub(super) extern "C" fn exhausted_string_new(
+    _: *mut c_void,
+    _: *const u8,
+    _: i64,
+    _: *mut *mut c_char,
+) -> i32 {
+    bn_abi::HOST_ERR_OTHER
+}
+
+#[test]
+fn str_stop_1_a_host_without_memory_stops_char_at_and_next_and_keeps_the_cursor() {
+    let mut state = CountingHost {
+        arc_registrations: AtomicUsize::new(0),
+        string_allocs: AtomicUsize::new(0),
+        string_payload: StringValue::new("hello").unwrap_or_else(|_| unreachable!()),
+        empty_string_payload: StringValue::new("").unwrap_or_else(|_| unreachable!()),
+        tokenizer_payload: std::sync::Mutex::new(
+            TokenizerState::new("a,b", ",").unwrap_or_else(|_| unreachable!()),
+        ),
+    };
+    let mut host = minimal_host_table();
+    host.arc_resolve = resolve_counting_payload;
+    host.string_new = exhausted_string_new;
+    let mut report = empty_report();
+    let mut ctx = make_ctx(&raw const host, &raw mut report);
+    ctx.host_context = (&raw mut state).cast::<c_void>();
+
+    let mut out = ptr::without_provenance_mut::<c_char>(8);
+    assert_eq!(
+        bn_string_string_native_char_at(&raw const ctx, 1, 0, &raw mut out),
+        BN_STOP
+    );
+    assert!(out.is_null());
+    assert_eq!(report_message(&report), "ALLOCATION_TOO_LARGE");
+
+    for _ in 0..2 {
+        out = ptr::without_provenance_mut::<c_char>(8);
+        report = empty_report();
+        assert_eq!(
+            bn_string_tokenizer_native_next(&raw const ctx, 2, &raw mut out),
+            BN_STOP
+        );
+        assert!(out.is_null());
+        assert_eq!(report_message(&report), "ALLOCATION_TOO_LARGE");
+        assert_eq!(
+            bn_string_tokenizer_native_has_next(&raw const ctx, 2),
+            Ok(1)
+        );
+    }
+    let tokenizer = state.tokenizer_payload.get_mut();
+    let tokenizer = tokenizer.unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert_eq!(tokenizer.next_token(), Some("a"), "the cursor did not move");
+    assert_eq!(tokenizer.next_token(), Some("b"));
+    assert_eq!(
+        bn_string_tokenizer_native_has_next(&raw const ctx, 2),
+        Ok(0)
+    );
+    assert_eq!(
+        bn_string_tokenizer_native_next(&raw const ctx, 2, &raw mut out),
+        BN_STOP,
+        "the module never asks for a field past the end"
+    );
+    assert_eq!(report_message(&report), "LIBRARY_CONTRACT_BROKEN");
 }
 
 struct LockProbeHost {
@@ -84,9 +150,8 @@ fn str_token_1_host_callback_runs_without_tokenizer_lock() {
     let mut ctx = make_ctx(&raw const host, &raw mut report);
     ctx.host_context = (&raw mut state).cast::<c_void>();
     let mut out = ptr::null_mut();
-    let mut is_na = 0_u8;
     assert_eq!(
-        bn_string_tokenizer_native_next(&raw const ctx, 2, &raw mut out, &raw mut is_na),
+        bn_string_tokenizer_native_next(&raw const ctx, 2, &raw mut out),
         BN_STOP
     );
     assert!(state.callback_unlocked.load(Ordering::SeqCst));
@@ -182,12 +247,10 @@ fn str_token_1_reset_during_allocation_retries_and_releases_old_token() {
     let mut ctx = make_ctx(&raw const host, &raw mut report);
     ctx.host_context = (&raw mut state).cast::<c_void>();
     let mut out = ptr::null_mut();
-    let mut is_na = 1_u8;
     assert_eq!(
-        bn_string_tokenizer_native_next(&raw const ctx, 2, &raw mut out, &raw mut is_na),
+        bn_string_tokenizer_native_next(&raw const ctx, 2, &raw mut out),
         BN_OK
     );
-    assert_eq!(is_na, 0);
     // SAFETY: the host callback allocated a valid NUL-terminated CString.
     assert_eq!(unsafe { CStr::from_ptr(out) }.to_str(), Ok("a"));
     assert_eq!(state.allocations.load(Ordering::SeqCst), 2);
@@ -382,20 +445,19 @@ fn tokenizer_next_retry_exhaustion_stops_and_releases_strings() {
     retry_ctx.host_context = (&raw mut retry_state).cast::<c_void>();
 
     let mut out_str = ptr::without_provenance_mut::<c_char>(8);
-    let mut is_na = 0_u8;
     assert_eq!(
-        bn_string_tokenizer_native_next(&raw const retry_ctx, 2, &raw mut out_str, &raw mut is_na),
+        bn_string_tokenizer_native_next(&raw const retry_ctx, 2, &raw mut out_str),
         BN_STOP
     );
     assert!(out_str.is_null());
     assert_eq!(report_message(&retry_report), "LIBRARY_CONTRACT_BROKEN");
     assert_eq!(
         retry_state.allocations.load(Ordering::SeqCst),
-        super::super::TOKEN_COMMIT_RETRIES
+        super::super::COMMIT_RETRIES
     );
     assert_eq!(
         retry_state.releases.load(Ordering::SeqCst),
-        super::super::TOKEN_COMMIT_RETRIES,
+        super::super::COMMIT_RETRIES,
         "every uncommitted host string must be released on retry exhaustion"
     );
 }
