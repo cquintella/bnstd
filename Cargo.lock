@@ -339,6 +339,7 @@ version = "0.6.14"
 dependencies = [
  "bn_catalog",
  "bn_catalog_build",
+ "bn_core_math",
  "cc",
  "libsqlite3-sys",
  "rusqlite",

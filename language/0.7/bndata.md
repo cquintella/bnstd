@@ -130,7 +130,7 @@ There is no `df[i, j]` syntax.
 ## Column types
 
 `DataFrame.ColumnType(name AS STRING) AS STRING OR Error` gives the
-canonical column type. A scalar column gives `BOOLEAN`, `INTEGER`,
+canonical column type (BDFL decision, 2026-12-27). A scalar column gives `BOOLEAN`, `INTEGER`,
 `INT64`, `FLOAT`, or `STRING`. A vector column gives `VECTOR`; its
 dimension is available through `VectorSize`.
 
@@ -408,3 +408,8 @@ A provider that implements `Data.TableStore` can persist a frame with
 `SaveTable(name, table)`, insert rows with `AppendTable(name, table)`,
 and restore a frame with `LoadTable(name)`. The provider defines its
 type mapping and error codes. See [BNSqlite](bnsqlite.md#tablestore).
+
+`Nearest(name, column, query, model, limit)` searches the vectors in a
+stored table. Like `Data.Nearest`, it returns the selected rows with a
+`FLOAT` column named `score`. The provider defines how it reads the stored
+table and orders ties (BDFL decision, 2026-12-26).

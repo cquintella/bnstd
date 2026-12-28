@@ -98,3 +98,43 @@ member!(
         publish_rows(ctx, rows)
     }
 );
+
+stop_member!(bn_sqlite_search_new() -> u64, |ctx| {
+    publish(ctx, crate::handles::SearchValue(bn_core_sqlite::Search {
+        table: String::new(),
+        column: String::new(),
+        model: String::new(),
+        limit: 0,
+    }))
+});
+
+member!(
+    bn_sqlite_native_search(table: *const c_char, column: *const c_char, model: *const c_char, limit: i64) -> u64,
+    txt::OP_CONNECTION_NEAREST,
+    |ctx| {
+        let search = bn_core_sqlite::Search::new(
+            text(ctx, table)?, text(ctx, column)?, text(ctx, model)?, limit,
+        )?;
+        publish(ctx, crate::handles::SearchValue(search))
+    }
+);
+
+member!(
+    bn_sqlite_native_nearest(handle: u64, search: u64, ptr: *const u8, len: i32, element: i32) -> u64,
+    txt::OP_CONNECTION_NEAREST,
+    |ctx| {
+        let state = connection(ctx, handle)?;
+        let rows = with(ctx, search, |search: &mut crate::handles::SearchValue| {
+            bn_core_sqlite::vector::check_dimensions(index(len)?)?;
+            let run = |query: Typed<'_>| match query {
+                Typed::Float32(values) => Ok(bn_core_sqlite::nearest(&state, &search.0, &values.map(f64::from))?),
+                Typed::Float64(values) => Ok(bn_core_sqlite::nearest(&state, &search.0, &values)?),
+                _ => Err(Fail::contract()),
+            };
+            // SAFETY: the validated BN caller supplies the argument vector for this call.
+            #[allow(unsafe_code, reason = "C ABI: reads a host vector for one call")]
+            unsafe { with_elements(ptr, len, element, run) }.ok_or_else(Fail::contract)?
+        })?;
+        publish_rows(ctx, rows)
+    }
+);

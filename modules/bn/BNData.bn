@@ -225,4 +225,5 @@ EXPORT INTERFACE TableStore
     FUNCTION SaveTable(name AS STRING, table AS DataFrame) AS VOID OR Error
     FUNCTION AppendTable(name AS STRING, table AS DataFrame) AS VOID OR Error
     FUNCTION LoadTable(name AS STRING) AS DataFrame OR Error
+    FUNCTION Nearest(name AS STRING, column AS STRING, query AS FLOAT[], model AS STRING, limit AS INTEGER) AS DataFrame OR Error
 END INTERFACE

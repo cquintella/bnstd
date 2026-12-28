@@ -22,3 +22,4 @@ stop	Rows.StringAt	ALLOCATION_TOO_LARGE
 stop	Rows.VectorSize
 stop	Rows.VectorAt
 stop	TableWrite.CONSTRUCTOR
+stop	Search.CONSTRUCTOR

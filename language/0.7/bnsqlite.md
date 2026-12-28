@@ -71,6 +71,8 @@ non-finite component is `Sqlite.TYPE_MISMATCH` naming its result column.
 
 Registration uses the database table `_sqliteai_vector`. Opening the
 database or running SQL without vector operations does not create it.
+A statically linked sqlite-vector 1.2.0 supplies vector operations
+(BDFL decision, 2026-12-26).
 A read-only connection requires an existing metadata table for vector
 operations. Its absence is `Sqlite.READ_ONLY`, or `Sqlite.POLICY_DENIED`
 when the active file policy denies writing that database.
@@ -170,7 +172,8 @@ Every `Error` returned by `BNSqlite` carries an `Operation` naming the function 
 
 ## TableStore
 
-`Connection` implements `Data.TableStore`. `SaveTable(name, table)` creates
+`Connection` implements `Data.TableStore` (BDFL decision, 2026-12-26).
+`SaveTable(name, table)` creates
 or replaces an ordinary table in the main database, and `AppendTable`
 inserts into an existing ordinary table with the same column names, order,
 types and vector widths. Both calls use a savepoint and can run inside a
@@ -193,6 +196,28 @@ identifiers, so whitespace and quotes in a name are preserved.
 | `VECTOR` | `VECTOR BLOB(n)` |
 
 These mappings preserve the declared type for an empty column or a column
-containing only `NA`. Tables need at least one column. `NA` is SQL
+containing only `NA` (BDFL decision, 2026-12-27). Tables need at least one column. `NA` is SQL
 `NULL` and a `NaN` scalar returns `TYPE_MISMATCH`, since SQLite would
 store it as `NULL`.
+
+### Nearest
+
+`Connection.Nearest(name AS STRING, column AS STRING, query AS FLOAT[], model AS STRING, limit AS INTEGER) AS Data.DataFrame OR Error`
+searches the named table in the main database. It reads the vectors and
+their model names, then loads the selected rows. A missing vector is
+skipped. Every other vector must have the requested model name in the
+`<column>_model` text column.
+
+The returned `score` uses the same cosine calculation as `Data.Nearest`.
+SQLite's vector scan supplies candidates without discarding candidates
+based on its FLOAT32 distance. Exact scores determine the order even when
+the scan rounds two distances to the same value. Equal exact scores are
+ordered by ascending rowid, which is insertion order for a table created
+by `SaveTable`. The result contains at most `limit` rows.
+
+A nonpositive limit is `MISUSE`. An incompatible query dimension, a zero
+or non-finite vector, or a different or missing model name is
+`TYPE_MISMATCH`. A missing model column, a table without an accessible
+rowid, or a table with an existing `score` column is `SCHEMA_ERROR`.
+The rules for vector metadata and read-only connections are the same as
+for other vector operations.

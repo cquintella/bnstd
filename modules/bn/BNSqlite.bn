@@ -73,6 +73,18 @@ EXPORT CLASS Connection EXTENDS HOST.NativeHandle IMPLEMENTS Data.TableStore
         RETURN Frame(rows)
     END FUNCTION
 
+    PUBLIC FUNCTION Nearest(name AS STRING, column AS STRING, query AS FLOAT[], model AS STRING, limit AS INTEGER) AS Data.DataFrame OR Error
+        LET search AS Search OR Error = NativeSearch(name, column, model, limit AS INT64)
+        IF search IS Error THEN
+            RETURN search
+        END IF
+        LET rows AS Rows OR Error = NativeNearest(SELF, search, query)
+        IF rows IS Error THEN
+            RETURN rows
+        END IF
+        RETURN Frame(rows)
+    END FUNCTION
+
     PUBLIC FUNCTION Prepare(sql AS STRING) AS Statement OR Error
 
     PUBLIC FUNCTION Begin() AS VOID OR Error
@@ -355,3 +367,10 @@ FUNCTION StageCell(table AS Data.DataFrame, plan AS TableWrite, row AS INTEGER, 
     END IF
     RETURN plan.NullCell()
 END FUNCTION
+
+CLASS Search EXTENDS HOST.NativeHandle
+    PUBLIC FUNCTION CONSTRUCTOR()
+END CLASS
+
+FUNCTION NativeSearch(name AS STRING, column AS STRING, model AS STRING, limit AS INT64) AS Search OR Error
+FUNCTION NativeNearest(connection AS Connection, search AS Search, query AS FLOAT[]) AS Rows OR Error

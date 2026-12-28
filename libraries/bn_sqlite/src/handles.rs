@@ -10,7 +10,7 @@
 use bn_core_sqlite::catalog::generated::sqlite as txt;
 use std::sync::Arc;
 
-use bn_core_sqlite::{ConnectionState, PreparedStatement, QueryRows, WritePlan};
+use bn_core_sqlite::{ConnectionState, PreparedStatement, QueryRows, Search, WritePlan};
 use bn_provider_abi::abi_types::bn_ctx;
 use bn_provider_abi::{define_arc_class, define_handle_access};
 
@@ -36,6 +36,12 @@ define_arc_class!(
     pub(crate) TableWriteValue(WritePlan),
     bn_provider_abi::c_text!(txt::CLASS_TABLE_WRITE),
     bn_sqlite_table_write_destroy
+);
+
+define_arc_class!(
+    pub(crate) SearchValue(Search),
+    bn_provider_abi::c_text!(txt::CLASS_SEARCH),
+    bn_sqlite_search_destroy
 );
 
 define_handle_access!();

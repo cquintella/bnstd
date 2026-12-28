@@ -460,6 +460,33 @@ pub fn load_table(state: &ConnectionState, name: &str) -> Result<QueryRows, Sqli
     })
 }
 
+/// Searches a vector column and ranks rows with the same cosine as BNData.
+///
+/// # Errors
+/// As for vector column preparation, or an invalid query, model or table.
+pub fn nearest(
+    state: &ConnectionState,
+    search: &crate::Search,
+    query: &impl bn_core_math::Values,
+) -> Result<QueryRows, SqliteFailure> {
+    state.with(|db| {
+        db.execute_batch(crate::catalog::text("sql.store_savepoint"))?;
+        let result = (|| {
+            let width = crate::vector_column::validate(db, &search.table, &search.column)?;
+            ensure_vector_module(state, db)?;
+            search.run(db, width, query)
+        })()
+        .and_then(|rows| {
+            db.execute_batch(crate::catalog::text("sql.store_release"))?;
+            Ok(rows)
+        });
+        if result.is_err() && !db.is_autocommit() {
+            db.execute_batch(crate::catalog::text("sql.store_rollback"))?;
+        }
+        result
+    })
+}
+
 fn in_transaction(connection: &Connection) -> bool {
     !connection.is_autocommit()
 }

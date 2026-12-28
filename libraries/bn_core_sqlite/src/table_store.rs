@@ -240,3 +240,11 @@ pub(crate) fn load(db: &Connection, name: &str) -> Result<QueryRows, SqliteFailu
     let mut statement = db.prepare(&sql)?;
     collect_store_rows(&columns, statement.query([])?)
 }
+
+pub(crate) fn rowid_alias(columns: &[(String, String)]) -> Option<&'static str> {
+    ["rowid", "_rowid_", "oid"].into_iter().find(|alias| {
+        columns
+            .iter()
+            .all(|(name, _)| !name.eq_ignore_ascii_case(alias))
+    })
+}

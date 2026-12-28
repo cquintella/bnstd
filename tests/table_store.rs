@@ -5,7 +5,6 @@
 
 #![allow(clippy::expect_used, reason = "integration test suite")]
 
-
 use bn_provider_test::Provider;
 
 #[test]
