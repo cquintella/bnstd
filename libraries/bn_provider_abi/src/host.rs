@@ -14,15 +14,15 @@ use std::ptr;
 
 use crate::abi_types::{
     ABI_VERSION, BN_NULL_ARGUMENT, BN_OK, BN_PANICKED, BnAllows, BnArcRegister, BnArcRelease,
-    BnArcResolve, BnArcRetain, BnCopyAtEnd, BnCopyEndAction, BnFfiPath, BnLibraryDestructor,
-    BnProgramDirectory, BnSocketRelease, BnSocketReserve, BnStringBytes, BnStringNew,
-    BnStringRelease, HOST_ERR_INVALID_INPUT, HOST_STRING_MAX_BYTES, bn_ctx, bn_host_v1,
-    host_table_has_slot,
+    BnArcResolve, BnArcRetain, BnBorrowedRegionId, BnCopyAtEnd, BnCopyEndAction, BnFfiPath,
+    BnLibraryDestructor, BnProgramDirectory, BnSocketRelease, BnSocketReserve, BnStringBytes,
+    BnStringNew, BnStringRelease, HOST_ERR_INVALID_INPUT, HOST_STRING_MAX_BYTES, bn_ctx,
+    bn_host_v1, host_table_has_slot,
 };
 use crate::host_slots::{
     SLOT_ALLOWS, SLOT_ARC_REGISTER, SLOT_ARC_RELEASE, SLOT_ARC_RESOLVE, SLOT_ARC_RETAIN,
-    SLOT_COPY_AT_END, SLOT_FFI_PATH, SLOT_PROGRAM_DIRECTORY, SLOT_SOCKET_RELEASE,
-    SLOT_STRING_BYTES, SLOT_STRING_NEW, SLOT_STRING_RELEASE,
+    SLOT_BORROWED_REGION_ID, SLOT_COPY_AT_END, SLOT_FFI_PATH, SLOT_PROGRAM_DIRECTORY,
+    SLOT_SOCKET_RELEASE, SLOT_STRING_BYTES, SLOT_STRING_NEW, SLOT_STRING_RELEASE,
 };
 pub use crate::report::{clear_report, record_error, record_forwarded_error, record_stop};
 
@@ -348,6 +348,18 @@ pub fn retain_arc_handle(ctx: &bn_ctx, handle: u64) -> bool {
         return false;
     };
     arc_retain(view.host_context, handle) == BN_OK
+}
+
+/// Gets a borrowed region's identity without extending its lifetime.
+#[allow(unsafe_code, reason = "reads one validated, optional host slot")]
+#[must_use]
+pub fn borrowed_region_id(ctx: &bn_ctx, parameter: u32) -> Option<u64> {
+    let view = host_view(ctx, SLOT_BORROWED_REGION_ID)?;
+    // SAFETY: `host_view` validated the table through `SLOT_BORROWED_REGION_ID`.
+    let lookup: BnBorrowedRegionId =
+        unsafe { read_host_slot(view.host, offset_of!(bn_host_v1, borrowed_region_id)) }?;
+    let id = lookup(view.host_context, parameter);
+    (id != 0).then_some(id)
 }
 
 /// Releases an ARC handle registered via [`register_arc_payload`] on cleanup
@@ -812,7 +824,7 @@ mod tests {
     }
 
     #[test]
-    fn host_allows_treats_bn_ok_as_granted_and_nonzero_or_null_as_denied() {
+    fn optional_host_slots_fail_closed_when_null_or_truncated() {
         let mut raw = std::mem::MaybeUninit::<bn_host_v1>::zeroed();
         let host_ptr = raw.as_mut_ptr();
         let header_ptr = host_ptr.cast::<u32>();
@@ -832,6 +844,19 @@ mod tests {
             report: ptr::null_mut(),
         };
         assert!(!host_allows(&ctx, c"FileSystem"));
+        assert_eq!(borrowed_region_id(&ctx, 0), None);
+
+        extern "C" fn first_region(_host: *mut c_void, parameter: u32) -> u64 {
+            u64::from(parameter == 0)
+        }
+        // SAFETY: the slot is aligned and writable inside `raw`.
+        unsafe { (&raw mut (*host_ptr).borrowed_region_id).write(first_region) };
+        assert_eq!(borrowed_region_id(&ctx, 0), Some(1));
+        assert_eq!(borrowed_region_id(&ctx, 1), None);
+        let old_size = u32::try_from(offset_of!(bn_host_v1, borrowed_region_id)).unwrap_or(0);
+        // SAFETY: `size_ptr` still points to the aligned size field inside `raw`.
+        unsafe { size_ptr.write(old_size) };
+        assert_eq!(borrowed_region_id(&ctx, 0), None);
 
         // SAFETY: `allows` is a valid field offset of `bn_host_v1`.
         let allows_slot = unsafe { &raw mut (*host_ptr).allows };

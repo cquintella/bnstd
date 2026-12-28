@@ -319,6 +319,10 @@ extern "C" fn stub_socket_place(_: *mut c_void) -> i32 {
     HOST_ERR_INVALID_INPUT
 }
 
+extern "C" fn stub_borrowed_region(_: *mut c_void, _: u32) -> u64 {
+    0
+}
+
 fn minimal_host_table() -> bn_host_v1 {
     bn_host_v1 {
         abi_version: ABI_VERSION,
@@ -351,6 +355,7 @@ fn minimal_host_table() -> bn_host_v1 {
         program_directory: stub_program_directory,
         socket_reserve: stub_socket_place,
         socket_release: stub_socket_place,
+        borrowed_region_id: stub_borrowed_region,
     }
 }
 
@@ -609,6 +614,7 @@ fn abi_types_layout_matches_bn_abi_exactly() {
         file_create_private,
         file_discard,
         path_authorize,
+        borrowed_region_id,
     });
 }
 

@@ -91,6 +91,12 @@ Each array class provides:
 * `ReadFrom(h AS C.Handle) AS VOID OR Error`: Copies `LEN(region)` elements from pointer `h` into the Basic Next region.
 * `WriteTo(h AS C.Handle) AS VOID OR Error`: Copies `LEN(region)` elements from the Basic Next region into memory at pointer `h`.
 
+An array borrows its region while that region is live. After the region is
+released, `ReadFrom`, `WriteTo`, and `C.Call` using the array return
+`Error` with code `1` (`INVALID_ARGUMENT`). `C.Call` refuses the argument
+before calling C. The rule applies in `bni`, static `bnc`, and dynamic `bnc`
+(BDFL decision, 2026-12-25).
+
 ### 1.6 Argument List & Invocation
 
 * `C.Args`:
@@ -129,7 +135,7 @@ When a call or operation cannot proceed, `Error.Code` carries one of the followi
 
 | Error Constant | Value | Raised by | Condition |
 | --- | ---: | --- | --- |
-| `C.INVALID_ARGUMENT` | 1 | `Call` | `library` or `symbol` is empty or contains NUL. |
+| `C.INVALID_ARGUMENT` | 1 | `Call`, `ReadFrom`, `WriteTo` | `library` or `symbol` is empty or contains NUL, or an array's region was released. |
 | `C.LIBRARY_NOT_FOUND` | 2 | `Call` | Library file could not be located in any search path. |
 | `C.LIBRARY_LOAD_FAILED` | 3 | `Call` | Dynamic loader failed to load library (incompatible architecture, missing dependencies). OS message in `Cause`. |
 | `C.SYMBOL_NOT_FOUND` | 4 | `Call` | Symbol is not exported by the target library. |

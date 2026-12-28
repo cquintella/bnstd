@@ -93,6 +93,12 @@ EXPORT void test_double_array_scale(double *arr, int32_t len, double factor) {
     }
 }
 
+EXPORT int32_t test_count_array_calls(const double *unused) {
+    static int32_t calls = 0;
+    (void)unused;
+    return ++calls;
+}
+
 EXPORT void *test_alloc_bytes(size_t size) {
     return malloc(size);
 }

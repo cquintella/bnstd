@@ -125,6 +125,9 @@ pub type BnSocketReserve = extern "C" fn(*mut c_void) -> i32;
 /// `socket_release`: gives back a place `socket_reserve` took.
 pub type BnSocketRelease = extern "C" fn(*mut c_void) -> i32;
 
+/// ARC identity of a borrowed region at a binding parameter index, or zero.
+pub type BnBorrowedRegionId = extern "C" fn(*mut c_void, u32) -> u64;
+
 #[allow(non_camel_case_types, reason = "C ABI struct name")]
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -159,6 +162,7 @@ pub struct bn_host_v1 {
     pub program_directory: BnProgramDirectory,
     pub socket_reserve: BnSocketReserve,
     pub socket_release: BnSocketRelease,
+    pub borrowed_region_id: BnBorrowedRegionId,
 }
 
 #[allow(non_camel_case_types, reason = "C ABI struct name")]
