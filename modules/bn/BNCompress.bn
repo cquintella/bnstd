@@ -21,9 +21,13 @@ EXPORT CONST INTERNAL_ERROR AS INTEGER = 8
 
 EXPORT CLASS Bytes EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
     PUBLIC FUNCTION Length() AS INTEGER
+    END FUNCTION
     PUBLIC FUNCTION ToHex() AS STRING
+    END FUNCTION
     PUBLIC FUNCTION ToText() AS STRING OR Error
+    END FUNCTION
 END CLASS
 
 // Module-private host ARC handle holding the streaming ZIP state.
@@ -31,28 +35,45 @@ END CLASS
 // release, flushing the central directory and freeing the host file handle.
 CLASS RawZip EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
 END CLASS
 
 FUNCTION NativeZipCreate(path AS STRING) AS RawZip OR Error
+END FUNCTION
 FUNCTION NativeZipOpen(path AS STRING) AS RawZip OR Error
+END FUNCTION
 FUNCTION NativeZipAddFile(raw AS RawZip, entryName AS STRING, diskPath AS STRING) AS VOID OR Error
+END FUNCTION
 FUNCTION NativeZipAddText(raw AS RawZip, entryName AS STRING, content AS STRING) AS VOID OR Error
+END FUNCTION
 FUNCTION NativeZipAddStoredText(raw AS RawZip, entryName AS STRING, content AS STRING) AS VOID OR Error
+END FUNCTION
 FUNCTION NativeZipAddBytes(raw AS RawZip, entryName AS STRING, data AS Bytes) AS VOID OR Error
+END FUNCTION
 FUNCTION NativeZipAddStoredBytes(raw AS RawZip, entryName AS STRING, data AS Bytes) AS VOID OR Error
+END FUNCTION
 FUNCTION NativeZipExtractAll(raw AS RawZip, destinationDir AS STRING) AS VOID OR Error
+END FUNCTION
 FUNCTION NativeZipExtractFile(raw AS RawZip, entryName AS STRING, diskPath AS STRING) AS VOID OR Error
+END FUNCTION
 FUNCTION NativeZipExtractText(raw AS RawZip, entryName AS STRING) AS STRING OR Error
+END FUNCTION
 FUNCTION NativeZipExtractBytes(raw AS RawZip, entryName AS STRING) AS Bytes OR Error
+END FUNCTION
 FUNCTION NativeZipEntryCount(raw AS RawZip) AS INTEGER
+END FUNCTION
 FUNCTION NativeZipEntryName(raw AS RawZip, index AS INTEGER) AS STRING OR Error
+END FUNCTION
 FUNCTION NativeZipClose(raw AS RawZip) AS VOID OR Error
+END FUNCTION
 FUNCTION NativeZipCloseQuiet(raw AS RawZip) AS VOID
+END FUNCTION
 
 EXPORT CLASS ZipArchive
     PRIVATE raw AS RawZip OR NULL = NULL
 
     PUBLIC FUNCTION CONSTRUCTOR()
+        RETURN
     END FUNCTION
 
     PUBLIC FUNCTION DESTRUCTOR()
@@ -145,12 +166,22 @@ EXPORT CLASS ZipArchive
 END CLASS
 
 EXPORT FUNCTION FromText(text AS STRING) AS Bytes
+END FUNCTION
 EXPORT FUNCTION FromHex(hex AS STRING) AS Bytes OR Error
+END FUNCTION
 EXPORT FUNCTION Deflate(data AS Bytes) AS Bytes OR Error
+END FUNCTION
 EXPORT FUNCTION Inflate(data AS Bytes) AS Bytes OR Error
+END FUNCTION
 EXPORT FUNCTION Gzip(data AS Bytes) AS Bytes OR Error
+END FUNCTION
 EXPORT FUNCTION Gunzip(data AS Bytes) AS Bytes OR Error
+END FUNCTION
 EXPORT FUNCTION DeflateText(text AS STRING) AS Bytes OR Error
+END FUNCTION
 EXPORT FUNCTION InflateText(data AS Bytes) AS STRING OR Error
+END FUNCTION
 EXPORT FUNCTION GzipText(text AS STRING) AS Bytes OR Error
+END FUNCTION
 EXPORT FUNCTION GunzipText(data AS Bytes) AS STRING OR Error
+END FUNCTION

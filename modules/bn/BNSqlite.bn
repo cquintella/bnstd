@@ -38,8 +38,10 @@ CONST KIND_BOOLEAN AS INTEGER = 6
 
 EXPORT CLASS Connection EXTENDS HOST.NativeHandle IMPLEMENTS Data.TableStore
     PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
 
     PUBLIC FUNCTION Exec(sql AS STRING) AS VOID OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION Query(sql AS STRING) AS Data.DataFrame OR Error
         LET rows AS Rows OR Error = NativeQuery(SELF, sql)
@@ -86,40 +88,55 @@ EXPORT CLASS Connection EXTENDS HOST.NativeHandle IMPLEMENTS Data.TableStore
     END FUNCTION
 
     PUBLIC FUNCTION Prepare(sql AS STRING) AS Statement OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION Begin() AS VOID OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION Commit() AS VOID OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION Rollback() AS VOID OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION Changes() AS INT64
+    END FUNCTION
 
     PUBLIC FUNCTION LastInsertRowId() AS INT64
+    END FUNCTION
 
     PUBLIC FUNCTION Close() AS VOID OR Error
+    END FUNCTION
 END CLASS
 
 EXPORT CLASS Statement EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
 
     PUBLIC FUNCTION BindInteger(position AS INTEGER, value AS INTEGER) AS VOID OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION BindInt64(position AS INTEGER, value AS INT64) AS VOID OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION BindFloat(position AS INTEGER, value AS FLOAT) AS VOID OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION BindString(position AS INTEGER, value AS STRING) AS VOID OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION BindBoolean(position AS INTEGER, value AS BOOLEAN) AS VOID OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION BindNull(position AS INTEGER) AS VOID OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION BindVector(position AS INTEGER, value AS FLOAT[]) AS VOID OR Error
         RETURN NativeBindVector(SELF, position AS INT64, value)
     END FUNCTION
 
     PUBLIC FUNCTION Exec() AS VOID OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION Query() AS Data.DataFrame OR Error
         LET rows AS Rows OR Error = NativeStatementQuery(SELF)
@@ -130,37 +147,52 @@ EXPORT CLASS Statement EXTENDS HOST.NativeHandle
     END FUNCTION
 
     PUBLIC FUNCTION Reset() AS VOID OR Error
+    END FUNCTION
 END CLASS
 
 // The rows of one query, typed and checked by the provider; read only by
 // Frame below.
 CLASS Rows EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
 
     PUBLIC FUNCTION RowCount() AS INTEGER
+    END FUNCTION
 
     PUBLIC FUNCTION ColumnCount() AS INTEGER
+    END FUNCTION
 
     PUBLIC FUNCTION ColumnName(column AS INTEGER) AS STRING
+    END FUNCTION
 
     PUBLIC FUNCTION ColumnKind(column AS INTEGER) AS INTEGER
+    END FUNCTION
 
     PUBLIC FUNCTION IsNull(row AS INTEGER, column AS INTEGER) AS BOOLEAN
+    END FUNCTION
 
     PUBLIC FUNCTION Int64At(row AS INTEGER, column AS INTEGER) AS INT64
+    END FUNCTION
 
     PUBLIC FUNCTION FloatAt(row AS INTEGER, column AS INTEGER) AS FLOAT
+    END FUNCTION
 
     PUBLIC FUNCTION StringAt(row AS INTEGER, column AS INTEGER) AS STRING
+    END FUNCTION
 
     PUBLIC FUNCTION VectorSize(column AS INTEGER) AS INTEGER
+    END FUNCTION
 
     PUBLIC FUNCTION VectorAt(row AS INTEGER, column AS INTEGER, component AS INTEGER) AS FLOAT
+    END FUNCTION
 END CLASS
 
 FUNCTION NativeQuery(connection AS Connection, sql AS STRING) AS Rows OR Error
+END FUNCTION
 FUNCTION NativeStatementQuery(statement AS Statement) AS Rows OR Error
+END FUNCTION
 FUNCTION NativeBindVector(statement AS Statement, position AS INT64, value AS FLOAT[]) AS VOID OR Error
+END FUNCTION
 
 // The DataFrame of `rows`: one column per result column, NULL cells as NA.
 FUNCTION Frame(rows AS Rows) AS Data.DataFrame OR Error
@@ -256,25 +288,38 @@ FUNCTION AddColumn(table AS Data.DataFrame, rows AS Rows, column AS INTEGER, cou
 END FUNCTION
 
 EXPORT FUNCTION Open(path AS STRING) AS Connection OR Error
+END FUNCTION
 
 EXPORT FUNCTION OpenReadOnly(path AS STRING) AS Connection OR Error
+END FUNCTION
 
 EXPORT FUNCTION OpenExisting(path AS STRING) AS Connection OR Error
+END FUNCTION
 
 // Stage a frame through BNData, then commit it in one native operation.
 CLASS TableWrite EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
     PUBLIC FUNCTION Column(name AS STRING, kind AS STRING, size AS INT64) AS VOID OR Error
+    END FUNCTION
     PUBLIC FUNCTION NullCell() AS VOID OR Error
+    END FUNCTION
     PUBLIC FUNCTION IntegerCell(value AS INT64) AS VOID OR Error
+    END FUNCTION
     PUBLIC FUNCTION FloatCell(value AS FLOAT) AS VOID OR Error
+    END FUNCTION
     PUBLIC FUNCTION TextCell(value AS STRING) AS VOID OR Error
+    END FUNCTION
 END CLASS
 
 FUNCTION NativeVectorCell(plan AS TableWrite, vector AS FLOAT[]) AS VOID OR Error
+END FUNCTION
 FUNCTION NativeSaveTable(connection AS Connection, plan AS TableWrite, name AS STRING) AS VOID OR Error
+END FUNCTION
 FUNCTION NativeAppendTable(connection AS Connection, plan AS TableWrite, name AS STRING) AS VOID OR Error
+END FUNCTION
 FUNCTION NativeLoadTable(connection AS Connection, name AS STRING) AS Rows OR Error
+END FUNCTION
 
 FUNCTION StageTable(table AS Data.DataFrame) AS TableWrite OR Error
     LET snapshot AS Data.DataFrame OR Error = table.Slice(0, table.RowCount(), 0, table.ColumnCount())
@@ -370,7 +415,10 @@ END FUNCTION
 
 CLASS Search EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
 END CLASS
 
 FUNCTION NativeSearch(name AS STRING, column AS STRING, model AS STRING, limit AS INT64) AS Search OR Error
+END FUNCTION
 FUNCTION NativeNearest(connection AS Connection, search AS Search, query AS FLOAT[]) AS Rows OR Error
+END FUNCTION

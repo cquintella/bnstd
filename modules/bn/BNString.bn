@@ -12,6 +12,7 @@
 //   LET n AS INTEGER OR INT64 OR FLOAT OR NA = S.ToNumber("10.0")
 
 FUNCTION NativeToNumber(text AS STRING, whole AS POINTER TO INT64[]) AS FLOAT OR NA
+END FUNCTION
 
 // The number of one native read: `real` is a FLOAT, or NA when the text is a
 // whole number, whose kind (1 INTEGER, 2 INT64) and value are in `whole`, or no
@@ -37,10 +38,13 @@ END FUNCTION
 
 // Unicode default case mapping of a primary STRING (not locale-tailored).
 EXPORT FUNCTION ToLower(text AS STRING) AS STRING
+END FUNCTION
 EXPORT FUNCTION ToUpper(text AS STRING) AS STRING
+END FUNCTION
 
 EXPORT CLASS Tokenizer EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR(text AS STRING, sep AS STRING)
+    END FUNCTION
 
     // Empty sep -> NULL (fail-closed).
     PUBLIC STATIC FUNCTION New(text AS STRING, sep AS STRING) AS Tokenizer OR NULL
@@ -51,9 +55,12 @@ EXPORT CLASS Tokenizer EXTENDS HOST.NativeHandle
     END FUNCTION
 
     PUBLIC FUNCTION Reset() AS VOID
+    END FUNCTION
 
     PRIVATE FUNCTION NativeHasNext() AS BOOLEAN
+    END FUNCTION
     PRIVATE FUNCTION NativeNext() AS STRING
+    END FUNCTION
 
     // The end is tested first, so a failure of NativeNext is never EOF.
     PUBLIC FUNCTION Next() AS STRING OR EOF
@@ -68,6 +75,7 @@ END CLASS
 // word when there is one.
 EXPORT CLASS Chunker EXTENDS HOST.NativeHandle
     PRIVATE FUNCTION CONSTRUCTOR(text AS STRING, size AS INTEGER, overlap AS INTEGER)
+    END FUNCTION
 
     // Sizes that give no piece, or never pass the overlap -> NULL.
     PUBLIC STATIC FUNCTION New(text AS STRING, size AS INTEGER, overlap AS INTEGER) AS Chunker OR NULL
@@ -78,7 +86,9 @@ EXPORT CLASS Chunker EXTENDS HOST.NativeHandle
     END FUNCTION
 
     PRIVATE FUNCTION NativeHasNext() AS BOOLEAN
+    END FUNCTION
     PRIVATE FUNCTION NativeNext() AS STRING
+    END FUNCTION
 
     // The end is tested first, so a failure of NativeNext is never EOF.
     PUBLIC FUNCTION Next() AS STRING OR EOF
@@ -90,17 +100,25 @@ EXPORT CLASS Chunker EXTENDS HOST.NativeHandle
 
     // First character of the last piece; 0 before the first Next.
     PUBLIC FUNCTION Position() AS INTEGER
+    END FUNCTION
 END CLASS
 
 EXPORT CLASS String EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR(s AS STRING)
+    END FUNCTION
     PUBLIC FUNCTION Len() AS INTEGER
+    END FUNCTION
     PUBLIC FUNCTION Length() AS INTEGER
+    END FUNCTION
     PUBLIC FUNCTION IsEmpty() AS BOOLEAN
+    END FUNCTION
     PUBLIC FUNCTION ToLower() AS String
+    END FUNCTION
     PUBLIC FUNCTION ToUpper() AS String
+    END FUNCTION
 
     PRIVATE FUNCTION NativeCharAt(i AS INTEGER) AS STRING
+    END FUNCTION
 
     // One Unicode scalar at i as STRING length 1.
     PUBLIC FUNCTION CharAt(i AS INTEGER) AS STRING
@@ -112,9 +130,12 @@ EXPORT CLASS String EXTENDS HOST.NativeHandle
     END FUNCTION
 
     PUBLIC FUNCTION Concat(other AS STRING) AS String
+    END FUNCTION
     PUBLIC FUNCTION Contains(needle AS STRING) AS BOOLEAN
+    END FUNCTION
 
     PRIVATE FUNCTION NativeIndexOf(needle AS STRING) AS INTEGER
+    END FUNCTION
 
     PUBLIC FUNCTION IndexOf(needle AS STRING) AS INTEGER OR NA
         LET idx AS INTEGER = SELF.NativeIndexOf(needle)
@@ -125,8 +146,10 @@ EXPORT CLASS String EXTENDS HOST.NativeHandle
     END FUNCTION
 
     PUBLIC FUNCTION Trim() AS String
+    END FUNCTION
 
     PRIVATE FUNCTION NativeTokenizer(sep AS STRING) AS Tokenizer
+    END FUNCTION
 
     // Tokenizer belongs to String (zero-copy over the shared underlying buffer).
     PUBLIC FUNCTION Tokenizer(sep AS STRING) AS Tokenizer OR NULL
@@ -137,6 +160,7 @@ EXPORT CLASS String EXTENDS HOST.NativeHandle
     END FUNCTION
 
     PRIVATE FUNCTION NativeToNumber(whole AS POINTER TO INT64[]) AS FLOAT OR NA
+    END FUNCTION
 
     PUBLIC FUNCTION ToNumber() AS INTEGER OR INT64 OR FLOAT OR NA
         LET whole AS POINTER TO INT64[] = NEW INT64[2]
@@ -144,4 +168,5 @@ EXPORT CLASS String EXTENDS HOST.NativeHandle
     END FUNCTION
 
     PUBLIC FUNCTION ToString() AS STRING
+    END FUNCTION
 END CLASS

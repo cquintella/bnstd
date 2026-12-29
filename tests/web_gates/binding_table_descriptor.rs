@@ -552,7 +552,7 @@ fn binding_table_a_planted_declaration_fails() {
     let mut sources = repository_sources(MODULE, DESCRIPTOR, LIBRARY, ARCHIVE, Some(SURFACE_ALLOW));
     sources.module = sources.module.replacen(
         "EXPORT CLASS Response EXTENDS HOST.NativeHandle\n",
-        "EXPORT CLASS Response EXTENDS HOST.NativeHandle\n    PUBLIC FUNCTION Planted() AS INTEGER\n",
+        "EXPORT CLASS Response EXTENDS HOST.NativeHandle\n    PUBLIC FUNCTION Planted() AS INTEGER\n    END FUNCTION\n",
         1,
     );
     let found = problems(&sources);
