@@ -41,7 +41,7 @@ FUNCTION Start() AS VOID
     IF queue IS Dispatch.Queue THEN
         LET ticket AS Dispatch.Ticket OR Error = queue.Async(Work, 21)
         IF ticket IS Dispatch.Ticket THEN
-            LET twice AS INTEGER OR Error = AWAIT ticket(60000)
+            LET twice AS INTEGER OR Error = AWAIT(ticket, 60000)
             PRINT twice
         END IF
     END IF
@@ -156,7 +156,7 @@ fn a_call_to_a_library_that_has_not_ended_shows_where() {
     let source = QUEUE
         .replace("    RETURN n * 2\n", "    WHILE TRUE\n    END WHILE\n    RETURN n\n")
         .replace(
-            "            LET twice AS INTEGER OR Error = AWAIT ticket(60000)\n            PRINT twice\n",
+            "            LET twice AS INTEGER OR Error = AWAIT(ticket, 60000)\n            PRINT twice\n",
             "            LET ended AS VOID OR Error = ticket.Wait(60000)\n",
         );
     let (mut client, _adapter, _directory) = launched(&source, &[]);

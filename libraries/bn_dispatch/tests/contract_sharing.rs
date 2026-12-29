@@ -35,8 +35,8 @@ END FUNCTION",
     Counter.count = 10
     LET first AS Dispatch.Ticket = Sent(queue.Async(Add))
     LET second AS Dispatch.Ticket = Sent(queue.Async(Add))
-    LET a AS INTEGER OR Error = AWAIT first(20000)
-    LET b AS INTEGER OR Error = AWAIT second(20000)
+    LET a AS INTEGER OR Error = AWAIT(first, 20000)
+    LET b AS INTEGER OR Error = AWAIT(second, 20000)
     PRINT a, b, Counter.count
     LET group AS Dispatch.Group = NewGroup()
     LET barrier AS Dispatch.Barrier = Parties(2)
@@ -46,7 +46,7 @@ END FUNCTION",
     mutex.Lock(1)
     LET user AS Dispatch.Ticket = Sent(queue.Async(Use, queue, first, group, barrier, semaphore, mutex))
     PRINT barrier.Wait(20000) IS Error
-    LET used AS INTEGER OR Error = AWAIT user(30000)
+    LET used AS INTEGER OR Error = AWAIT(user, 30000)
     PRINT used, Code(group.Wait(1)), Code(semaphore.Acquire(1)), Code(mutex.Unlock())",
         "1 1 10\nFALSE\n2 0 0 0\n",
     );
@@ -127,7 +127,7 @@ fn a_ticket_works_in_a_task_and_close_in_any_copy_closes_it() {
         "contract-sharing-ticket",
         "FUNCTION Follow(ticket AS Dispatch.Ticket) AS INTEGER OR Error
     LET waited AS INTEGER = Code(ticket.Wait(20000))
-    LET result AS INTEGER OR Error = AWAIT ticket(20000)
+    LET result AS INTEGER OR Error = AWAIT(ticket, 20000)
     IF result IS Error THEN
         RETURN result
     END IF
@@ -149,7 +149,7 @@ END FUNCTION",
     LET helper AS Dispatch.Queue = Made(Dispatch.Queue.Serial())
     LET done AS Dispatch.Ticket = Sent(queue.Async(Number, 8))
     LET follower AS Dispatch.Ticket = Sent(helper.Async(Follow, done))
-    LET followed AS INTEGER OR Error = AWAIT follower(20000)
+    LET followed AS INTEGER OR Error = AWAIT(follower, 20000)
     PRINT followed
     LET started AS Dispatch.Semaphore = Closed()
     LET gate AS Dispatch.Semaphore = Closed()
@@ -157,7 +157,7 @@ END FUNCTION",
     LET pending AS Dispatch.Ticket = Sent(queue.Async(Number, 1))
     started.Acquire(20000)
     LET dropper AS Dispatch.Ticket = Sent(helper.Async(Drop, pending))
-    LET dropped AS INTEGER OR Error = AWAIT dropper(20000)
+    LET dropped AS INTEGER OR Error = AWAIT(dropper, 20000)
     PRINT dropped, pending.Status(), Code(pending.Wait(20000))
     gate.Release()",
         "8\n1 4 3\n",
@@ -207,9 +207,9 @@ fn the_end_of_a_queue_task_unlocks_its_mutex() {
 fn the_end_of_a_core_task_unlocks_its_mutex() {
     end_with_a_mutex(
         "contract-mutex-end-core",
-        "LET task AS Task OR Error = ASYNC LockAndEnd(mutex, ending)
+        "LET task AS Task OR Error = ASYNC(LockAndEnd, mutex, ending)
         IF task IS Task THEN
-            LET result AS INTEGER OR Error = AWAIT task(20000)
+            LET result AS INTEGER OR Error = AWAIT(task, 20000)
             IF ending = 1 AND result IS Error THEN
                 PRINT \"failed\", result.Code
             END IF
@@ -235,12 +235,12 @@ END FUNCTION",
         "    LET queue AS Dispatch.Queue = Made(Dispatch.Queue.Serial())
     LET mutex AS Dispatch.Mutex = NewMutex()
     LET locker AS Dispatch.Ticket = Sent(queue.Async(Lock, mutex))
-    LET locked AS INTEGER OR Error = AWAIT locker(20000)
+    LET locked AS INTEGER OR Error = AWAIT(locker, 20000)
     LET next AS Dispatch.Ticket = Sent(queue.Async(Unlock, mutex))
-    LET unlocked AS INTEGER OR Error = AWAIT next(20000)
+    LET unlocked AS INTEGER OR Error = AWAIT(next, 20000)
     PRINT locked, unlocked, Code(mutex.Lock(1))
     LET other AS Dispatch.Ticket = Sent(queue.Async(Unlock, mutex))
-    LET refused AS INTEGER OR Error = AWAIT other(20000)
+    LET refused AS INTEGER OR Error = AWAIT(other, 20000)
     PRINT refused, Code(mutex.Unlock())",
         "0 7 0\n7 0\n",
     );
@@ -291,7 +291,7 @@ END FUNCTION",
     queue.Join(20000)
     PRINT Code(group.Wait(5)), Code(semaphore.Acquire(5))
     LET other AS Dispatch.Ticket = Sent(queue.Async(Leave, group, semaphore))
-    LET result AS INTEGER OR Error = AWAIT other(20000)
+    LET result AS INTEGER OR Error = AWAIT(other, 20000)
     PRINT result, Code(group.Wait(5)), Code(semaphore.Acquire(5))",
         "2 2\n0 0 0\n",
     );

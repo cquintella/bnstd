@@ -36,11 +36,11 @@ END FUNCTION",
     LET c AS Dispatch.Ticket = Sent(queue.Async(Text))
     LET d AS Dispatch.Ticket = Sent(queue.Async(Truth))
     LET e AS Dispatch.Ticket = Sent(queue.Async(Nothing))
-    LET ra AS INTEGER OR Error = AWAIT a(20000)
-    LET rb AS FLOAT OR Error = AWAIT b(20000)
-    LET rc AS STRING OR Error = AWAIT c(20000)
-    LET rd AS BOOLEAN OR Error = AWAIT d(20000)
-    LET re AS VOID OR Error = AWAIT e(20000)
+    LET ra AS INTEGER OR Error = AWAIT(a, 20000)
+    LET rb AS FLOAT OR Error = AWAIT(b, 20000)
+    LET rc AS STRING OR Error = AWAIT(c, 20000)
+    LET rd AS BOOLEAN OR Error = AWAIT(d, 20000)
+    LET re AS VOID OR Error = AWAIT(e, 20000)
     PRINT ra, rb, rc, rd, Code(re)",
         "-2147483648 1.5 text é TRUE 0\n",
     );
@@ -76,16 +76,16 @@ END FUNCTION",
     LET c AS Dispatch.Ticket = Sent(queue.Async(Text, 7))
     LET d AS Dispatch.Ticket = Sent(queue.Async(Truth))
     LET e AS Dispatch.Ticket = Sent(queue.Async(Nothing))
-    LET f AS Dispatch.Ticket = Sent(ASYNC queue Whole(3))
-    LET g AS Dispatch.Ticket = Sent(ASYNC queue Text(8))
-    LET ra AS INTEGER OR Error = AWAIT a(20000)
-    LET rb AS FLOAT OR Error = AWAIT b(20000)
-    LET rc AS STRING OR Error = AWAIT c(20000)
-    LET rd AS BOOLEAN OR Error = AWAIT d(20000)
-    LET re AS VOID OR Error = AWAIT e(20000)
-    LET rf AS INTEGER OR Error = AWAIT f(20000)
-    LET rg AS STRING OR Error = AWAIT g(20000)
-    LET again AS STRING OR Error = AWAIT c(20000)
+    LET f AS Dispatch.Ticket = Sent(queue.Async(Whole, 3))
+    LET g AS Dispatch.Ticket = Sent(queue.Async(Text, 8))
+    LET ra AS INTEGER OR Error = AWAIT(a, 20000)
+    LET rb AS FLOAT OR Error = AWAIT(b, 20000)
+    LET rc AS STRING OR Error = AWAIT(c, 20000)
+    LET rd AS BOOLEAN OR Error = AWAIT(d, 20000)
+    LET re AS VOID OR Error = AWAIT(e, 20000)
+    LET rf AS INTEGER OR Error = AWAIT(f, 20000)
+    LET rg AS STRING OR Error = AWAIT(g, 20000)
+    LET again AS STRING OR Error = AWAIT(c, 20000)
     PRINT ra, rb, rc, rd, Code(re), rf, rg, again",
         "-2147483648 -1.5 text é 7 TRUE 0 3 text é 8 text é 7\n",
     );
@@ -105,24 +105,24 @@ fn a_string_result_is_replayed_by_every_await_in_any_copy() {
 END FUNCTION
 
 FUNCTION Again(ticket AS Dispatch.Ticket) AS STRING OR Error
-    LET result AS STRING OR Error = AWAIT ticket(20000)
+    LET result AS STRING OR Error = AWAIT(ticket, 20000)
     RETURN result
 END FUNCTION",
         "    LET queue AS Dispatch.Queue = Made(Dispatch.Queue.Serial())
     LET ticket AS Dispatch.Ticket = Sent(queue.Async(Text, 4))
     FOR n AS INTEGER = 1 TO 3
-        LET result AS STRING OR Error = AWAIT ticket(20000)
+        LET result AS STRING OR Error = AWAIT(ticket, 20000)
         IF result IS STRING THEN
             PRINT n, result
         END IF
     END FOR
     LET other AS Dispatch.Ticket = Sent(queue.Async(Again, ticket))
-    LET copied AS STRING OR Error = AWAIT other(20000)
+    LET copied AS STRING OR Error = AWAIT(other, 20000)
     IF copied IS STRING THEN
         PRINT \"task\", copied
     END IF
     ticket.Close()
-    LET closed AS STRING OR Error = AWAIT ticket(20000)
+    LET closed AS STRING OR Error = AWAIT(ticket, 20000)
     IF closed IS Error THEN
         PRINT closed.Code
     END IF",
@@ -141,11 +141,11 @@ fn a_scalar_result_is_replayed_and_a_timeout_does_not_kill_the_task() {
     LET gate AS Dispatch.Semaphore = Closed()
     LET ticket AS Dispatch.Ticket = Sent(queue.Async(Hold, started, gate))
     started.Acquire(20000)
-    LET early AS INTEGER OR Error = AWAIT ticket(5)
+    LET early AS INTEGER OR Error = AWAIT(ticket, 5)
     PRINT early IS Error, ticket.Status()
     gate.Release()
-    LET first AS INTEGER OR Error = AWAIT ticket(20000)
-    LET second AS INTEGER OR Error = AWAIT ticket(20000)
+    LET first AS INTEGER OR Error = AWAIT(ticket, 20000)
+    LET second AS INTEGER OR Error = AWAIT(ticket, 20000)
     PRINT first, second",
         "TRUE 1\n11 11\n",
     );
@@ -157,7 +157,7 @@ fn a_failed_await_has_the_domain_core_task() {
     holds(
         "contract-await-domain",
         "FUNCTION Show(ticket AS Dispatch.Ticket, timeoutMs AS INTEGER) AS VOID
-    LET result AS INTEGER OR Error = AWAIT ticket(timeoutMs)
+    LET result AS INTEGER OR Error = AWAIT(ticket, timeoutMs)
     IF result IS Error THEN
         PRINT result.Domain, result.Code
     END IF
@@ -189,12 +189,12 @@ FUNCTION Large(a AS INT64, b AS UINT64, c AS FLOAT32, d AS FLOAT64, e AS STRING)
 END FUNCTION",
         "    LET queue AS Dispatch.Queue = Made(Dispatch.Queue.Serial())
     LET small AS Dispatch.Ticket = Sent(queue.Async(Small, TRUE, 255, -128, -32768, 65535, -2147483648, 4294967295))
-    LET a AS STRING OR Error = AWAIT small(20000)
+    LET a AS STRING OR Error = AWAIT(small, 20000)
     IF a IS STRING THEN
         PRINT a
     END IF
-    LET large AS Dispatch.Ticket = Sent(ASYNC queue Large(9223372036854775807, 18446744073709551615, 0.5, -2.25, \"é\"))
-    LET b AS STRING OR Error = AWAIT large(20000)
+    LET large AS Dispatch.Ticket = Sent(queue.Async(Large, 9223372036854775807, 18446744073709551615, 0.5, -2.25, \"é\"))
+    LET b AS STRING OR Error = AWAIT(large, 20000)
     IF b IS STRING THEN
         PRINT b
     END IF",
@@ -232,8 +232,8 @@ END FUNCTION",
     LET first AS Dispatch.Ticket = Send(queue, 1)
     LET second AS Dispatch.Ticket = Send(queue, 2)
     gate.Release()
-    LET a AS STRING OR Error = AWAIT first(20000)
-    LET b AS STRING OR Error = AWAIT second(20000)
+    LET a AS STRING OR Error = AWAIT(first, 20000)
+    LET b AS STRING OR Error = AWAIT(second, 20000)
     IF a IS STRING AND b IS STRING THEN
         PRINT a = \"<value 1\" + Nul() + \"é>\", b = \"<value 2\" + Nul() + \"é>\", LEN(a)
     END IF",
@@ -256,7 +256,7 @@ END FUNCTION",
     LET clock AS TIME = Time.Parse(\"15:30:00.000\")
     LET stamp AS TIMESTAMP = HOST.Clock.Now()
     LET ticket AS Dispatch.Ticket = Sent(queue.Async(When, day, clock, stamp))
-    LET result AS STRING OR Error = AWAIT ticket(20000)
+    LET result AS STRING OR Error = AWAIT(ticket, 20000)
     IF result IS STRING THEN
         PRINT result = Timestamp.Format(stamp)
     END IF",
@@ -279,9 +279,9 @@ FUNCTION Add(a AS INTEGER, b AS INTEGER) AS INTEGER OR Error
 END FUNCTION",
         "    LET queue AS Dispatch.Queue = Made(Dispatch.Queue.Serial())
     LET a AS Dispatch.Ticket = Sent(queue.Async(Add, Say(1), Say(2)))
-    LET b AS Dispatch.Ticket = Sent(ASYNC queue Add(Say(3), Say(4)))
-    LET ra AS INTEGER OR Error = AWAIT a(20000)
-    LET rb AS INTEGER OR Error = AWAIT b(20000)
+    LET b AS Dispatch.Ticket = Sent(queue.Async(Add, Say(3), Say(4)))
+    LET ra AS INTEGER OR Error = AWAIT(a, 20000)
+    LET rb AS INTEGER OR Error = AWAIT(b, 20000)
     PRINT ra, rb",
         "value 1\nvalue 2\nvalue 3\nvalue 4\n12 34\n",
     );
@@ -366,8 +366,8 @@ END FUNCTION"
 fn a_plain_worker_cannot_return_another_type_either() {
     let submissions = [
         "queue.Async(Other)",
-        "LET t AS Dispatch.Ticket OR Error = ASYNC queue Other()",
-        "LET t AS Task OR Error = ASYNC Other()",
+        "LET t AS Dispatch.Ticket OR Error = queue.Async(Other)",
+        "LET t AS Task OR Error = ASYNC(Other)",
     ];
     for result in [
         "DATE OR Error",
@@ -395,21 +395,21 @@ END FUNCTION"
     }
 }
 
-/// "`AWAIT handle(timeoutMs)` accepts either a core `Task` or a
+/// "`AWAIT(handle, timeoutMs)` accepts either a core `Task` or a
 /// `Dispatch.Ticket`", and gives `T OR Error` of a type of the scalar set.
 #[test]
 fn await_takes_no_other_handle_and_gives_no_other_type() {
     for body in [
         "    LET group AS Dispatch.Group = NewGroup()
-    LET done AS VOID OR Error = AWAIT group(5)",
+    LET done AS VOID OR Error = AWAIT(group, 5)",
         "    LET barrier AS Dispatch.Barrier = Parties(1)
-    LET done AS BOOLEAN OR Error = AWAIT barrier(5)",
+    LET done AS BOOLEAN OR Error = AWAIT(barrier, 5)",
         "    LET queue AS Dispatch.Queue = Made(Dispatch.Queue.Serial())
     LET ticket AS Dispatch.Ticket = Sent(queue.Async(Number, 1))
-    LET bare AS INTEGER = AWAIT ticket(5)",
+    LET bare AS INTEGER = AWAIT(ticket, 5)",
         "    LET queue AS Dispatch.Queue = Made(Dispatch.Queue.Serial())
     LET ticket AS Dispatch.Ticket = Sent(queue.Async(Number, 1))
-    LET day AS DATE OR Error = AWAIT ticket(5)",
+    LET day AS DATE OR Error = AWAIT(ticket, 5)",
     ] {
         assert_refused_before_running("contract-await-handle", &program("", body), "TYPE_MISMATCH");
     }
@@ -431,7 +431,7 @@ fn output_is_held_until_await() {
         "    LET queue AS Dispatch.Queue = Made(Dispatch.Queue.Serial())
     LET ticket AS Dispatch.Ticket = Sent(queue.Async(Say, \"task\"))
     PRINT \"waited\", Code(ticket.Wait(20000)), Code(queue.Join(20000)), ticket.Status()
-    LET result AS INTEGER OR Error = AWAIT ticket(20000)
+    LET result AS INTEGER OR Error = AWAIT(ticket, 20000)
     PRINT \"result\", result",
         "waited 0 0 2\ntask 1\ntask 2\nresult 0\n",
     );
@@ -448,10 +448,10 @@ fn output_of_a_core_task_is_held_until_await() {
     RETURN 0
 END FUNCTION",
         "    LET done AS Dispatch.Semaphore = Closed()
-    LET task AS Task OR Error = ASYNC Say(done)
+    LET task AS Task OR Error = ASYNC(Say, done)
     PRINT \"done\", Code(done.Acquire(20000)), Code(done.Release())
     IF task IS Task THEN
-        LET result AS INTEGER OR Error = AWAIT task(20000)
+        LET result AS INTEGER OR Error = AWAIT(task, 20000)
         PRINT \"result\", result
     END IF",
         "done 0 0\ntask\nresult 0\n",
@@ -496,7 +496,7 @@ END FUNCTION",
     END FOR
     LET queue AS Dispatch.Queue = Made(Dispatch.Queue.Serial())
     LET ticket AS Dispatch.Ticket = Sent(queue.Async(Say, line))
-    LET result AS INTEGER OR Error = AWAIT ticket(30000)
+    LET result AS INTEGER OR Error = AWAIT(ticket, 30000)
     IF result IS Error THEN
         PRINT result.Code
     END IF",
@@ -547,7 +547,7 @@ END FUNCTION",
         "    LET queue AS Dispatch.Queue = Made(Dispatch.Queue.Serial())
     FOR n AS INTEGER = 1 TO 2
         LET ticket AS Dispatch.Ticket = Sent(queue.Async(Fill))
-        LET fresh AS BOOLEAN OR Error = AWAIT ticket(20000)
+        LET fresh AS BOOLEAN OR Error = AWAIT(ticket, 20000)
         PRINT fresh
     END FOR",
         "TRUE\nTRUE\n",
@@ -577,23 +577,23 @@ END FUNCTION",
     LET text AS Dispatch.Ticket = Sent(queue.Async(Text))
     LET number AS Dispatch.Ticket = Sent(queue.Async(Number, 5))
     LET nothing AS Dispatch.Ticket = Sent(queue.Async(Nothing))
-    LET a AS INTEGER OR Error = AWAIT text(20000)
+    LET a AS INTEGER OR Error = AWAIT(text, 20000)
     IF a IS Error THEN
         Tell(a)
     END IF
-    LET b AS STRING OR Error = AWAIT number(20000)
-    LET c AS FLOAT OR Error = AWAIT number(20000)
-    LET d AS BOOLEAN OR Error = AWAIT nothing(20000)
-    LET e AS VOID OR Error = AWAIT number(20000)
+    LET b AS STRING OR Error = AWAIT(number, 20000)
+    LET c AS FLOAT OR Error = AWAIT(number, 20000)
+    LET d AS BOOLEAN OR Error = AWAIT(nothing, 20000)
+    LET e AS VOID OR Error = AWAIT(number, 20000)
     PRINT b IS Error, c IS Error, d IS Error, Code(e)
-    LET right AS STRING OR Error = AWAIT text(20000)
-    LET five AS INTEGER OR Error = AWAIT number(20000)
+    LET right AS STRING OR Error = AWAIT(text, 20000)
+    LET five AS INTEGER OR Error = AWAIT(number, 20000)
     PRINT right, five, text.Status()",
         "CORE.Task 1 AWAIT the task result does not match the expected AWAIT type\nthe task returned a value of another type, and it stays for an AWAIT of that type\nTRUE TRUE TRUE 1\nkept 5 2\n",
     );
 }
 
-/// Contract: `ticket.Wait(timeoutMs)`, `AWAIT ticket(timeoutMs)`
+/// Contract: `ticket.Wait(timeoutMs)`, `AWAIT(ticket, timeoutMs)`
 #[test]
 fn an_await_followed_by_as_names_the_result_of_its_ticket() {
     holds(
@@ -602,11 +602,11 @@ fn an_await_followed_by_as_names_the_result_of_its_ticket() {
     RETURN n * 2
 END FUNCTION",
         "    LET queue AS Dispatch.Queue = Made(Dispatch.Queue.Serial())
-    LET ticket AS Dispatch.Ticket OR Error = ASYNC queue Twice(21)
+    LET ticket AS Dispatch.Ticket OR Error = queue.Async(Twice, 21)
     IF ticket IS Error THEN
         STOP 1
     END IF
-    PRINT AWAIT ticket(20000) AS INTEGER, AWAIT ticket(20000) AS STRING IS Error",
+    PRINT AWAIT(ticket, 20000) AS INTEGER, AWAIT(ticket, 20000) AS STRING IS Error",
         "42 TRUE\n",
     );
 }

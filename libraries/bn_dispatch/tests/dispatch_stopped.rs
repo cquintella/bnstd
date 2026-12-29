@@ -39,7 +39,7 @@ FUNCTION Start() AS VOID
     IF q IS Dispatch.Queue THEN
         LET stopped AS Dispatch.Ticket OR Error = q.Async(StopTask, TRUE)
         IF stopped IS Dispatch.Ticket THEN
-            LET res AS INTEGER OR Error = AWAIT stopped(2000)
+            LET res AS INTEGER OR Error = AWAIT(stopped, 2000)
             IF res IS Error THEN
                 PRINT "stopped_code", res.Code = Dispatch.STOPPED, Dispatch.STOPPED
                 PRINT "msg", res.Message
@@ -51,7 +51,7 @@ FUNCTION Start() AS VOID
 
         LET ok AS Dispatch.Ticket OR Error = q.Async(OkTask, 21)
         IF ok IS Dispatch.Ticket THEN
-            LET res2 AS INTEGER OR Error = AWAIT ok(2000)
+            LET res2 AS INTEGER OR Error = AWAIT(ok, 2000)
             IF res2 IS INTEGER THEN
                 PRINT "after_stop", res2
             END IF

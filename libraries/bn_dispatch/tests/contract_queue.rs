@@ -131,7 +131,7 @@ fn every_timeout_is_1_through_60000() {
     holds(
         "contract-timeouts",
         "FUNCTION Await(ticket AS Dispatch.Ticket, timeoutMs AS INTEGER) AS INTEGER
-    LET result AS INTEGER OR Error = AWAIT ticket(timeoutMs)
+    LET result AS INTEGER OR Error = AWAIT(ticket, timeoutMs)
     IF result IS Error THEN
         RETURN result.Code
     END IF
@@ -175,7 +175,7 @@ fn a_literal_await_timeout_outside_its_bound_is_a_static_error() {
         let start = format!(
             "    LET queue AS Dispatch.Queue = Made(Dispatch.Queue.Serial())
     LET ticket AS Dispatch.Ticket = Sent(queue.Async(Number, 1))
-    LET result AS INTEGER OR Error = AWAIT ticket({literal})
+    LET result AS INTEGER OR Error = AWAIT(ticket, {literal})
     PRINT result IS Error"
         );
         assert_refused_before_running(
@@ -233,7 +233,7 @@ fn an_auto_queue_has_a_worker_per_processor_at_most_64() {
     );
 }
 
-/// Contract: `queue.Async(Fn, args…)`, `ASYNC queue Fn(args…)`
+/// Contract: `queue.Async(Fn, args…)`
 /// Contract: `BNDispatch` is an explicitly imported
 #[test]
 fn both_submission_forms_give_a_ticket_and_a_closed_queue_refuses_them() {
@@ -243,16 +243,16 @@ fn both_submission_forms_give_a_ticket_and_a_closed_queue_refuses_them() {
     IF ticket IS Error THEN
         PRINT \"refused\", ticket.Code
     ELSE
-        LET result AS INTEGER OR Error = AWAIT ticket(20000)
+        LET result AS INTEGER OR Error = AWAIT(ticket, 20000)
         PRINT result
     END IF
 END FUNCTION",
         "    LET queue AS Dispatch.Queue = Made(Dispatch.Queue.Serial())
     Show(queue.Async(Number, 5))
-    Show(ASYNC queue Number(6))
+    Show(queue.Async(Number, 6))
     queue.Close(20000)
     Show(queue.Async(Number, 5))
-    Show(ASYNC queue Number(6))",
+    Show(queue.Async(Number, 6))",
         "5\n6\nrefused 3\nrefused 3\n",
     );
 }
@@ -309,20 +309,20 @@ fn close_cancels_the_pending_waits_for_the_running_and_kills_nothing() {
     PRINT Code(queue.Close(5)), running.Status(), pending.Status()
     gate.Release()
     PRINT Code(queue.Close(20000)), running.Status(), pending.Status()
-    LET result AS INTEGER OR Error = AWAIT running(20000)
+    LET result AS INTEGER OR Error = AWAIT(running, 20000)
     PRINT result, Code(queue.Close(20000)), Code(queue.Join(20000))",
         "2 1 4\n0 2 4\n11 0 0\n",
     );
 }
 
-/// Contract: `ticket.Wait(timeoutMs)`, `AWAIT ticket(timeoutMs)`
+/// Contract: `ticket.Wait(timeoutMs)`, `AWAIT(ticket, timeoutMs)`
 #[test]
 fn wait_and_await_give_the_result_or_the_failure() {
     holds(
         "contract-wait",
         "FUNCTION Both(ticket AS Dispatch.Ticket, timeoutMs AS INTEGER) AS VOID
     LET waited AS VOID OR Error = ticket.Wait(timeoutMs)
-    LET result AS INTEGER OR Error = AWAIT ticket(timeoutMs)
+    LET result AS INTEGER OR Error = AWAIT(ticket, timeoutMs)
     IF result IS Error THEN
         PRINT Code(waited), \"error\", result.Code
     ELSE
@@ -462,7 +462,7 @@ END FUNCTION",
     IF cancelled IS Error THEN
         PRINT \"Cancel\", cancelled.Code
     END IF
-    LET result AS INTEGER OR Error = AWAIT pending(20000)
+    LET result AS INTEGER OR Error = AWAIT(pending, 20000)
     IF result IS Error THEN
         PRINT \"AWAIT\", result.Code
     END IF
@@ -517,10 +517,10 @@ END FUNCTION",
         "    LET queue AS Dispatch.Queue = Made(Dispatch.Queue.Concurrent(2))
     LET other AS Dispatch.Queue = Made(Dispatch.Queue.Serial())
     LET own AS Dispatch.Ticket = Sent(queue.Async(Try, queue))
-    LET result AS INTEGER OR Error = AWAIT own(30000)
+    LET result AS INTEGER OR Error = AWAIT(own, 30000)
     PRINT result, Code(queue.Join(20000))
     LET foreign AS Dispatch.Ticket = Sent(other.Async(Try, queue))
-    LET allowed AS INTEGER OR Error = AWAIT foreign(30000)
+    LET allowed AS INTEGER OR Error = AWAIT(foreign, 30000)
     PRINT allowed",
         "77 0\n0\n",
     );
@@ -669,7 +669,7 @@ fn every_waiter_of_a_mutex_and_a_semaphore_is_served() {
 END FUNCTION
 
 FUNCTION Failures(ticket AS Dispatch.Ticket) AS INTEGER
-    LET result AS INTEGER OR Error = AWAIT ticket(20000)
+    LET result AS INTEGER OR Error = AWAIT(ticket, 20000)
     IF result IS Error THEN
         RETURN 100
     END IF

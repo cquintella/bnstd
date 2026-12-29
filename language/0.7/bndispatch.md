@@ -33,10 +33,10 @@ error (`AWAIT_TIMEOUT`).
 | `Queue.Serial()` | `Queue OR Error` | one worker |
 | `Queue.Concurrent(workers)` | `Queue OR Error` | `workers` within bounds |
 | `Queue.Auto()` | `Queue OR Error` | one worker per available processor, at most 64 |
-| `queue.Async(Fn, args…)`, `ASYNC queue Fn(args…)` | `Ticket OR Error` | `CLOSED` on a closed queue; `SATURATED` when 1024 tickets are pending |
+| `queue.Async(Fn, args…)` | `Ticket OR Error` | `CLOSED` on a closed queue; `SATURATED` when 1024 tickets are pending |
 | `queue.Join(timeoutMs)` | `VOID OR Error` | waits until every ticket is done |
 | `queue.Close(timeoutMs)` | `VOID OR Error` | cancels pending tickets, then waits for running ones; running work is not killed. After a `TIMEOUT` the queue stays closed, and `Close` can be called again to keep waiting |
-| `ticket.Wait(timeoutMs)`, `AWAIT ticket(timeoutMs)` | `VOID OR Error` / `T OR Error` | the worker's result, or the failure below |
+| `ticket.Wait(timeoutMs)`, `AWAIT(ticket, timeoutMs)` | `VOID OR Error` / `T OR Error` | the worker's result, or the failure below |
 | `ticket.Cancel()` | `BOOLEAN OR Error` | `TRUE` when the ticket was pending and is now cancelled; `FALSE` when it already ran |
 | `ticket.Error()` | `Error OR NA` | the `Error` the worker returned, unchanged; `NA` otherwise, a run-time diagnostic included: the worker returned no `Error` |
 | `ticket.Status()` | `INTEGER` | 0 pending, 1 running, 2 completed, 3 failed, 4 cancelled |

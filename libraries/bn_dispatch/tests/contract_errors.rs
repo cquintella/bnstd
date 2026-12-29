@@ -107,7 +107,7 @@ fn every_wait_that_runs_past_its_timeout_is_timeout() {
     LET gate AS Dispatch.Semaphore = Closed()
     LET held AS Dispatch.Ticket = Sent(queue.Async(Hold, started, gate))
     started.Acquire(20000)
-    LET awaited AS INTEGER OR Error = AWAIT held(5)
+    LET awaited AS INTEGER OR Error = AWAIT(held, 5)
     IF awaited IS Error THEN
         PRINT \"AWAIT\", awaited.Code
     END IF
@@ -132,7 +132,7 @@ fn closed_and_cancelled_are_told_apart() {
     holds(
         "contract-closed",
         "FUNCTION Await(ticket AS Dispatch.Ticket) AS INTEGER
-    LET result AS INTEGER OR Error = AWAIT ticket(20000)
+    LET result AS INTEGER OR Error = AWAIT(ticket, 20000)
     IF result IS Error THEN
         RETURN result.Code
     END IF
@@ -162,7 +162,7 @@ fn a_failure_carries_the_workers_code_and_message_and_a_stop_its_code() {
     holds(
         "contract-task-failed",
         "FUNCTION Show(ticket AS Dispatch.Ticket) AS VOID
-    LET result AS INTEGER OR Error = AWAIT ticket(20000)
+    LET result AS INTEGER OR Error = AWAIT(ticket, 20000)
     IF result IS Error THEN
         PRINT result.Code, \"|\", result.Message, \"|\", result.Cause
     END IF
@@ -200,7 +200,7 @@ FUNCTION Tell(error AS Error) AS VOID
 END FUNCTION",
         "    LET queue AS Dispatch.Queue = Made(Dispatch.Queue.Serial())
     LET ticket AS Dispatch.Ticket = Sent(queue.Async(Long))
-    LET waited AS INTEGER OR Error = AWAIT ticket(20000)
+    LET waited AS INTEGER OR Error = AWAIT(ticket, 20000)
     IF waited IS Error THEN
         Tell(waited)
     END IF
@@ -209,9 +209,9 @@ END FUNCTION",
         PRINT own.Code
         Tell(own)
     END IF
-    LET task AS Task OR Error = ASYNC Long()
+    LET task AS Task OR Error = ASYNC(Long)
     IF task IS Task THEN
-        LET result AS INTEGER OR Error = AWAIT task(20000)
+        LET result AS INTEGER OR Error = AWAIT(task, 20000)
         IF result IS Error THEN
             Tell(result)
         END IF
