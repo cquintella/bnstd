@@ -58,7 +58,7 @@ fn a_barrier_releases_its_parties_and_one_is_the_last() {
 END FUNCTION
 
 FUNCTION Value(ticket AS Dispatch.Ticket) AS INTEGER
-    LET result AS INTEGER OR Error = AWAIT ticket(30000)
+    LET result AS INTEGER OR Error = AWAIT(ticket, 30000)
     IF result IS Error THEN
         RETURN -1000
     END IF
@@ -97,7 +97,7 @@ END FUNCTION",
     IF mine IS Error THEN
         PRINT \"mine\", mine.Code
     END IF
-    LET broken AS INTEGER OR Error = AWAIT other(5000)
+    LET broken AS INTEGER OR Error = AWAIT(other, 5000)
     PRINT \"other\", broken
     queue.Async(Meet, barrier, 20000)
     queue.Async(Meet, barrier, 20000)
@@ -124,7 +124,7 @@ END FUNCTION",
     LET waiter AS Dispatch.Ticket = Sent(queue.Async(Take, started, semaphore))
     started.Acquire(20000)
     PRINT Code(waiter.Wait(20)), Code(semaphore.Release())
-    LET taken AS INTEGER OR Error = AWAIT waiter(20000)
+    LET taken AS INTEGER OR Error = AWAIT(waiter, 20000)
     PRINT taken, Code(semaphore.Release()), Code(semaphore.Release()), Code(semaphore.Release())",
         "7\n0 0 2\n2 0\n0 0 0 7\n",
     );
@@ -144,7 +144,7 @@ END FUNCTION",
     PRINT Code(mutex.Unlock()), Code(mutex.Lock(1)), Code(mutex.Lock(5))
     LET queue AS Dispatch.Queue = Made(Dispatch.Queue.Serial())
     LET other AS Dispatch.Ticket = Sent(queue.Async(Try, mutex))
-    LET result AS INTEGER OR Error = AWAIT other(20000)
+    LET result AS INTEGER OR Error = AWAIT(other, 20000)
     PRINT result, Code(mutex.Unlock()), Code(mutex.Unlock()), Code(mutex.Lock(1))",
         "7 0 2\n72 0 7 0\n",
     );
@@ -177,10 +177,10 @@ END FUNCTION",
     LET b AS Dispatch.Ticket = Sent(queue.Async(Enter, mutex, alone))
     LET c AS Dispatch.Ticket = Sent(queue.Async(Enter, mutex, alone))
     LET d AS Dispatch.Ticket = Sent(queue.Async(Enter, mutex, alone))
-    LET ra AS INTEGER OR Error = AWAIT a(60000)
-    LET rb AS INTEGER OR Error = AWAIT b(60000)
-    LET rc AS INTEGER OR Error = AWAIT c(60000)
-    LET rd AS INTEGER OR Error = AWAIT d(60000)
+    LET ra AS INTEGER OR Error = AWAIT(a, 60000)
+    LET rb AS INTEGER OR Error = AWAIT(b, 60000)
+    LET rc AS INTEGER OR Error = AWAIT(c, 60000)
+    LET rd AS INTEGER OR Error = AWAIT(d, 60000)
     PRINT ra, rb, rc, rd",
         "0 0 0 0\n",
     );

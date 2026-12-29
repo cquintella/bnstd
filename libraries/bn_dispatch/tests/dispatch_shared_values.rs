@@ -79,7 +79,7 @@ END FUNCTION
 
 FUNCTION Report(name AS STRING, ticket AS Dispatch.Ticket OR Error) AS VOID
     IF ticket IS Dispatch.Ticket THEN
-        LET result AS INTEGER OR Error = AWAIT ticket(20000)
+        LET result AS INTEGER OR Error = AWAIT(ticket, 20000)
         IF result IS Error THEN
             PRINT name, "failed", result.Code
         ELSE
@@ -132,9 +132,9 @@ FUNCTION Run(queue AS Dispatch.Queue, semaphore AS Dispatch.Semaphore, group AS 
     semaphore.Release()
     Report("orphan", orphan)
 
-    LET core AS Task OR Error = ASYNC Release(semaphore)
+    LET core AS Task OR Error = ASYNC(Release, semaphore)
     IF core IS Task THEN
-        LET result AS INTEGER OR Error = AWAIT core(20000)
+        LET result AS INTEGER OR Error = AWAIT(core, 20000)
         PRINT "core task", result IS Error
     END IF
 END FUNCTION

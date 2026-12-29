@@ -76,7 +76,7 @@ FUNCTION Start() AS VOID
     IF q IS Dispatch.Queue THEN
         LET t AS Dispatch.Ticket OR Error = q.Async(AddOne, 41)
         IF t IS Dispatch.Ticket THEN
-            LET res AS INTEGER OR Error = AWAIT t(2000)
+            LET res AS INTEGER OR Error = AWAIT(t, 2000)
             IF res IS INTEGER THEN
                 PRINT "ok", res, t.IsDone()
             END IF
@@ -85,7 +85,7 @@ FUNCTION Start() AS VOID
 
         LET tErr AS Dispatch.Ticket OR Error = q.Async(FailingTask)
         IF tErr IS Dispatch.Ticket THEN
-            LET failRes AS INTEGER OR Error = AWAIT tErr(2000)
+            LET failRes AS INTEGER OR Error = AWAIT(tErr, 2000)
             IF failRes IS Error THEN
                 PRINT "err", failRes.Code = Dispatch.TASK_FAILED
             END IF

@@ -165,11 +165,11 @@ FUNCTION Start() AS VOID OR Error
     IF queue IS Error THEN
         RETURN queue
     END IF
-    LET ticket AS Dispatch.Ticket OR Error = ASYNC queue PiPart(3)
+    LET ticket AS Dispatch.Ticket OR Error = queue.Async(PiPart, 3)
     IF ticket IS Error THEN
         RETURN ticket
     END IF
-    LET result AS INTEGER OR Error = AWAIT ticket(1000)
+    LET result AS INTEGER OR Error = AWAIT(ticket, 1000)
     IF result IS Error THEN
         RETURN result
     END IF
@@ -221,20 +221,20 @@ FUNCTION Start() AS VOID OR Error
     IF queue IS Error THEN
         RETURN queue
     END IF
-    LET t1 AS Dispatch.Ticket OR Error = ASYNC queue AddOne(41)
+    LET t1 AS Dispatch.Ticket OR Error = queue.Async(AddOne, 41)
     IF t1 IS Error THEN
         RETURN t1
     END IF
-    LET r1 AS INTEGER OR Error = AWAIT t1(1000)
+    LET r1 AS INTEGER OR Error = AWAIT(t1, 1000)
     IF r1 IS Error THEN
         RETURN r1
     END IF
     LET e1 AS Error OR NA = t1.Error()
-    LET t2 AS Dispatch.Ticket OR Error = ASYNC queue FailTask()
+    LET t2 AS Dispatch.Ticket OR Error = queue.Async(FailTask)
     IF t2 IS Error THEN
         RETURN t2
     END IF
-    LET r2 AS INTEGER OR Error = AWAIT t2(1000)
+    LET r2 AS INTEGER OR Error = AWAIT(t2, 1000)
     LET e2 AS Error OR NA = t2.Error()
     PRINT r1, e1 IS NA, r2 IS Error, e2 IS Error
     t1.Close()

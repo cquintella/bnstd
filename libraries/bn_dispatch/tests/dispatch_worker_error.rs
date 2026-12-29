@@ -33,7 +33,7 @@ FUNCTION Start() AS VOID
                 IF waited IS Error THEN
                     PRINT code, waited.Code = Dispatch.TASK_FAILED, ticket.Status(), waited.Cause
                 END IF
-                LET result AS INTEGER OR Error = AWAIT ticket(20000)
+                LET result AS INTEGER OR Error = AWAIT(ticket, 20000)
                 IF result IS Error THEN
                     PRINT code, result.Code = Dispatch.TASK_FAILED
                 END IF

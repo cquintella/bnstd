@@ -79,13 +79,13 @@ fn a_diagnostic_ends_the_task_and_leaves_no_worker_error() {
         "    LET queue AS Dispatch.Queue = Made(Dispatch.Queue.Serial())
     LET zero AS INTEGER = LEN(\"\")
     LET bad AS Dispatch.Ticket = Sent(queue.Async(Divide, zero))
-    Show(AWAIT bad(20000))
+    Show(AWAIT(bad, 20000))
     PRINT bad.Error() IS NA, bad.IsDone(), Code(bad.Wait(20000))
     LET failed AS Dispatch.Ticket = Sent(queue.Async(Fail, 9))
     failed.Wait(20000)
     PRINT bad.Status() = failed.Status()
     LET good AS Dispatch.Ticket = Sent(queue.Async(Number, 5))
-    Show(AWAIT good(20000))
+    Show(AWAIT(good, 20000))
     PRINT Code(queue.Join(20000))",
         &format!("CORE.Task 6 {CAUSE}\nTRUE TRUE 6\nTRUE\nvalue 5\n0\n"),
         1,
@@ -103,7 +103,7 @@ fn a_mutex_the_task_held_is_released() {
     LET mutex AS Dispatch.Mutex = NewMutex()
     LET bad AS Dispatch.Ticket = Sent(queue.Async(Locked, mutex, LEN(\"\")))
     PRINT Code(bad.Wait(20000)), Code(mutex.Lock(1000)), Code(mutex.Unlock())
-    Show(AWAIT bad(1000))",
+    Show(AWAIT(bad, 1000))",
         &format!("6 0 0\nCORE.Task 6 {CAUSE}\n"),
         1,
     );

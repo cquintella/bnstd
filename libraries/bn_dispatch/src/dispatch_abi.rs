@@ -446,7 +446,7 @@ member!(
     }
 );
 
-// `AWAIT ticket(timeoutMs)`: writes the worker's result through `out_result`,
+// `AWAIT(ticket, timeoutMs)`: writes the worker's result through `out_result`,
 // or records the failure on `ctx`. A null `out_result` discards the result.
 // `out_error` is the slot of the host's `AWAIT` shape; the failure travels in
 // the report, so it stays as the caller left it.
