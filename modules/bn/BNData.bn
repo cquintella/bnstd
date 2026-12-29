@@ -18,103 +18,151 @@ EXPORT CONST ALLOCATION_TOO_LARGE AS INTEGER = 7
 
 EXPORT CLASS DataFrame EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
 
     PUBLIC FUNCTION RowCount() AS INTEGER
+    END FUNCTION
 
     PUBLIC FUNCTION ColumnCount() AS INTEGER
+    END FUNCTION
 
     PUBLIC FUNCTION AddStringColumn(name AS STRING, values AS STRING[]) AS VOID OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION AddIntegerColumn(name AS STRING, values AS INTEGER[]) AS VOID OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION AddInt64Column(name AS STRING, values AS INT64[]) AS VOID OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION AddFloatColumn(name AS STRING, values AS FLOAT[]) AS VOID OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION AddBooleanColumn(name AS STRING, values AS BOOLEAN[]) AS VOID OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION AddVectorColumn(name AS STRING, values AS FLOAT[], size AS INTEGER) AS VOID OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION ColumnName(index AS INTEGER) AS STRING OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION ColumnType(name AS STRING) AS STRING OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION SetLabel(oldLabel AS STRING, newLabel AS STRING) AS VOID OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION Transpose() AS DataFrame OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION AppendRows(other AS DataFrame) AS DataFrame OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION AppendColumns(other AS DataFrame) AS DataFrame OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION Join(other AS DataFrame, leftKey AS STRING, rightKey AS STRING) AS DataFrame OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION LeftJoin(other AS DataFrame, leftKey AS STRING, rightKey AS STRING) AS DataFrame OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION RightJoin(other AS DataFrame, leftKey AS STRING, rightKey AS STRING) AS DataFrame OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION FullJoin(other AS DataFrame, leftKey AS STRING, rightKey AS STRING) AS DataFrame OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION GetString(row AS INTEGER, name AS STRING) AS STRING OR NA OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION GetInteger(row AS INTEGER, name AS STRING) AS INTEGER OR NA OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION GetInt64(row AS INTEGER, name AS STRING) AS INT64 OR NA OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION GetFloat(row AS INTEGER, name AS STRING) AS FLOAT OR NA OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION GetBoolean(row AS INTEGER, name AS STRING) AS BOOLEAN OR NA OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION ConvertToInteger(name AS STRING) AS VOID OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION ConvertToFloat(name AS STRING) AS VOID OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION CountNA(name AS STRING) AS INTEGER OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION DropNA() AS DataFrame OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION FillNA(name AS STRING, value AS FLOAT) AS VOID OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION SetNA(row AS INTEGER, name AS STRING) AS VOID OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION Mean(name AS STRING) AS FLOAT OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION Median(name AS STRING) AS FLOAT OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION Quartile1(name AS STRING) AS FLOAT OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION Quartile3(name AS STRING) AS FLOAT OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION Mode(name AS STRING) AS FLOAT OR NA OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION Stdev(name AS STRING) AS FLOAT OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION Variance(name AS STRING) AS FLOAT OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION Range(name AS STRING) AS FLOAT OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION Min(name AS STRING) AS FLOAT OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION Max(name AS STRING) AS FLOAT OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION ZScore(name AS STRING) AS DataFrame OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION CopyIntegerColumn(name AS STRING, dest AS POINTER TO INTEGER[]) AS VOID OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION CopyFloatColumn(name AS STRING, dest AS POINTER TO FLOAT[]) AS VOID OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION VectorSize(name AS STRING) AS INTEGER OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION CopyVector(row AS INTEGER, name AS STRING, dest AS POINTER TO FLOAT[]) AS VOID OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION Select(rows AS INTEGER[], columns AS INTEGER[]) AS DataFrame OR Error
+    END FUNCTION
 
     PUBLIC FUNCTION Slice(startRow AS INTEGER, rowCount AS INTEGER, startCol AS INTEGER, colCount AS INTEGER) AS DataFrame OR Error
+    END FUNCTION
 END CLASS
 
 // The pieces of a text, as BNString.Chunker cuts them, in the columns source,
 // position and text.
 EXPORT FUNCTION Chunks(source AS STRING, text AS STRING, size AS INTEGER, overlap AS INTEGER) AS DataFrame OR Error
+END FUNCTION
 
 // A model that turns texts into vectors; the program gives it.
 EXPORT INTERFACE Embedder
@@ -133,10 +181,14 @@ CONST EMBED_BATCH AS INTEGER = 32
 
 // The vectors under way: a table with the vector column and no row.
 FUNCTION NativeEmbedStart(table AS DataFrame, textColumn AS STRING, vectorColumn AS STRING, size AS INTEGER, batch AS INTEGER) AS DataFrame OR Error
+END FUNCTION
 FUNCTION NativeEmbedAdd(work AS DataFrame, table AS DataFrame, textColumn AS STRING, vectors AS FLOAT[]) AS VOID OR Error
+END FUNCTION
 // An Error when the texts of the table are not the ones the work began with.
 FUNCTION NativeEmbedCheck(work AS DataFrame, table AS DataFrame, textColumn AS STRING) AS VOID OR Error
+END FUNCTION
 FUNCTION NativeEmbedFinish(work AS DataFrame, table AS DataFrame, textColumn AS STRING, model AS STRING) AS VOID OR Error
+END FUNCTION
 
 EXPORT FUNCTION Embed(table AS DataFrame, textColumn AS STRING, vectorColumn AS STRING, embedder AS Embedder) AS VOID OR Error
     LET size AS INTEGER = embedder.Size()
@@ -189,14 +241,20 @@ END FUNCTION
 
 // The rows whose vectors are closest to the query, best first.
 EXPORT FUNCTION Nearest(table AS DataFrame, column AS STRING, query AS FLOAT[], model AS STRING, limit AS INTEGER) AS DataFrame OR Error
+END FUNCTION
 
 FUNCTION NativeCheckSeparator(separator AS STRING) AS VOID OR Error
+END FUNCTION
 FUNCTION NativeParseCSV(text AS STRING, hasHeader AS BOOLEAN, separator AS STRING) AS DataFrame OR Error
+END FUNCTION
 FUNCTION NativeFormatCSV(table AS DataFrame, writeHeader AS BOOLEAN, separator AS STRING) AS STRING OR Error
+END FUNCTION
 // The FS Error of a failed read or write, as Data.IO_FAILED with the FS code
 // in Cause (bndata.md, "Errors"). Always an Error.
 FUNCTION NativeReadFailed(code AS INTEGER, message AS STRING) AS DataFrame OR Error
+END FUNCTION
 FUNCTION NativeWriteFailed(code AS INTEGER, message AS STRING) AS VOID OR Error
+END FUNCTION
 
 EXPORT FUNCTION ReadCSV(file AS FS.File, hasHeader AS BOOLEAN, separator AS STRING) AS DataFrame OR Error
     LET checked AS VOID OR Error = NativeCheckSeparator(separator)

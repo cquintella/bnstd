@@ -25,45 +25,69 @@ EXPORT CONST STOPPED AS INTEGER = 9
 
 EXPORT CLASS Ticket EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION Status() AS INTEGER
+    END FUNCTION
     // Completion-only compatibility method; typed AWAIT is the primary result API.
     PUBLIC FUNCTION Wait(timeoutMs AS INTEGER) AS VOID OR Error
+    END FUNCTION
     PUBLIC FUNCTION Cancel() AS BOOLEAN OR Error
+    END FUNCTION
     PUBLIC FUNCTION Error() AS Error OR NA
+    END FUNCTION
     PUBLIC FUNCTION IsDone() AS BOOLEAN
+    END FUNCTION
     PUBLIC FUNCTION Close() AS VOID
+    END FUNCTION
 END CLASS
 
 EXPORT CLASS Group EXTENDS HOST.NativeHandle
     PUBLIC STATIC FUNCTION New() AS Group OR Error
+    END FUNCTION
     PUBLIC FUNCTION Enter() AS VOID
+    END FUNCTION
     PUBLIC FUNCTION Leave() AS VOID OR Error
+    END FUNCTION
     PUBLIC FUNCTION Wait(timeoutMs AS INTEGER) AS VOID OR Error
+    END FUNCTION
 END CLASS
 
 EXPORT CLASS Barrier EXTENDS HOST.NativeHandle
     PUBLIC STATIC FUNCTION New(parties AS INTEGER) AS Barrier OR Error
+    END FUNCTION
     PUBLIC FUNCTION Wait(timeoutMs AS INTEGER) AS BOOLEAN OR Error
+    END FUNCTION
 END CLASS
 
 EXPORT CLASS Semaphore EXTENDS HOST.NativeHandle
     PUBLIC STATIC FUNCTION New(permits AS INTEGER) AS Semaphore OR Error
+    END FUNCTION
     PUBLIC FUNCTION Acquire(timeoutMs AS INTEGER) AS VOID OR Error
+    END FUNCTION
     PUBLIC FUNCTION Release() AS VOID OR Error
+    END FUNCTION
 END CLASS
 
 EXPORT CLASS Mutex EXTENDS HOST.NativeHandle
     PUBLIC STATIC FUNCTION New() AS Mutex OR Error
+    END FUNCTION
     PUBLIC FUNCTION Lock(timeoutMs AS INTEGER) AS VOID OR Error
+    END FUNCTION
     PUBLIC FUNCTION Unlock() AS VOID OR Error
+    END FUNCTION
 END CLASS
 
 EXPORT CLASS Queue EXTENDS HOST.NativeHandle
     PUBLIC STATIC FUNCTION Serial() AS Queue OR Error
+    END FUNCTION
     PUBLIC STATIC FUNCTION Concurrent(workers AS INTEGER) AS Queue OR Error
+    END FUNCTION
     PUBLIC STATIC FUNCTION Auto() AS Queue OR Error
+    END FUNCTION
     // Semantic analysis accepts a named worker with matching parameters and
     // any MVP scalar result; this declaration supplies the module identity.
     PUBLIC FUNCTION Async(work AS FUNCTION() AS VOID OR Error) AS Ticket OR Error
+    END FUNCTION
     PUBLIC FUNCTION Join(timeoutMs AS INTEGER) AS VOID OR Error
+    END FUNCTION
     PUBLIC FUNCTION Close(timeoutMs AS INTEGER) AS VOID OR Error
+    END FUNCTION
 END CLASS
