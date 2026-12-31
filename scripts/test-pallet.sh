@@ -20,7 +20,7 @@ Options:
 
 Examples:
   bash bnstd/scripts/test-pallet.sh
-  bash bnstd/scripts/test-pallet.sh --core ../basicnext
+  bash bnstd/scripts/test-pallet.sh --core basicnext
 EOF
 }
 
