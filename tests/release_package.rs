@@ -357,3 +357,26 @@ fn a_crate_without_licenses_text_is_refused() {
     assert!(said.contains("libffi 5.2.0 has no license text"), "{said}");
     assert!(!output.exists());
 }
+
+/// A package that no registry serves stops the packaging: its text is unknown.
+#[test]
+fn a_crate_of_another_source_stops_the_licenses() {
+    let scratch = ScratchDir::new("release-package-git-source");
+    let lock = scratch.join("Cargo.lock");
+    let text = "[[package]]\nname = \"planted\"\nversion = \"1.0.0\"\n\
+                source = \"git+https://example.invalid/planted#0\"\n";
+    let known = fs::read_to_string(bnstd_root().join("Cargo.lock")).expect("read Cargo.lock");
+    fs::write(&lock, format!("{known}\n{text}")).expect("a lock");
+    let output = scratch.join("out.txt");
+    let script = "../basicnext/scripts/third-party-licenses.sh";
+    let run = bash(&[script, &shell_path(&lock), &shell_path(&output)])
+        .output()
+        .expect("run the script");
+    let said = String::from_utf8_lossy(&run.stderr).into_owned();
+    assert_eq!(run.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("git+https://example.invalid/planted"),
+        "{said}"
+    );
+    assert!(!output.exists());
+}
