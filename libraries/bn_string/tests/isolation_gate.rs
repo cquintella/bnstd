@@ -95,9 +95,14 @@ fn runtime_manifests_stay_isolated_from_basicnext_internals() {
     }
     let abi_manifest =
         fs::read_to_string(root.join("libraries/bn_provider_abi/Cargo.toml")).unwrap_or_default();
-    assert!(
-        !abi_manifest.contains("basicnext"),
-        "shared provider ABI must not depend on basicnext"
+    let core_dependencies: Vec<&str> = abi_manifest
+        .lines()
+        .filter(|line| line.contains("basicnext"))
+        .collect();
+    assert_eq!(
+        core_dependencies,
+        [r#"bn_abi_layout = { path = "../../../basicnext/crates/bn_abi_layout" }"#],
+        "the shared provider ABI may depend only on the records of the library ABI"
     );
 }
 

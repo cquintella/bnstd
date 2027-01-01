@@ -50,7 +50,7 @@ pub(super) extern "C" fn exhausted_string_new(
     _: i64,
     _: *mut *mut c_char,
 ) -> i32 {
-    bn_abi::HOST_ERR_OTHER
+    crate::abi_types::HOST_ERR_OTHER
 }
 
 #[test]

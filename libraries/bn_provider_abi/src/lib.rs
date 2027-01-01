@@ -5,7 +5,6 @@
 
 //! Shared ABI-0 boundary for native Basic Next providers.
 
-pub mod abi_types;
 pub mod arc;
 pub mod catalog;
 pub mod const_text;
@@ -18,3 +17,6 @@ pub mod numeric;
 mod report;
 pub mod shared_bytes;
 pub mod shared_queue;
+
+/// The records, constants and status rules of the library ABI.
+pub use bn_abi_layout as abi_types;

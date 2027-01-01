@@ -175,6 +175,13 @@ dependencies = [
 [[package]]
 name = "bn_abi"
 version = "0.7.6"
+dependencies = [
+ "bn_abi_layout",
+]
+
+[[package]]
+name = "bn_abi_layout"
+version = "0.7.6"
 
 [[package]]
 name = "bn_capability"
@@ -628,7 +635,6 @@ dependencies = [
 name = "bn_math"
 version = "0.6.14"
 dependencies = [
- "bn_abi",
  "bn_core_math",
  "bn_ir",
  "bn_provider_abi",
@@ -661,6 +667,7 @@ dependencies = [
 name = "bn_provider_abi"
 version = "0.6.14"
 dependencies = [
+ "bn_abi_layout",
  "bn_core_string",
  "bn_provider_test",
 ]
@@ -746,7 +753,6 @@ dependencies = [
 name = "bn_string"
 version = "0.6.14"
 dependencies = [
- "bn_abi",
  "bn_catalog_build",
  "bn_core_string",
  "bn_provider_abi",
