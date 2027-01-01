@@ -9,6 +9,7 @@
 //! nothing, the same on both backends.
 
 use super::support::{ProcessOutput, TestDir, bnc, bni, run};
+use bn_provider_test::{Provider, ScratchDir, assert_outputs, bnstd_root};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -326,4 +327,71 @@ fn bncompress_never_writes_through_a_symlink_on_both_backends() {
         "bnc wrote {:?}",
         traps.escaped()
     );
+}
+
+/// Without `uses FileSystem` in its descriptor, and with no `HOST.FileSystem`
+/// in the program, the library reaches no file: the ceiling refuses it at the
+/// host table in the interpreter, a static and a dynamic executable
+/// (0.7.md, "Capabilities a native library uses").
+#[test]
+fn bncompress_capability_ceiling_needs_the_uses_record() {
+    const CEILING_PROGRAM: &str = "IMPORT BNCompress AS Z
+
+FUNCTION Start() AS VOID
+    LET created AS Z.ZipArchive OR Error = Z.ZipArchive.Create(\"out.zip\")
+    IF created IS Error THEN
+        PRINT \"create\", created.Code = Z.POLICY_DENIED
+    ELSE
+        created.Close()
+        PRINT \"create allowed\"
+    END IF
+    LET opened AS Z.ZipArchive OR Error = Z.ZipArchive.Open(\"here.zip\")
+    IF opened IS Error THEN
+        PRINT \"open\", opened.Code = Z.POLICY_DENIED
+    ELSE
+        PRINT \"open allowed\"
+    END IF
+END FUNCTION
+";
+    const USES: &str = "uses\tFileSystem\n";
+    const PROVIDER: Provider = Provider::new("bn_compress");
+    let modules = bnstd_root().join("modules/bn");
+    let descriptor =
+        fs::read_to_string(modules.join("BNCompress.binding")).expect("read the descriptor");
+    assert!(descriptor.contains(USES), "BNCompress declares {USES}");
+    for (label, binding, expected, written) in [
+        (
+            "compress-ceiling-declared",
+            descriptor.clone(),
+            "create allowed\nopen allowed\n",
+            true,
+        ),
+        (
+            "compress-ceiling-missing",
+            descriptor.replace(USES, ""),
+            "create TRUE\nopen TRUE\n",
+            false,
+        ),
+    ] {
+        let directory = ScratchDir::new(label);
+        let staged = directory.join("modules");
+        fs::create_dir(&staged).expect("create the module directory");
+        fs::write(staged.join("BNCompress.binding"), binding).expect("write the descriptor");
+        fs::copy(modules.join("BNCompress.bn"), staged.join("BNCompress.bn"))
+            .expect("copy the module");
+        // An archive without entries: the end record alone.
+        let mut empty = b"PK\x05\x06".to_vec();
+        empty.resize(22, 0);
+        fs::write(directory.join("here.zip"), empty).expect("write an archive");
+        let source = directory.join("main.bn");
+        fs::write(&source, CEILING_PROGRAM).expect("write source");
+        let outputs = PROVIDER.run_three_modes_with_options(
+            &directory,
+            label,
+            &source,
+            &["--module-path", staged.to_str().expect("module path")],
+        );
+        assert_outputs(label, outputs, expected);
+        assert_eq!(directory.join("out.zip").exists(), written, "{label}");
+    }
 }
