@@ -778,3 +778,64 @@ END FUNCTION
         "512\n512\n512\n",
     );
 }
+
+/// The tree of an array read from text is made in one pass, and that of an
+/// array written value by value grows: both hold the same and take the same
+/// writes, at every small size.
+#[test]
+fn an_array_read_from_text_takes_writes_like_one_that_grew() {
+    run_source_contract(
+        "json-array-built-once",
+        r#"
+FUNCTION Same(size AS INTEGER) AS BOOLEAN
+    LET grown AS J.Json = J.Json.Array()
+    LET text AS STRING = ""
+    FOR i = 0 TO size - 1
+        J.Json.AppendInteger(grown, i AS INT64)
+        IF i > 0 THEN
+            text = text + ","
+        END IF
+        text = text + STR(i)
+    END FOR
+    LET built AS J.Json OR Error = J.Json.Parse("[" + text + "]")
+    IF built IS Error THEN
+        RETURN FALSE
+    END IF
+    LET before AS J.Json OR Error = J.Json.Clone(built)
+    FOR i = 0 TO size - 1
+        J.Json.SetIntegerAt(grown, i, (i * 10) AS INT64)
+        J.Json.SetIntegerAt(built, i, (i * 10) AS INT64)
+    END FOR
+    FOR i = 1 TO 20
+        J.Json.AppendInteger(grown, (-i) AS INT64)
+        J.Json.AppendInteger(built, (-i) AS INT64)
+    END FOR
+    LET one AS STRING OR Error = J.Json.Stringify(grown)
+    LET two AS STRING OR Error = J.Json.Stringify(built)
+    IF one IS Error OR two IS Error OR before IS Error THEN
+        RETURN FALSE
+    END IF
+    LET kept AS STRING OR Error = J.Json.Stringify(before)
+    LET length AS INTEGER OR Error = J.Json.Length(built)
+    IF kept IS Error OR length IS Error THEN
+        RETURN FALSE
+    END IF
+    RETURN one = two AND kept = "[" + text + "]" AND length = size + 20
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET checked AS INTEGER = 0
+    FOR size = 0 TO 40
+        IF Same(size) THEN
+            checked = checked + 1
+        ELSE
+            PRINT "differs at", size
+        END IF
+    END FOR
+    PRINT checked
+    PRINT ParseCode("[1,]") = J.PARSE_FAILED, ParseCode("[1") = J.PARSE_FAILED, ParseCode("[,1]") = J.PARSE_FAILED, ParseCode("[") = J.PARSE_FAILED
+END FUNCTION
+"#,
+        "41\nTRUE TRUE TRUE TRUE\n",
+    );
+}

@@ -400,7 +400,9 @@ BNJson	EXPORT CONST OUT_OF_RANGE AS INTEGER = 4	bnstandardlibs	declaration	Prese
 BNJson	EXPORT CONST PARSE_FAILED AS INTEGER = 7	bnstandardlibs	declaration	Preserve the existing exported type or constant
 BNJson	EXPORT CONST TYPE_MISMATCH AS INTEGER = 3	bnstandardlibs	declaration	Preserve the existing exported type or constant
 BNJson	EXPORT CONST UNAVAILABLE AS INTEGER = 6	bnstandardlibs	declaration	Preserve the existing exported type or constant
+BNJson	PUBLIC FUNCTION Add(item AS Value) AS VOID	bnstandardlibs	BN	Basic Next body in the module
 BNJson	PUBLIC FUNCTION CONSTRUCTOR()	bnstandardlibs	BN	Basic Next body in the module
+BNJson	PUBLIC FUNCTION CONSTRUCTOR(item AS Value)	bnstandardlibs	BN	Basic Next body in the module
 BNJson	PUBLIC FUNCTION CONSTRUCTOR(key AS STRING, idx AS INTEGER, item AS Value, lhs AS Entry OR NULL, rhs AS Entry OR NULL)	bnstandardlibs	BN	Basic Next body in the module
 BNJson	PUBLIC FUNCTION CONSTRUCTOR(text AS STRING)	bnstandardlibs	BN	Basic Next body in the module
 BNJson	PUBLIC FUNCTION Decode() AS Value OR Error	bnstandardlibs	BN	Basic Next body in the module
@@ -409,6 +411,7 @@ BNJson	PUBLIC FUNCTION Finish() AS STRING	bnstandardlibs	BN	Basic Next body in t
 BNJson	PUBLIC FUNCTION Finish(tail AS STRING) AS STRING	bnstandardlibs	BN	Basic Next body in the module
 BNJson	PUBLIC FUNCTION Invalid() AS Error	bnstandardlibs	BN	Basic Next body in the module
 BNJson	PUBLIC FUNCTION Push(text AS STRING) AS VOID	bnstandardlibs	BN	Basic Next body in the module
+BNJson	PUBLIC FUNCTION Tree(idx AS INTEGER, size AS INTEGER) AS Entry OR NULL	bnstandardlibs	BN	Basic Next body in the module
 BNJson	PUBLIC STATIC FUNCTION AppendBoolean(arr AS Json, value AS BOOLEAN) AS VOID OR Error	bnstandardlibs	BN	Basic Next body in the module
 BNJson	PUBLIC STATIC FUNCTION AppendFloat(arr AS Json, value AS FLOAT) AS VOID OR Error	bnstandardlibs	BN	Basic Next body in the module
 BNJson	PUBLIC STATIC FUNCTION AppendInteger(arr AS Json, value AS INT64) AS VOID OR Error	bnstandardlibs	BN	Basic Next body in the module
@@ -451,16 +454,18 @@ BNJson	PUBLIC cost AS INTEGER = 1	bnstandardlibs	declaration	Exported type, cons
 BNJson	PUBLIC count AS INTEGER = 0	bnstandardlibs	declaration	Exported type, constant or field
 BNJson	PUBLIC depth AS INTEGER = 0	bnstandardlibs	declaration	Exported type, constant or field
 BNJson	PUBLIC depth AS INTEGER = 1	bnstandardlibs	declaration	Exported type, constant or field
+BNJson	PUBLIC following AS Link OR NULL = NULL	bnstandardlibs	declaration	Exported type, constant or field
 BNJson	PUBLIC height AS INTEGER = 1	bnstandardlibs	declaration	Exported type, constant or field
 BNJson	PUBLIC idx AS INTEGER	bnstandardlibs	declaration	Exported type, constant or field
-BNJson	PUBLIC item AS Value = NEW Value()	bnstandardlibs	declaration	Exported type, constant or field
+BNJson	PUBLIC item AS Value	bnstandardlibs	declaration	Exported type, constant or field
 BNJson	PUBLIC key AS STRING	bnstandardlibs	declaration	Exported type, constant or field
+BNJson	PUBLIC kind AS INTEGER = KIND_OBJECT	bnstandardlibs	declaration	Exported type, constant or field
 BNJson	PUBLIC lhs AS Entry OR NULL = NULL	bnstandardlibs	declaration	Exported type, constant or field
 BNJson	PUBLIC previous AS Chunk OR NULL = NULL	bnstandardlibs	declaration	Exported type, constant or field
 BNJson	PUBLIC realValue AS FLOAT = 0.0	bnstandardlibs	declaration	Exported type, constant or field
 BNJson	PUBLIC rhs AS Entry OR NULL = NULL	bnstandardlibs	declaration	Exported type, constant or field
 BNJson	PUBLIC root AS Entry OR NULL = NULL	bnstandardlibs	declaration	Exported type, constant or field
-BNJson	PUBLIC tag AS STRING = "object"	bnstandardlibs	declaration	Exported type, constant or field
+BNJson	PUBLIC size AS INTEGER = 1	bnstandardlibs	declaration	Exported type, constant or field
 BNJson	PUBLIC text AS STRING = ""	bnstandardlibs	declaration	Exported type, constant or field
 BNJson	PUBLIC truth AS BOOLEAN = FALSE	bnstandardlibs	declaration	Exported type, constant or field
 BNJson	PUBLIC whole AS INT64 = 0	bnstandardlibs	declaration	Exported type, constant or field
