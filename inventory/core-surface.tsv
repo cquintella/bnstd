@@ -1,4 +1,5 @@
 use	name	reason
+abi	bn_abi_layout	the records of the library ABI, one crate for both repositories
 build	bn_catalog_build	generates the catalog and the module constants of a library
 build	bn_ir	generates the thunks of the test provider from its binding
 build	bn_thunk_build	generates the thunks, the interface hash and the signature checks of a binding
@@ -7,12 +8,14 @@ distribution	bn_distribution	stages a home and registers the providers
 distribution	bn_interpret_driver	the command line and the interpreter of bni-stdlib
 distribution	bn_lsp	the language server of bni-stdlib
 path	Cargo.toml	the version and the crates of the core
+path	crates/bn_abi_layout	the one dependency the isolation tests of the providers accept
 path	crates/bn_core_text	the manifest line a test expects
 path	crates/bn_dap/tests/support/dap_client.rs	the DAP client the debugger tests share
 path	crates/bn_ir/src/binding_tests.rs	a test that its samples name no library
 path	language/0.7/bnweb.md	a test that the core does not carry it
 path	modules/bn	a test that the core carries no module of a library
 path	modules/bn/BNString.bn	a test that the core does not carry it
+path	scripts/third-party-licenses.sh	writes the license texts of the release package
 path	share/bn/catalog/cli.txt	the names of the installed files
 path	share/bn/catalog/web.txt	a test that the core does not carry it
 path	target/debug	the built tools and the runtime

@@ -32,6 +32,9 @@ const CORE_ROOTS: [&str; 7] = [
     "$core_root/",
     "$CORE_ROOT/",
 ];
+/// The one crate of the core that a library with the ABI uses: the records of the
+/// ABI, without an import, through the library that owns the calls.
+const ABI_RECORDS: (&str, &str) = ("libraries/bn_provider_abi/Cargo.toml", "bn_abi_layout");
 /// This test plants the names it refuses.
 const SELF: &str = "tests/core_surface.rs";
 
@@ -42,8 +45,8 @@ fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// The use a dependency of `manifest` in `section` is, or why none is allowed.
-fn dependency_use(manifest: &str, section: &str) -> Result<&'static str, &'static str> {
+/// The use the dependency `name` of `manifest` in `section` is, or why none is allowed.
+fn dependency_use(manifest: &str, section: &str, name: &str) -> Result<&'static str, &'static str> {
     if section.contains("dev-dependencies") {
         return Ok("test");
     }
@@ -55,6 +58,8 @@ fn dependency_use(manifest: &str, section: &str) -> Result<&'static str, &'stati
     };
     if library.starts_with(PURE_PREFIX) {
         Ok("pure")
+    } else if (manifest, name) == ABI_RECORDS {
+        Ok("abi")
     } else {
         Err("a library with the ABI uses the ABI only")
     }
@@ -76,7 +81,7 @@ fn manifest_uses(path: &str, text: &str, uses: &mut BTreeSet<Use>, problems: &mu
         }
         let target = rest.split('"').next().unwrap_or(rest);
         let name = target.rsplit('/').next().unwrap_or(target);
-        match dependency_use(path, section) {
+        match dependency_use(path, section, name) {
             Ok(kind) => {
                 uses.insert((kind, name.to_owned()));
             }
@@ -213,6 +218,23 @@ fn a_core_crate_in_a_library_with_the_abi_is_reported() {
             problems,
             ["libraries/bn_web/Cargo.toml: bn_catalog: a library with the ABI uses the ABI only"]
         );
+    }
+}
+
+#[test]
+fn the_records_of_the_abi_have_one_user() {
+    for (manifest, name, allowed) in [
+        ("bn_provider_abi", "bn_abi_layout", true),
+        ("bn_provider_abi", "bn_abi", false),
+        ("bn_web", "bn_abi_layout", false),
+    ] {
+        let planted =
+            format!("[dependencies]\n{name} = {{ path = \"../../../basicnext/crates/{name}\" }}\n");
+        let (mut uses, mut problems) = (BTreeSet::new(), Vec::new());
+        let path = format!("libraries/{manifest}/Cargo.toml");
+        manifest_uses(&path, &planted, &mut uses, &mut problems);
+        assert_eq!(problems.is_empty(), allowed, "{manifest} {name}");
+        assert_eq!(unlisted(&uses, &surface()), Vec::<String>::new());
     }
 }
 
