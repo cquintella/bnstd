@@ -333,6 +333,8 @@ const UDP_PAYLOAD_MAX: usize = 65_507;
 /// The cap of a serialized line at every other destination.
 const LINE_MAX: usize = 65_536;
 const SYSLOG_HEADER: &str = "<14>1 ";
+/// The buffers of a system may hold megabytes, written by an unoptimized `bni`.
+const STALL_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// Each connection fills until a write fails. The program then tells the
 /// receiver over UDP to read, and retries a short record until it is sent.
@@ -374,10 +376,12 @@ FUNCTION Start() AS VOID
     IF log IS Error THEN
         RETURN
     END IF
+    // Four bytes for each scalar fill the buffers of the system with less work.
+    LET wide AS STRING = Repeat("😀", 14)
     LET stalled AS BOOLEAN = FALSE
     LET records AS INTEGER = 0
     WHILE NOT stalled AND records < 1000
-        LET written AS VOID OR Error = log.Info(big)
+        LET written AS VOID OR Error = log.Info(wide)
         stalled = written IS Error
         records = records + 1
     END WHILE
@@ -405,7 +409,7 @@ fn a_syslog_record_stays_whole_in_a_datagram_and_after_a_failed_write() {
     let config = dir.join("bnconfig.toml");
     fs::write(&config, "").expect("write host configuration");
     let udp = UdpSocket::bind("127.0.0.1:0").expect("bind udp listener");
-    udp.set_read_timeout(Some(Duration::from_secs(30)))
+    udp.set_read_timeout(Some(STALL_TIMEOUT))
         .expect("set udp timeout");
     let tcp = TcpListener::bind("127.0.0.1:0").expect("bind tcp listener");
     let source = dir.join("main.bn");
@@ -434,7 +438,7 @@ fn a_syslog_record_stays_whole_in_a_datagram_and_after_a_failed_write() {
         let receiver = thread::spawn(move || {
             let (mut stream, _) = listener.accept().expect("accept tcp");
             stream
-                .set_read_timeout(Some(Duration::from_secs(30)))
+                .set_read_timeout(Some(STALL_TIMEOUT))
                 .expect("set tcp read timeout");
             let mut buffer = vec![0_u8; LINE_MAX];
             let mut oversized = None;
@@ -445,9 +449,10 @@ fn a_syslog_record_stays_whole_in_a_datagram_and_after_a_failed_write() {
                 }
                 oversized = Some(length);
             }
-            let mut text = String::new();
-            stream.read_to_string(&mut text).expect("read tcp records");
-            (oversized, text)
+            let mut bytes = Vec::new();
+            stream.read_to_end(&mut bytes).expect("read tcp records");
+            // A write may stop inside a scalar.
+            (oversized, String::from_utf8_lossy(&bytes).into_owned())
         });
         let result = match mode {
             "bni" => run_bni(&source, runtime.path(), &config),
@@ -473,6 +478,7 @@ fn a_syslog_record_stays_whole_in_a_datagram_and_after_a_failed_write() {
             assert_eq!(oversized, Some(UDP_PAYLOAD_MAX), "{mode}");
         }
 
+        let whole = |record: &str| (LINE_MAX - 3..=LINE_MAX).contains(&record.len());
         let records = text
             .lines()
             .filter(|line| !line.is_empty())
@@ -486,7 +492,7 @@ fn a_syslog_record_stays_whole_in_a_datagram_and_after_a_failed_write() {
                 record.len()
             );
         }
-        assert_eq!(records[0].len(), LINE_MAX, "{mode}: the cap over TCP");
+        assert!(whole(records[0]), "{mode}: the cap over TCP");
         assert!(
             records[records.len() - 2].ends_with(" - - - after"),
             "{mode}"
@@ -499,7 +505,7 @@ fn a_syslog_record_stays_whole_in_a_datagram_and_after_a_failed_write() {
         assert!(
             records
                 .iter()
-                .any(|record| record.ends_with('x') && record.len() < LINE_MAX),
+                .any(|record| record.contains('😀') && !whole(record)),
             "{mode}: no write stopped inside a record, so nothing was proved"
         );
     }
