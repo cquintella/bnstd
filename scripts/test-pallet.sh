@@ -136,21 +136,22 @@ if [ -s "$HOME_DIR/bnc_cp.err" ]; then
     exit 1
 fi
 
+# `script` refuses a standard input that is a socket, such as the one a runner gives.
 if [ "$(uname -s)" = "Darwin" ]; then
     env -u NO_COLOR COLORTERM=truecolor TERM=xterm-256color BN_HOME="$HOME_DIR" \
         script -q /dev/null /bin/sh -c 'stty rows 24 cols 80 -echoctl 2>/dev/null; exec "$@"' -- \
-        "$BNI" run "$HOME_DIR/console_pallet.bn" > "$HOME_DIR/bni_pty.out"
+        "$BNI" run "$HOME_DIR/console_pallet.bn" < /dev/null > "$HOME_DIR/bni_pty.out"
     env -u NO_COLOR COLORTERM=truecolor TERM=xterm-256color \
         script -q /dev/null /bin/sh -c 'stty rows 24 cols 80 -echoctl 2>/dev/null; exec "$@"' -- \
-        "$HOME_DIR/cp_bin" > "$HOME_DIR/bnc_pty.out"
+        "$HOME_DIR/cp_bin" < /dev/null > "$HOME_DIR/bnc_pty.out"
 else
     q_bni=$(printf '%q' "$BNI")
     q_src=$(printf '%q' "$HOME_DIR/console_pallet.bn")
     q_bin=$(printf '%q' "$HOME_DIR/cp_bin")
     env -u NO_COLOR COLORTERM=truecolor TERM=xterm-256color BN_HOME="$HOME_DIR" \
-        script -q -e -c "stty rows 24 cols 80 -echoctl 2>/dev/null; exec $q_bni run $q_src" /dev/null > "$HOME_DIR/bni_pty.out"
+        script -q -e -c "stty rows 24 cols 80 -echoctl 2>/dev/null; exec $q_bni run $q_src" /dev/null < /dev/null > "$HOME_DIR/bni_pty.out"
     env -u NO_COLOR COLORTERM=truecolor TERM=xterm-256color \
-        script -q -e -c "stty rows 24 cols 80 -echoctl 2>/dev/null; exec $q_bin" /dev/null > "$HOME_DIR/bnc_pty.out"
+        script -q -e -c "stty rows 24 cols 80 -echoctl 2>/dev/null; exec $q_bin" /dev/null < /dev/null > "$HOME_DIR/bnc_pty.out"
 fi
 
 for out_file in "$HOME_DIR/bni_pty.out" "$HOME_DIR/bnc_pty.out"; do
