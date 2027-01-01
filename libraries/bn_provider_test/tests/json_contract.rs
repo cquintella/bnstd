@@ -3,6 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::process::{Command, Output};
 
@@ -50,7 +51,13 @@ fn source_outputs(label: &str, program: &str) -> (Output, Output, Output) {
     fs::create_dir(&module_dir).expect("create source module directory");
     fs::write(module_dir.join("BNJson.bn"), MODULE).expect("stage the actual source module");
     let source = dir.join("main.bn");
-    fs::write(&source, format!("{HELPERS}\n{program}")).expect("write contract fixture");
+    // The import of a program goes before the functions of `HELPERS`.
+    let program = program.trim_start();
+    let (import, body) = match program.split_once('\n') {
+        Some((line, rest)) if line.starts_with("IMPORT ") => (line, rest),
+        _ => ("", program),
+    };
+    fs::write(&source, format!("{import}{HELPERS}\n{body}")).expect("write contract fixture");
     let interpreter = Command::new(bni_bin())
         .current_dir(dir.path())
         .env_remove("BN_LIBRARY_PATH")
@@ -673,5 +680,101 @@ FUNCTION Start() AS VOID
 END FUNCTION
 "#,
         "TRUE\nTRUE\nTRUE\nTRUE\nTRUE\nTRUE\nTRUE\nTRUE\nTRUE\nTRUE\nTRUE\nTRUE\n0 1\nTRUE\nTRUE\nTRUE\nTRUE\nTRUE\nTRUE\n-9223372036854775808 9223372036854775807\nTRUE TRUE TRUE\n",
+    );
+}
+
+/// Every place the point may take in the digits of a number, against the same
+/// value written without an exponent.
+#[test]
+fn number_has_the_value_of_its_plain_decimal() {
+    const NUMBERS: [&str; 16] = [
+        "1.5e3",
+        "123.456e-2",
+        "123.456e-3",
+        "123.456e-4",
+        "0.00012e2",
+        "12e1",
+        "12e0",
+        "1.25E+1",
+        "-7.5e-1",
+        "0.0e5",
+        "1e-300",
+        "-2.5e-322",
+        "1e308",
+        "98765432109876543210.5",
+        "0.1",
+        "1e-330",
+    ];
+    let plain = |number: &str| {
+        let value = number.parse::<f64>().expect("a finite number").abs();
+        let sign = if number.starts_with('-') { "-" } else { "" };
+        format!("{sign}VAL(\"{value}\")")
+    };
+    let mut checks = String::new();
+    let mut expected = String::new();
+    for (index, number) in NUMBERS.iter().enumerate() {
+        writeln!(checks, "    Check(doc, {index}, {})", plain(number)).expect("write to a String");
+        writeln!(expected, "{index} TRUE").expect("write to a String");
+    }
+    run_source_contract(
+        "json-number-values",
+        &format!(
+            r#"
+FUNCTION Check(doc AS J.Json, index AS INTEGER, expected AS FLOAT) AS VOID
+    LET value AS FLOAT OR Error = J.Json.GetFloatAt(doc, index)
+    IF value IS FLOAT THEN
+        PRINT index, value = expected
+    ELSE
+        PRINT index, "no float"
+    END IF
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET doc AS J.Json OR Error = J.Json.Parse("[{}]")
+    IF doc IS Error THEN
+        PRINT doc
+        RETURN
+    END IF
+{checks}END FUNCTION
+"#,
+            NUMBERS.join(",")
+        ),
+        &expected,
+    );
+}
+
+/// The work for a number follows its text: a large exponent costs no more
+/// than a few times a short number.
+#[test]
+fn number_cost_does_not_follow_its_exponent() {
+    run_source_contract(
+        "json-number-cost",
+        r#"
+IMPORT HOST.Clock AS Clock
+
+FUNCTION Elapsed(part AS STRING) AS INT64
+    LET text AS STRING = part
+    FOR i = 1 TO 9
+        text = text + "," + text
+    END FOR
+    LET began AS INT64 = Clock.Timer()
+    LET doc AS J.Json OR Error = J.Json.Parse("[" + text + "]")
+    LET ended AS INT64 = Clock.Timer()
+    IF doc IS J.Json THEN
+        PRINT J.Json.Length(doc)
+    END IF
+    RETURN ended - began
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET short AS INT64 = Elapsed("1e-001")
+    LET small AS INT64 = Elapsed("1e-322")
+    LET large AS INT64 = Elapsed("1e+308")
+    IF small > short * 5 OR large > short * 5 THEN
+        PRINT "the cost follows the exponent:", short, small, large
+    END IF
+END FUNCTION
+"#,
+        "512\n512\n512\n",
     );
 }

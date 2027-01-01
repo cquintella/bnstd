@@ -353,6 +353,18 @@ CONST MAX_DECIMAL_POSITION AS INTEGER = 309
 CONST MIN_DECIMAL_POSITION AS INTEGER = -323
 CONST INTEGER_CUTOFF AS INT64 = -922337203685477580
 
+// `count` zeros, built by doubling.
+FUNCTION Zeros(count AS INTEGER) AS STRING
+    IF count = 0 THEN
+        RETURN ""
+    END IF
+    LET half AS STRING = Zeros(count DIV 2)
+    IF count % 2 = 1 THEN
+        RETURN half + half + "0"
+    END IF
+    RETURN half + half
+END FUNCTION
+
 CLASS Reader
     PRIVATE source AS STRING = ""
     PRIVATE size AS INTEGER = 0
@@ -582,19 +594,19 @@ CLASS Reader
                 digits = digits + "1"
             END IF
             LET decimal AS STRING = ""
-            WHILE point <= 0
-                digits = "0" + digits
-                point = point + 1
-            END WHILE
-            WHILE SIZEOF(digits) < point
-                digits = digits + "0"
-            END WHILE
-            FOR i = 0 TO LEN(digits) - 1
-                IF i = point THEN
-                    decimal = decimal + "."
-                END IF
-                decimal = decimal + digits[i]
-            END FOR
+            LET length AS INTEGER = SIZEOF(digits)
+            IF point <= 0 THEN
+                decimal = "0." + Zeros(-point) + digits
+            ELSE IF point >= length THEN
+                decimal = digits + Zeros(point - length)
+            ELSE
+                FOR i = 0 TO length - 1
+                    IF i = point THEN
+                        decimal = decimal + "."
+                    END IF
+                    decimal = decimal + digits[i]
+                END FOR
+            END IF
             result.realValue = VAL(decimal)
             IF result.realValue IS INF THEN
                 RETURN SELF.Invalid()
