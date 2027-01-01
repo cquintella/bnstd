@@ -20,6 +20,9 @@ const DESCRIPTOR_EXTENSION: &str = "binding";
 const NM_TOOLS: [&str; 2] = ["llvm-nm", "nm"];
 /// `nm` type letters of a symbol the archive only references.
 const UNDEFINED_TYPES: [&str; 3] = ["U", "w", "v"];
+/// The runtime of a program: one copy, in the host.
+const RUNTIME_CRATE: &str = "bn_rt";
+const RUNTIME_SYMBOL_PREFIX: &str = "bn_rt_";
 
 fn library_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -81,6 +84,15 @@ fn nm_tool() -> PathBuf {
 
 /// The symbols `archive` defines (not the ones it only references).
 fn defined_symbols(nm: &Path, archive: &Path) -> Vec<String> {
+    symbols_of(nm, archive, |kind| !UNDEFINED_TYPES.contains(&kind))
+}
+
+/// The symbols `archive` defines and the ones it references.
+fn all_symbols(nm: &Path, archive: &Path) -> Vec<String> {
+    symbols_of(nm, archive, |_| true)
+}
+
+fn symbols_of(nm: &Path, archive: &Path, accepts: impl Fn(&str) -> bool) -> Vec<String> {
     let output = Command::new(nm).arg(archive).output().expect("run nm");
     assert!(
         output.status.success(),
@@ -94,7 +106,7 @@ fn defined_symbols(nm: &Path, archive: &Path) -> Vec<String> {
             let mut fields = line.split_whitespace().rev();
             let symbol = fields.next()?;
             let kind = fields.next()?;
-            (!UNDEFINED_TYPES.contains(&kind)).then(|| symbol.to_owned())
+            accepts(kind).then(|| symbol.to_owned())
         })
         .collect()
 }
@@ -126,6 +138,14 @@ fn crate_ownership_reads_both_rust_manglings() {
         "bn_data"
     ));
     assert!(!belongs_to("__RNvCsA_10bn_data_ext4text", "bn_data"));
+    assert!(belongs_to(
+        "__RNvNtCsev6BNrf0GFk_5bn_rt6policy9open_path",
+        RUNTIME_CRATE
+    ));
+    assert!(!belongs_to(
+        "__RNvNtCsev6BNrf0GFk_10bn_runtime4heap",
+        RUNTIME_CRATE
+    ));
 }
 
 #[test]
@@ -208,5 +228,35 @@ fn no_library_keeps_a_handle_table() {
     assert!(
         offenders.is_empty(),
         "library crates must not keep handle tables: {offenders:#?}"
+    );
+}
+
+/// A library reaches the host only through the host table, which applies the
+/// capability ceiling and the file policy of the program. A runtime of its own
+/// would hold another policy, that no configuration reaches.
+#[test]
+fn no_library_carries_or_calls_the_runtime() {
+    let nm = nm_tool();
+    let mut found = Vec::new();
+    for archive in library_archives() {
+        let path = archive_path(&archive);
+        assert!(path.is_file(), "{} is missing", path.display());
+        let symbols = all_symbols(&nm, &path);
+        assert!(!symbols.is_empty(), "{archive}: no symbol was read");
+        found.extend(
+            symbols
+                .iter()
+                .filter(|symbol| {
+                    belongs_to(symbol, RUNTIME_CRATE)
+                        || symbol
+                            .trim_start_matches('_')
+                            .starts_with(RUNTIME_SYMBOL_PREFIX)
+                })
+                .map(|symbol| format!("{archive}: {symbol}")),
+        );
+    }
+    assert!(
+        found.is_empty(),
+        "a library defines or references the runtime instead of the host table: {found:#?}"
     );
 }
