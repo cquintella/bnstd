@@ -119,7 +119,7 @@ remote - - [dd/Mon/yyyy:HH:MM:SS +0000] "METHOD PATH PROTOCOL" status bytes "ref
 
 ### Line size limit
 
-Serialized lines are capped at `65,536` UTF-8 bytes, truncated at a Unicode scalar or escape boundary. Formatters stop emitting when the next scalar or escape would exceed the limit.
+Serialized lines are capped at `65,536` UTF-8 bytes, truncated at a Unicode scalar or escape boundary. Formatters stop emitting when the next scalar or escape would exceed the limit. A record sent by `ToSyslogUDP` is capped at `65,507` bytes instead, the largest payload of an IPv4 UDP datagram, for IPv4 and IPv6 (BDFL decision, 2027-01-01).
 
 ## `Logger` API
 
@@ -178,8 +178,8 @@ The values follow the encoding and the 1,024-byte limit of the parameters of `Lo
 
 - **`ToFile`:** opens `path` with `HOST.FileSystem.Open(path, FS.APPEND)` (supports regular files and named pipes/FIFOs). Each emitted record is written via `WriteLine`. `Close` calls `file.Close()`.
 - **`ToPipe`:** writes each emitted record via `PRINT` (`PIPE_STDOUT`) or `EPRINT` (`PIPE_STDERR`).
-- **`ToSyslogUDP`:** binds an ephemeral local UDP socket (`0.0.0.0:0` for IPv4 or `::` port `0` for IPv6) via `HOST.Net.UDPBind` and sends each emitted `FORMAT_SYSLOG` record as one UTF-8 datagram via `SendTo`. `Close` closes the socket.
-- **`ToSyslogTCP`:** connects via `HOST.Net.TCPConnect(endpoint, timeoutMs)` and writes each emitted `FORMAT_SYSLOG` record as UTF-8 bytes followed by `"\n"` (looping on partial writes until complete). `Close` closes the stream.
+- **`ToSyslogUDP`:** binds an ephemeral local UDP socket (`0.0.0.0:0` for IPv4 or `::` port `0` for IPv6) via `HOST.Net.UDPBind` and sends each emitted `FORMAT_SYSLOG` record as one UTF-8 datagram via `SendTo`, within its [line size limit](#line-size-limit). A system may allow less (macOS: 9,216 bytes by default): `SendTo` then returns its `Error` and the record is not sent. `Close` closes the socket.
+- **`ToSyslogTCP`:** connects via `HOST.Net.TCPConnect(endpoint, timeoutMs)` and writes each emitted `FORMAT_SYSLOG` record as UTF-8 bytes followed by `"\n"` (looping on partial writes until complete). A write that fails may leave part of its record in the stream; the next record is then preceded by `"\n"`, so the cut record ends as a line of its own. The receiver may see an empty line there. `Close` closes the stream.
 
 ### Behavior and error propagation
 
