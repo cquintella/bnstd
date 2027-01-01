@@ -7,8 +7,9 @@ usage() {
 Usage: test-pallet.sh [--core <basicnext-dir>] [--help]
 
 Verifies the source-only BNPallet and BNGraphics modules against both bni and bnc:
-  1. Confirms BNPallet.bn exports 148 UINT32 constants matching language/0.7/bnpallet.md
-     and that neither BNPallet nor BNGraphics ships a native .binding file.
+  1. Confirms BNPallet.bn exports 148 UINT32 constants, that each has its row in
+     language/0.7/bnpallet.md with the same hexadecimal and decimal value, and
+     that neither BNPallet nor BNGraphics ships a native .binding file.
   2. Confirms BNGraphics.bn re-exports BNPallet via `EXPORT IMPORT BNPallet AS Color`.
   3. Runs tests/fixtures/bngraphics.bn on both bni and bnc and checks identical output.
   4. Runs a BNPallet + BNGraphics.Color + HOST.Console program (Cls, SetForeground,
@@ -75,9 +76,17 @@ if [ "$count" -ne 148 ]; then
     echo "test-pallet.sh: expected 148 constants in BNPallet.bn, found $count" >&2
     exit 1
 fi
-while IFS= read -r name; do
-    grep -Fq "\`$name\`" "$BNSTD_ROOT/language/0.7/bnpallet.md"
-done < "$HOME_DIR/mod_consts.txt"
+# Every row of the table of the contract is the constant of the module: name,
+# order, hexadecimal value and the decimal computed from it.
+CONTRACT="$BNSTD_ROOT/language/0.7/bnpallet.md"
+while read -r _ _ name _ _ _ hex; do
+    printf '| `%s` | `%s` | %d |\n' "$name" "$hex" "$((hex))"
+done < <(grep '^EXPORT CONST ' "$BNSTD_ROOT/modules/bn/BNPallet.bn") > "$HOME_DIR/expected_rows.txt"
+grep '^| `' "$CONTRACT" > "$HOME_DIR/contract_rows.txt"
+if ! diff "$HOME_DIR/contract_rows.txt" "$HOME_DIR/expected_rows.txt"; then
+    echo "test-pallet.sh: the table of $CONTRACT (<) differs from BNPallet.bn (>)" >&2
+    exit 1
+fi
 grep -Fxq 'EXPORT IMPORT BNPallet AS Color' "$BNSTD_ROOT/modules/bn/BNGraphics.bn"
 
 BN_HOME="$HOME_DIR" "$BNI" run "$BNSTD_ROOT/tests/fixtures/bngraphics.bn" > "$HOME_DIR/bni_gfx.out" 2> "$HOME_DIR/bni_gfx.err"

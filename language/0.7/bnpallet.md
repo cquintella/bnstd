@@ -33,8 +33,8 @@ Every constant is directly compatible with `HOST.Console.Cls(color)`, `HOST.Cons
 
 | Constant | Value (Hex) | Decimal |
 | --- | --- | --- |
-| `ALICEBLUE` | `0xF0F8FF` | 15794175 |
-| `ANTIQUEWHITE` | `0xFAEBD7` | 16442327 |
+| `ALICEBLUE` | `0xF0F8FF` | 15792383 |
+| `ANTIQUEWHITE` | `0xFAEBD7` | 16444375 |
 | `AQUA` | `0x00FFFF` | 65535 |
 | `AQUAMARINE` | `0x7FFFD4` | 8388564 |
 | `AZURE` | `0xF0FFFF` | 15794175 |
@@ -103,11 +103,11 @@ Every constant is directly compatible with `HOST.Console.Cls(color)`, `HOST.Cons
 | `LIGHTBLUE` | `0xADD8E6` | 11393254 |
 | `LIGHTCORAL` | `0xF08080` | 15761536 |
 | `LIGHTCYAN` | `0xE0FFFF` | 14745599 |
-| `LIGHTGOLDENRODYELLOW` | `0xFAFAD2` | 16435922 |
+| `LIGHTGOLDENRODYELLOW` | `0xFAFAD2` | 16448210 |
 | `LIGHTGRAY` | `0xD3D3D3` | 13882323 |
 | `LIGHTGREEN` | `0x90EE90` | 9498256 |
 | `LIGHTGREY` | `0xD3D3D3` | 13882323 |
-| `LIGHTPINK` | `0xFFB6C1` | 16758209 |
+| `LIGHTPINK` | `0xFFB6C1` | 16758465 |
 | `LIGHTSALMON` | `0xFFA07A` | 16752762 |
 | `LIGHTSEAGREEN` | `0x20B2AA` | 2142890 |
 | `LIGHTSKYBLUE` | `0x87CEFA` | 8900346 |
@@ -147,7 +147,7 @@ Every constant is directly compatible with `HOST.Console.Cls(color)`, `HOST.Cons
 | `PALEVIOLETRED` | `0xDB7093` | 14381203 |
 | `PAPAYAWHIP` | `0xFFEFD5` | 16773077 |
 | `PEACHPUFF` | `0xFFDAB9` | 16767673 |
-| `PERU` | `0xCD853F` | 13469007 |
+| `PERU` | `0xCD853F` | 13468991 |
 | `PINK` | `0xFFC0CB` | 16761035 |
 | `PLUM` | `0xDDA0DD` | 14524637 |
 | `POWDERBLUE` | `0xB0E0E6` | 11591910 |
