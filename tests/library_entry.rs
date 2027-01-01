@@ -9,6 +9,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use bn_provider_test::{Provider, ScratchDir, bnstd_root, run_bni};
+
 /// The library that owns the entry.
 const HOME: &str = "bn_provider_abi";
 /// The macros that declare a member.
@@ -176,4 +178,48 @@ pub extern "C" fn bn_x_destroy(payload: *mut c_void) {}
         .collect();
     assert_eq!(found.len(), 3);
     assert_eq!(outside, ["bn_x_len"]);
+}
+
+/// `bni` binds every member of a library when it loads it, called or not, and
+/// has a call only for the shapes of its list. So a library loads in `bni` only
+/// if each member has one; a compiled program would hide a missing shape.
+#[test]
+fn bni_has_a_call_for_every_member_of_every_library() {
+    let directory = ScratchDir::new("library-shapes");
+    let mut source = String::new();
+    let mut config = None;
+    for entry in fs::read_dir(bnstd_root().join("modules/bn")).expect("read the modules") {
+        let descriptor = entry.expect("read an entry").path();
+        if descriptor.extension().is_none_or(|ext| ext != "binding") {
+            continue;
+        }
+        let text = fs::read_to_string(&descriptor).expect("read a descriptor");
+        let archive = text
+            .lines()
+            .find_map(|line| line.strip_prefix("archive\t"))
+            .expect("the descriptor names its library");
+        // One short text for each library, in a process that ends after the test.
+        let provider = Provider::new(Box::leak(archive.to_owned().into_boxed_str()));
+        let (_, shared) = provider.ensure_built();
+        config = Some(provider.stage_dynamic_root(&directory, &shared).0);
+        let module = descriptor
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .expect("a module name");
+        source.push_str(&format!("IMPORT {module} AS {module}Library\n"));
+    }
+    source.push_str("\nFUNCTION Start() AS VOID\n    PRINT \"loaded\"\nEND FUNCTION\n");
+    let program = directory.join("main.bn");
+    fs::write(&program, source).expect("write the program");
+    let output = run_bni(
+        &program,
+        directory.path(),
+        &config.expect("no descriptor was read"),
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "loaded\n",
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
