@@ -57,8 +57,8 @@ The rules of `AWAIT` are those of [0.7.md](https://github.com/cquintella/BasicNe
 `ASYNC`/`AWAIT`", and hold for a ticket as for a core `Task`:
 
 - The result type `T` of a worker is `VOID`, `INTEGER`, `FLOAT`, `STRING`, or
-  `BOOLEAN`. Submitting a function with any other result, declared `ASYNC` or
-  not, is a static error (`ASYNC_RETURN_TYPE`).
+  `BOOLEAN`. Submitting a function with any other result is a static error
+  (`ASYNC_RETURN_TYPE`).
 - What a task prints is held until an `AWAIT` forwards it or the program ends.
   No other member forwards it, `ticket.Wait` and `queue.Join` included.
 
