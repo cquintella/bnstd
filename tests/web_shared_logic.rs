@@ -49,7 +49,7 @@ fn root() -> PathBuf {
 }
 
 /// The production Rust sources under `directories`: test files and the
-/// `#[cfg(test)]` tail of a file are skipped.
+/// `#[cfg(test)]` items of a file are skipped.
 fn sources(directories: &[&str]) -> Vec<(String, String)> {
     let mut files = Vec::new();
     for directory in directories {
@@ -64,16 +64,14 @@ fn sources(directories: &[&str]) -> Vec<(String, String)> {
                 return None;
             }
             let text = fs::read_to_string(&path).ok()?;
-            let production = text
-                .find("\n#[cfg(test)]")
-                .map_or(text.as_str(), |end| &text[..end]);
+            let production = bn_duplication_gate::production(&text);
             let relative = path
                 .strip_prefix(root())
                 .or_else(|_| path.strip_prefix(env!("CARGO_MANIFEST_DIR")))
                 .unwrap_or(&path)
                 .to_string_lossy()
                 .replace('\\', "/");
-            Some((relative, production.to_string()))
+            Some((relative, production))
         })
         .collect()
 }
