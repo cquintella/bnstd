@@ -146,6 +146,13 @@ impl WritePlan {
                 {
                     return Err(shape_error());
                 }
+                // SQLite would store a new rowid in place of the NULL.
+                if stored.rowid && column.cells.contains(&Value::Null) {
+                    return Err(SqliteFailure::ConstraintViolation(fill(
+                        "error.store_rowid_null",
+                        &[("column", &column.name)],
+                    )));
+                }
             }
             // A user trigger may use RAISE(ROLLBACK), which escapes a savepoint.
             if db.query_row(text("sql.store_has_triggers"), [name], |row| row.get(0))? {
@@ -213,6 +220,8 @@ pub(crate) struct StoredColumn {
     pub(crate) name: String,
     pub(crate) declaration: String,
     pub(crate) generated: bool,
+    /// An alias of the rowid: a primary key that has no index of its own.
+    pub(crate) rowid: bool,
 }
 
 impl StoredColumn {
@@ -239,6 +248,7 @@ pub(crate) fn table_schema(
             name: row.get(0)?,
             declaration: row.get(1)?,
             generated: row.get(2)?,
+            rowid: row.get(3)?,
         })
     })?;
     Ok(columns.collect::<Result<_, _>>()?)

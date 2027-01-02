@@ -199,7 +199,7 @@ FUNCTION Frame(rows AS Rows) AS Data.DataFrame OR Error
     LET table AS Data.DataFrame = NEW Data.DataFrame()
     LET count AS INTEGER = rows.RowCount()
     FOR column AS INTEGER = 0 TO rows.ColumnCount() - 1
-        IF rows.ColumnKind(column) = KIND_VECTOR THEN
+        IF rows.ColumnKind(column) = KIND_VECTOR AND MissingCells(rows, column, count) > 0 THEN
             LET vectors AS Data.DataFrame OR Error = VectorFrame(rows, column, count)
             IF vectors IS Error THEN
                 RETURN vectors
@@ -223,38 +223,66 @@ FUNCTION Frame(rows AS Rows) AS Data.DataFrame OR Error
     RETURN table
 END FUNCTION
 
-// A vector column as a frame of its own: it stores the present vectors and one
-// missing vector, which every NULL cell selects, so a NULL takes no components.
-FUNCTION VectorFrame(rows AS Rows, column AS INTEGER, count AS INTEGER) AS Data.DataFrame OR Error
-    LET name AS STRING = rows.ColumnName(column)
-    LET size AS INTEGER = rows.VectorSize(column)
-    LET present AS INTEGER = 0
-    LET places AS INTEGER[count]
+FUNCTION MissingCells(rows AS Rows, column AS INTEGER, count AS INTEGER) AS INTEGER
+    LET missing AS INTEGER = 0
     FOR row AS INTEGER = 0 TO count - 1
-        IF NOT rows.IsNull(row, column) THEN
-            places[row] = present
-            present = present + 1
+        IF rows.IsNull(row, column) THEN
+            missing = missing + 1
         END IF
     END FOR
-    LET vectors AS FLOAT[(present + 1) * size]
+    RETURN missing
+END FUNCTION
+
+// Adds the `present` vectors of a column, one after the other.
+FUNCTION AddVectors(table AS Data.DataFrame, rows AS Rows, column AS INTEGER, count AS INTEGER, present AS INTEGER) AS VOID OR Error
+    LET size AS INTEGER = rows.VectorSize(column)
+    LET vectors AS FLOAT[present * size]
+    LET next AS INTEGER = 0
+    FOR row AS INTEGER = 0 TO count - 1
+        IF NOT rows.IsNull(row, column) THEN
+            FOR component AS INTEGER = 0 TO size - 1
+                vectors[next * size + component] = rows.VectorAt(row, column, component)
+            END FOR
+            next = next + 1
+        END IF
+    END FOR
+    RETURN table.AddVectorColumn(rows.ColumnName(column), vectors, size)
+END FUNCTION
+
+// A vector column with NULL cells as a frame of its own. Every NULL selects the
+// same missing cell, so it takes no components.
+FUNCTION VectorFrame(rows AS Rows, column AS INTEGER, count AS INTEGER) AS Data.DataFrame OR Error
+    LET name AS STRING = rows.ColumnName(column)
+    LET present AS INTEGER = count - MissingCells(rows, column, count)
+    LET vectors AS Data.DataFrame = NEW Data.DataFrame()
+    LET added AS VOID OR Error = AddVectors(vectors, rows, column, count, present)
+    IF added IS Error THEN
+        RETURN added
+    END IF
+    // A column with no value takes the type of the vectors it is appended to.
+    LET missing AS Data.DataFrame = NEW Data.DataFrame()
+    added = missing.AddStringColumn(name, [""])
+    IF added IS Error THEN
+        RETURN added
+    END IF
+    LET cleared AS VOID OR Error = missing.SetNA(0, name)
+    IF cleared IS Error THEN
+        RETURN cleared
+    END IF
+    LET stored AS Data.DataFrame OR Error = vectors.AppendRows(missing)
+    IF stored IS Error THEN
+        RETURN stored
+    END IF
+    LET places AS INTEGER[count]
+    LET next AS INTEGER = 0
     FOR row AS INTEGER = 0 TO count - 1
         IF rows.IsNull(row, column) THEN
             places[row] = present
         ELSE
-            FOR component AS INTEGER = 0 TO size - 1
-                vectors[places[row] * size + component] = rows.VectorAt(row, column, component)
-            END FOR
+            places[row] = next
+            next = next + 1
         END IF
     END FOR
-    LET stored AS Data.DataFrame = NEW Data.DataFrame()
-    LET added AS VOID OR Error = stored.AddVectorColumn(name, vectors, size)
-    IF added IS Error THEN
-        RETURN added
-    END IF
-    LET missing AS VOID OR Error = stored.SetNA(present, name)
-    IF missing IS Error THEN
-        RETURN missing
-    END IF
     RETURN stored.Select(places, [0])
 END FUNCTION
 
@@ -312,6 +340,9 @@ FUNCTION AddColumn(table AS Data.DataFrame, rows AS Rows, column AS INTEGER, cou
         IF added IS Error THEN
             RETURN added
         END IF
+    END IF
+    IF kind = KIND_VECTOR THEN
+        RETURN AddVectors(table, rows, column, count, count)
     END IF
     FOR row AS INTEGER = 0 TO count - 1
         IF rows.IsNull(row, column) THEN

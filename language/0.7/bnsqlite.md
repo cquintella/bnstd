@@ -169,7 +169,7 @@ Every `Error` returned by `BNSqlite` carries an `Operation` naming the function 
 | `Sqlite.TYPE_MISMATCH` | 11 | Value cannot be converted to the expected DataFrame column type. |
 | `Sqlite.MISUSE` | 12 | API misuse: `Exec` called with `SELECT`; `Query` called with non-row statement; `Commit`/`Rollback` without active transaction; nested transactions; a parameter position outside the statement or left unbound; two result columns with the same name. |
 | `Sqlite.CLOSED` | 13 | Operation attempted on a connection that has already been closed. |
-| `Sqlite.LIMIT_EXCEEDED` | 14 | SQL string length, parameter count, column count, or the size of a text result exceeds its limit. |
+| `Sqlite.LIMIT_EXCEEDED` | 14 | SQL string length, parameter count, column count, the size of a text result, or the vector components of a result exceed their limit. |
 | `Sqlite.IO_FAILED` | 15 | Physical I/O failure, disk full, or unreachable storage device. |
 | `Sqlite.INTERNAL_ERROR` | 16 | Internal invariant or unexpected error from the SQLite C engine. |
 
@@ -196,7 +196,9 @@ a generated column is `TYPE_MISMATCH`. The type of a stored column is the
 one `LoadTable` gives it, whatever the spelling of its declaration:
 `VECTOR BLOB ( 2 )` takes vectors of size 2 and `BIGINT` takes `INT64`. A
 column whose type comes from its cells, such as `NUMERIC`, is
-`TYPE_MISMATCH`.
+`TYPE_MISMATCH`. SQLite stores a new number in place of a `NULL` in an
+`INTEGER PRIMARY KEY`, so an `NA` for that column is `CONSTRAINT_VIOLATION`
+and no row is stored.
 
 | DataFrame column | SQLite declaration |
 | --- | --- |
@@ -221,7 +223,7 @@ skipped. Every other vector must have the requested model name in the
 `<column>_model` text column.
 
 The returned `score` uses the same cosine calculation as `Data.Nearest`.
-Each vector is read and scored once, and no vector is discarded by a rounded
+Each vector is scored once, and no vector is discarded by a rounded
 distance. The search does not change what `vector_init` set for the column.
 Equal scores are ordered by ascending rowid, which is insertion order for a
 table created by `SaveTable`. The result contains at most `limit` rows.

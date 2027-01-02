@@ -329,3 +329,55 @@ END FUNCTION
              VARCHAR(9) STRING 1\nINTEGER TRUE 0\n",
         );
 }
+
+#[test]
+fn a_missing_value_is_not_stored_as_a_new_rowid() {
+    Provider::new("bn_sqlite")
+        .with_companions(&["bn_data", "bn_string"])
+        .assert_three_way_parity(
+            "sqlite-table-store-rowid",
+            r#"IMPORT BNData AS Data
+IMPORT BNSqlite AS Sqlite
+
+FUNCTION Check(result AS VOID OR Error) AS VOID
+    IF result IS Error THEN
+        PRINT result.Message
+        STOP 1
+    END IF
+END FUNCTION
+
+FUNCTION Append(db AS Sqlite.Connection, definition AS STRING, table AS Data.DataFrame) AS VOID
+    Check(db.Exec("DROP TABLE IF EXISTS items"))
+    Check(db.Exec("CREATE TABLE items (" + definition))
+    LET added AS VOID OR Error = db.AppendTable("items", table)
+    IF added IS Error THEN
+        PRINT added.Code = Sqlite.CONSTRAINT_VIOLATION, added.Message
+    END IF
+    LET loaded AS Data.DataFrame OR Error = db.LoadTable("items")
+    IF loaded IS Error THEN
+        STOP 1
+    END IF
+    PRINT loaded.RowCount(), loaded.CountNA("id")
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET db AS Sqlite.Connection OR Error = Sqlite.Open(":memory:")
+    IF db IS Error THEN
+        STOP 1
+    END IF
+    LET table AS Data.DataFrame = NEW Data.DataFrame()
+    Check(table.AddInt64Column("id", [7, 9]))
+    Append(db, "id INTEGER PRIMARY KEY)", table)
+    Check(table.SetNA(1, "id"))
+    Append(db, "id INTEGER PRIMARY KEY)", table)
+    Append(db, "id INTEGER, PRIMARY KEY (id))", table)
+    Append(db, "id BIGINT PRIMARY KEY)", table)
+    Append(db, "id INTEGER)", table)
+END FUNCTION
+"#,
+            "2 0\n\
+             TRUE database constraint violation: column id is the rowid of the table and stores no missing value\n0 0\n\
+             TRUE database constraint violation: column id is the rowid of the table and stores no missing value\n0 0\n\
+             2 1\n2 1\n",
+        );
+}

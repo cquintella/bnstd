@@ -22,8 +22,8 @@ const LARGEST_EXACT_FLOAT_INTEGER: u64 = 1 << 53;
 pub const MAX_RESULT_ROWS: usize = i32::MAX as usize;
 
 /// The most vector components a result may hold, over all its columns: 4 GiB
-/// as `FLOAT32`. `BNSqlite.bn` puts them in one `FLOAT[]` for each column, which
-/// an `INTEGER` counts.
+/// as `FLOAT32`. `BNSqlite.bn` puts those of a column in one `FLOAT[]`, which an
+/// `INTEGER` counts.
 const MAX_VECTOR_COMPONENTS: u64 = 1 << 30;
 
 /// The `DataFrame` column type of a result column, as `Rows.ColumnKind`
