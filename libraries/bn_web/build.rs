@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Generates this library's `bn_web_library_info` (`abi_version` + `bn-interface-2` SHA-256 hash),
+//! Generates this library's `bn_web_library_info` (`abi_version` + `bn-interface-3` SHA-256 hash),
 //! and compile-time signature checks from `BNWeb.binding` and `BNWeb.bn`.
 
 #![expect(clippy::expect_used, reason = "a build script fails the build")]
@@ -26,7 +26,7 @@ fn main() {
     let abi = table.abi.unwrap_or(0);
     let hash = table
         .interface_hash
-        .expect("resolved binding table carries bn-interface-2 hash");
+        .expect("resolved binding table carries bn-interface-3 hash");
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("out dir"));
     let generated = format!(

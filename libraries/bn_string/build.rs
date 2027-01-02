@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Emits `bn_string_library_info` (`abi_version` + `bn-interface-2` SHA-256
+//! Emits `bn_string_library_info` (`abi_version` + `bn-interface-3` SHA-256
 //! hash) from `modules/bn/BNString.binding` and `modules/bn/BNString.bn`
 //! without linking `bn_ir` or any compiler crate at run time.
 
@@ -30,7 +30,7 @@ fn main() {
     let abi = table.abi.unwrap_or(0);
     let hash = table
         .interface_hash
-        .expect("resolved binding table carries bn-interface-2 hash");
+        .expect("resolved binding table carries bn-interface-3 hash");
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let generated = format!(

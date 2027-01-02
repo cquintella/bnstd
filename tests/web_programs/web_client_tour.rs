@@ -265,7 +265,9 @@ fn web_client_tour_runs_alike_on_both_backends() {
     // Verify Form.AddFile / PostForm enforces filesystem policy, missing file, and random boundary.
     let policy_folder = TestDir::new("web-client-form-policy").expect("directory");
     let allowed_dir = policy_folder.path().join("allowed");
-    let outside_dir = policy_folder.path().join("outside");
+    // The directory of the program is open to it: the refused file is in another.
+    let outside_folder = TestDir::new("web-client-form-outside").expect("directory");
+    let outside_dir = outside_folder.path().join("outside");
     fs::create_dir_all(&allowed_dir).expect("create allowed");
     fs::create_dir_all(&outside_dir).expect("create outside");
     let allowed_file = allowed_dir.join("ok.txt");

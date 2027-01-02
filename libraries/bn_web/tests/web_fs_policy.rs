@@ -18,7 +18,7 @@ use std::fs;
 use std::process::Command;
 
 use bn_provider_test::loopback::free_port;
-use bn_provider_test::{Provider, ScratchDir, assert_outputs, install_native_home};
+use bn_provider_test::{Provider, ScratchDir, assert_outputs, bni_bin};
 
 const WEB: Provider = Provider::new("bn_web").with_companions(&["bn_crypto", "bn_dispatch"]);
 
@@ -121,7 +121,9 @@ fn bn_web_form_and_static_enforce_sandbox_read_root() {
     let label = "web-fs-read-root";
     let dir = ScratchDir::new(label);
     let raw_allowed_dir = dir.join("allowed");
-    let raw_denied_dir = dir.join("denied");
+    // The directory of the program is open to it: the refused one is in another.
+    let other = ScratchDir::new("web-fs-read-root-denied");
+    let raw_denied_dir = other.join("denied");
     fs::create_dir_all(&raw_allowed_dir).expect("create allowed dir");
     fs::create_dir_all(&raw_denied_dir).expect("create denied dir");
     let allowed_dir = fs::canonicalize(&raw_allowed_dir).expect("canonicalize allowed dir");
@@ -234,16 +236,35 @@ END FUNCTION
 "#
     );
 
+    let (_, shared_lib) = WEB.ensure_built();
+    let (config, _) = WEB.stage_dynamic_root(&dir, &shared_lib);
+    for companion in ["bn_crypto", "bn_dispatch"] {
+        let comp = Provider::new(companion);
+        let (_, comp_lib) = comp.ensure_built();
+        let dest = config
+            .parent()
+            .expect("config parent")
+            .join("providers")
+            .join(format!(
+                "{}-{}",
+                std::env::consts::OS,
+                std::env::consts::ARCH
+            ))
+            .join(comp.shared_lib_name());
+        fs::copy(&comp_lib, &dest).expect("copy companion");
+    }
+
     let source = dir.join("main.bn");
     fs::write(&source, program).expect("write main.bn");
 
     let modules_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules/bn");
-    let interpreter = install_native_home(dir.path(), &["bn_web", "bn_crypto", "bn_dispatch"]);
-    let output = Command::new(interpreter)
+    let output = Command::new(bni_bin())
         .current_dir(dir.path())
         .arg("run")
         .arg("--module-path")
         .arg(&modules_dir)
+        .arg("--config")
+        .arg(&config)
         .arg("--sandbox")
         .arg("--read-root")
         .arg(&allowed_dir)

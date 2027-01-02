@@ -52,8 +52,10 @@ fn check(label: &str, policy: &Policy, expected: &str) {
 fn check_program(label: &str, policy: &Policy, program: &str, expected: &str) {
     let web = Provider::new("bn_web").with_companions(&["bn_crypto", "bn_dispatch"]);
     let dir = ScratchDir::new(label);
+    // Under `--sandbox` the directory of the program is open to it, so the directories are in another.
+    let files = ScratchDir::new(&format!("{label}-files"));
     let place = |name: &str| {
-        let path = dir.join(name);
+        let path = files.join(name);
         fs::create_dir_all(&path).expect("create a directory");
         fs::write(path.join("page.txt"), format!("page of {name}")).expect("write a page");
         fs::canonicalize(path).expect("canonical directory")
@@ -70,7 +72,7 @@ fn check_program(label: &str, policy: &Policy, program: &str, expected: &str) {
     fs::write(&source, fill(program)).expect("write the program");
     let (bni, compiled, dynamic) = match policy {
         Policy::ReadRoot => {
-            let root = fs::canonicalize(dir.join("allowed")).expect("canonical root");
+            let root = fs::canonicalize(files.join("allowed")).expect("canonical root");
             let root = root.to_str().expect("a UTF-8 path");
             let options = ["--sandbox", "--read-root", root];
             web.run_three_modes_with_options(&dir, label, &source, &options)

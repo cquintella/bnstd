@@ -81,7 +81,13 @@ fn a_static_mount_refuses_a_fifo_and_paths_outside_the_read_root() {
     let directory = TestDir::new("web-static-policy").expect("directory");
     let base = directory.path().canonicalize().expect("canonical base");
     let inside = base.join("inside");
-    let outside = base.join("outside");
+    // The directory of the program is open to it: the refused one is another.
+    let other = TestDir::new("web-static-outside").expect("directory");
+    let outside = other
+        .path()
+        .canonicalize()
+        .expect("canonical")
+        .join("outside");
     fs::create_dir_all(&inside).expect("inside");
     fs::create_dir_all(&outside).expect("outside");
     fs::write(inside.join("page.txt"), PUBLIC).expect("public file");
@@ -144,7 +150,13 @@ fn a_static_mount_refuses_a_fifo_and_paths_outside_the_read_root_on_bnc() {
     let directory = TestDir::new("web-static-policy-bnc").expect("directory");
     let base = directory.path().canonicalize().expect("canonical base");
     let inside = base.join("inside");
-    let outside = base.join("outside");
+    // The directory of the program is open to it: the refused one is another.
+    let other = TestDir::new("web-static-outside").expect("directory");
+    let outside = other
+        .path()
+        .canonicalize()
+        .expect("canonical")
+        .join("outside");
     fs::create_dir_all(&inside).expect("inside");
     fs::create_dir_all(&outside).expect("outside");
     fs::write(inside.join("page.txt"), PUBLIC).expect("public file");

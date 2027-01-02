@@ -126,15 +126,17 @@ fn bncompress_obeys_the_file_policy_on_both_backends() {
     let directory = TestDir::new("compress-policy").expect("create directory");
     let source = directory.join("program.bn");
     fs::write(&source, PROGRAM).expect("write source");
-    let secret = directory.join("secret.txt");
+    // Under `--sandbox` the directory of the program is open to it, so the files are in another.
+    let files = TestDir::new("compress-policy-files").expect("create directory");
+    let secret = files.join("secret.txt");
     fs::write(&secret, "secret").expect("write secret");
-    let writable = directory.join("writable");
+    let writable = files.join("writable");
     fs::create_dir_all(&writable).expect("create writable root");
     let archive = writable.join("out.zip");
     let paths = Paths {
         archive: &archive,
         source: &secret,
-        existing: &directory.join("missing.zip"),
+        existing: &files.join("missing.zip"),
     };
 
     let denied = "open TRUE\ncreate TRUE\n";

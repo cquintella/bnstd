@@ -26,7 +26,7 @@ use crate::abi_types::{
 };
 use crate::host::{HostView, host_view, read_host_slot};
 
-/// `file_open_mode` reads (`BN_FILE_OPEN_READ` of the host ABI).
+/// `file_open` reads (`BN_FILE_OPEN_READ` of the host ABI).
 const OPEN_READ: i32 = 0;
 /// The handle slot a failed open leaves; `0` is never a file handle.
 const NO_FILE: u64 = 0;

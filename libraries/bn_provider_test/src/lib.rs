@@ -211,18 +211,17 @@ fn built_libraries() -> &'static Path {
 /// host configuration `config`, from `cwd`.
 #[must_use]
 pub fn run_bni(source: &Path, cwd: &Path, config: &Path) -> Output {
-    run_bni_with(&bni_bin(), source, cwd, config, &[], &[])
+    run_bni_with(source, cwd, config, &[], &[])
 }
 
 fn run_bni_with(
-    interpreter: &Path,
     source: &Path,
     cwd: &Path,
     config: &Path,
     options: &[&str],
     arguments: &[&str],
 ) -> Output {
-    Command::new(interpreter)
+    Command::new(bni_bin())
         .current_dir(cwd)
         .env("BN_HOST_CONFIG", config)
         .env_remove("BN_LIBRARY_PATH")
@@ -262,47 +261,6 @@ fn run_executable_with(
         .unwrap_or_else(|error| panic!("failed to execute {}: {error}", artifact.display()))
 }
 
-/// Installs the built libraries where a program under `--sandbox` may load
-/// them: the archives in `<dir>/share/bn/lib`, for a `bnc` whose `BN_HOME` is
-/// `dir`, and the shared objects in `<dir>/lib`, the native home of an
-/// executable in `dir` and of the `bni` copied to `<dir>/bin`, which is
-/// returned. `--sandbox` refuses what `--library-path` and `native_roots` name.
-#[must_use]
-pub fn install_native_home(dir: &Path, packages: &[&'static str]) -> PathBuf {
-    let bin = dir.join("bin");
-    let interpreter = bin.join(format!("bni{}", std::env::consts::EXE_SUFFIX));
-    assert!(
-        fs::create_dir_all(&bin).is_ok() && fs::copy(bni_bin(), &interpreter).is_ok(),
-        "install {}",
-        interpreter.display()
-    );
-    let archives = dir.join("share/bn/lib");
-    let home = dir.join("lib");
-    let objects = home.join(dyn_target_dir());
-    for folder in [&archives, &objects] {
-        assert!(
-            fs::create_dir_all(folder).is_ok(),
-            "create {}",
-            folder.display()
-        );
-    }
-    set_owner_only_mode(&home);
-    set_owner_only_mode(&objects);
-    for package in packages {
-        let provider = Provider::new(package);
-        let (archive, object) = provider.ensure_built();
-        let installed = objects.join(provider.shared_lib_name());
-        for (from, to) in [
-            (archive, archives.join(provider.static_lib_name())),
-            (object, installed.clone()),
-        ] {
-            assert!(fs::copy(&from, &to).is_ok(), "install {}", to.display());
-        }
-        set_owner_only_mode(&installed);
-    }
-    interpreter
-}
-
 /// Compiles `source` with `bnc` against the static archives in `static_dir`.
 #[must_use]
 pub fn compile_bnc_static(source: &Path, artifact: &Path, static_dir: &Path) -> Output {
@@ -315,14 +273,7 @@ fn compile_bnc_static_with(
     static_dir: &Path,
     options: &[&str],
 ) -> Output {
-    let mut command = Command::new(bnc_bin());
-    if let Some(home) = artifact
-        .parent()
-        .filter(|_| options.contains(&SANDBOX_OPTION))
-    {
-        command.env("BN_HOME", home);
-    }
-    command
+    Command::new(bnc_bin())
         .env("BN_RT_LIB", bn_rt_archive())
         .env_remove("BN_LIBRARY_PATH")
         .arg("--module-path")
@@ -357,9 +308,6 @@ fn compile_bnc_dynamic_with(source: &Path, artifact: &Path, options: &[&str]) ->
         .output()
         .unwrap_or_else(|error| panic!("failed to execute dynamic bnc: {error}"))
 }
-
-/// The option whose programs load libraries only from the native home.
-const SANDBOX_OPTION: &str = "--sandbox";
 
 /// One bnstd library under test, named by its Cargo package (`bn_math`),
 /// which is also its archive name.
@@ -542,13 +490,6 @@ impl Provider {
             );
             set_owner_only_mode(&dest);
         }
-        let interpreter = if options.contains(&SANDBOX_OPTION) {
-            let mut packages = self.companions.to_vec();
-            packages.push(self.package);
-            install_native_home(dir.path(), &packages)
-        } else {
-            bni_bin()
-        };
         if let Some(extra) = extra {
             let staged = fs::read_to_string(&config).unwrap_or_default();
             assert!(
@@ -558,14 +499,7 @@ impl Provider {
         }
         let static_config = extra.map(|_| config.as_path());
 
-        let bni_out = run_bni_with(
-            &interpreter,
-            source_path,
-            dir.path(),
-            &config,
-            options,
-            arguments,
-        );
+        let bni_out = run_bni_with(source_path, dir.path(), &config, options, arguments);
 
         let static_exe = dir.join(format!("static_app{}", std::env::consts::EXE_SUFFIX));
         let static_dir = static_lib.parent().unwrap_or_else(|| Path::new("."));
