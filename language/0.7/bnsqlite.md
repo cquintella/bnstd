@@ -189,7 +189,11 @@ identifiers, so whitespace and quotes in a name are preserved.
 `LoadTable` and `Nearest` return the columns that `SELECT *` returns,
 generated columns included. SQLite computes a generated column, so
 `AppendTable` compares and writes only the others, and a frame that holds
-a generated column is `TYPE_MISMATCH`.
+a generated column is `TYPE_MISMATCH`. The type of a stored column is the
+one `LoadTable` gives it, whatever the spelling of its declaration:
+`VECTOR BLOB ( 2 )` takes vectors of size 2 and `BIGINT` takes `INT64`. A
+column whose type comes from its cells, such as `NUMERIC`, is
+`TYPE_MISMATCH`.
 
 | DataFrame column | SQLite declaration |
 | --- | --- |

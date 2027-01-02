@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension as _, params_from_iter};
 
 use crate::catalog::{fill, text};
 use crate::error::SqliteFailure;
-use crate::rows::{QueryRows, collect_store_rows};
+use crate::rows::{QueryRows, collect_store_rows, store_type};
 use crate::vector_column::{self, quoted_identifier};
 
 #[derive(Debug, Default)]
@@ -136,13 +136,16 @@ impl WritePlan {
             let mut schema = table_schema(db, name)?;
             // SQLite computes a generated column and refuses a value for it.
             schema.retain(|stored| !stored.generated);
-            if schema.len() != self.columns.len()
-                || schema.iter().zip(&self.columns).any(|(stored, column)| {
-                    stored.name != column.name
-                        || !stored.declaration.eq_ignore_ascii_case(&column.declaration)
-                })
-            {
+            if schema.len() != self.columns.len() {
                 return Err(shape_error());
+            }
+            for (stored, column) in schema.iter().zip(&self.columns) {
+                let wanted = store_type(&column.name, &column.declaration)?;
+                if stored.name != column.name
+                    || store_type(&stored.name, &stored.declaration)? != wanted
+                {
+                    return Err(shape_error());
+                }
             }
             // A user trigger may use RAISE(ROLLBACK), which escapes a savepoint.
             if db.query_row(text("sql.store_has_triggers"), [name], |row| row.get(0))? {

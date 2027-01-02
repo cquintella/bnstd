@@ -139,6 +139,24 @@ enum Target {
 }
 
 impl Target {
+    /// The type of a column declared `declared`; `store` tells the types that
+    /// `SaveTable` declares apart from the other integers.
+    fn resolve(
+        name: &str,
+        declared: Option<&str>,
+        store: bool,
+    ) -> Result<Option<Self>, SqliteFailure> {
+        if let Some(declared) = declared.filter(|ty| crate::vector_column::is_declared_vector(ty)) {
+            let size = crate::vector_column::declared_width(declared, name)?;
+            return Ok(Some(Self::Vector(size)));
+        }
+        Ok(match declared.filter(|_| store) {
+            Some(ty) if ty.eq_ignore_ascii_case("INT32") => Some(Self::Integer),
+            Some(ty) if ty.eq_ignore_ascii_case("BOOLEAN") => Some(Self::Boolean),
+            _ => Self::from_declared(declared),
+        })
+    }
+
     fn from_declared(declared: Option<&str>) -> Option<Self> {
         match declared
             .filter(|declared| !declared.trim().is_empty())
@@ -176,6 +194,22 @@ impl Target {
     }
 }
 
+/// The `DataFrame` type and vector size (0 for a scalar) that `LoadTable`
+/// gives a column; `None` when only its cells decide.
+pub(crate) fn store_type(
+    name: &str,
+    declared: &str,
+) -> Result<Option<(ColumnKind, u32)>, SqliteFailure> {
+    Ok(Target::resolve(name, Some(declared), true)?.map(|target| {
+        let size = if let Target::Vector(size) = target {
+            size
+        } else {
+            0
+        };
+        (target.empty().kind(), size)
+    }))
+}
+
 fn kind_name(cell: ValueRef<'_>) -> &'static str {
     match cell {
         ValueRef::Null => "NULL",
@@ -198,18 +232,7 @@ struct ColumnBuilder {
 
 impl ColumnBuilder {
     fn new(name: String, declared: Option<&str>, store: bool) -> Result<Self, SqliteFailure> {
-        let target = if let Some(declared) =
-            declared.filter(|ty| crate::vector_column::is_declared_vector(ty))
-        {
-            let size = crate::vector_column::declared_width(declared, &name)?;
-            Some(Target::Vector(size))
-        } else {
-            match declared.filter(|_| store) {
-                Some(ty) if ty.eq_ignore_ascii_case("INT32") => Some(Target::Integer),
-                Some(ty) if ty.eq_ignore_ascii_case("BOOLEAN") => Some(Target::Boolean),
-                _ => Target::from_declared(declared),
-            }
-        };
+        let target = Target::resolve(&name, declared, store)?;
         Ok(Self {
             name,
             target,

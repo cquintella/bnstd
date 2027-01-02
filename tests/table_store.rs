@@ -248,3 +248,84 @@ END FUNCTION
              TRUE\n2\nTRUE\n",
         );
 }
+
+#[test]
+fn vector_width_spelling_does_not_decide_an_append() {
+    Provider::new("bn_sqlite")
+        .with_companions(&["bn_data", "bn_string"])
+        .assert_three_way_parity(
+            "sqlite-table-store-width",
+            r#"IMPORT BNData AS Data
+IMPORT BNSqlite AS Sqlite
+
+FUNCTION Check(result AS VOID OR Error) AS VOID
+    IF result IS Error THEN
+        PRINT result.Message
+        STOP 1
+    END IF
+END FUNCTION
+
+FUNCTION Append(db AS Sqlite.Connection, declaration AS STRING, table AS Data.DataFrame) AS VOID
+    Check(db.Exec("DROP TABLE IF EXISTS items"))
+    Check(db.Exec("CREATE TABLE items (x " + declaration + ")"))
+    LET added AS VOID OR Error = db.AppendTable("items", table)
+    LET count AS Data.DataFrame OR Error = db.Query("SELECT count(*) AS n FROM items")
+    IF count IS Error THEN
+        STOP 1
+    END IF
+    IF added IS Error THEN
+        PRINT declaration, added.Code = Sqlite.TYPE_MISMATCH, count.GetInt64(0, "n")
+    ELSE
+        LET loaded AS Data.DataFrame OR Error = db.LoadTable("items")
+        IF loaded IS Error THEN
+            STOP 1
+        END IF
+        PRINT declaration, loaded.ColumnType("x"), count.GetInt64(0, "n")
+    END IF
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET db AS Sqlite.Connection OR Error = Sqlite.Open(":memory:")
+    IF db IS Error THEN
+        STOP 1
+    END IF
+    LET vectors AS Data.DataFrame = NEW Data.DataFrame()
+    Check(vectors.AddVectorColumn("x", [1.0, 2.0], 2))
+    Append(db, "VECTOR BLOB(2)", vectors)
+    Append(db, "VECTOR BLOB ( 2 )", vectors)
+    Append(db, "vector blob( 02 )", vectors)
+    Append(db, "VECTOR BLOB ( 3 )", vectors)
+    Append(db, "VECTOR BLOB", vectors)
+    Append(db, "BLOB", vectors)
+    LET longs AS Data.DataFrame = NEW Data.DataFrame()
+    Check(longs.AddInt64Column("x", [7]))
+    Append(db, "BIGINT", longs)
+    Append(db, "INT32", longs)
+    Append(db, "NUMERIC", longs)
+    LET integers AS Data.DataFrame = NEW Data.DataFrame()
+    Check(integers.AddIntegerColumn("x", [7]))
+    Append(db, "int32", integers)
+    Append(db, "INTEGER", integers)
+    LET flags AS Data.DataFrame = NEW Data.DataFrame()
+    Check(flags.AddBooleanColumn("x", [TRUE]))
+    Append(db, "boolean", flags)
+    Append(db, "INTEGER", flags)
+    LET floats AS Data.DataFrame = NEW Data.DataFrame()
+    Check(floats.AddFloatColumn("x", [0.5]))
+    Append(db, "DOUBLE", floats)
+    Append(db, "TEXT", floats)
+    LET texts AS Data.DataFrame = NEW Data.DataFrame()
+    Check(texts.AddStringColumn("x", ["7"]))
+    Append(db, "VARCHAR(9)", texts)
+    Append(db, "INTEGER", texts)
+END FUNCTION
+"#,
+            "VECTOR BLOB(2) VECTOR 1\nVECTOR BLOB ( 2 ) VECTOR 1\nvector blob( 02 ) VECTOR 1\n\
+             VECTOR BLOB ( 3 ) TRUE 0\nVECTOR BLOB TRUE 0\nBLOB TRUE 0\n\
+             BIGINT INT64 1\nINT32 TRUE 0\nNUMERIC TRUE 0\n\
+             int32 INTEGER 1\nINTEGER TRUE 0\n\
+             boolean BOOLEAN 1\nINTEGER TRUE 0\n\
+             DOUBLE FLOAT 1\nTEXT TRUE 0\n\
+             VARCHAR(9) STRING 1\nINTEGER TRUE 0\n",
+        );
+}
