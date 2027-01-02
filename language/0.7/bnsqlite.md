@@ -186,6 +186,11 @@ is `SCHEMA_ERROR`. Writes on a read-only connection return `READ_ONLY`
 (or `POLICY_DENIED` when the file policy denied write access). Names are
 identifiers, so whitespace and quotes in a name are preserved.
 
+`LoadTable` and `Nearest` return the columns that `SELECT *` returns,
+generated columns included. SQLite computes a generated column, so
+`AppendTable` compares and writes only the others, and a frame that holds
+a generated column is `TYPE_MISMATCH`.
+
 | DataFrame column | SQLite declaration |
 | --- | --- |
 | `BOOLEAN` | `BOOLEAN` |

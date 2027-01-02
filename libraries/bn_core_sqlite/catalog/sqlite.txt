@@ -127,7 +127,7 @@ sql.store_savepoint = SAVEPOINT bn_table_store
 sql.store_release = RELEASE bn_table_store
 sql.store_rollback = ROLLBACK TO bn_table_store; RELEASE bn_table_store
 sql.store_has_triggers = SELECT EXISTS (SELECT 1 FROM main.sqlite_schema WHERE type = 'trigger' AND tbl_name = ?1 COLLATE NOCASE UNION ALL SELECT 1 FROM temp.sqlite_schema WHERE type = 'trigger' AND tbl_name = ?1 COLLATE NOCASE)
-sql.store_schema = SELECT name, type FROM pragma_table_xinfo(?1, 'main') WHERE hidden = 0 ORDER BY cid
+sql.store_schema = SELECT name, type, hidden <> 0 FROM pragma_table_xinfo(?1, 'main') WHERE hidden <> 1 ORDER BY cid
 sql.store_vector_type = VECTOR BLOB({size})
 sql.store_rowid = WITH aliases(name, precedence) AS (VALUES ('rowid', 1), ('_rowid_', 2), ('oid', 3)) SELECT name FROM aliases WHERE NOT EXISTS (SELECT 1 FROM pragma_table_xinfo(?1, 'main') AS col WHERE col.name = aliases.name COLLATE NOCASE) ORDER BY precedence LIMIT 1
 sql.store_drop_table = DROP TABLE IF EXISTS main.{table}

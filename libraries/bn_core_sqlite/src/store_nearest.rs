@@ -12,7 +12,7 @@ use rusqlite::{Connection, Rows, params, types::ValueRef};
 use crate::catalog::{fill, text};
 use crate::error::SqliteFailure;
 use crate::rows::{Cells, QueryRows, ResultColumn, collect_store_rows};
-use crate::table_store::{rowid_alias, table_schema};
+use crate::table_store::{StoredColumn, rowid_alias, table_schema};
 use crate::vector_column::{decode, encode, quoted_identifier};
 
 const SCORE: &str = "score";
@@ -79,10 +79,10 @@ impl Search {
         width: u32,
         query: &impl Values,
     ) -> Result<QueryRows, SqliteFailure> {
-        let mut columns = table_schema(db, &self.table)?;
+        let columns = table_schema(db, &self.table)?;
         if columns
             .iter()
-            .any(|(name, _)| name.eq_ignore_ascii_case(SCORE))
+            .any(|stored| stored.name.eq_ignore_ascii_case(SCORE))
         {
             return Err(SqliteFailure::SchemaError(
                 text("error.store_score").to_owned(),
@@ -91,7 +91,7 @@ impl Search {
         let model_name = format!("{}_model", self.column);
         let model = columns
             .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case(&model_name))
+            .find(|stored| stored.name.eq_ignore_ascii_case(&model_name))
             .ok_or_else(|| {
                 SqliteFailure::SchemaError(fill(
                     "error.store_model_column",
@@ -104,12 +104,12 @@ impl Search {
         })?;
         let table = quoted_identifier(&self.table)?;
         let column = quoted_identifier(&self.column)?;
-        let model = quoted_identifier(&model.0)?;
+        let model = quoted_identifier(&model.name)?;
         let scores = self.find_scores(db, [&table, &column, &model, &rowid], width, query)?;
 
         let fields = columns
             .iter()
-            .map(|(name, _)| Ok(format!("src.{}", quoted_identifier(name)?)))
+            .map(|stored| Ok(format!("src.{}", quoted_identifier(&stored.name)?)))
             .collect::<Result<Vec<_>, SqliteFailure>>()?
             .join(", ");
         let sql = fill(
@@ -126,8 +126,8 @@ impl Search {
         ids.push(']');
         let mut statement = db.prepare(&sql)?;
         let cols: Vec<_> = columns
-            .drain(..)
-            .map(|(name, decl)| (name, Some(decl)))
+            .into_iter()
+            .map(StoredColumn::into_declared)
             .collect();
         let mut result = collect_store_rows(&cols, statement.query([ids])?)?;
         if result.row_count != scores.len() {

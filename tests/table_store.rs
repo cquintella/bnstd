@@ -170,3 +170,81 @@ fn read_only_store_reads_tables_and_refuses_both_writes() {
         assert_eq!(error.code(), codes::READ_ONLY);
     }
 }
+
+#[test]
+fn generated_columns_are_read_and_never_written() {
+    Provider::new("bn_sqlite")
+        .with_companions(&["bn_data", "bn_string"])
+        .assert_three_way_parity(
+            "sqlite-table-store-generated",
+            r#"IMPORT BNData AS Data
+IMPORT BNSqlite AS Sqlite
+
+FUNCTION Check(result AS VOID OR Error) AS VOID
+    IF result IS Error THEN
+        PRINT result.Message
+        STOP 1
+    END IF
+END FUNCTION
+
+FUNCTION Code(result AS VOID OR Error) AS INTEGER
+    IF result IS Error THEN
+        RETURN result.Code
+    END IF
+    RETURN 0
+END FUNCTION
+
+FUNCTION Show(result AS Data.DataFrame OR Error) AS VOID
+    IF result IS Error THEN
+        PRINT result.Message
+        STOP 1
+    END IF
+    FOR column AS INTEGER = 0 TO result.ColumnCount() - 1
+        LET name AS STRING OR Error = result.ColumnName(column)
+        IF name IS Error THEN
+            STOP 1
+        END IF
+        PRINT name, result.ColumnType(name), result.CountNA(name)
+    END FOR
+    FOR row AS INTEGER = 0 TO result.RowCount() - 1
+        PRINT result.GetInt64(row, "twice"), result.GetString(row, "loud")
+    END FOR
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET db AS Sqlite.Connection OR Error = Sqlite.Open(":memory:")
+    IF db IS Error THEN
+        STOP 1
+    END IF
+    Check(db.Exec("CREATE TABLE items (id INT64, twice INT64 GENERATED ALWAYS AS (id * 2) VIRTUAL, v VECTOR BLOB(2), v_model TEXT, loud TEXT AS (upper(v_model)) STORED)"))
+    LET table AS Data.DataFrame = NEW Data.DataFrame()
+    Check(table.AddInt64Column("id", [5, 6]))
+    Check(table.AddVectorColumn("v", [0.0, 1.0, 1.0, 0.0], 2))
+    Check(table.AddStringColumn("v_model", ["lexical", "lexical"]))
+    Check(db.AppendTable("items", table))
+    Show(db.Query("SELECT * FROM items"))
+    LET loaded AS Data.DataFrame OR Error = db.LoadTable("items")
+    Show(loaded)
+    Show(db.Nearest("items", "v", [1.0, 0.0], "lexical", 1))
+    IF loaded IS Error THEN
+        STOP 1
+    END IF
+    PRINT Code(db.AppendTable("items", loaded)) = Sqlite.TYPE_MISMATCH
+    LET after AS Data.DataFrame OR Error = db.LoadTable("items")
+    IF after IS Error THEN
+        STOP 1
+    END IF
+    PRINT after.RowCount()
+    Check(db.Exec("ALTER TABLE items ADD COLUMN score REAL AS (0.5) VIRTUAL"))
+    LET clash AS Data.DataFrame OR Error = db.Nearest("items", "v", [1.0, 0.0], "lexical", 1)
+    IF clash IS Error THEN
+        PRINT clash.Code = Sqlite.SCHEMA_ERROR
+    END IF
+END FUNCTION
+"#,
+            "id INT64 0\ntwice INT64 0\nv VECTOR 0\nv_model STRING 0\nloud STRING 0\n10 LEXICAL\n12 LEXICAL\n\
+             id INT64 0\ntwice INT64 0\nv VECTOR 0\nv_model STRING 0\nloud STRING 0\n10 LEXICAL\n12 LEXICAL\n\
+             id INT64 0\ntwice INT64 0\nv VECTOR 0\nv_model STRING 0\nloud STRING 0\nscore FLOAT 0\n12 LEXICAL\n\
+             TRUE\n2\nTRUE\n",
+        );
+}

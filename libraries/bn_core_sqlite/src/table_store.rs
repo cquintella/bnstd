@@ -133,15 +133,14 @@ impl WritePlan {
             .collect::<Result<_, _>>()?;
         let before = db.total_changes();
         if append {
-            let schema = table_schema(db, name)?;
+            let mut schema = table_schema(db, name)?;
+            // SQLite computes a generated column and refuses a value for it.
+            schema.retain(|stored| !stored.generated);
             if schema.len() != self.columns.len()
-                || schema
-                    .iter()
-                    .zip(&self.columns)
-                    .any(|((name, declaration), column)| {
-                        *name != column.name
-                            || !declaration.eq_ignore_ascii_case(&column.declaration)
-                    })
+                || schema.iter().zip(&self.columns).any(|(stored, column)| {
+                    stored.name != column.name
+                        || !stored.declaration.eq_ignore_ascii_case(&column.declaration)
+                })
             {
                 return Err(shape_error());
             }
@@ -206,10 +205,24 @@ fn shape_error() -> SqliteFailure {
     SqliteFailure::TypeMismatch(text("error.store_shape").to_owned())
 }
 
+/// One column that `SELECT *` returns.
+pub(crate) struct StoredColumn {
+    pub(crate) name: String,
+    pub(crate) declaration: String,
+    pub(crate) generated: bool,
+}
+
+impl StoredColumn {
+    /// The name and declared type, as the row collector reads them.
+    pub(crate) fn into_declared(self) -> (String, Option<String>) {
+        (self.name, Some(self.declaration))
+    }
+}
+
 pub(crate) fn table_schema(
     db: &Connection,
     name: &str,
-) -> Result<Vec<(String, String)>, SqliteFailure> {
+) -> Result<Vec<StoredColumn>, SqliteFailure> {
     db.query_row(text("sql.vector_table"), [name], |row| {
         row.get::<_, bool>(0)
     })
@@ -218,7 +231,13 @@ pub(crate) fn table_schema(
         SqliteFailure::SchemaError(fill("error.vector_table_missing", &[("table", &name)]))
     })?;
     let mut statement = db.prepare(text("sql.store_schema"))?;
-    let columns = statement.query_map([name], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    let columns = statement.query_map([name], |row| {
+        Ok(StoredColumn {
+            name: row.get(0)?,
+            declaration: row.get(1)?,
+            generated: row.get(2)?,
+        })
+    })?;
     Ok(columns.collect::<Result<_, _>>()?)
 }
 
@@ -227,7 +246,7 @@ pub(crate) fn load(db: &Connection, name: &str) -> Result<QueryRows, SqliteFailu
     let schema = table_schema(db, name)?;
     let columns = schema
         .into_iter()
-        .map(|(name, decl)| (name, Some(decl)))
+        .map(StoredColumn::into_declared)
         .collect::<Vec<_>>();
     let names = columns
         .iter()
@@ -242,7 +261,7 @@ pub(crate) fn load(db: &Connection, name: &str) -> Result<QueryRows, SqliteFailu
 }
 
 pub(crate) fn rowid_alias(db: &Connection, name: &str) -> Result<Option<String>, SqliteFailure> {
-    // Generated columns can shadow an alias even when omitted from the frame.
+    // Any column can shadow an alias, a hidden or generated one included.
     db.query_row(text("sql.store_rowid"), [name], |row| row.get(0))
         .optional()
         .map_err(SqliteFailure::from)
