@@ -333,6 +333,15 @@ fn the_package_carries_the_licenses_of_every_locked_crate() {
         count += 1;
     }
     assert!(count > 100, "the scan of Cargo.lock found too few");
+    let library = fs::read_to_string(prefix.join("share/bn/licenses/bnstd-rust-library.txt"))
+        .expect("the license texts of the standard library of Rust");
+    for text in [
+        "The Rust Project Developers",
+        "Apache License",
+        "hashbrown-",
+    ] {
+        assert!(library.contains(text), "no {text:?} in the library");
+    }
 }
 
 /// A package without a license text stops the packaging, and nothing is written.

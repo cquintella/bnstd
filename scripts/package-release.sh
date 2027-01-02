@@ -13,7 +13,8 @@ bnstd-<os>-<arch>.tar.gz. The core's installers unpack it over a prefix:
   lib/<os>-<arch>/       the shared object of each provider, for bni and
                          for bnc --dynamic-libraries
   share/bn/licenses/     the licenses of the code of others: the Rust packages in
-                         Cargo.lock and the code kept in the sources
+                         Cargo.lock, the standard library of Rust and the code
+                         kept in the sources
   share/bn/bnstd.release the version, the version of the core it was built
                          with, and the files of the package
 
@@ -143,6 +144,8 @@ cp "$kept/fp16/LICENSE" "$licenses/fp16.txt"
 # The Rust packages compiled into the providers; one without a text stops here.
 bash "$core_root/scripts/third-party-licenses.sh" --kept "$library_root/licenses" \
     "$library_root/Cargo.lock" "$licenses/bnstd-rust-crates.txt" >&2
+# And the standard library of Rust, which no Cargo.lock names.
+bash "$core_root/scripts/third-party-licenses.sh" --rust-library "$licenses/bnstd-rust-library.txt" >&2
 find "$work" -type d -exec chmod 755 {} +
 find "$work" -type f -exec chmod 644 {} +
 
