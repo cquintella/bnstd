@@ -2,9 +2,12 @@
 # All shapes, default symbols (`bn_ffi_<class>_<member>`) and handle
 # destructors are derived from BNFfi.bn. A member without an `Error`
 # alternative has a `stop` record, so a failure is never a value.
+# `uses NativeCode`: the program chooses the native code that runs, so
+# `--sandbox` refuses the library.
 binding	2
 abi	0
 archive	bn_ffi
+uses	NativeCode
 link	linux	library	dl
 
 stop	Int8.CONSTRUCTOR

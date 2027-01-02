@@ -1,5 +1,6 @@
 // BNWeb 0.7 external-module interface (binding 2, ABI 0). Transport
 // implementation is supplied by the Rust provider over HOST.Net and BNLog.
+//use_version=0.7.0
 IMPORT HOST.Net AS Net
 IMPORT BNLog AS Log
 IMPORT BNDispatch AS Dispatch

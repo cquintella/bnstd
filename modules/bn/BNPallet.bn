@@ -2,6 +2,7 @@
 //
 // Values are opaque RGB colors encoded as 0xRRGGBB in UINT32. The aliases
 // defined by CSS (for example AQUA/CYAN and GRAY/GREY) are retained.
+//use_version=0.7.0
 
 EXPORT CONST ALICEBLUE AS UINT32 = 0xF0F8FF
 EXPORT CONST ANTIQUEWHITE AS UINT32 = 0xFAEBD7

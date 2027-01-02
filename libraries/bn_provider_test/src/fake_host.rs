@@ -24,9 +24,6 @@ extern "C" fn console_write(_: *mut c_void, _: *const u8, _: i64) -> i32 {
 extern "C" fn console_flush(_: *mut c_void) -> i32 {
     BN_OK
 }
-extern "C" fn file_open_append(_: *mut c_void, _: *const c_char, _: *mut u64) -> i32 {
-    HOST_ERR_INVALID_INPUT
-}
 extern "C" fn file_write(_: *mut c_void, _: u64, _: *const u8, _: i64) -> i32 {
     HOST_ERR_INVALID_INPUT
 }
@@ -35,9 +32,6 @@ extern "C" fn file_close(_: *mut c_void, _: u64) -> i32 {
 }
 extern "C" fn timestamp_ms(_: *mut c_void) -> i64 {
     0
-}
-extern "C" fn invoke(_: *mut c_void, _: u64, _: *const u64, _: i64) -> i32 {
-    HOST_ERR_INVALID_INPUT
 }
 extern "C" fn arc_register(
     _: *mut c_void,
@@ -128,11 +122,9 @@ pub fn table() -> bn_host_v1 {
         allows,
         console_write,
         console_flush,
-        file_open_append,
         file_write,
         file_close,
         timestamp_ms,
-        invoke,
         arc_register,
         arc_resolve,
         arc_retain,
