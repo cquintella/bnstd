@@ -5,7 +5,7 @@
 
 //! Tests for `DISPATCH-STOP-1` (`B164` dispatch half):
 //! a `STOP` inside a `BNDispatch.Queue` task ends only that task, `AWAIT` and
-//! `ticket.Error()` yield `Dispatch.STOPPED` (9) with the stop code in
+//! `ticket.Err()` yield `Dispatch.STOPPED` (9) with the stop code in
 //! `Message`, and subsequent tasks on the same queue still complete in all
 //! three execution modes (`bni`, static `bnc`, `bnc --dynamic-libraries`).
 
@@ -44,7 +44,7 @@ FUNCTION Start() AS VOID
                 PRINT "stopped_code", res.Code = Dispatch.STOPPED, Dispatch.STOPPED
                 PRINT "msg", res.Message
             END IF
-            LET te AS Error OR NA = stopped.Error()
+            LET te AS Error OR NA = stopped.Err()
             PRINT "ticket_err", te IS Error
             stopped.Close()
         END IF

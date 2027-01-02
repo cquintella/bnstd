@@ -490,7 +490,7 @@ FUNCTION Start() AS VOID
     LET w3 AS VOID OR Error = logger.Debug("kept-debug")
     LET c1 AS VOID OR Error = logger.Close()
     LET c2 AS VOID OR Error = logger.Close()
-    LET afterClose AS VOID OR Error = logger.Error("after-close")
+    LET afterClose AS VOID OR Error = logger.Err("after-close")
     PRINT w1 IS Error, w2 IS Error, w3 IS Error, c1 IS Error, c2 IS Error
     IF afterClose IS Error THEN
         PRINT "closed", afterClose.Code = FS.CLOSED
@@ -562,9 +562,9 @@ FUNCTION Start() AS VOID
     outLog.SetLevel(Log.Level.WARN)
     outLog.Info("skip-out")
     outLog.Warn("hello-stdout")
-    errLog.Error("hello-stderr")
+    errLog.Err("hello-stderr")
     outLog.Close()
-    outLog.Error("after-close-suppressed")
+    outLog.Err("after-close-suppressed")
 END FUNCTION
 "#;
 
@@ -637,7 +637,7 @@ FUNCTION Start() AS VOID
     LET w AS VOID OR Error = logger.Notice("ação unicode")
     LET c1 AS VOID OR Error = logger.Close()
     LET c2 AS VOID OR Error = logger.Close()
-    LET late AS VOID OR Error = logger.Error("late")
+    LET late AS VOID OR Error = logger.Err("late")
     PRINT w IS Error, c1 IS Error, c2 IS Error
     IF late IS Error THEN
         PRINT late.Code = Net.CLOSED
@@ -723,7 +723,7 @@ FUNCTION Start() AS VOID
     LET w AS VOID OR Error = logger.Crit("tcp-ação")
     LET c1 AS VOID OR Error = logger.Close()
     LET c2 AS VOID OR Error = logger.Close()
-    LET late AS VOID OR Error = logger.Error("late")
+    LET late AS VOID OR Error = logger.Err("late")
     PRINT w IS Error, c1 IS Error, c2 IS Error
     IF late IS Error THEN
         PRINT late.Code = Net.CLOSED

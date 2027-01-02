@@ -33,8 +33,8 @@ stop	ULong.CONSTRUCTOR
 stop	ULong.Value
 stop	SizeT.CONSTRUCTOR
 stop	SizeT.Value
-stop	Float.CONSTRUCTOR
-stop	Float.Value
+stop	Float32.CONSTRUCTOR
+stop	Float32.Value
 stop	Double.CONSTRUCTOR
 stop	Double.Value
 stop	Bool.CONSTRUCTOR

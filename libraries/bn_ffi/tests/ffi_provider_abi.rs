@@ -111,7 +111,7 @@ fn every_scalar_class_crosses_with_its_exact_value() {
         ("Long", "test_long", "-5", "2", "0", "-3"),
         ("ULong", "test_ulong", "7", "2", "0", "9"),
         ("SizeT", "test_sizet", "7", "2", "0", "9"),
-        ("Float", "test_float", "1.5", "0.25", "0.0", "1.75"),
+        ("Float32", "test_float", "1.5", "0.25", "0.0", "1.75"),
         ("Double", "test_double", "2.5", "4.0", "0.0", "10.0"),
         ("Bool", "test_bool", "TRUE", "TRUE", "FALSE", "TRUE"),
     ];

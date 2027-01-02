@@ -596,31 +596,31 @@ END FUNCTION
 CONST SYSLOG_MAX_TIMESTAMP_BYTES AS INTEGER = 32
 CONST SYSLOG_MAX_FRACTION_DIGITS AS INTEGER = 6
 
-FUNCTION SyslogTimestamp(timestamp AS STRING) AS STRING
-    LET bytes AS INTEGER = SIZEOF(timestamp)
+FUNCTION SyslogTimestamp(stamp AS STRING) AS STRING
+    LET bytes AS INTEGER = SIZEOF(stamp)
     IF bytes < 20 OR bytes > SYSLOG_MAX_TIMESTAMP_BYTES THEN
         RETURN "-"
     END IF
-    IF LEN(timestamp) <> bytes OR timestamp[10] <> "T" OR timestamp[bytes - 1] = "z" THEN
+    IF LEN(stamp) <> bytes OR stamp[10] <> "T" OR stamp[bytes - 1] = "z" THEN
         RETURN "-"
     END IF
     LET zone AS INTEGER = bytes - 6
-    IF timestamp[bytes - 1] = "Z" THEN
+    IF stamp[bytes - 1] = "Z" THEN
         zone = bytes - 1
     END IF
-    IF timestamp[19] = "." AND zone - 20 > SYSLOG_MAX_FRACTION_DIGITS THEN
+    IF stamp[19] = "." AND zone - 20 > SYSLOG_MAX_FRACTION_DIGITS THEN
         RETURN "-"
     END IF
-    LET utc AS UtcParts = ParseRfc3339Utc(timestamp)
+    LET utc AS UtcParts = ParseRfc3339Utc(stamp)
     IF utc.valid THEN
-        RETURN timestamp
+        RETURN stamp
     END IF
     RETURN "-"
 END FUNCTION
 
-FUNCTION SyslogRecord(limit AS INTEGER, facility AS INTEGER, level AS INTEGER, timestamp AS STRING, hostname AS STRING, appName AS STRING, msgId AS STRING, structured AS STRING, message AS STRING) AS STRING
+FUNCTION SyslogRecord(limit AS INTEGER, facility AS INTEGER, level AS INTEGER, stamp AS STRING, hostname AS STRING, appName AS STRING, msgId AS STRING, structured AS STRING, message AS STRING) AS STRING
     LET pri AS INTEGER = facility * SYSLOG_SEVERITY_COUNT + ClampLevel(level)
-    LET tsOut AS STRING = SyslogTimestamp(timestamp)
+    LET tsOut AS STRING = SyslogTimestamp(stamp)
     LET hostOut AS STRING = SanitizeSyslogHeader(hostname, SYSLOG_HOST_MAX_BYTES)
     LET appOut AS STRING = SanitizeSyslogHeader(appName, SYSLOG_APP_MAX_BYTES)
     LET header AS STRING = "<" + STR(pri) + ">1 " + tsOut + " " + hostOut + " " + appOut + " - " + msgId + " " + structured + " "
@@ -630,14 +630,14 @@ FUNCTION SyslogRecord(limit AS INTEGER, facility AS INTEGER, level AS INTEGER, t
     RETURN line.Text()
 END FUNCTION
 
-EXPORT FUNCTION FormatSyslog(level AS INTEGER, timestamp AS STRING, hostname AS STRING, appName AS STRING, message AS STRING) AS STRING
-    RETURN SyslogRecord(MAX_RECORD_BYTES, SYSLOG_FACILITY_USER, level, timestamp, hostname, appName, "-", "-", message)
+EXPORT FUNCTION FormatSyslog(level AS INTEGER, stamp AS STRING, hostname AS STRING, appName AS STRING, message AS STRING) AS STRING
+    RETURN SyslogRecord(MAX_RECORD_BYTES, SYSLOG_FACILITY_USER, level, stamp, hostname, appName, "-", "-", message)
 END FUNCTION
 
-EXPORT FUNCTION FormatApache(timestamp AS STRING, request AS Apache) AS STRING
+EXPORT FUNCTION FormatApache(stamp AS STRING, request AS Apache) AS STRING
     LET line AS Record = NEW Record(MAX_RECORD_BYTES)
     line.Unquoted(request.remote)
-    line.Emit(" - - [" + FormatApacheTime(timestamp) + "] \"")
+    line.Emit(" - - [" + FormatApacheTime(stamp) + "] \"")
     LET hasMethod AS BOOLEAN = SIZEOF(request.method) > 0
     LET hasPath AS BOOLEAN = HasUrlPrefix(request.path)
     LET hasProtocol AS BOOLEAN = SIZEOF(request.protocol) > 0
@@ -919,7 +919,7 @@ EXPORT CLASS Logger
         RETURN SELF.Log(Level.CRIT, message)
     END FUNCTION
 
-    PUBLIC FUNCTION Error(message AS STRING) AS VOID OR Error
+    PUBLIC FUNCTION Err(message AS STRING) AS VOID OR Error
         RETURN SELF.Log(Level.ERROR, message)
     END FUNCTION
 

@@ -112,7 +112,7 @@ struct Record {
 
 impl Record {
     /// Takes out a result nobody can `AWAIT`; a failure stays for
-    /// `ticket.Error()` and `ticket.Status()`. The caller drops it after the
+    /// `ticket.Err()` and `ticket.Status()`. The caller drops it after the
     /// lock, for a release runs host code.
     fn unreachable_value(&mut self) -> Option<End> {
         self.end

@@ -505,8 +505,8 @@ stop_member!(bn_dispatch_ticket_is_done(handle: u64) -> i32, |ctx| {
     Ok(ticket(ctx, handle)?.core.is_done().into())
 });
 
-// `ticket.Error()`: the `Error` the worker returned, whole, or `NA`.
-void_member!(bn_dispatch_ticket_error(handle: u64), "BNDispatch.Ticket.Error", |ctx| {
+// `ticket.Err()`: the `Error` the worker returned, whole, or `NA`.
+void_member!(bn_dispatch_ticket_err(handle: u64), "BNDispatch.Ticket.Err", |ctx| {
     let error = ticket(ctx, handle)?.outcome.worker_error();
     error.map_or(Ok(()), |error| Err(Fail::Worker(error)))
 });

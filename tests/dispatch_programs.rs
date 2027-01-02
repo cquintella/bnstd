@@ -229,13 +229,13 @@ FUNCTION Start() AS VOID OR Error
     IF r1 IS Error THEN
         RETURN r1
     END IF
-    LET e1 AS Error OR NA = t1.Error()
+    LET e1 AS Error OR NA = t1.Err()
     LET t2 AS Dispatch.Ticket OR Error = queue.Async(FailTask)
     IF t2 IS Error THEN
         RETURN t2
     END IF
     LET r2 AS INTEGER OR Error = AWAIT(t2, 1000)
-    LET e2 AS Error OR NA = t2.Error()
+    LET e2 AS Error OR NA = t2.Err()
     PRINT r1, e1 IS NA, r2 IS Error, e2 IS Error
     t1.Close()
     t2.Close()

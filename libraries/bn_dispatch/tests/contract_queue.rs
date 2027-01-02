@@ -372,14 +372,14 @@ END FUNCTION",
     );
 }
 
-/// Contract: `ticket.Error()`
+/// Contract: `ticket.Err()`
 /// Contract: `TASK_FAILED`
 #[test]
 fn error_is_the_workers_error_unchanged_and_na_otherwise() {
     holds(
         "contract-error",
         "FUNCTION Show(name AS STRING, ticket AS Dispatch.Ticket) AS VOID
-    LET found AS Error OR NA = ticket.Error()
+    LET found AS Error OR NA = ticket.Err()
     IF found IS Error THEN
         PRINT name, found.Domain, found.Code, found.Operation, found.Message, found.Cause
     ELSE
@@ -616,13 +616,13 @@ fn a_close_that_times_out_leaves_the_queue_closed_and_can_be_repeated() {
 }
 
 /// Contract: `ticket.Close()`
-/// Contract: `ticket.Error()`
+/// Contract: `ticket.Err()`
 #[test]
 fn a_closed_ticket_still_answers_for_its_task() {
     holds(
         "contract-closed-ticket",
         "FUNCTION Tell(ticket AS Dispatch.Ticket) AS VOID
-    LET error AS Error OR NA = ticket.Error()
+    LET error AS Error OR NA = ticket.Err()
     IF error IS Error THEN
         PRINT ticket.Status(), ticket.IsDone(), error.Domain, error.Code, error.Operation, error.Message, error.Cause
     ELSE

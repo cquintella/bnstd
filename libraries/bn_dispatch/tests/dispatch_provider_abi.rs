@@ -89,7 +89,7 @@ FUNCTION Start() AS VOID
             IF failRes IS Error THEN
                 PRINT "err", failRes.Code = Dispatch.TASK_FAILED
             END IF
-            LET te AS Error OR NA = tErr.Error()
+            LET te AS Error OR NA = tErr.Err()
             PRINT "has_err", te IS Error
             tErr.Close()
         END IF
@@ -196,7 +196,7 @@ fn an_unknown_handle_is_a_failure_and_never_an_answer() {
                 "Cancel",
                 bn_dispatch::bn_dispatch_ticket_cancel(ctx, UNKNOWN, &raw mut flag),
             ),
-            ("Error", bn_dispatch::bn_dispatch_ticket_error(ctx, UNKNOWN)),
+            ("Err", bn_dispatch::bn_dispatch_ticket_err(ctx, UNKNOWN)),
             ("Close", bn_dispatch::bn_dispatch_ticket_close(ctx, UNKNOWN)),
             (
                 "Wait",

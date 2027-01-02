@@ -84,8 +84,8 @@ An unset field (`""`, `status <= 0`, or `bytes <= 0`) renders as `-` in Apache C
 `BNLog` exports two pure formatting functions with no I/O or host dependency:
 
 ```basic
-EXPORT FUNCTION FormatSyslog(level AS INTEGER, timestamp AS STRING, hostname AS STRING, appName AS STRING, message AS STRING) AS STRING
-EXPORT FUNCTION FormatApache(timestamp AS STRING, request AS Apache) AS STRING
+EXPORT FUNCTION FormatSyslog(level AS INTEGER, stamp AS STRING, hostname AS STRING, appName AS STRING, message AS STRING) AS STRING
+EXPORT FUNCTION FormatApache(stamp AS STRING, request AS Apache) AS STRING
 ```
 
 ### `FORMAT_SYSLOG` (RFC 5424)
@@ -111,7 +111,7 @@ Each line has the form:
 remote - - [dd/Mon/yyyy:HH:MM:SS +0000] "METHOD PATH PROTOCOL" status bytes "referrer" "user-agent"
 ```
 
-- **`time`:** UTC conversion of `timestamp` formatted as `dd/Mon/yyyy:HH:MM:SS +0000`; invalid timestamps render as `-`.
+- **`time`:** UTC conversion of `stamp` formatted as `dd/Mon/yyyy:HH:MM:SS +0000`; invalid timestamps render as `-`.
 - **`request`:** non-empty parts among `method`, redacted `path`, and `protocol` joined by a single space; if all are empty, `-`.
 - **URL redaction:** `path` and `referrer` strip any `?query` and any `#fragment` (whether or not `?` precedes `#`), preserving only the path prefix before the first `?` or `#`.
 - **Unquoted fields (`remote`, `status`, `bytes`):** whitespace and control characters become `?`; absent fields render as `-`.
@@ -138,7 +138,7 @@ EXPORT CLASS Logger
     PUBLIC FUNCTION Emerg(message AS STRING) AS VOID OR Error
     PUBLIC FUNCTION Alert(message AS STRING) AS VOID OR Error
     PUBLIC FUNCTION Crit(message AS STRING) AS VOID OR Error
-    PUBLIC FUNCTION Error(message AS STRING) AS VOID OR Error
+    PUBLIC FUNCTION Err(message AS STRING) AS VOID OR Error
     PUBLIC FUNCTION Warn(message AS STRING) AS VOID OR Error
     PUBLIC FUNCTION Notice(message AS STRING) AS VOID OR Error
     PUBLIC FUNCTION Info(message AS STRING) AS VOID OR Error

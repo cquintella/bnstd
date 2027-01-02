@@ -34,8 +34,8 @@ FUNCTION Start() AS VOID
         PRINT derived.Length()
     END IF
 
-    LET weak AS Crypto.Bytes OR Error = Crypto.Argon2id(data, salt, 1, 3, 4)
-    IF weak IS Error THEN
+    LET loose AS Crypto.Bytes OR Error = Crypto.Argon2id(data, salt, 1, 3, 4)
+    IF loose IS Error THEN
         PRINT "argon-params-rejected"
     ELSE
         PRINT "argon-params-accepted"

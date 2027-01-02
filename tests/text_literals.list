@@ -206,7 +206,7 @@ libraries/bn_dispatch/src/dispatch_abi.rs	identifier	BNDispatch.Queue.Concurrent
 libraries/bn_dispatch/src/dispatch_abi.rs	identifier	BNDispatch.Queue.Join
 libraries/bn_dispatch/src/dispatch_abi.rs	identifier	BNDispatch.Ticket
 libraries/bn_dispatch/src/dispatch_abi.rs	identifier	BNDispatch.Ticket.Cancel
-libraries/bn_dispatch/src/dispatch_abi.rs	identifier	BNDispatch.Ticket.Error
+libraries/bn_dispatch/src/dispatch_abi.rs	identifier	BNDispatch.Ticket.Err
 libraries/bn_dispatch/src/dispatch_abi.rs	identifier	BNDispatch.Ticket.Wait
 libraries/bn_dispatch/src/dispatch_sync_abi.rs	identifier	BNDispatch.Barrier
 libraries/bn_dispatch/src/dispatch_sync_abi.rs	identifier	BNDispatch.Barrier.New

@@ -634,18 +634,18 @@ fn write_precedence_surrogates_non_finite_and_self_move() {
 FUNCTION Start() AS VOID
     LET obj AS J.Json = J.Json.Object()
     LET arr AS J.Json = J.Json.Array()
-    LET nan AS FLOAT = 0.0 / 0.0
+    LET notNumber AS FLOAT = 0.0 / 0.0
     LET posInf AS FLOAT = 1.0 / 0.0
     LET negInf AS FLOAT = -1.0 / 0.0
 
     // Target kind and bounds take precedence over non-finite float values.
-    PRINT WriteCode(J.Json.SetFloat(arr, "k", nan)) = J.TYPE_MISMATCH
+    PRINT WriteCode(J.Json.SetFloat(arr, "k", notNumber)) = J.TYPE_MISMATCH
     PRINT WriteCode(J.Json.AppendFloat(obj, posInf)) = J.TYPE_MISMATCH
     PRINT WriteCode(J.Json.SetFloatAt(arr, 0, negInf)) = J.OUT_OF_RANGE
-    PRINT WriteCode(J.Json.SetFloat(obj, "k", nan)) = J.INVALID_ARGUMENT
+    PRINT WriteCode(J.Json.SetFloat(obj, "k", notNumber)) = J.INVALID_ARGUMENT
     PRINT WriteCode(J.Json.SetFloat(obj, "k", posInf)) = J.INVALID_ARGUMENT
     PRINT WriteCode(J.Json.SetFloat(obj, "k", negInf)) = J.INVALID_ARGUMENT
-    PRINT WriteCode(J.Json.AppendFloat(arr, nan)) = J.INVALID_ARGUMENT
+    PRINT WriteCode(J.Json.AppendFloat(arr, notNumber)) = J.INVALID_ARGUMENT
     PRINT WriteCode(J.Json.AppendFloat(arr, 1.0)) = 0
     PRINT WriteCode(J.Json.SetFloatAt(arr, 0, posInf)) = J.INVALID_ARGUMENT
 

@@ -69,7 +69,7 @@ fn contained(label: &str, start: &str, expected: &str, diagnostics: usize) {
 }
 
 /// Contract: `TASK_FAILED`
-/// Contract: `ticket.Error()`
+/// Contract: `ticket.Err()`
 ///
 /// The queue, its only worker and the program go on.
 #[test]
@@ -80,7 +80,7 @@ fn a_diagnostic_ends_the_task_and_leaves_no_worker_error() {
     LET zero AS INTEGER = LEN(\"\")
     LET bad AS Dispatch.Ticket = Sent(queue.Async(Divide, zero))
     Show(AWAIT(bad, 20000))
-    PRINT bad.Error() IS NA, bad.IsDone(), Code(bad.Wait(20000))
+    PRINT bad.Err() IS NA, bad.IsDone(), Code(bad.Wait(20000))
     LET failed AS Dispatch.Ticket = Sent(queue.Async(Fail, 9))
     failed.Wait(20000)
     PRINT bad.Status() = failed.Status()

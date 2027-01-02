@@ -48,7 +48,7 @@ Each scalar class wraps a C primitive type. Every scalar class implements `C.Val
 | `C.Long` | `long` | `v AS INT64` | `INT64` |
 | `C.ULong` | `unsigned long` | `v AS UINT64` | `UINT64` |
 | `C.SizeT` | `size_t` | `v AS UINT64` | `UINT64` |
-| `C.Float` | `float` | `v AS FLOAT32` | `FLOAT32` |
+| `C.Float32` | `float` | `v AS FLOAT32` | `FLOAT32` |
 | `C.Double` | `double` | `v AS FLOAT` | `FLOAT` |
 | `C.Bool` | `_Bool` | `v AS BOOLEAN` | `BOOLEAN` |
 

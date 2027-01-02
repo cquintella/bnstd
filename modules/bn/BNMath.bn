@@ -169,11 +169,11 @@ EXPORT FUNCTION DerivativeWith(f AS FUNCTION(FLOAT) AS FLOAT, x AS FLOAT, option
         result.nfev = 1
     END IF
     LET row AS FLOAT[10]
-    LET step AS FLOAT = options.initialStep
+    LET stepSize AS FLOAT = options.initialStep
     WHILE result.nit < options.maxiter
         // Divided by the distance between the points as they were rounded.
-        LET high AS FLOAT = x + step
-        LET low AS FLOAT = x - step
+        LET high AS FLOAT = x + stepSize
+        LET low AS FLOAT = x - stepSize
         LET estimate AS FLOAT = 0.0
         IF options.direction = 0 THEN
             estimate = (f(high) - f(low)) / (high - low)
@@ -218,7 +218,7 @@ EXPORT FUNCTION DerivativeWith(f AS FUNCTION(FLOAT) AS FLOAT, x AS FLOAT, option
             result.error = change
         END IF
         result.df = estimate
-        step = step / options.stepFactor
+        stepSize = stepSize / options.stepFactor
     END WHILE
     result.status = DerivativeIterationLimit
     RETURN result
@@ -427,7 +427,7 @@ EXPORT FUNCTION TODATE(value AS TIMESTAMP) AS DATE
 END FUNCTION
 EXPORT FUNCTION TOTIME(value AS TIMESTAMP) AS TIME
 END FUNCTION
-EXPORT FUNCTION TOTIMESTAMP(date AS DATE, time AS TIME) AS TIMESTAMP
+EXPORT FUNCTION TOTIMESTAMP(day AS DATE, moment AS TIME) AS TIMESTAMP
 END FUNCTION
 
 EXPORT CLASS Limits

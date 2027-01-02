@@ -11,13 +11,13 @@ FUNCTION InvalidResponse(message AS STRING) AS Error
     RETURN NEW Error("EmbeddingExample", INVALID_RESPONSE, "FetchEmbedding", message, "")
 END FUNCTION
 
-FUNCTION FetchEmbedding(client AS Web.Client, url AS STRING, input AS STRING, vectors AS POINTER TO FLOAT[], offset AS INTEGER) AS VOID OR Error
+FUNCTION FetchEmbedding(client AS Web.Client, url AS STRING, source AS STRING, vectors AS POINTER TO FLOAT[], offset AS INTEGER) AS VOID OR Error
     LET request AS Json.Json = Json.Json.Object()
     LET modelField AS VOID OR Error = Json.Json.SetString(request, "model", MODEL)
     IF modelField IS Error THEN
         RETURN modelField
     END IF
-    LET inputField AS VOID OR Error = Json.Json.SetString(request, "input", input)
+    LET inputField AS VOID OR Error = Json.Json.SetString(request, "input", source)
     IF inputField IS Error THEN
         RETURN inputField
     END IF

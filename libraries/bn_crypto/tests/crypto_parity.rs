@@ -35,13 +35,13 @@ FUNCTION Start() AS VOID
     IF seed IS Crypto.Bytes AND message IS Crypto.Bytes THEN
         LET key AS Crypto.Key OR Error = Crypto.ImportKey(seed, Crypto.Alg.ED25519)
         IF key IS Crypto.Key THEN
-            LET public AS Crypto.Bytes OR Error = Crypto.Ed25519PublicKey(key)
+            LET publicKey AS Crypto.Bytes OR Error = Crypto.Ed25519PublicKey(key)
             LET signature AS Crypto.Bytes OR Error = Crypto.Ed25519Sign(key, message)
-            IF public IS Crypto.Bytes AND signature IS Crypto.Bytes THEN
-                PRINT public.ToHex()
+            IF publicKey IS Crypto.Bytes AND signature IS Crypto.Bytes THEN
+                PRINT publicKey.ToHex()
                 PRINT signature.ToHex()
-                PRINT Crypto.Ed25519Verify(public, message, signature)
-                PRINT Crypto.Ed25519Verify(public, Crypto.FromText(\"s\"), signature)
+                PRINT Crypto.Ed25519Verify(publicKey, message, signature)
+                PRINT Crypto.Ed25519Verify(publicKey, Crypto.FromText(\"s\"), signature)
             END IF
         END IF
     END IF

@@ -64,9 +64,9 @@ FUNCTION Start() AS VOID
     LET aliasRaw AS Compress.Bytes = raw
     LET def AS Compress.Bytes OR Error = Compress.Deflate(aliasRaw)
     IF def IS Compress.Bytes THEN
-        LET inf AS STRING OR Error = Compress.InflateText(def)
-        IF inf IS STRING THEN
-            PRINT "deflate", inf
+        LET inflated AS STRING OR Error = Compress.InflateText(def)
+        IF inflated IS STRING THEN
+            PRINT "deflate", inflated
         END IF
     END IF
     LET gz AS Compress.Bytes OR Error = Compress.GzipText("hello gzip")

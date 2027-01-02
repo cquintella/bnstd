@@ -110,7 +110,7 @@ END FUNCTION
 
 FUNCTION Start() AS VOID
     LET half AS STRING = "a"
-    FOR step AS INTEGER = 1 TO 23
+    FOR stage AS INTEGER = 1 TO 23
         half = half + half
     END FOR
     LET part AS Crypto.Bytes = Crypto.FromText(half)
@@ -130,7 +130,7 @@ fn stop_program(library: &str, call: &str) -> String {
 
 FUNCTION Start() AS VOID
     LET half AS STRING = "a"
-    FOR step AS INTEGER = 1 TO 24
+    FOR stage AS INTEGER = 1 TO 24
         half = half + half
     END FOR
     LET data AS Lib.Bytes = Lib.FromText(half)

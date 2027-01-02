@@ -31,8 +31,8 @@ FUNCTION Start() AS VOID
     IF insert IS Error THEN
         STOP 1
     END IF
-    LET input AS FLOAT[3] = [0.1, -2.5, 3.25]
-    Check(insert.BindVector(1, input))
+    LET source AS FLOAT[3] = [0.1, -2.5, 3.25]
+    Check(insert.BindVector(1, source))
     Check(insert.Exec())
     Check(db.Exec("INSERT INTO items VALUES (2, NULL)"))
 
