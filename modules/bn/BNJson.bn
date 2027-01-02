@@ -1,4 +1,5 @@
 // BNJson typed documents.
+//use_version=0.7.0
 
 // DOM. Accessors are typed so the result type is visible at the
 // call site and a scalar read allocates no handle to release. Bounds are

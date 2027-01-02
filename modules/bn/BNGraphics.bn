@@ -1,5 +1,6 @@
 // BNGraphics: standard graphics module.
 //
 // Re-exports BNPallet's 148 CSS Color 4 named sRGB constants under Color.
+//use_version=0.7.0
 
 EXPORT IMPORT BNPallet AS Color

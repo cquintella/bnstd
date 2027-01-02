@@ -18,7 +18,7 @@ use std::fs;
 use std::process::Command;
 
 use bn_provider_test::loopback::free_port;
-use bn_provider_test::{Provider, ScratchDir, assert_outputs, bni_bin};
+use bn_provider_test::{Provider, ScratchDir, assert_outputs, install_native_home};
 
 const WEB: Provider = Provider::new("bn_web").with_companions(&["bn_crypto", "bn_dispatch"]);
 
@@ -234,35 +234,16 @@ END FUNCTION
 "#
     );
 
-    let (_, shared_lib) = WEB.ensure_built();
-    let (config, _) = WEB.stage_dynamic_root(&dir, &shared_lib);
-    for companion in ["bn_crypto", "bn_dispatch"] {
-        let comp = Provider::new(companion);
-        let (_, comp_lib) = comp.ensure_built();
-        let dest = config
-            .parent()
-            .expect("config parent")
-            .join("providers")
-            .join(format!(
-                "{}-{}",
-                std::env::consts::OS,
-                std::env::consts::ARCH
-            ))
-            .join(comp.shared_lib_name());
-        fs::copy(&comp_lib, &dest).expect("copy companion");
-    }
-
     let source = dir.join("main.bn");
     fs::write(&source, program).expect("write main.bn");
 
     let modules_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../modules/bn");
-    let output = Command::new(bni_bin())
+    let interpreter = install_native_home(dir.path(), &["bn_web", "bn_crypto", "bn_dispatch"]);
+    let output = Command::new(interpreter)
         .current_dir(dir.path())
         .arg("run")
         .arg("--module-path")
         .arg(&modules_dir)
-        .arg("--config")
-        .arg(&config)
         .arg("--sandbox")
         .arg("--read-root")
         .arg(&allowed_dir)

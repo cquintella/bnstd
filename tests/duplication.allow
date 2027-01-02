@@ -20,7 +20,6 @@ extern-c	file_open: bn_provider_test|bn_rt	the fake host of the provider tests i
 extern-c	file_read: bn_provider_test|bn_rt	the fake host of the provider tests implements the host table on purpose
 extern-c	file_seek: bn_provider_test|bn_rt	the fake host of the provider tests implements the host table on purpose
 extern-c	file_write: bn_provider_test|bn_rt	the fake host of the provider tests implements the host table on purpose
-extern-c	invoke: bn_provider_test|bn_rt	the fake host of the provider tests implements the host table on purpose
 extern-c	path_authorize: bn_provider_test|bn_rt	the fake host of the provider tests implements the host table on purpose
 extern-c	string_bytes: bn_provider_test|bn_rt	the fake host of the provider tests implements the host table on purpose
 extern-c	string_new: bn_provider_test|bn_rt	the fake host of the provider tests implements the host table on purpose

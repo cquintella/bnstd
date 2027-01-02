@@ -195,9 +195,6 @@ extern "C" fn stub_console_write(_: *mut c_void, _: *const u8, _: i64) -> i32 {
 extern "C" fn stub_console_flush(_: *mut c_void) -> i32 {
     0
 }
-extern "C" fn stub_file_open_append(_: *mut c_void, _: *const c_char, _: *mut u64) -> i32 {
-    HOST_ERR_INVALID_INPUT
-}
 extern "C" fn stub_file_write(_: *mut c_void, _: u64, _: *const u8, _: i64) -> i32 {
     HOST_ERR_INVALID_INPUT
 }
@@ -206,9 +203,6 @@ extern "C" fn stub_file_close(_: *mut c_void, _: u64) -> i32 {
 }
 extern "C" fn stub_timestamp_ms(_: *mut c_void) -> i64 {
     0
-}
-extern "C" fn stub_invoke(_: *mut c_void, _: u64, _: *const u64, _: i64) -> i32 {
-    HOST_ERR_INVALID_INPUT
 }
 extern "C" fn stub_arc_register(
     _: *mut c_void,
@@ -329,11 +323,9 @@ fn minimal_host_table() -> bn_host_v1 {
         allows: stub_allows,
         console_write: stub_console_write,
         console_flush: stub_console_flush,
-        file_open_append: stub_file_open_append,
         file_write: stub_file_write,
         file_close: stub_file_close,
         timestamp_ms: stub_timestamp_ms,
-        invoke: stub_invoke,
         arc_register: stub_arc_register,
         arc_resolve: stub_arc_resolve,
         arc_retain: stub_arc_retain,

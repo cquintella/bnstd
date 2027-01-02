@@ -16,8 +16,8 @@ use crate::abi_types::{
     ABI_VERSION, BN_NULL_ARGUMENT, BN_OK, BN_PANICKED, BnAllows, BnArcRegister, BnArcRelease,
     BnArcResolve, BnArcRetain, BnBorrowedRegionId, BnCopyAtEnd, BnCopyEndAction, BnFfiPath,
     BnLibraryDestructor, BnProgramDirectory, BnSocketRelease, BnSocketReserve, BnStringBytes,
-    BnStringNew, BnStringRelease, HOST_ERR_INVALID_INPUT, HOST_STRING_MAX_BYTES, bn_ctx,
-    bn_host_v1, host_table_has_slot,
+    BnStringNew, BnStringRelease, HOST_ERR_INVALID_INPUT, HOST_STRING_MAX_BYTES, abi_served_by,
+    bn_ctx, bn_host_v1, host_table_has_slot,
 };
 use crate::host_slots::{
     SLOT_ALLOWS, SLOT_ARC_REGISTER, SLOT_ARC_RELEASE, SLOT_ARC_RESOLVE, SLOT_ARC_RETAIN,
@@ -107,7 +107,7 @@ unsafe fn validate_ctx<'a>(ctx: *const bn_ctx) -> Option<&'a bn_ctx> {
     // SAFETY: `size_ptr` points to the readable `size` header field.
     let ctx_size = unsafe { size_ptr.read() };
     let min_ctx_size = u32::try_from(size_of::<bn_ctx>()).ok()?;
-    if abi_version != ABI_VERSION || ctx_size < min_ctx_size {
+    if !abi_served_by(abi_version, ABI_VERSION) || ctx_size < min_ctx_size {
         return None;
     }
     // SAFETY: `ctx` is non-null, aligned, and covers at least `size_of::<bn_ctx>()`.

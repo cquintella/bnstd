@@ -155,5 +155,5 @@ When a call or operation cannot proceed, `Error.Code` carries one of the followi
 ## 4. Security, Sandbox & Target Limitations
 
 * **No Sandboxing Confinement:** C code executes directly within the host process with unmanaged capabilities. It does not observe `HOST.FileSystem` policy, execution timeouts, or memory sandboxing.
-* **Sandbox Incompatibility:** `bni run --sandbox` fails pre-flight if the target program imports `BNFfi`, refusing to execute because confinement cannot be guaranteed.
+* **Sandbox Incompatibility:** under `--sandbox`, a program that imports `BNFfi` stops before `Start` with `LIBRARY_LOAD_REFUSED` and exit status 2, because confinement cannot be guaranteed: `bni run` does not run it, and `bnc`, in both of its modes, writes no executable. The descriptor says so with `uses NativeCode` (BDFL decision, 2027-01-02).
 * **Target Support:** Native `bni` and `bnc` only. WebAssembly compilation is not supported.
