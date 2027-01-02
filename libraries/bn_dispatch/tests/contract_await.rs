@@ -299,7 +299,7 @@ CLASS Box
     PUBLIC size AS INTEGER
 END CLASS
 
-ASYNC FUNCTION Pair(a AS INTEGER, b AS INTEGER) AS INTEGER OR Error
+FUNCTION Pair(a AS INTEGER, b AS INTEGER) AS INTEGER OR Error
     RETURN a + b
 END FUNCTION
 ";
@@ -319,9 +319,14 @@ END FUNCTION
     for parameter in ["Point", "Box", "INTEGER[3]", "INTEGER OR NA"] {
         let functions = format!(
             "{workers}
-ASYNC FUNCTION Other(value AS {parameter}) AS INTEGER OR Error
+FUNCTION Other(value AS {parameter}) AS INTEGER OR Error
     RETURN 0
-END FUNCTION"
+END FUNCTION
+
+FUNCTION GiveToTask(given AS {parameter}) AS VOID
+{}
+END FUNCTION",
+            submit("Other, given")
         );
         assert_refused_before_running(
             "contract-parameter",
@@ -331,8 +336,8 @@ END FUNCTION"
     }
 }
 
-/// "Returning temporal types, dispatch handles, vectors, or objects from an
-/// `ASYNC FUNCTION` … is rejected".
+/// "Returning temporal types, dispatch handles, vectors, or objects from a
+/// task … is an `ASYNC_RETURN_TYPE` where the function is submitted".
 #[test]
 fn a_task_cannot_return_another_type() {
     for result in ["DATE", "Dispatch.Semaphore", "INTEGER[3]", "Box"] {
@@ -341,7 +346,7 @@ fn a_task_cannot_return_another_type() {
     PUBLIC size AS INTEGER
 END CLASS
 
-ASYNC FUNCTION Other() AS {result} OR Error
+FUNCTION Other() AS {result} OR Error
     RETURN NEW Error(\"App\", 1, \"App.Other\", \"message\", \"cause\")
 END FUNCTION"
         );
@@ -598,7 +603,7 @@ END FUNCTION",
 fn an_await_followed_by_as_names_the_result_of_its_ticket() {
     holds(
         "contract-await-as",
-        "ASYNC FUNCTION Twice(n AS INTEGER) AS INTEGER OR Error
+        "FUNCTION Twice(n AS INTEGER) AS INTEGER OR Error
     RETURN n * 2
 END FUNCTION",
         "    LET queue AS Dispatch.Queue = Made(Dispatch.Queue.Serial())

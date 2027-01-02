@@ -157,7 +157,7 @@ END FUNCTION
 #[test]
 fn typed_async_await_returns_worker_integer_result() {
     let source = r#"IMPORT BNDispatch AS Dispatch
-ASYNC FUNCTION PiPart(i AS INTEGER) AS INTEGER OR Error
+FUNCTION PiPart(i AS INTEGER) AS INTEGER OR Error
     RETURN i + 1
 END FUNCTION
 FUNCTION Start() AS VOID OR Error
@@ -206,10 +206,10 @@ END FUNCTION
 #[test]
 fn typed_async_await_and_ticket_error_dual_parity() {
     let source = r#"IMPORT BNDispatch AS Dispatch
-ASYNC FUNCTION AddOne(i AS INTEGER) AS INTEGER OR Error
+FUNCTION AddOne(i AS INTEGER) AS INTEGER OR Error
     RETURN i + 1
 END FUNCTION
-ASYNC FUNCTION FailTask() AS INTEGER OR Error
+FUNCTION FailTask() AS INTEGER OR Error
     LET bad AS Dispatch.Queue OR Error = Dispatch.Queue.Concurrent(0)
     IF bad IS Error THEN
         RETURN bad
