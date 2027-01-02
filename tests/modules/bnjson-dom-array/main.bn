@@ -23,11 +23,11 @@ FUNCTION Start() AS VOID
 
     PRINT Json.Json.Kind(arr)
 
-    LET len AS INTEGER OR Error = Json.Json.Length(arr)
-    IF len IS Error THEN
+    LET size AS INTEGER OR Error = Json.Json.Length(arr)
+    IF size IS Error THEN
         PRINT "length-failed"
     ELSE
-        PRINT len
+        PRINT size
     END IF
 
     LET s AS STRING OR Error = Json.Json.GetStringAt(arr, 0)

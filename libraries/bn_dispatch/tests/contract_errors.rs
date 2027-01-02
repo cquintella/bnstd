@@ -178,7 +178,7 @@ END FUNCTION",
     );
 }
 
-/// Contract: `ticket.Error()`
+/// Contract: `ticket.Err()`
 ///
 /// `error.md`, "Limits": each text of an `Error` that crosses the end of a task
 /// keeps its first 4,095 bytes, cut between characters, the same for a queue
@@ -204,7 +204,7 @@ END FUNCTION",
     IF waited IS Error THEN
         Tell(waited)
     END IF
-    LET own AS Error OR NA = ticket.Error()
+    LET own AS Error OR NA = ticket.Err()
     IF own IS Error THEN
         PRINT own.Code
         Tell(own)

@@ -153,9 +153,9 @@ FUNCTION Start() AS VOID
         IF badT IS Error THEN
             PRINT "bad_t", badT.Code = Dispatch.INVALID_ARGUMENT
         END IF
-        LET to AS BOOLEAN OR Error = b.Wait(10)
-        IF to IS Error THEN
-            PRINT "timeout", to.Code = Dispatch.TIMEOUT
+        LET timedOut AS BOOLEAN OR Error = b.Wait(10)
+        IF timedOut IS Error THEN
+            PRINT "timeout", timedOut.Code = Dispatch.TIMEOUT
         END IF
     END IF
 END FUNCTION

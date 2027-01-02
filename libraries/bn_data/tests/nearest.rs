@@ -140,14 +140,14 @@ fn a_search_outside_the_contract_is_an_error() {
     LET east AS FLOAT[2] = [3.0, 0.0]
     LET long AS FLOAT[3] = [3.0, 0.0, 0.0]
     LET zero AS FLOAT[2] = [0.0, 0.0]
-    LET nan AS FLOAT[2] = [NAN, 0.0]
-    LET inf AS FLOAT[2] = [1.0, INF]
+    LET notNumber AS FLOAT[2] = [NAN, 0.0]
+    LET infinite AS FLOAT[2] = [1.0, INF]
     Show("limit", Data.Nearest(table, "v", east, "m", 0))
     Show("limit", Data.Nearest(table, "v", east, "m", -1))
     Show("size", Data.Nearest(table, "v", long, "m", 1))
     Show("zero", Data.Nearest(table, "v", zero, "m", 1))
-    Show("nan", Data.Nearest(table, "v", nan, "m", 1))
-    Show("inf", Data.Nearest(table, "v", inf, "m", 1))
+    Show("nan", Data.Nearest(table, "v", notNumber, "m", 1))
+    Show("inf", Data.Nearest(table, "v", infinite, "m", 1))
     Show("column", Data.Nearest(table, "w", east, "m", 1))
     Show("not vectors", Data.Nearest(table, "name", east, "m", 1))
     Show("model", Data.Nearest(table, "v", east, "other", 1))

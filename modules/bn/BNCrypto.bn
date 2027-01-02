@@ -498,7 +498,7 @@ END FUNCTION
 EXPORT FUNCTION DeriveKey(password AS STRING, salt AS Bytes) AS SecretKey OR Error
 END FUNCTION
 
-EXPORT FUNCTION Hkdf(ikm AS SecretKey, salt AS Bytes, info AS Bytes, len AS INTEGER) AS SecretKey OR Error
+EXPORT FUNCTION Hkdf(ikm AS SecretKey, salt AS Bytes, info AS Bytes, size AS INTEGER) AS SecretKey OR Error
 END FUNCTION
 
 // Deterministic: HKDF-SHA256, empty salt, info "BNC-SUBKEY\0" + context, 32 bytes.

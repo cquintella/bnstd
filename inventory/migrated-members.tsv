@@ -94,7 +94,7 @@ BNCrypto	EXPORT FUNCTION HashPassword(password AS STRING) AS STRING	bnstandardli
 BNCrypto	EXPORT FUNCTION HashPasswordWith(password AS STRING, opts AS PasswordOptions) AS STRING OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNCrypto	EXPORT FUNCTION HashText(text AS STRING) AS STRING	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNCrypto	EXPORT FUNCTION HashWith(data AS Bytes, opts AS HashOptions) AS Bytes OR Error	bnstandardlibs	BN	Basic Next body in the module
-BNCrypto	EXPORT FUNCTION Hkdf(ikm AS SecretKey, salt AS Bytes, info AS Bytes, len AS INTEGER) AS SecretKey OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNCrypto	EXPORT FUNCTION Hkdf(ikm AS SecretKey, salt AS Bytes, info AS Bytes, size AS INTEGER) AS SecretKey OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNCrypto	EXPORT FUNCTION HmacSha256(key AS Key, data AS Bytes) AS Bytes	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNCrypto	EXPORT FUNCTION ImportKey(material AS Bytes, algorithm AS INTEGER) AS Key OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNCrypto	EXPORT FUNCTION LoadPrivateKey(pem AS STRING, password AS STRING OR NULL) AS PrivateKey OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
@@ -293,7 +293,7 @@ BNDispatch	PUBLIC FUNCTION Cancel() AS BOOLEAN OR Error	bnstandardlibs	native-cu
 BNDispatch	PUBLIC FUNCTION Close() AS VOID	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNDispatch	PUBLIC FUNCTION Close(timeoutMs AS INTEGER) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNDispatch	PUBLIC FUNCTION Enter() AS VOID	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
-BNDispatch	PUBLIC FUNCTION Error() AS Error OR NA	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNDispatch	PUBLIC FUNCTION Err() AS Error OR NA	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNDispatch	PUBLIC FUNCTION IsDone() AS BOOLEAN	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNDispatch	PUBLIC FUNCTION Join(timeoutMs AS INTEGER) AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNDispatch	PUBLIC FUNCTION Leave() AS VOID OR Error	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
@@ -315,7 +315,7 @@ BNFfi	EXPORT CLASS Bool EXTENDS HOST.NativeHandle IMPLEMENTS Value	bnstandardlib
 BNFfi	EXPORT CLASS ByteArray EXTENDS HOST.NativeHandle IMPLEMENTS Value	bnstandardlibs	declaration	Exported type, constant or field
 BNFfi	EXPORT CLASS Double EXTENDS HOST.NativeHandle IMPLEMENTS Value	bnstandardlibs	declaration	Exported type, constant or field
 BNFfi	EXPORT CLASS DoubleArray EXTENDS HOST.NativeHandle IMPLEMENTS Value	bnstandardlibs	declaration	Exported type, constant or field
-BNFfi	EXPORT CLASS Float EXTENDS HOST.NativeHandle IMPLEMENTS Value	bnstandardlibs	declaration	Exported type, constant or field
+BNFfi	EXPORT CLASS Float32 EXTENDS HOST.NativeHandle IMPLEMENTS Value	bnstandardlibs	declaration	Exported type, constant or field
 BNFfi	EXPORT CLASS FloatArray EXTENDS HOST.NativeHandle IMPLEMENTS Value	bnstandardlibs	declaration	Exported type, constant or field
 BNFfi	EXPORT CLASS Handle EXTENDS HOST.NativeHandle IMPLEMENTS Value	bnstandardlibs	declaration	Exported type, constant or field
 BNFfi	EXPORT CLASS HandleResult EXTENDS HOST.NativeHandle IMPLEMENTS Value	bnstandardlibs	declaration	Exported type, constant or field
@@ -475,8 +475,8 @@ BNLog	EXPORT CONST FORMAT_APACHE AS INTEGER = 2	bnstandardlibs	declaration	Expor
 BNLog	EXPORT CONST FORMAT_SYSLOG AS INTEGER = 1	bnstandardlibs	declaration	Exported type, constant or field
 BNLog	EXPORT CONST PIPE_STDERR AS INTEGER = 2	bnstandardlibs	declaration	Exported type, constant or field
 BNLog	EXPORT CONST PIPE_STDOUT AS INTEGER = 1	bnstandardlibs	declaration	Exported type, constant or field
-BNLog	EXPORT FUNCTION FormatApache(timestamp AS STRING, request AS Apache) AS STRING	bnstandardlibs	BN	Basic Next body in the module
-BNLog	EXPORT FUNCTION FormatSyslog(level AS INTEGER, timestamp AS STRING, hostname AS STRING, appName AS STRING, message AS STRING) AS STRING	bnstandardlibs	BN	Basic Next body in the module
+BNLog	EXPORT FUNCTION FormatApache(stamp AS STRING, request AS Apache) AS STRING	bnstandardlibs	BN	Basic Next body in the module
+BNLog	EXPORT FUNCTION FormatSyslog(level AS INTEGER, stamp AS STRING, hostname AS STRING, appName AS STRING, message AS STRING) AS STRING	bnstandardlibs	BN	Basic Next body in the module
 BNLog	EXPORT STRUCT Apache	bnstandardlibs	declaration	Preserve the existing exported type or constant
 BNLog	PUBLIC FUNCTION Access(request AS Apache) AS VOID OR Error	bnstandardlibs	BN	Basic Next body in the module
 BNLog	PUBLIC FUNCTION Alert(message AS STRING) AS VOID OR Error	bnstandardlibs	BN	Basic Next body in the module
@@ -492,7 +492,7 @@ BNLog	PUBLIC FUNCTION Crit(message AS STRING) AS VOID OR Error	bnstandardlibs	BN
 BNLog	PUBLIC FUNCTION Debug(message AS STRING) AS VOID OR Error	bnstandardlibs	BN	Basic Next body in the module
 BNLog	PUBLIC FUNCTION Emerg(message AS STRING) AS VOID OR Error	bnstandardlibs	BN	Basic Next body in the module
 BNLog	PUBLIC FUNCTION Emit(piece AS STRING) AS BOOLEAN	bnstandardlibs	BN	Basic Next body in the module
-BNLog	PUBLIC FUNCTION Error(message AS STRING) AS VOID OR Error	bnstandardlibs	BN	Basic Next body in the module
+BNLog	PUBLIC FUNCTION Err(message AS STRING) AS VOID OR Error	bnstandardlibs	BN	Basic Next body in the module
 BNLog	PUBLIC FUNCTION FilePath() AS STRING	bnstandardlibs	BN	Basic Next body in the module
 BNLog	PUBLIC FUNCTION Format() AS INTEGER	bnstandardlibs	BN	Basic Next body in the module
 BNLog	PUBLIC FUNCTION Info(message AS STRING) AS VOID OR Error	bnstandardlibs	BN	Basic Next body in the module
@@ -594,7 +594,7 @@ BNMath	EXPORT FUNCTION TAN(value AS FLOAT) AS FLOAT	bnstandardlibs	native-curren
 BNMath	EXPORT FUNCTION TODATE(value AS TIMESTAMP) AS DATE	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNMath	EXPORT FUNCTION TOHOUR(value AS TIMESTAMP) AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNMath	EXPORT FUNCTION TOTIME(value AS TIMESTAMP) AS TIME	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
-BNMath	EXPORT FUNCTION TOTIMESTAMP(date AS DATE, time AS TIME) AS TIMESTAMP	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
+BNMath	EXPORT FUNCTION TOTIMESTAMP(day AS DATE, moment AS TIME) AS TIMESTAMP	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNMath	EXPORT FUNCTION TOWEEKDAY(value AS TIMESTAMP) AS INTEGER	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNMath	EXPORT FUNCTION TRUNC(value AS FLOAT) AS FLOAT	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration
 BNMath	EXPORT FUNCTION VARIANCE(values AS FLOAT[]) AS FLOAT	bnstandardlibs	native-current	Preserve existing native implementation during extraction; review BN implementation before ABI migration

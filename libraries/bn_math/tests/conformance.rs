@@ -415,14 +415,14 @@ fn abs_and_sign_follow_ieee_754() {
         "IMPORT BNMath AS Math
 FUNCTION Start() AS VOID
     LET minus_inf AS FLOAT = -INF
-    LET nan AS FLOAT = NAN
+    LET notNumber AS FLOAT = NAN
     LET minus_zero AS FLOAT = -0.0
     LET plus_zero AS FLOAT = 0.0
     LET nan32 AS FLOAT32 = NAN AS FLOAT32
     LET minus_zero32 AS FLOAT32 = -0.0 AS FLOAT32
     IF Math.ABS(minus_inf) IS INF THEN PRINT \"abs -inf: inf\" ELSE PRINT \"abs -inf: wrong\"
-    IF Math.ABS(nan) IS NAN THEN PRINT \"abs nan: nan\" ELSE PRINT \"abs nan: wrong\"
-    IF Math.SIGN(nan) IS NAN THEN PRINT \"sign nan: nan\" ELSE PRINT \"sign nan: wrong\"
+    IF Math.ABS(notNumber) IS NAN THEN PRINT \"abs nan: nan\" ELSE PRINT \"abs nan: wrong\"
+    IF Math.SIGN(notNumber) IS NAN THEN PRINT \"sign nan: nan\" ELSE PRINT \"sign nan: wrong\"
     IF 1.0 / Math.SIGN(minus_zero) IS -INF THEN PRINT \"sign -0: -0\" ELSE PRINT \"sign -0: wrong\"
     IF 1.0 / Math.SIGN(plus_zero) IS INF THEN PRINT \"sign +0: +0\" ELSE PRINT \"sign +0: wrong\"
     IF Math.SIGN(nan32) IS NAN THEN PRINT \"sign nan32: nan\" ELSE PRINT \"sign nan32: wrong\"
@@ -454,12 +454,12 @@ fn scalar_min_and_max_promote() {
     PRINT Math.MAX(f32, f64), TYPEOF(Math.MAX(f32, f64))
     PRINT Math.MIN(2, 1.5), TYPEOF(Math.MIN(2, 1.5))
     PRINT Math.MIN(3, 9), TYPEOF(Math.MIN(3, 9))
-    LET nan AS FLOAT = NAN
+    LET notNumber AS FLOAT = NAN
     LET one AS FLOAT = 1.0
     LET minus_inf AS FLOAT = -INF
     LET plus_inf AS FLOAT = INF
-    IF Math.MIN(nan, one) IS NAN THEN PRINT \"min nan: nan\" ELSE PRINT \"min nan: wrong\"
-    IF Math.MAX(one, nan) IS NAN THEN PRINT \"max nan: nan\" ELSE PRINT \"max nan: wrong\"
+    IF Math.MIN(notNumber, one) IS NAN THEN PRINT \"min nan: nan\" ELSE PRINT \"min nan: wrong\"
+    IF Math.MAX(one, notNumber) IS NAN THEN PRINT \"max nan: nan\" ELSE PRINT \"max nan: wrong\"
     IF Math.MAX(minus_inf, plus_inf) IS INF THEN PRINT \"max inf: inf\" ELSE PRINT \"max inf: wrong\"
     IF Math.MIN(minus_inf, plus_inf) IS -INF THEN PRINT \"min inf: -inf\" ELSE PRINT \"min inf: wrong\"
 END FUNCTION

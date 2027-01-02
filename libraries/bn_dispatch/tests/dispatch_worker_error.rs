@@ -63,7 +63,7 @@ fn a_worker_error_code_is_never_read_as_a_ticket_state_in_all_modes() {
     );
 }
 
-/// `ticket.Error()` over every way a task ends: its own `Error`, an `Error` it
+/// `ticket.Err()` over every way a task ends: its own `Error`, an `Error` it
 /// forwards from the host, no failure, and a cancellation.
 const UNCHANGED: &str = r#"IMPORT BNDispatch AS Dispatch
 IMPORT HOST.FileSystem AS FS
@@ -103,8 +103,8 @@ END FUNCTION
 FUNCTION Ended(name AS STRING, ticket AS Dispatch.Ticket OR Error) AS VOID
     IF ticket IS Dispatch.Ticket THEN
         ticket.Wait(20000)
-        Show(name, ticket.Error())
-        Show(name, ticket.Error())
+        Show(name, ticket.Err())
+        Show(name, ticket.Err())
     END IF
 END FUNCTION
 
@@ -119,7 +119,7 @@ FUNCTION Start() AS VOID
         LET forwarded AS Dispatch.Ticket OR Error = queue.Async(Forward, "no such file")
         IF forwarded IS Dispatch.Ticket AND direct IS Error THEN
             LET waited AS VOID OR Error = forwarded.Wait(20000)
-            LET found AS Error OR NA = forwarded.Error()
+            LET found AS Error OR NA = forwarded.Err()
             IF waited IS Error AND found IS Error THEN
                 PRINT "wrapped", waited.Domain, waited.Operation
                 PRINT "forwarded", found.Domain = direct.Domain, found.Code = direct.Code, found.Operation = direct.Operation, found.Message = direct.Message, found.Cause = direct.Cause
@@ -130,9 +130,9 @@ FUNCTION Start() AS VOID
         queue.Async(Hold, gate)
         LET pending AS Dispatch.Ticket OR Error = queue.Async(Succeed)
         IF pending IS Dispatch.Ticket THEN
-            Show("pending", pending.Error())
+            Show("pending", pending.Err())
             pending.Cancel()
-            Show("cancelled", pending.Error())
+            Show("cancelled", pending.Err())
         END IF
         gate.Release()
         queue.Close(20000)

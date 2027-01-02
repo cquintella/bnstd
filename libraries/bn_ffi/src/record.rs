@@ -56,7 +56,7 @@ record_classes! {
     LongClass, bn_provider_abi::c_text!(txt::CLASS_LONG), bn_ffi_long_destroy;
     ULongClass, bn_provider_abi::c_text!(txt::CLASS_U_LONG), bn_ffi_u_long_destroy;
     SizeTClass, bn_provider_abi::c_text!(txt::CLASS_SIZE_T), bn_ffi_size_t_destroy;
-    FloatClass, bn_provider_abi::c_text!(txt::CLASS_FLOAT), bn_ffi_float_destroy;
+    FloatClass, bn_provider_abi::c_text!(txt::CLASS_FLOAT), bn_ffi_float32_destroy;
     DoubleClass, bn_provider_abi::c_text!(txt::CLASS_DOUBLE), bn_ffi_double_destroy;
     BoolClass, bn_provider_abi::c_text!(txt::CLASS_BOOL), bn_ffi_bool_destroy;
     StringClass, bn_provider_abi::c_text!(txt::CLASS_STRING), bn_ffi_string_destroy;

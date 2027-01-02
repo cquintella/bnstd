@@ -229,7 +229,7 @@ functions do not read a clock:
 | `BNMath.TOWEEKDAY(timestamp)` | `TIMESTAMP` to ISO 8601 `INTEGER`; Monday is `1` and Sunday is `7`, in UTC. |
 | `BNMath.TODATE(timestamp)` | `TIMESTAMP` to UTC `DATE`. A timestamp outside the years 0001 through 9999 raises `FORMAT_OUT_OF_RANGE` (BDFL decision, 2026-11-20). |
 | `BNMath.TOTIME(timestamp)` | `TIMESTAMP` to UTC `TIME`. A timestamp outside the years 0001 through 9999 raises `FORMAT_OUT_OF_RANGE` (BDFL decision, 2026-11-20). |
-| `BNMath.TOTIMESTAMP(date, time)` | UTC `DATE` and `TIME` to `TIMESTAMP`. |
+| `BNMath.TOTIMESTAMP(day, moment)` | UTC `DATE` and `TIME` to `TIMESTAMP`. |
 
 The hour, the weekday and the date of a timestamp are those of the civil
 calendar of Basic Next: `BNMath` reads them from the core and keeps no
