@@ -253,7 +253,8 @@ columns it had:
   or the column renamed or converted, also when a later call puts them back. The
   model is given no text that `table` did not have when `Embed` began;
 - a missing column is `Data.NOT_FOUND`, and one that is not `STRING` is
-  `Data.TYPE_MISMATCH`;
+  `Data.TYPE_MISMATCH`, also when it has no row or only `NA` (its type is that
+  of `ColumnType`);
 - a `Size()` for which 32 vectors pass the largest region is
   `Data.ALLOCATION_TOO_LARGE`, and so is a name of the model that takes more than
   268,435,456 bytes in the rows that have a text, the limit of `Chunks`. A region

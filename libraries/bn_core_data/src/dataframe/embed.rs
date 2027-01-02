@@ -12,7 +12,8 @@ use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use super::chunks::MAX_CHUNK_BYTES;
 use super::vectors::{vector_cells, vector_size};
 use super::{
-    DataFrameColumn, DataFrameResource, check_new_column, find_column, find_single_values,
+    DataFrameColumn, DataFrameResource, ScalarType, check_new_column, find_column,
+    find_single_values,
 };
 use crate::StoredValue;
 use crate::data_error::DataFailure;
@@ -28,24 +29,25 @@ fn model_column(vector_column: &str) -> String {
     format!("{vector_column}{MODEL_SUFFIX}")
 }
 
-/// The rows of `text_column` that have a text; the others are `NA`.
+/// The rows of `text_column` that have a text; the others are `NA`. Without a
+/// text, the declared type of the column decides, as in `ColumnType`.
 fn text_rows(table: &Frame, text_column: &str) -> Result<Vec<usize>, DataFailure> {
+    let not_a_text = || DataFailure::TypeMismatch {
+        expected: "STRING",
+        column: text_column.to_owned(),
+    };
+    let column = find_single_values(table, text_column)?;
     let mut rows = Vec::new();
-    for (row, cell) in find_single_values(table, text_column)?
-        .values
-        .iter()
-        .enumerate()
-    {
+    for (row, cell) in column.values.iter().enumerate() {
         match cell {
             StoredValue::String(_) => rows.push(row),
             StoredValue::NotAvailable => {}
-            _ => {
-                return Err(DataFailure::TypeMismatch {
-                    expected: "STRING",
-                    column: text_column.to_owned(),
-                });
-            }
+            _ => return Err(not_a_text()),
         }
+    }
+    let declared = column.scalar_type.unwrap_or(ScalarType::String);
+    if rows.is_empty() && declared != ScalarType::String {
+        return Err(not_a_text());
     }
     Ok(rows)
 }
@@ -273,7 +275,7 @@ pub fn embedded_columns(
         Ok(DataFrameColumn {
             name,
             vector_size,
-            scalar_type: vector_size.is_none().then_some(super::ScalarType::String),
+            scalar_type: vector_size.is_none().then_some(ScalarType::String),
             values,
         })
     };
@@ -399,7 +401,7 @@ pub fn nearest_rows(
     columns.push(DataFrameColumn {
         name: SCORE_COLUMN.to_owned(),
         vector_size: None,
-        scalar_type: Some(super::ScalarType::Float),
+        scalar_type: Some(ScalarType::Float),
         values: scores
             .iter()
             .map(|(_, score)| StoredValue::Float(*score))
