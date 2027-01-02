@@ -126,9 +126,12 @@ mod tests {
 
     #[test]
     fn session_store_prunes_expired_entries_before_eviction() {
-        let mut store = SessionStore::new(1, Duration::from_millis(1)).unwrap();
+        let idle = Duration::from_secs(30);
+        let mut store = SessionStore::new(1, idle).unwrap();
         let first = store.create("one").unwrap();
-        std::thread::sleep(Duration::from_millis(3));
+        // The first one is made old: a wait long enough for it could age the second.
+        let touched = &mut store.values.get_mut(&first).unwrap().1;
+        *touched = touched.checked_sub(idle).unwrap();
         let second = store.create("two").unwrap();
         assert_eq!(store.get(&first), None);
         assert_eq!(store.get(&second), Some("two".into()));
