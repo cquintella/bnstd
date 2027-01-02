@@ -250,7 +250,8 @@ columns it had:
 - a name already in use, a `Size()` below 1, a vector of zeros, and a value that
   is `NAN`, `INF` or rounds outside `FLOAT32` are `Data.INVALID_ARGUMENT`, and so
   is a model that changes the texts of `table`: one more, one less, another text,
-  or the column renamed or converted;
+  or the column renamed or converted, also when a later call puts them back. The
+  model is given no text that `table` did not have when `Embed` began;
 - a missing column is `Data.NOT_FOUND`, and one that is not `STRING` is
   `Data.TYPE_MISMATCH`;
 - a `Size()` for which 32 vectors pass the largest region is

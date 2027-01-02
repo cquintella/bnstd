@@ -177,3 +177,108 @@ END FUNCTION
         "7 BNData.Embed the name of the model takes more than 268435456 bytes in the rows of the table 1\n",
     );
 }
+
+/// A model that lends the name of the texts to the column `lent` in its call
+/// number `taken` and gives it back in its call number `given`.
+const LENDER: &str = r#"IMPORT BNData AS Data
+
+CLASS Lender IMPLEMENTS Data.Embedder
+    PRIVATE table AS Data.DataFrame
+    PRIVATE lent AS STRING
+    PRIVATE taken AS INTEGER
+    PRIVATE given AS INTEGER
+    PRIVATE calls AS INTEGER = 0
+
+    PUBLIC FUNCTION CONSTRUCTOR(table AS Data.DataFrame, lent AS STRING, taken AS INTEGER, given AS INTEGER)
+        SELF.table = table
+        SELF.lent = lent
+        SELF.taken = taken
+        SELF.given = given
+    END FUNCTION
+
+    PUBLIC FUNCTION Model() AS STRING
+        RETURN "lender"
+    END FUNCTION
+
+    PUBLIC FUNCTION Size() AS INTEGER
+        RETURN 1
+    END FUNCTION
+
+    PRIVATE FUNCTION Exchange(first AS STRING, second AS STRING) AS VOID OR Error
+        LET table AS Data.DataFrame = SELF.table
+        LET away AS VOID OR Error = table.SetLabel("text", first)
+        IF away IS Error THEN
+            RETURN away
+        END IF
+        RETURN table.SetLabel(second, "text")
+    END FUNCTION
+
+    PUBLIC FUNCTION Embed(texts AS STRING[], vectors AS POINTER TO FLOAT[]) AS VOID OR Error
+        SELF.calls = SELF.calls + 1
+        PRINT "call", SELF.calls, LEN(texts), texts[0]
+        FOR i AS INTEGER = 0 TO LEN(texts) - 1
+            vectors[i] = 1.0
+        END FOR
+        IF SELF.calls = SELF.taken THEN
+            LET lent AS VOID OR Error = SELF.Exchange("kept", SELF.lent)
+            IF lent IS Error THEN
+                RETURN lent
+            END IF
+        END IF
+        IF SELF.calls = SELF.given THEN
+            RETURN SELF.Exchange(SELF.lent, "kept")
+        END IF
+    END FUNCTION
+END CLASS
+
+FUNCTION Try(lent AS STRING, taken AS INTEGER, given AS INTEGER) AS VOID
+    LET table AS Data.DataFrame = NEW Data.DataFrame()
+    LET texts AS STRING[70]
+    LET other AS STRING[70]
+    FOR i AS INTEGER = 0 TO 69
+        texts[i] = i AS STRING
+        other[i] = "other"
+    END FOR
+    IF table.AddStringColumn("text", texts) IS Error OR table.AddStringColumn("other", other) IS Error OR table.AddStringColumn("holes", texts) IS Error THEN
+        STOP 1
+    END IF
+    FOR row AS INTEGER = 40 TO 43
+        IF table.SetNA(row, "holes") IS Error THEN
+            STOP 1
+        END IF
+    END FOR
+    LET result AS VOID OR Error = Data.Embed(table, "text", "v", NEW Lender(table, lent, taken, given))
+    IF result IS Error THEN
+        PRINT lent, taken, given, result.Code, result.Operation, result.Message, table.ColumnCount()
+    ELSE
+        PRINT lent, taken, given, "embedded", table.ColumnCount()
+    END IF
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    Try("other", 1, 2)
+    Try("other", 2, 3)
+    Try("holes", 1, 2)
+    Try("other", 1, 1)
+    Try("other", 3, 3)
+END FUNCTION
+"#;
+
+/// Three calls of the model: 32 texts, 32 and 6. The model is given no text that
+/// is not of the table `Embed` began with, also when the texts would be back at
+/// the end; a model that puts them back in the same call changed nothing.
+#[test]
+fn embed_mutation_snapshot_refuses_texts_lent_between_two_calls() {
+    let changed = "1 BNData.Embed the table changed while its texts were embedded 3";
+    DATA.assert_three_way_parity(
+        "embed-lent",
+        LENDER,
+        &format!(
+            "call 1 32 0\nother 1 2 {changed}\n\
+             call 1 32 0\ncall 2 32 32\nother 2 3 {changed}\n\
+             call 1 32 0\nholes 1 2 {changed}\n\
+             call 1 32 0\ncall 2 32 32\ncall 3 6 64\nother 1 1 embedded 5\n\
+             call 1 32 0\ncall 2 32 32\ncall 3 6 64\nother 3 3 embedded 5\n"
+        ),
+    );
+}

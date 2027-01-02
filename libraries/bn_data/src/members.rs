@@ -877,6 +877,19 @@ void_member!(
 );
 
 void_member!(
+    bn_data_native_embed_check_call(
+        work: u64, table: u64, text_column: *const c_char, first: i32, next: i32
+    ),
+    txt::OP_EMBED,
+    |ctx| {
+        let column = text(ctx, text_column)?;
+        with_two_frames(ctx, work, table, |work, table| {
+            bn_core_data::check_call_texts(work, table, column, (first, next))
+        })
+    }
+);
+
+void_member!(
     bn_data_native_embed_finish(
         work: u64, table: u64, text_column: *const c_char, model: *const c_char
     ),
