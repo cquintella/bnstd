@@ -6,11 +6,11 @@
 //! Direct FFI layout equivalence and adversarial boundary tests for `bn_math`.
 
 use std::ffi::CStr;
-use std::mem::{align_of, offset_of, size_of};
+use std::mem::size_of;
 use std::ptr;
 
 use bn_math::{
-    bn_ctx, bn_library_info, bn_math_abs_int8, bn_math_abs_int32, bn_math_abs_int64, bn_math_dot,
+    bn_ctx, bn_math_abs_int8, bn_math_abs_int32, bn_math_abs_int64, bn_math_dot,
     bn_math_max_float32_vector, bn_math_max_float64_vector, bn_math_max_int16_vector,
     bn_math_max_int32_vector, bn_math_mean, bn_math_median, bn_math_min_int32_vector,
     bn_math_min_uint64_vector, bn_math_mode, bn_math_quantile, bn_math_sqrt, bn_math_sum,
@@ -54,42 +54,7 @@ fn report_message(report: &bn_report) -> String {
 }
 
 #[test]
-fn provider_abi_layout_and_numeric_codes_match_host_exactly() {
-    assert_eq!(ABI_VERSION, bn_abi::ABI_VERSION, "ABI_VERSION");
-    assert_eq!(BN_OK, bn_abi::BN_OK, "BN_OK");
-    assert_eq!(
-        BN_NULL_ARGUMENT,
-        bn_abi::BN_NULL_ARGUMENT,
-        "BN_NULL_ARGUMENT"
-    );
-    assert_eq!(BN_STOP, bn_abi::BN_STOP, "BN_STOP");
-
-    assert_eq!(
-        size_of::<bn_ctx>(),
-        size_of::<bn_abi::bn_ctx>(),
-        "bn_ctx size"
-    );
-    assert_eq!(
-        align_of::<bn_ctx>(),
-        align_of::<bn_abi::bn_ctx>(),
-        "bn_ctx align"
-    );
-    assert_eq!(
-        size_of::<bn_report>(),
-        size_of::<bn_abi::bn_report>(),
-        "bn_report size"
-    );
-    assert_eq!(
-        offset_of!(bn_report, message),
-        offset_of!(bn_abi::bn_report, message),
-        "bn_report.message offset"
-    );
-    assert_eq!(
-        size_of::<bn_library_info>(),
-        size_of::<bn_abi::bn_library_info>(),
-        "bn_library_info size"
-    );
-
+fn numeric_codes_match_host_exactly() {
     let pairs = [
         (
             NumericElement::Byte,

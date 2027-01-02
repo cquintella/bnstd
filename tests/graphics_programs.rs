@@ -92,28 +92,31 @@ fn every_color_constant_in_bnpallet_spec_matches_module_and_bngraphics_reexport(
         "BNGraphics must re-export BNPallet as Color"
     );
 
-    let mut declared_constants = std::collections::BTreeSet::new();
-    for line in module.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("EXPORT CONST ") {
-            let Some((name, _)) = rest.split_once(" AS UINT32 = ") else {
-                continue;
-            };
-            declared_constants.insert(name.trim().to_owned());
-        }
-    }
+    let constants: Vec<(&str, &str)> = module
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("EXPORT CONST "))
+        .filter_map(|constant| constant.split_once(" AS UINT32 = "))
+        .collect();
     assert_eq!(
-        declared_constants.len(),
+        constants.len(),
         148,
         "BNPallet must export 148 color constants"
     );
-
-    for name in &declared_constants {
-        assert!(
-            spec.contains(&format!("`{name}`")),
-            "bnpallet.md spec must contain color constant `{name}`"
-        );
-    }
+    // The table of the contract is the module's: names, order, hexadecimal and
+    // decimal values.
+    let expected: Vec<String> = constants
+        .iter()
+        .map(|(name, value)| {
+            let digits = value.strip_prefix("0x").expect("a hexadecimal value");
+            let decimal = u32::from_str_radix(digits, 16).expect("a UINT32");
+            format!("| `{name}` | `{value}` | {decimal} |")
+        })
+        .collect();
+    let listed: Vec<&str> = spec
+        .lines()
+        .filter(|line| line.starts_with("| `"))
+        .collect();
+    assert_eq!(listed, expected);
 }
 
 #[test]

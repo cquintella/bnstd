@@ -303,3 +303,80 @@ fn the_checksums_name_every_package() {
     let lines = format!("{expected}  bnstd-one.tar.gz\n{expected}  bnstd-two.tar.gz\n");
     assert_eq!(sums, lines);
 }
+
+/// The license texts in the package name every package of a registry that
+/// `Cargo.lock` has: their code is inside the providers.
+#[test]
+fn the_package_carries_the_licenses_of_every_locked_crate() {
+    let scratch = ScratchDir::new("release-package-licenses");
+    let prefix = installed(&scratch);
+    let texts = fs::read_to_string(prefix.join("share/bn/licenses/bnstd-rust-crates.txt"))
+        .expect("the license texts");
+    let lock = fs::read_to_string(bnstd_root().join("Cargo.lock")).expect("read Cargo.lock");
+    let value = |block: &str, field: &str| {
+        let line = block.lines().find(|line| line.starts_with(field));
+        line.and_then(|line| line.split('"').nth(1))
+            .expect("a field of the lock")
+            .to_owned()
+    };
+    let mut count = 0;
+    for block in lock.split("[[package]]") {
+        if !block.contains("\nsource = \"registry+") {
+            continue;
+        }
+        let name = format!(
+            "* {} {}",
+            value(block, "name = "),
+            value(block, "version = ")
+        );
+        assert!(texts.lines().any(|line| line == name), "no license: {name}");
+        count += 1;
+    }
+    assert!(count > 100, "the scan of Cargo.lock found too few");
+}
+
+/// A package without a license text stops the packaging, and nothing is written.
+#[test]
+fn a_crate_without_licenses_text_is_refused() {
+    let scratch = ScratchDir::new("release-package-unlicensed");
+    let empty = scratch.join("kept");
+    fs::create_dir_all(&empty).expect("a folder");
+    let output = scratch.join("out.txt");
+    let script = "../basicnext/scripts/third-party-licenses.sh";
+    let run = bash(&[
+        script,
+        "--kept",
+        &shell_path(&empty),
+        "Cargo.lock",
+        &shell_path(&output),
+    ])
+    .output()
+    .expect("run the script");
+    let said = String::from_utf8_lossy(&run.stderr).into_owned();
+    assert_eq!(run.status.code(), Some(1), "{said}");
+    assert!(said.contains("libffi 5.2.0 has no license text"), "{said}");
+    assert!(!output.exists());
+}
+
+/// A package that no registry serves stops the packaging: its text is unknown.
+#[test]
+fn a_crate_of_another_source_stops_the_licenses() {
+    let scratch = ScratchDir::new("release-package-git-source");
+    let lock = scratch.join("Cargo.lock");
+    let text = "[[package]]\nname = \"planted\"\nversion = \"1.0.0\"\n\
+                source = \"git+https://example.invalid/planted#0\"\n";
+    let known = fs::read_to_string(bnstd_root().join("Cargo.lock")).expect("read Cargo.lock");
+    fs::write(&lock, format!("{known}\n{text}")).expect("a lock");
+    let output = scratch.join("out.txt");
+    let script = "../basicnext/scripts/third-party-licenses.sh";
+    let run = bash(&[script, &shell_path(&lock), &shell_path(&output)])
+        .output()
+        .expect("run the script");
+    let said = String::from_utf8_lossy(&run.stderr).into_owned();
+    assert_eq!(run.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("git+https://example.invalid/planted"),
+        "{said}"
+    );
+    assert!(!output.exists());
+}

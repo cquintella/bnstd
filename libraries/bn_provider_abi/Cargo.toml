@@ -10,6 +10,7 @@ publish = false
 workspace = true
 
 [dependencies]
+bn_abi_layout = { path = "../../../basicnext/crates/bn_abi_layout" }
 bn_core_string = { path = "../bn_core_string" }
 
 [dev-dependencies]

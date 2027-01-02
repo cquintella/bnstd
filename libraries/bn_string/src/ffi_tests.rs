@@ -10,17 +10,16 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::ffi::{CStr, c_char, c_void};
-use std::mem::{align_of, offset_of, size_of};
+use std::mem::{offset_of, size_of};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use bn_abi::HOST_ERR_INVALID_INPUT;
 use bn_core_string::{StringValue, TokenizerState};
 use bn_provider_abi::numeric::NumericElement;
 
 use crate::abi_types::{
     ABI_VERSION, BN_NULL_ARGUMENT, BN_OK, BN_STOP, BnLibraryDestructor, BnStringBytes,
-    HOST_STRING_MAX_BYTES, bn_ctx, bn_host_v1, bn_library_info, bn_report,
+    HOST_ERR_INVALID_INPUT, HOST_STRING_MAX_BYTES, bn_ctx, bn_host_v1, bn_report,
 };
 
 use super::{
@@ -548,74 +547,6 @@ fn library_info_exports_abi_zero_and_non_zero_interface_hash() {
         info.interface_hash, [0u8; 32],
         "interface hash computed from BNString.bn + BNString.binding is non-zero"
     );
-}
-
-#[test]
-fn abi_types_layout_matches_bn_abi_exactly() {
-    assert_eq!(ABI_VERSION, bn_abi::ABI_VERSION, "ABI_VERSION matches");
-    assert_eq!(BN_OK, bn_abi::BN_OK, "BN_OK matches");
-    assert_eq!(BN_STOP, bn_abi::BN_STOP, "BN_STOP matches");
-    assert_eq!(
-        HOST_STRING_MAX_BYTES,
-        bn_abi::HOST_STRING_MAX_BYTES,
-        "HOST_STRING_MAX_BYTES matches"
-    );
-    macro_rules! assert_layout {
-        ($ty:ident { $($field:ident),+ $(,)? }) => {
-            assert_eq!(size_of::<$ty>(), size_of::<bn_abi::$ty>(), concat!(stringify!($ty), " size"));
-            assert_eq!(align_of::<$ty>(), align_of::<bn_abi::$ty>(), concat!(stringify!($ty), " alignment"));
-            $(assert_eq!(
-                offset_of!($ty, $field),
-                offset_of!(bn_abi::$ty, $field),
-                concat!(stringify!($ty), ".", stringify!($field), " offset")
-            );)+
-        };
-    }
-
-    assert_layout!(bn_ctx {
-        abi_version,
-        size,
-        host,
-        host_context,
-        copy,
-        report
-    });
-    assert_layout!(bn_report {
-        code,
-        operation,
-        message,
-        cause,
-        domain
-    });
-    assert_layout!(bn_library_info {
-        abi_version,
-        interface_hash
-    });
-    assert_layout!(bn_host_v1 {
-        abi_version,
-        size,
-        allows,
-        console_write,
-        console_flush,
-        file_open_append,
-        file_write,
-        file_close,
-        timestamp_ms,
-        invoke,
-        arc_register,
-        arc_resolve,
-        arc_retain,
-        arc_release,
-        string_bytes,
-        string_new,
-        string_release,
-        file_open,
-        file_read,
-        file_create_private,
-        file_discard,
-        path_authorize,
-        borrowed_region_id,
-    });
 }
 
 #[test]

@@ -15,6 +15,8 @@ EXPORT CONST PIPE_STDOUT AS INTEGER = 1
 EXPORT CONST PIPE_STDERR AS INTEGER = 2
 
 CONST MAX_RECORD_BYTES AS INTEGER = 65536
+// The largest payload of an IPv4 UDP datagram.
+CONST UDP_RECORD_BYTES AS INTEGER = 65507
 CONST SYSLOG_FACILITY_USER AS INTEGER = 1
 CONST SYSLOG_FACILITY_MAX AS INTEGER = 23
 CONST SYSLOG_SEVERITY_COUNT AS INTEGER = 8
@@ -323,10 +325,11 @@ CONST RECORD_CHUNK_BYTES AS INTEGER = 1024
 CLASS Record
     PRIVATE prefix AS STRING = ""
     PRIVATE chunk AS STRING = ""
-    PRIVATE remaining AS INTEGER = MAX_RECORD_BYTES
+    PRIVATE remaining AS INTEGER
     PRIVATE capped AS BOOLEAN = FALSE
 
-    PUBLIC FUNCTION CONSTRUCTOR()
+    PUBLIC FUNCTION CONSTRUCTOR(limit AS INTEGER)
+        SELF.remaining = limit
     END FUNCTION
 
     PUBLIC FUNCTION Emit(piece AS STRING) AS BOOLEAN
@@ -615,24 +618,24 @@ FUNCTION SyslogTimestamp(timestamp AS STRING) AS STRING
     RETURN "-"
 END FUNCTION
 
-FUNCTION SyslogRecord(facility AS INTEGER, level AS INTEGER, timestamp AS STRING, hostname AS STRING, appName AS STRING, msgId AS STRING, structured AS STRING, message AS STRING) AS STRING
+FUNCTION SyslogRecord(limit AS INTEGER, facility AS INTEGER, level AS INTEGER, timestamp AS STRING, hostname AS STRING, appName AS STRING, msgId AS STRING, structured AS STRING, message AS STRING) AS STRING
     LET pri AS INTEGER = facility * SYSLOG_SEVERITY_COUNT + ClampLevel(level)
     LET tsOut AS STRING = SyslogTimestamp(timestamp)
     LET hostOut AS STRING = SanitizeSyslogHeader(hostname, SYSLOG_HOST_MAX_BYTES)
     LET appOut AS STRING = SanitizeSyslogHeader(appName, SYSLOG_APP_MAX_BYTES)
     LET header AS STRING = "<" + STR(pri) + ">1 " + tsOut + " " + hostOut + " " + appOut + " - " + msgId + " " + structured + " "
-    LET line AS Record = NEW Record()
+    LET line AS Record = NEW Record(limit)
     line.Emit(header)
     line.SyslogMessage(message)
     RETURN line.Text()
 END FUNCTION
 
 EXPORT FUNCTION FormatSyslog(level AS INTEGER, timestamp AS STRING, hostname AS STRING, appName AS STRING, message AS STRING) AS STRING
-    RETURN SyslogRecord(SYSLOG_FACILITY_USER, level, timestamp, hostname, appName, "-", "-", message)
+    RETURN SyslogRecord(MAX_RECORD_BYTES, SYSLOG_FACILITY_USER, level, timestamp, hostname, appName, "-", "-", message)
 END FUNCTION
 
 EXPORT FUNCTION FormatApache(timestamp AS STRING, request AS Apache) AS STRING
-    LET line AS Record = NEW Record()
+    LET line AS Record = NEW Record(MAX_RECORD_BYTES)
     line.Unquoted(request.remote)
     line.Emit(" - - [" + FormatApacheTime(timestamp) + "] \"")
     LET hasMethod AS BOOLEAN = SIZEOF(request.method) > 0
@@ -682,6 +685,10 @@ EXPORT FUNCTION FormatApache(timestamp AS STRING, request AS Apache) AS STRING
 END FUNCTION
 
 CLASS LogTarget
+    PUBLIC FUNCTION RecordBytes() AS INTEGER
+        RETURN MAX_RECORD_BYTES
+    END FUNCTION
+
     PUBLIC FUNCTION CONSTRUCTOR()
         RETURN
     END FUNCTION
@@ -746,6 +753,10 @@ CLASS UdpTarget EXTENDS LogTarget
         SELF.endpoint = endpoint
     END FUNCTION
 
+    PUBLIC OVERRIDE FUNCTION RecordBytes() AS INTEGER
+        RETURN UDP_RECORD_BYTES
+    END FUNCTION
+
     PUBLIC OVERRIDE FUNCTION WriteLine(line AS STRING) AS VOID OR Error
         RETURN SendUdpLine(SELF.sock, SELF.endpoint, line)
     END FUNCTION
@@ -757,13 +768,25 @@ END CLASS
 
 CLASS TcpTarget EXTENDS LogTarget
     PRIVATE stream AS Net.TCPStream
+    // A failed write may have sent part of its record.
+    PRIVATE cut AS BOOLEAN = FALSE
 
     PUBLIC FUNCTION CONSTRUCTOR(stream AS Net.TCPStream)
         SELF.stream = stream
     END FUNCTION
 
     PUBLIC OVERRIDE FUNCTION WriteLine(line AS STRING) AS VOID OR Error
-        RETURN WriteTcpLine(SELF.stream, line)
+        IF SELF.cut THEN
+            // End the cut record, so that this one starts its own line.
+            LET ended AS VOID OR Error = WriteTcpLine(SELF.stream, "")
+            IF ended IS Error THEN
+                RETURN ended
+            END IF
+            SELF.cut = FALSE
+        END IF
+        LET written AS VOID OR Error = WriteTcpLine(SELF.stream, line)
+        SELF.cut = written IS Error
+        RETURN written
     END FUNCTION
 
     PUBLIC OVERRIDE FUNCTION Close() AS VOID OR Error
@@ -855,7 +878,7 @@ EXPORT CLASS Logger
             RETURN
         END IF
         LET ts AS STRING = CurrentTimestamp()
-        LET line AS STRING = SyslogRecord(SELF.facility, clamped, ts, SELF.hostname, SELF.appName, "-", "-", message)
+        LET line AS STRING = SyslogRecord(SELF.target.RecordBytes(), SELF.facility, clamped, ts, SELF.hostname, SELF.appName, "-", "-", message)
         RETURN SELF.target.WriteLine(line)
     END FUNCTION
 
@@ -880,7 +903,7 @@ EXPORT CLASS Logger
         LET code AS STRING = STR(failure.Code)
         LET msgId AS STRING = ErrorMessageId(failure.Domain, code)
         LET structured AS STRING = ErrorData(failure, code, SELF.enterpriseNumber, SELF.includeCause)
-        LET line AS STRING = SyslogRecord(SELF.facility, clamped, CurrentTimestamp(), SELF.hostname, SELF.appName, msgId, structured, failure.Message)
+        LET line AS STRING = SyslogRecord(SELF.target.RecordBytes(), SELF.facility, clamped, CurrentTimestamp(), SELF.hostname, SELF.appName, msgId, structured, failure.Message)
         RETURN SELF.target.WriteLine(line)
     END FUNCTION
 
@@ -928,7 +951,7 @@ EXPORT CLASS Logger
         IF SELF.format = FORMAT_APACHE THEN
             RETURN SELF.target.WriteLine(accessLine)
         END IF
-        LET syslogLine AS STRING = SyslogRecord(SELF.facility, Level.INFO, ts, SELF.hostname, SELF.appName, "-", AccessData(request, SELF.enterpriseNumber), accessLine)
+        LET syslogLine AS STRING = SyslogRecord(SELF.target.RecordBytes(), SELF.facility, Level.INFO, ts, SELF.hostname, SELF.appName, "-", AccessData(request, SELF.enterpriseNumber), accessLine)
         RETURN SELF.target.WriteLine(syslogLine)
     END FUNCTION
 

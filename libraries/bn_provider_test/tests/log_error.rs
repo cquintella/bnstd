@@ -327,3 +327,186 @@ fn log_error_over_udp_tcp_options_rollback_and_timestamp_edges() {
         );
     }
 }
+
+/// The largest payload of an IPv4 UDP datagram.
+const UDP_PAYLOAD_MAX: usize = 65_507;
+/// The cap of a serialized line at every other destination.
+const LINE_MAX: usize = 65_536;
+const SYSLOG_HEADER: &str = "<14>1 ";
+/// The buffers of a system may hold megabytes, written by an unoptimized `bni`.
+const STALL_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// Each connection fills until a write fails. The program then tells the
+/// receiver over UDP to read, and retries a short record until it is sent.
+fn stalled_receiver_program(udp_port: u16, tcp_port: u16) -> String {
+    format!(
+        r#"IMPORT BNLog AS Log
+IMPORT HOST.Net AS Net
+
+FUNCTION Repeat(text AS STRING, doublings AS INTEGER) AS STRING
+    LET result AS STRING = text
+    FOR i = 1 TO doublings
+        result = result + result
+    END FOR
+    RETURN result
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET addr AS Net.Address OR Error = Net.Address.Parse("127.0.0.1")
+    IF addr IS Error THEN
+        RETURN
+    END IF
+    LET udpEp AS Net.Endpoint OR Error = Net.Endpoint.Create(addr, {udp_port})
+    IF udpEp IS Error THEN
+        RETURN
+    END IF
+    LET tcpEp AS Net.Endpoint OR Error = Net.Endpoint.Create(addr, {tcp_port})
+    IF tcpEp IS Error THEN
+        RETURN
+    END IF
+    LET signal AS Log.Logger OR Error = Log.Logger.ToSyslogUDP("app", "host", udpEp)
+    IF signal IS Error THEN
+        RETURN
+    END IF
+    LET big AS STRING = Repeat("x", 17)
+    LET oversized AS VOID OR Error = signal.Info(big)
+    PRINT oversized IS Error
+
+    LET log AS Log.Logger OR Error = Log.Logger.ToSyslogTCP("app", "host", tcpEp, 200)
+    IF log IS Error THEN
+        RETURN
+    END IF
+    // Four bytes for each scalar fill the buffers of the system with less work.
+    LET wide AS STRING = Repeat("😀", 14)
+    LET stalled AS BOOLEAN = FALSE
+    LET records AS INTEGER = 0
+    WHILE NOT stalled AND records < 1000
+        LET written AS VOID OR Error = log.Info(wide)
+        stalled = written IS Error
+        records = records + 1
+    END WHILE
+    PRINT stalled
+    signal.Info("stalled")
+    LET sent AS BOOLEAN = FALSE
+    LET tries AS INTEGER = 0
+    WHILE NOT sent AND tries < 1000
+        LET retried AS VOID OR Error = log.Info("after")
+        sent = NOT (retried IS Error)
+        tries = tries + 1
+    END WHILE
+    PRINT sent
+    log.Info("last")
+    log.Close()
+    signal.Close()
+END FUNCTION
+"#
+    )
+}
+
+#[test]
+fn a_syslog_record_stays_whole_in_a_datagram_and_after_a_failed_write() {
+    let dir = ScratchDir::new("log-stalled");
+    let config = dir.join("bnconfig.toml");
+    fs::write(&config, "").expect("write host configuration");
+    let udp = UdpSocket::bind("127.0.0.1:0").expect("bind udp listener");
+    udp.set_read_timeout(Some(STALL_TIMEOUT))
+        .expect("set udp timeout");
+    let tcp = TcpListener::bind("127.0.0.1:0").expect("bind tcp listener");
+    let source = dir.join("main.bn");
+    let program = stalled_receiver_program(
+        udp.local_addr().expect("udp addr").port(),
+        tcp.local_addr().expect("tcp addr").port(),
+    );
+    fs::write(&source, program).expect("write program");
+    let static_exe = dir.join(format!("static{}", std::env::consts::EXE_SUFFIX));
+    let dynamic_exe = dir.join(format!("dynamic{}", std::env::consts::EXE_SUFFIX));
+    for result in [
+        compile_bnc_static(&source, &static_exe, dir.path()),
+        compile_bnc_dynamic(&source, &dynamic_exe),
+    ] {
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+
+    for mode in ["bni", "static", "dynamic"] {
+        let runtime = ScratchDir::new(mode);
+        let listener = tcp.try_clone().expect("clone tcp listener");
+        let datagrams = udp.try_clone().expect("clone udp socket");
+        let receiver = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept tcp");
+            stream
+                .set_read_timeout(Some(STALL_TIMEOUT))
+                .expect("set tcp read timeout");
+            let mut buffer = vec![0_u8; LINE_MAX];
+            let mut oversized = None;
+            loop {
+                let (length, _) = datagrams.recv_from(&mut buffer).expect("recv udp");
+                if buffer[..length].ends_with(b" stalled") {
+                    break;
+                }
+                oversized = Some(length);
+            }
+            let mut bytes = Vec::new();
+            stream.read_to_end(&mut bytes).expect("read tcp records");
+            // A write may stop inside a scalar.
+            (oversized, String::from_utf8_lossy(&bytes).into_owned())
+        });
+        let result = match mode {
+            "bni" => run_bni(&source, runtime.path(), &config),
+            "static" => run_executable(&static_exe, runtime.path(), Some(&config)),
+            _ => run_executable(&dynamic_exe, runtime.path(), Some(&config)),
+        };
+        let stdout = String::from_utf8(result.stdout).expect("stdout utf8");
+        let [refused, stalled, sent] = stdout.lines().collect::<Vec<_>>()[..] else {
+            panic!("{mode}: {stdout}");
+        };
+        assert_eq!([stalled, sent], ["TRUE", "TRUE"], "{mode}");
+        let (oversized, text) = receiver.join().expect("receiver thread");
+
+        // macOS allows a smaller datagram by default and refuses this one.
+        if refused == "TRUE" {
+            assert_eq!(
+                std::env::consts::OS,
+                "macos",
+                "{mode}: the system refused it"
+            );
+            assert_eq!(oversized, None, "{mode}");
+        } else {
+            assert_eq!(oversized, Some(UDP_PAYLOAD_MAX), "{mode}");
+        }
+
+        let whole = |record: &str| (LINE_MAX - 3..=LINE_MAX).contains(&record.len());
+        let records = text
+            .lines()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>();
+        for record in &records {
+            assert!(record.starts_with(SYSLOG_HEADER), "{mode}: no header");
+            assert_eq!(
+                record.matches(SYSLOG_HEADER).count(),
+                1,
+                "{mode}: {} bytes hold more than one record",
+                record.len()
+            );
+        }
+        assert!(whole(records[0]), "{mode}: the cap over TCP");
+        assert!(
+            records[records.len() - 2].ends_with(" - - - after"),
+            "{mode}"
+        );
+        assert!(
+            records[records.len() - 1].ends_with(" - - - last"),
+            "{mode}"
+        );
+        #[cfg(unix)]
+        assert!(
+            records
+                .iter()
+                .any(|record| record.contains('😀') && !whole(record)),
+            "{mode}: no write stopped inside a record, so nothing was proved"
+        );
+    }
+}

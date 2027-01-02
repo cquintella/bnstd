@@ -80,3 +80,28 @@ fn a_core_file_copied_into_a_library_is_refused() {
     let report = check_allow_list(&new, "").expect_err("a copy is accepted");
     assert!(report.contains(planted), "{report}");
 }
+
+/// The concerns the core owns are judged in the libraries too: a count of
+/// object references or a reader of `HOST.Env` written in one is refused.
+#[test]
+fn a_second_owner_of_a_core_concern_is_refused_in_a_library() {
+    for (concern, planted) in [
+        (
+            "object reference counts",
+            "struct Slot { strong_count: usize }\n",
+        ),
+        (
+            "HOST.Env reader",
+            "// HOST.Env.Get\nfn get(name: &str) { std::env::var_os(name); }\n",
+        ),
+    ] {
+        let path = "libraries/bn_math/src/planted.rs";
+        let found = findings(&[Source::new("bn_math", path, planted)]);
+        let key = format!("{concern}: {path}");
+        assert!(
+            found.iter().any(|f| f.kind == "owner" && f.key == key),
+            "{concern}: {found:?}"
+        );
+        assert!(check_allow_list(&found, "").is_err(), "{concern}");
+    }
+}
