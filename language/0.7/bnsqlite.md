@@ -68,9 +68,7 @@ a size above 16,777,216, and a component with no finite `FLOAT32` value are
 `Sqlite.TYPE_MISMATCH`. `Query` preserves the dimension of a declared vector
 column, including an empty result. A BLOB of a different length or with a
 non-finite component is `Sqlite.TYPE_MISMATCH` naming its result column.
-A missing vector takes no components. A result whose present vectors hold more
-than 1,073,741,824 components (4 GiB as `FLOAT32`), over all its columns, is
-`Sqlite.LIMIT_EXCEEDED`.
+A missing vector takes no components.
 
 Registration uses the database table `_sqliteai_vector`. Opening the
 database or running SQL without vector operations does not create it.
@@ -150,6 +148,11 @@ An empty query result (zero matching rows) returns an empty `DataFrame` containi
 A result of more rows than an `INTEGER` counts (2147483647) is `Sqlite.LIMIT_EXCEEDED` (BDFL decision, 2026-12-19).
 A text cell or a column name above 16 MiB (16777216 bytes), the most a `STRING` holds, makes `Query` return `Sqlite.LIMIT_EXCEEDED` with the message "The text result has N bytes; the limit is 16777216." (BDFL decision, 2026-12-26).
 
+The texts and the vectors of a result hold at most 1 GiB together (1073741824
+bytes, four for each vector component), over all its rows and columns. A larger
+result of `Query`, `LoadTable` or `Nearest` is `Sqlite.LIMIT_EXCEEDED` (BDFL
+decision, 2027-01-02). Read a larger table in parts, with `LIMIT` in the query.
+
 ## Errors
 
 Every `Error` returned by `BNSqlite` carries an `Operation` naming the function or method, a `Message` describing the failure and naming the input, a `Cause`, and one of the following canonical integer codes:
@@ -169,7 +172,7 @@ Every `Error` returned by `BNSqlite` carries an `Operation` naming the function 
 | `Sqlite.TYPE_MISMATCH` | 11 | Value cannot be converted to the expected DataFrame column type. |
 | `Sqlite.MISUSE` | 12 | API misuse: `Exec` called with `SELECT`; `Query` called with non-row statement; `Commit`/`Rollback` without active transaction; nested transactions; a parameter position outside the statement or left unbound; two result columns with the same name. |
 | `Sqlite.CLOSED` | 13 | Operation attempted on a connection that has already been closed. |
-| `Sqlite.LIMIT_EXCEEDED` | 14 | SQL string length, parameter count, column count, the size of a text result, or the vector components of a result exceed their limit. |
+| `Sqlite.LIMIT_EXCEEDED` | 14 | SQL string length, parameter count, column count, the size of a text result, or the texts and vectors of a result exceed their limit. |
 | `Sqlite.IO_FAILED` | 15 | Physical I/O failure, disk full, or unreachable storage device. |
 | `Sqlite.INTERNAL_ERROR` | 16 | Internal invariant or unexpected error from the SQLite C engine. |
 

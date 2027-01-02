@@ -381,3 +381,42 @@ END FUNCTION
              2 1\n2 1\n",
         );
 }
+
+#[test]
+fn a_result_above_one_gibibyte_is_refused() {
+    // Generated texts of 16000000 bytes: 68 rows pass the limit, so the
+    // database itself stays small.
+    Provider::new("bn_sqlite")
+        .with_companions(&["bn_data", "bn_string"])
+        .assert_three_way_parity(
+            "sqlite-result-bytes",
+            r#"IMPORT BNData AS Data
+IMPORT BNSqlite AS Sqlite
+
+FUNCTION Show(result AS Data.DataFrame OR Error) AS VOID
+    IF result IS Error THEN
+        PRINT result.Code = Sqlite.LIMIT_EXCEEDED, result.Message
+    ELSE
+        PRINT result.RowCount()
+    END IF
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET db AS Sqlite.Connection OR Error = Sqlite.Open(":memory:")
+    IF db IS Error THEN
+        STOP 1
+    END IF
+    LET made AS VOID OR Error = db.Exec("CREATE TABLE items (id INT64, big TEXT AS (hex(zeroblob(8000000))) VIRTUAL)")
+    LET filled AS VOID OR Error = db.Exec("WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c WHERE i < 68) INSERT INTO items SELECT i FROM c")
+    IF made IS Error OR filled IS Error THEN
+        STOP 1
+    END IF
+    Show(db.LoadTable("items"))
+    Show(db.Query("SELECT big FROM items"))
+    Show(db.Query("SELECT big FROM items LIMIT 1"))
+END FUNCTION
+"#,
+            "TRUE database limit exceeded: the texts and vectors of a query result hold more than 1073741824 bytes\n\
+             TRUE database limit exceeded: the texts and vectors of a query result hold more than 1073741824 bytes\n1\n",
+        );
+}
