@@ -21,6 +21,11 @@ const LARGEST_EXACT_FLOAT_INTEGER: u64 = 1 << 53;
 /// The most rows a result may hold: a `DataFrame` row index is an `INTEGER`.
 pub const MAX_RESULT_ROWS: usize = i32::MAX as usize;
 
+/// The most vector components a result may hold, over all its columns: 4 GiB
+/// as `FLOAT32`. `BNSqlite.bn` puts them in one `FLOAT[]` for each column, which
+/// an `INTEGER` counts.
+const MAX_VECTOR_COMPONENTS: u64 = 1 << 30;
+
 /// The `DataFrame` column type of a result column, as `Rows.ColumnKind`
 /// reports it to `BNSqlite.bn` (`KIND_INT64`, `KIND_FLOAT`, `KIND_STRING`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -347,20 +352,21 @@ pub(crate) fn collect_rows(
     columns: &[(String, Option<String>)],
     rows: rusqlite::Rows<'_>,
 ) -> Result<QueryRows, SqliteFailure> {
-    collect(columns, rows, false)
+    collect(columns, rows, false, MAX_VECTOR_COMPONENTS)
 }
 
 pub(crate) fn collect_store_rows(
     columns: &[(String, Option<String>)],
     rows: rusqlite::Rows<'_>,
 ) -> Result<QueryRows, SqliteFailure> {
-    collect(columns, rows, true)
+    collect(columns, rows, true, MAX_VECTOR_COMPONENTS)
 }
 
 fn collect(
     columns: &[(String, Option<String>)],
     mut rows: rusqlite::Rows<'_>,
     store: bool,
+    max_components: u64,
 ) -> Result<QueryRows, SqliteFailure> {
     let mut seen = HashSet::new();
     for (name, _) in columns {
@@ -376,6 +382,7 @@ fn collect(
         .map(|(name, declared)| ColumnBuilder::new(name.clone(), declared.as_deref(), store))
         .collect::<Result<_, _>>()?;
     let mut row_count = 0_usize;
+    let mut components = 0_u64;
     while let Some(row) = rows.next().map_err(SqliteFailure::from)? {
         if row_count == MAX_RESULT_ROWS {
             return Err(SqliteFailure::LimitExceeded(crate::catalog::fill(
@@ -384,7 +391,19 @@ fn collect(
             )));
         }
         for (index, builder) in builders.iter_mut().enumerate() {
-            builder.push(row.get_ref(index).map_err(SqliteFailure::from)?)?;
+            let cell = row.get_ref(index).map_err(SqliteFailure::from)?;
+            // A missing vector takes no component. The check comes before the
+            // vector is allocated.
+            if let (Some(Target::Vector(size)), ValueRef::Blob(_)) = (builder.target, cell) {
+                components += u64::from(size);
+                if components > max_components {
+                    return Err(SqliteFailure::LimitExceeded(crate::catalog::fill(
+                        "error.vector_budget",
+                        &[("max", &max_components)],
+                    )));
+                }
+            }
+            builder.push(cell)?;
         }
         row_count += 1;
     }
@@ -396,7 +415,24 @@ fn collect(
 
 #[cfg(test)]
 mod tests {
-    use super::{Affinity, affinity};
+    use super::{Affinity, affinity, collect};
+    use crate::error::SqliteFailure;
+
+    /// The budget counts the present vectors of every column and no `NULL`.
+    #[test]
+    fn vector_components_are_counted_over_the_whole_result() {
+        let db = rusqlite::Connection::open_in_memory().expect("open");
+        let mut statement = db
+            .prepare("SELECT zeroblob(8), NULL UNION ALL SELECT NULL, zeroblob(12)")
+            .expect("prepare");
+        let columns = [
+            ("a".to_owned(), Some("VECTOR BLOB(2)".to_owned())),
+            ("b".to_owned(), Some("VECTOR BLOB(3)".to_owned())),
+        ];
+        let mut read = |max| collect(&columns, statement.query([]).expect("run"), false, max);
+        assert_eq!(read(5).expect("within the budget").row_count, 2);
+        assert!(matches!(read(4), Err(SqliteFailure::LimitExceeded(_))));
+    }
 
     /// The examples of datatype3.html, section 3.1.1.
     #[test]

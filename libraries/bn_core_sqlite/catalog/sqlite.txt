@@ -63,6 +63,7 @@ msg.query_length_too_large = a query result length of {length} is more than a Da
 error.cell_type = column {column} holds a {cell} cell, which its DataFrame column type does not accept
 error.duplicate_column = the result column {column} appears more than once; rename one with AS
 error.row_limit = a query result holds more than {max} rows
+error.vector_budget = the vectors of a query result hold more than {max} components
 error.builder_state = a result column was built out of order
 error.policy_read_only = the file policy does not allow writing this database
 error.parameter_position = parameter position {position} is outside the statement's {count} parameters

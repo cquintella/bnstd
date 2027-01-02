@@ -68,6 +68,9 @@ a size above 16,777,216, and a component with no finite `FLOAT32` value are
 `Sqlite.TYPE_MISMATCH`. `Query` preserves the dimension of a declared vector
 column, including an empty result. A BLOB of a different length or with a
 non-finite component is `Sqlite.TYPE_MISMATCH` naming its result column.
+A missing vector takes no components. A result whose present vectors hold more
+than 1,073,741,824 components (4 GiB as `FLOAT32`), over all its columns, is
+`Sqlite.LIMIT_EXCEEDED`.
 
 Registration uses the database table `_sqliteai_vector`. Opening the
 database or running SQL without vector operations does not create it.

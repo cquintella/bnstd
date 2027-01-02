@@ -57,3 +57,63 @@ END FUNCTION
             "TRUE TRUE TRUE\n12 1 3\nTRUE TRUE\n",
         );
 }
+
+#[test]
+fn aggregate_memory_budget_leaves_missing_vectors_out() {
+    // Every NULL cell as a dense vector would take 3355443200 components.
+    Provider::new("bn_sqlite")
+        .with_companions(&["bn_data", "bn_string"])
+        .assert_three_way_parity(
+            "sqlite-vector-sparse",
+            r#"IMPORT BNData AS Data
+IMPORT BNSqlite AS Sqlite
+
+FUNCTION Check(result AS VOID OR Error) AS VOID
+    IF result IS Error THEN
+        PRINT result.Message
+        STOP 1
+    END IF
+END FUNCTION
+
+FUNCTION Show(result AS Data.DataFrame OR Error) AS VOID
+    IF result IS Error THEN
+        PRINT result.Message
+        STOP 1
+    END IF
+    PRINT result.RowCount(), result.CountNA("wide"), result.VectorSize("wide"), result.CountNA("v")
+    PRINT result.GetInt64(199, "id"), result.GetString(199, "label")
+    LET buffer AS POINTER TO FLOAT[] = NEW FLOAT[2]
+    Check(result.CopyVector(1, "v", buffer))
+    PRINT buffer[0], buffer[1]
+    Check(result.CopyVector(198, "v", buffer))
+    PRINT buffer[0], buffer[1]
+    LET missing AS VOID OR Error = result.CopyVector(0, "v", buffer)
+    IF missing IS Error THEN
+        PRINT missing.Code = Data.TYPE_MISMATCH
+    END IF
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET db AS Sqlite.Connection OR Error = Sqlite.Open(":memory:")
+    IF db IS Error THEN
+        STOP 1
+    END IF
+    Check(db.Exec("CREATE TABLE items (wide VECTOR BLOB(16777216), id INT64, v VECTOR BLOB(2), label TEXT)"))
+    Check(db.Exec("WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c WHERE i < 200) INSERT INTO items SELECT NULL, i, NULL, 'n' || i FROM c"))
+    Check(db.Exec("UPDATE items SET v = X'0000803F00000040' WHERE id = 2"))
+    Check(db.Exec("UPDATE items SET v = X'0000404000008040' WHERE id = 199"))
+    Show(db.Query("SELECT * FROM items ORDER BY id"))
+    Show(db.LoadTable("items"))
+    LET none AS Data.DataFrame OR Error = db.Query("SELECT wide, v FROM items WHERE id > 200")
+    IF none IS Error THEN
+        PRINT none.Message
+        STOP 1
+    END IF
+    PRINT none.RowCount(), none.VectorSize("wide"), none.VectorSize("v")
+END FUNCTION
+"#,
+            "200 200 16777216 198\n200 n200\n1.0 2.0\n3.0 4.0\nTRUE\n\
+             200 200 16777216 198\n200 n200\n1.0 2.0\n3.0 4.0\nTRUE\n\
+             0 16777216 2\n",
+        );
+}

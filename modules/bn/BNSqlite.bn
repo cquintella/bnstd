@@ -199,12 +199,63 @@ FUNCTION Frame(rows AS Rows) AS Data.DataFrame OR Error
     LET table AS Data.DataFrame = NEW Data.DataFrame()
     LET count AS INTEGER = rows.RowCount()
     FOR column AS INTEGER = 0 TO rows.ColumnCount() - 1
-        LET added AS VOID OR Error = AddColumn(table, rows, column, count)
-        IF added IS Error THEN
-            RETURN added
+        IF rows.ColumnKind(column) = KIND_VECTOR THEN
+            LET vectors AS Data.DataFrame OR Error = VectorFrame(rows, column, count)
+            IF vectors IS Error THEN
+                RETURN vectors
+            END IF
+            IF column = 0 THEN
+                table = vectors
+            ELSE
+                LET wider AS Data.DataFrame OR Error = table.AppendColumns(vectors)
+                IF wider IS Error THEN
+                    RETURN wider
+                END IF
+                table = wider
+            END IF
+        ELSE
+            LET added AS VOID OR Error = AddColumn(table, rows, column, count)
+            IF added IS Error THEN
+                RETURN added
+            END IF
         END IF
     END FOR
     RETURN table
+END FUNCTION
+
+// A vector column as a frame of its own: it stores the present vectors and one
+// missing vector, which every NULL cell selects, so a NULL takes no components.
+FUNCTION VectorFrame(rows AS Rows, column AS INTEGER, count AS INTEGER) AS Data.DataFrame OR Error
+    LET name AS STRING = rows.ColumnName(column)
+    LET size AS INTEGER = rows.VectorSize(column)
+    LET present AS INTEGER = 0
+    LET places AS INTEGER[count]
+    FOR row AS INTEGER = 0 TO count - 1
+        IF NOT rows.IsNull(row, column) THEN
+            places[row] = present
+            present = present + 1
+        END IF
+    END FOR
+    LET vectors AS FLOAT[(present + 1) * size]
+    FOR row AS INTEGER = 0 TO count - 1
+        IF rows.IsNull(row, column) THEN
+            places[row] = present
+        ELSE
+            FOR component AS INTEGER = 0 TO size - 1
+                vectors[places[row] * size + component] = rows.VectorAt(row, column, component)
+            END FOR
+        END IF
+    END FOR
+    LET stored AS Data.DataFrame = NEW Data.DataFrame()
+    LET added AS VOID OR Error = stored.AddVectorColumn(name, vectors, size)
+    IF added IS Error THEN
+        RETURN added
+    END IF
+    LET missing AS VOID OR Error = stored.SetNA(present, name)
+    IF missing IS Error THEN
+        RETURN missing
+    END IF
+    RETURN stored.Select(places, [0])
 END FUNCTION
 
 FUNCTION AddColumn(table AS Data.DataFrame, rows AS Rows, column AS INTEGER, count AS INTEGER) AS VOID OR Error
@@ -258,21 +309,6 @@ FUNCTION AddColumn(table AS Data.DataFrame, rows AS Rows, column AS INTEGER, cou
             END IF
         END FOR
         LET added AS VOID OR Error = table.AddStringColumn(name, texts)
-        IF added IS Error THEN
-            RETURN added
-        END IF
-    END IF
-    IF kind = KIND_VECTOR THEN
-        LET size AS INTEGER = rows.VectorSize(column)
-        LET vectors AS FLOAT[count * size]
-        FOR row AS INTEGER = 0 TO count - 1
-            IF NOT rows.IsNull(row, column) THEN
-                FOR component AS INTEGER = 0 TO size - 1
-                    vectors[row * size + component] = rows.VectorAt(row, column, component)
-                END FOR
-            END IF
-        END FOR
-        LET added AS VOID OR Error = table.AddVectorColumn(name, vectors, size)
         IF added IS Error THEN
             RETURN added
         END IF
