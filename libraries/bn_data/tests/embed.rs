@@ -280,3 +280,55 @@ END FUNCTION
         "FALSE\nFALSE\nFALSE 0.25 0.25\n",
     );
 }
+
+/// A column keeps its declared type when no cell has a value.
+#[test]
+fn embed_declared_type_is_read_when_no_cell_has_a_value() {
+    let main = r#"FUNCTION Missing(table AS Data.DataFrame, name AS STRING) AS VOID
+    PRINT table.SetNA(0, name) IS Error, table.SetNA(1, name) IS Error
+    Try(name, table, name, "v")
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET table AS Data.DataFrame = NEW Data.DataFrame()
+    LET integers AS INTEGER[2] = [1, 2]
+    LET longs AS INT64[2] = [1, 2]
+    LET floats AS FLOAT[2] = [1.0, 2.0]
+    LET flags AS BOOLEAN[2] = [TRUE, FALSE]
+    LET texts AS STRING[2] = ["one", "two"]
+    PRINT table.AddIntegerColumn("integer", integers) IS Error, table.AddInt64Column("int64", longs) IS Error
+    PRINT table.AddFloatColumn("float", floats) IS Error, table.AddBooleanColumn("boolean", flags) IS Error
+    PRINT table.AddStringColumn("string", texts) IS Error
+    LET empty AS Data.DataFrame OR Error = table.Slice(0, 0, 0, 5)
+    Missing(table, "integer")
+    Missing(table, "int64")
+    Missing(table, "float")
+    Missing(table, "boolean")
+    Missing(table, "string")
+    IF empty IS Data.DataFrame THEN
+        PRINT "rows", empty.RowCount()
+        Try("integer", empty, "integer", "v")
+        Try("int64", empty, "int64", "v")
+        Try("float", empty, "float", "v")
+        Try("boolean", empty, "boolean", "v")
+        Try("string", empty, "string", "v")
+    END IF
+END FUNCTION
+"#;
+    let refused =
+        |name: &str| format!("{name} 3 BNData.Embed column \"{name}\" is not of type STRING\n5\n");
+    let others = ["integer", "int64", "float", "boolean"];
+    let missing: String = others
+        .map(|name| format!("FALSE FALSE\n{}", refused(name)))
+        .concat();
+    let empty: String = others.map(refused).concat();
+    DATA.assert_three_way_parity(
+        "embed-declared-type",
+        &format!("{MODEL}{main}"),
+        &format!(
+            "FALSE FALSE\nFALSE FALSE\nFALSE\n\
+             {missing}FALSE FALSE\nstring embedded\n7\n\
+             rows 0\n{empty}string embedded\n7\n"
+        ),
+    );
+}

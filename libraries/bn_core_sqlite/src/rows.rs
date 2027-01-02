@@ -21,6 +21,11 @@ const LARGEST_EXACT_FLOAT_INTEGER: u64 = 1 << 53;
 /// The most rows a result may hold: a `DataFrame` row index is an `INTEGER`.
 pub const MAX_RESULT_ROWS: usize = i32::MAX as usize;
 
+/// The most bytes the texts and vectors of a result may hold together: 1 GiB.
+/// A vector counts its `FLOAT32` components, so those of a column also fit the
+/// one `FLOAT[]` in which `BNSqlite.bn` puts them.
+const MAX_RESULT_BYTES: usize = 1 << 30;
+
 /// The `DataFrame` column type of a result column, as `Rows.ColumnKind`
 /// reports it to `BNSqlite.bn` (`KIND_INT64`, `KIND_FLOAT`, `KIND_STRING`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,6 +144,24 @@ enum Target {
 }
 
 impl Target {
+    /// The type of a column declared `declared`; `store` tells the types that
+    /// `SaveTable` declares apart from the other integers.
+    fn resolve(
+        name: &str,
+        declared: Option<&str>,
+        store: bool,
+    ) -> Result<Option<Self>, SqliteFailure> {
+        if let Some(declared) = declared.filter(|ty| crate::vector_column::is_declared_vector(ty)) {
+            let size = crate::vector_column::declared_width(declared, name)?;
+            return Ok(Some(Self::Vector(size)));
+        }
+        Ok(match declared.filter(|_| store) {
+            Some(ty) if ty.eq_ignore_ascii_case("INT32") => Some(Self::Integer),
+            Some(ty) if ty.eq_ignore_ascii_case("BOOLEAN") => Some(Self::Boolean),
+            _ => Self::from_declared(declared),
+        })
+    }
+
     fn from_declared(declared: Option<&str>) -> Option<Self> {
         match declared
             .filter(|declared| !declared.trim().is_empty())
@@ -176,6 +199,22 @@ impl Target {
     }
 }
 
+/// The `DataFrame` type and vector size (0 for a scalar) that `LoadTable`
+/// gives a column; `None` when only its cells decide.
+pub(crate) fn store_type(
+    name: &str,
+    declared: &str,
+) -> Result<Option<(ColumnKind, u32)>, SqliteFailure> {
+    Ok(Target::resolve(name, Some(declared), true)?.map(|target| {
+        let size = if let Target::Vector(size) = target {
+            size
+        } else {
+            0
+        };
+        (target.empty().kind(), size)
+    }))
+}
+
 fn kind_name(cell: ValueRef<'_>) -> &'static str {
     match cell {
         ValueRef::Null => "NULL",
@@ -198,18 +237,7 @@ struct ColumnBuilder {
 
 impl ColumnBuilder {
     fn new(name: String, declared: Option<&str>, store: bool) -> Result<Self, SqliteFailure> {
-        let target = if let Some(declared) =
-            declared.filter(|ty| crate::vector_column::is_declared_vector(ty))
-        {
-            let size = crate::vector_column::declared_width(declared, &name)?;
-            Some(Target::Vector(size))
-        } else {
-            match declared.filter(|_| store) {
-                Some(ty) if ty.eq_ignore_ascii_case("INT32") => Some(Target::Integer),
-                Some(ty) if ty.eq_ignore_ascii_case("BOOLEAN") => Some(Target::Boolean),
-                _ => Target::from_declared(declared),
-            }
-        };
+        let target = Target::resolve(&name, declared, store)?;
         Ok(Self {
             name,
             target,
@@ -324,20 +352,21 @@ pub(crate) fn collect_rows(
     columns: &[(String, Option<String>)],
     rows: rusqlite::Rows<'_>,
 ) -> Result<QueryRows, SqliteFailure> {
-    collect(columns, rows, false)
+    collect(columns, rows, false, MAX_RESULT_BYTES)
 }
 
 pub(crate) fn collect_store_rows(
     columns: &[(String, Option<String>)],
     rows: rusqlite::Rows<'_>,
 ) -> Result<QueryRows, SqliteFailure> {
-    collect(columns, rows, true)
+    collect(columns, rows, true, MAX_RESULT_BYTES)
 }
 
 fn collect(
     columns: &[(String, Option<String>)],
     mut rows: rusqlite::Rows<'_>,
     store: bool,
+    max_bytes: usize,
 ) -> Result<QueryRows, SqliteFailure> {
     let mut seen = HashSet::new();
     for (name, _) in columns {
@@ -353,6 +382,7 @@ fn collect(
         .map(|(name, declared)| ColumnBuilder::new(name.clone(), declared.as_deref(), store))
         .collect::<Result<_, _>>()?;
     let mut row_count = 0_usize;
+    let mut bytes = 0_usize;
     while let Some(row) = rows.next().map_err(SqliteFailure::from)? {
         if row_count == MAX_RESULT_ROWS {
             return Err(SqliteFailure::LimitExceeded(crate::catalog::fill(
@@ -361,7 +391,18 @@ fn collect(
             )));
         }
         for (index, builder) in builders.iter_mut().enumerate() {
-            builder.push(row.get_ref(index).map_err(SqliteFailure::from)?)?;
+            let cell = row.get_ref(index).map_err(SqliteFailure::from)?;
+            // The check comes before the cell is copied.
+            if let ValueRef::Text(content) | ValueRef::Blob(content) = cell {
+                bytes = bytes.saturating_add(content.len());
+                if bytes > max_bytes {
+                    return Err(SqliteFailure::LimitExceeded(crate::catalog::fill(
+                        "error.result_budget",
+                        &[("max", &max_bytes)],
+                    )));
+                }
+            }
+            builder.push(cell)?;
         }
         row_count += 1;
     }
@@ -373,7 +414,25 @@ fn collect(
 
 #[cfg(test)]
 mod tests {
-    use super::{Affinity, affinity};
+    use super::{Affinity, affinity, collect};
+    use crate::error::SqliteFailure;
+
+    /// The budget counts the texts and the present vectors of every column.
+    #[test]
+    fn text_and_vector_bytes_are_counted_over_the_whole_result() {
+        let db = rusqlite::Connection::open_in_memory().expect("open");
+        let mut statement = db
+            .prepare("SELECT zeroblob(8), NULL, 7 UNION ALL SELECT NULL, 'text', 7")
+            .expect("prepare");
+        let columns = [
+            ("a".to_owned(), Some("VECTOR BLOB(2)".to_owned())),
+            ("b".to_owned(), Some("TEXT".to_owned())),
+            ("c".to_owned(), None),
+        ];
+        let mut read = |max| collect(&columns, statement.query([]).expect("run"), false, max);
+        assert_eq!(read(12).expect("within the budget").row_count, 2);
+        assert!(matches!(read(11), Err(SqliteFailure::LimitExceeded(_))));
+    }
 
     /// The examples of datatype3.html, section 3.1.1.
     #[test]

@@ -187,6 +187,10 @@ END FUNCTION
 // An Error when the texts of the table are not the ones the work began with.
 FUNCTION NativeEmbedCheck(work AS DataFrame, table AS DataFrame, textColumn AS STRING) AS VOID OR Error
 END FUNCTION
+// An Error when the texts from row `first` up to `next`, of the next call of the
+// model, are not the ones the work began with.
+FUNCTION NativeEmbedCheckCall(work AS DataFrame, table AS DataFrame, textColumn AS STRING, first AS INTEGER, next AS INTEGER) AS VOID OR Error
+END FUNCTION
 FUNCTION NativeEmbedFinish(work AS DataFrame, table AS DataFrame, textColumn AS STRING, model AS STRING) AS VOID OR Error
 END FUNCTION
 
@@ -209,6 +213,7 @@ EXPORT FUNCTION Embed(table AS DataFrame, textColumn AS STRING, vectorColumn AS 
         END IF
         LET texts AS STRING[count]
         LET found AS INTEGER = 0
+        LET first AS INTEGER = row
         WHILE found < count
             LET text AS STRING OR NA OR Error = table.GetString(row, textColumn)
             IF text IS Error THEN
@@ -225,6 +230,10 @@ EXPORT FUNCTION Embed(table AS DataFrame, textColumn AS STRING, vectorColumn AS 
             END IF
             row = row + 1
         END WHILE
+        LET kept AS VOID OR Error = NativeEmbedCheckCall(work, table, textColumn, first, row)
+        IF kept IS Error THEN
+            RETURN kept
+        END IF
         LET vectors AS POINTER TO FLOAT[] = NEW FLOAT[count * size]
         LET made AS VOID OR Error = embedder.Embed(texts, vectors)
         IF made IS Error THEN

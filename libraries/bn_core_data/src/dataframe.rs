@@ -15,8 +15,8 @@ pub use checked::{frame_from_csv_rows, slice_dataframe};
 pub use chunks::chunk_text;
 pub use csv::parse_csv;
 pub use embed::{
-    add_embedded_columns, check_texts, embedded_cells, embedded_columns, extend_embedding,
-    nearest_rows, start_embedding,
+    add_embedded_columns, check_call_texts, check_texts, embedded_cells, embedded_columns,
+    extend_embedding, nearest_rows, start_embedding,
 };
 pub use join::{DataFrameJoin, DataFrameJoinConfig, join_dataframes};
 pub use na::{

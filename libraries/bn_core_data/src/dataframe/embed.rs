@@ -12,7 +12,8 @@ use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use super::chunks::MAX_CHUNK_BYTES;
 use super::vectors::{vector_cells, vector_size};
 use super::{
-    DataFrameColumn, DataFrameResource, check_new_column, find_column, find_single_values,
+    DataFrameColumn, DataFrameResource, ScalarType, check_new_column, find_column,
+    find_single_values,
 };
 use crate::StoredValue;
 use crate::data_error::DataFailure;
@@ -28,44 +29,60 @@ fn model_column(vector_column: &str) -> String {
     format!("{vector_column}{MODEL_SUFFIX}")
 }
 
-/// The rows of `text_column` that have a text; the others are `NA`.
+/// The rows of `text_column` that have a text; the others are `NA`. Without a
+/// text, the declared type of the column decides, as in `ColumnType`.
 fn text_rows(table: &Frame, text_column: &str) -> Result<Vec<usize>, DataFailure> {
+    let not_a_text = || DataFailure::TypeMismatch {
+        expected: "STRING",
+        column: text_column.to_owned(),
+    };
+    let column = find_single_values(table, text_column)?;
     let mut rows = Vec::new();
-    for (row, cell) in find_single_values(table, text_column)?
-        .values
-        .iter()
-        .enumerate()
-    {
+    for (row, cell) in column.values.iter().enumerate() {
         match cell {
             StoredValue::String(_) => rows.push(row),
             StoredValue::NotAvailable => {}
-            _ => {
-                return Err(DataFailure::TypeMismatch {
-                    expected: "STRING",
-                    column: text_column.to_owned(),
-                });
-            }
+            _ => return Err(not_a_text()),
         }
+    }
+    let declared = column.scalar_type.unwrap_or(ScalarType::String);
+    if rows.is_empty() && declared != ScalarType::String {
+        return Err(not_a_text());
     }
     Ok(rows)
 }
 
-/// A number that tells the texts of `text_column` and their rows from any other
-/// ones: the model may change the table between two calls.
-fn text_mark(table: &Frame, text_column: &str) -> Result<i64, DataFailure> {
-    let cells = &find_single_values(table, text_column)?.values;
+/// A number that tells the texts of `cells` and their rows, of which the first is
+/// `first`, from any other ones: the model may change the table between two calls.
+fn text_mark(cells: &[StoredValue], first: usize) -> StoredValue {
     let mut mark = DefaultHasher::new();
-    for row in text_rows(table, text_column)? {
-        if let Some(StoredValue::String(text)) = cells.get(row) {
+    for (row, cell) in (first..).zip(cells) {
+        if let StoredValue::String(text) = cell {
             (row, text).hash(&mut mark);
         }
     }
-    Ok(mark.finish().cast_signed())
+    StoredValue::Integer(mark.finish().cast_signed())
+}
+
+/// The mark of each call of the model, which takes `batch` texts.
+fn text_marks(
+    table: &Frame,
+    text_column: &str,
+    batch: usize,
+) -> Result<Vec<StoredValue>, DataFailure> {
+    let rows = text_rows(table, text_column)?;
+    let cells = &find_single_values(table, text_column)?.values;
+    let mark = |texts: &[usize]| match texts {
+        [first, .., last] => text_mark(&cells[*first..=*last], *first),
+        [only] => text_mark(&cells[*only..=*only], *only),
+        [] => text_mark(&[], 0),
+    };
+    Ok(rows.chunks(batch).map(mark).collect())
 }
 
 /// The vectors of an `Embed` under way: a frame with one vector column without
-/// rows, and the mark of the texts. It checks all that does not depend on what
-/// the model writes.
+/// rows, and the marks of the texts, one for each call of the model. It checks all
+/// that does not depend on what the model writes.
 ///
 /// # Errors
 ///
@@ -77,7 +94,6 @@ pub fn start_embedding(
     vector_column: &str,
     (size, batch): (i32, i32),
 ) -> Result<Frame, DataFailure> {
-    let mark = text_mark(table, text_column)?;
     let rows = find_column(table, text_column)?.values.len();
     check_new_column(table, vector_column, rows)?;
     check_new_column(table, &model_column(vector_column), rows)?;
@@ -88,6 +104,11 @@ pub fn start_embedding(
     if size.checked_mul(batch).is_none() {
         return Err(DataFailure::VectorsTooLarge(vector_column.to_owned()));
     }
+    let calls = usize::try_from(batch)
+        .ok()
+        .filter(|texts| *texts > 0)
+        .ok_or(DataFailure::InvalidHandle)?;
+    let marks = text_marks(table, text_column, calls)?;
     Ok(DataFrameResource {
         columns: vec![
             DataFrameColumn {
@@ -98,9 +119,9 @@ pub fn start_embedding(
             },
             DataFrameColumn {
                 name: text_column.to_owned(),
-                vector_size: None,
+                vector_size: Some(calls),
                 scalar_type: None,
-                values: vec![StoredValue::Integer(mark)],
+                values: marks,
             },
         ],
     })
@@ -112,11 +133,48 @@ pub fn start_embedding(
 ///
 /// `TableChanged` when they are not, or cannot be read any more.
 pub fn check_texts(work: &Frame, table: &Frame, text_column: &str) -> Result<(), DataFailure> {
-    pending(work)?;
-    let seen = work.columns.last().and_then(|marks| marks.values.first());
-    match (text_mark(table, text_column), seen) {
-        (Ok(now), Some(StoredValue::Integer(seen))) if now == *seen => Ok(()),
+    let (seen, batch) = marks(work)?;
+    match text_marks(table, text_column, batch) {
+        Ok(now) if now == *seen => Ok(()),
         _ => Err(DataFailure::TableChanged),
+    }
+}
+
+/// Whether the texts of the next call of the model, the ones of `table` from row
+/// `first` up to `next`, are the ones `start_embedding` saw: a model that changes
+/// them for a time would get vectors of other texts into the table.
+///
+/// # Errors
+///
+/// `TableChanged` when they are not, or cannot be read any more.
+pub fn check_call_texts(
+    work: &Frame,
+    table: &Frame,
+    text_column: &str,
+    (first, next): (i32, i32),
+) -> Result<(), DataFailure> {
+    let (seen, batch) = marks(work)?;
+    let (vectors, _) = pending(work)?;
+    let now = || {
+        let (first, next) = (usize::try_from(first).ok()?, usize::try_from(next).ok()?);
+        let column = find_single_values(table, text_column).ok()?;
+        Some(text_mark(column.values.get(first..next)?, first))
+    };
+    match (now(), seen.get(vectors.values.len() / batch)) {
+        (Some(now), Some(seen)) if now == *seen => Ok(()),
+        _ => Err(DataFailure::TableChanged),
+    }
+}
+
+/// The marks of the texts in the frame `start_embedding` made, and how many
+/// texts each call of the model takes.
+fn marks(work: &Frame) -> Result<(&Vec<StoredValue>, usize), DataFailure> {
+    match work.columns.as_slice() {
+        [_, marks] => Ok((
+            &marks.values,
+            marks.vector_size.ok_or(DataFailure::InvalidHandle)?,
+        )),
+        _ => Err(DataFailure::InvalidHandle),
     }
 }
 
@@ -217,7 +275,7 @@ pub fn embedded_columns(
         Ok(DataFrameColumn {
             name,
             vector_size,
-            scalar_type: vector_size.is_none().then_some(super::ScalarType::String),
+            scalar_type: vector_size.is_none().then_some(ScalarType::String),
             values,
         })
     };
@@ -343,7 +401,7 @@ pub fn nearest_rows(
     columns.push(DataFrameColumn {
         name: SCORE_COLUMN.to_owned(),
         vector_size: None,
-        scalar_type: Some(super::ScalarType::Float),
+        scalar_type: Some(ScalarType::Float),
         values: scores
             .iter()
             .map(|(_, score)| StoredValue::Float(*score))
