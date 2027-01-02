@@ -7,13 +7,13 @@ use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
 use bn_core_math::{Values, cosine_similarity_values};
-use rusqlite::{Connection, Rows, params, types::ValueRef};
+use rusqlite::{Connection, Rows, types::ValueRef};
 
 use crate::catalog::{fill, text};
 use crate::error::SqliteFailure;
 use crate::rows::{Cells, QueryRows, ResultColumn, collect_store_rows};
 use crate::table_store::{StoredColumn, rowid_alias, table_schema};
-use crate::vector_column::{decode, encode, quoted_identifier};
+use crate::vector_column::{decode, quoted_identifier};
 
 const SCORE: &str = "score";
 
@@ -149,8 +149,10 @@ impl Search {
         width: u32,
         query: &impl Values,
     ) -> Result<Vec<RankedRow>, SqliteFailure> {
-        let scale = query.clone().map(f64::abs).fold(0.0, f64::max);
-        if query.len() != width as usize || scale == 0.0 || !query.clone().all(f64::is_finite) {
+        if query.len() != width as usize
+            || query.clone().all(|component| component == 0.0)
+            || !query.clone().all(f64::is_finite)
+        {
             return Err(SqliteFailure::TypeMismatch(
                 text("error.store_query").to_owned(),
             ));
@@ -161,40 +163,9 @@ impl Search {
             ("model", &model),
             ("rowid", &rowid),
         ];
-        if self.can_stream(db, rowid)? {
-            let options = format!("type=FLOAT32,dimension={width},distance=COSINE");
-            // The extension caches dimensions for the lifetime of a connection.
-            // A table that was replaced can have a new width.
-            let initialized = db.query_row(
-                text("sql.store_vector_init"),
-                params![self.table, self.column, options],
-                |_| Ok(()),
-            );
-            if initialized.is_ok() {
-                let probe = encode(query.clone().map(|component| component / scale))?;
-                let sql = fill("sql.store_stream", &names);
-                let mut statement = db.prepare(&sql)?;
-                let rows = statement.query(params![self.table, self.column, probe])?;
-                return self.score(rows, width, query);
-            }
-        }
         let sql = fill("sql.store_scan", &names);
         let mut statement = db.prepare(&sql)?;
         self.score(statement.query([])?, width, query)
-    }
-
-    fn can_stream(&self, db: &Connection, rowid: &str) -> Result<bool, SqliteFailure> {
-        // sqlite-vector uses the unqualified name and literal rowid internally.
-        // Its initialization also uses a fixed-size SQL buffer.
-        if rowid != "rowid" || self.table.len() > 512 {
-            return Ok(false);
-        }
-        let unsafe_schema = db.query_row(
-            text("sql.store_stream_conflict"),
-            params![self.table, self.column],
-            |row| row.get::<_, bool>(0),
-        )?;
-        Ok(!unsafe_schema)
     }
 
     fn score(

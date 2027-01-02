@@ -221,11 +221,10 @@ skipped. Every other vector must have the requested model name in the
 `<column>_model` text column.
 
 The returned `score` uses the same cosine calculation as `Data.Nearest`.
-SQLite's vector scan supplies candidates without discarding candidates
-based on its FLOAT32 distance. Exact scores determine the order even when
-the scan rounds two distances to the same value. Equal exact scores are
-ordered by ascending rowid, which is insertion order for a table created
-by `SaveTable`. The result contains at most `limit` rows.
+Each vector is read and scored once, and no vector is discarded by a rounded
+distance. The search does not change what `vector_init` set for the column.
+Equal scores are ordered by ascending rowid, which is insertion order for a
+table created by `SaveTable`. The result contains at most `limit` rows.
 
 A nonpositive limit is `MISUSE`. An incompatible query dimension, a zero
 or non-finite vector, or a different or missing model name is
